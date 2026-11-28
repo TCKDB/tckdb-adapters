@@ -1,11 +1,14 @@
 """M2: identity resolution (RMG adjlist + CSV), fail-loud, formula cross-check."""
 
+import re
 from pathlib import Path
 
 import pytest
 from rdkit import Chem
 
+from tckdb_chemkin.ast import SpeciesDecl
 from tckdb_chemkin.identity import (
+    _BATH_GASES,
     IdentityResolutionError,
     IdentityResolver,
     parse_species_dictionary,
@@ -71,21 +74,6 @@ def test_csv_map_with_explicit_charge_multiplicity():
     assert m["CH4"].multiplicity == 1
 
 
-def test_csv_defaults_multiplicity_from_structure():
-    sp = species_from_smiles("radical", "[CH3]")
-    assert sp.multiplicity == 2  # derived from radical count
-
-
-def test_bath_gas_builtin_argon():
-    resolver = IdentityResolver()
-    from tckdb_chemkin.ast import SpeciesDecl
-
-    ar = resolver.resolve_one(SpeciesDecl(name="AR"))
-    assert ar is not None
-    assert ar.smiles == canon("[Ar]")
-    assert ar.source == "bath_gas"
-
-
 def test_full_mechanism_resolves(rmg_dict):
     mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
     resolver = IdentityResolver(rmg_dict=rmg_dict)
@@ -95,17 +83,15 @@ def test_full_mechanism_resolves(rmg_dict):
 
 
 def test_csv_takes_priority_over_rmg_dict(rmg_dict):
-    csv_map = {"CH4": species_from_smiles("CH4", "C", source="csv")}
+    csv_map = {"CH4": species_from_smiles("CH4", "C", multiplicity=1, source="csv")}
     resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg_dict)
-    from tckdb_chemkin.ast import SpeciesDecl
-
     assert resolver.resolve_one(SpeciesDecl(name="CH4")).source == "csv"
 
 
 def test_inline_comment_smiles():
     text = (
         "SPECIES\n"
-        "FOO  ! SMILES=CCO\n"
+        "FOO  ! SMILES=CCO  MULT=1\n"
         "END\n"
     )
     mech = parse_mechanism(text)
@@ -137,7 +123,7 @@ def test_formula_mismatch_fails_loud(rmg_dict):
     # Map CH4 to water; its resolved formula H2O1 disagrees with the C1H4
     # NASA thermo composition for CH4 -> hard error.
     mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
-    bad_csv = {"CH4": species_from_smiles("CH4", "O", source="csv")}
+    bad_csv = {"CH4": species_from_smiles("CH4", "O", multiplicity=1, source="csv")}
     resolver = IdentityResolver(csv_map=bad_csv, rmg_dict=rmg_dict)
     with pytest.raises(IdentityResolutionError) as exc:
         resolver.resolve_mechanism(mech)
@@ -145,8 +131,6 @@ def test_formula_mismatch_fails_loud(rmg_dict):
 
 
 def test_allow_pseudo_maps_lump(rmg_dict):
-    from tckdb_chemkin.ast import SpeciesDecl
-
     resolver = IdentityResolver(rmg_dict=rmg_dict, allow_pseudo=True)
     res = resolver.resolve_one(SpeciesDecl(name="LUMP123"))
     assert res is not None
@@ -167,11 +151,6 @@ def test_inline_comment_mult_separates_spin_states_of_one_structure():
     triplet, singlet = (resolver.resolve_one(d) for d in mech.species)
     assert (triplet.smiles, triplet.multiplicity) == (canon("[CH2]"), 3)
     assert (singlet.smiles, singlet.multiplicity) == (canon("[CH2]"), 1)
-
-
-def test_inline_comment_without_mult_keeps_the_radical_count_default():
-    mech = parse_mechanism("SPECIES\nFOO  ! SMILES=[CH3]\nEND\n")
-    assert IdentityResolver().resolve_one(mech.species[0]).multiplicity == 2
 
 
 def test_inline_comment_mult_is_read_beside_stereo_tokens():
@@ -235,8 +214,9 @@ def test_mult_with_the_wrong_parity_for_the_electron_count_is_refused(smiles, mu
 
 def test_mult_key_is_case_insensitive_but_a_whole_token():
     assert _comment_species("SMILES=[CH2]  mult=1").multiplicity == 1
-    # STEREO_MULT= is some other key, not this one.
-    assert _comment_species("SMILES=[CH2]  STEREO_MULT=7").multiplicity == 3
+    # STEREO_MULT= is some other key, not this one, so no multiplicity is stated.
+    with pytest.raises(IdentityResolutionError):
+        _comment_species("SMILES=[CH2]  STEREO_MULT=7")
 
 
 # --- RMG labels and isotopes ----------------------------------------------------
@@ -261,3 +241,204 @@ def test_isotope_tag_is_carried_into_the_smiles():
 def test_any_atom_like_line_that_does_not_parse_raises(line):
     with pytest.raises(ValueError, match="Malformed adjacency-list atom line"):
         parse_species_dictionary(f"BAD(1)\n{line}\n2 H u0 p0 c0 {{1,S}}\n\n")
+
+
+# --- a multiplicity is stated, never derived from a SMILES ------------------------
+
+
+def _resolve(mech_text, csv_text=None, rmg_text=None):
+    resolver = IdentityResolver(
+        csv_map=parse_species_map_csv(csv_text) if csv_text is not None else {},
+        rmg_dict=parse_species_dictionary(rmg_text) if rmg_text is not None else {},
+    )
+    return resolver.resolve_mechanism(parse_mechanism(mech_text))
+
+
+def _single_missing(exc_info, name, source, row):
+    missing = exc_info.value.missing_multiplicity
+    assert [(m.name, m.source, m.row) for m in missing] == [(name, source, row)]
+
+
+def test_csv_o2_without_multiplicity_is_refused():
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve("SPECIES\nO2\nEND\n", "O2,O=O\n")
+    _single_missing(exc, "O2", "csv", 1)
+
+
+def test_csv_co_without_multiplicity_is_refused():
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve("SPECIES\nCO\nEND\n", "CO,[C]=O\n")
+    _single_missing(exc, "CO", "csv", 1)
+
+
+def test_csv_explicit_multiplicity_wins():
+    m = parse_species_map_csv("O2,O=O,0,3\nCO,[C]=O,0,1\nO2b,O=O,,3\n")
+    assert m["O2"].multiplicity == 3
+    assert m["CO"].multiplicity == 1
+    assert (m["O2b"].multiplicity, m["O2b"].charge) == (3, 0)
+
+
+def test_csv_multiplicity_with_wrong_parity_is_refused():
+    with pytest.raises(ValueError, match=r"row 1.*disagrees"):
+        parse_species_map_csv("O2,O=O,0,2\n")
+    with pytest.raises(ValueError, match=r"row 1.*disagrees"):
+        parse_species_map_csv("CH3,[CH3],0,1\n")
+
+
+@pytest.mark.parametrize("token", ["0", "1.0", "x", "-1", "+3"])
+def test_csv_multiplicity_must_be_a_whole_number(token):
+    with pytest.raises(ValueError, match=r"row 1.*multiplicity.*whole number"):
+        parse_species_map_csv(f"O2,O=O,0,{token}\n")
+
+
+def test_csv_parity_uses_the_charge_that_is_sent():
+    # [CH3] has 9 electrons at its own charge 0 and 8 at the charge 1 the row sends.
+    assert parse_species_map_csv("X,[CH3],1,1\n")["X"].multiplicity == 1
+    with pytest.raises(ValueError, match=r"row 1.*disagrees"):
+        parse_species_map_csv("X,[CH3],1,2\n")
+
+
+def test_csv_row_the_mechanism_never_uses_does_not_block():
+    resolved = _resolve("SPECIES\nCH4\nEND\n", "CH4,C,0,1\nZZ,O=O\n")
+    assert resolved["CH4"].multiplicity == 1
+
+
+def test_csv_row_without_multiplicity_does_not_fall_through(rmg_dict):
+    # The dictionary states O2 as a triplet; the CSV row wins the name and is refused.
+    resolver = IdentityResolver(csv_map=parse_species_map_csv("O2,O=O\n"), rmg_dict=rmg_dict)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nO2\nEND\n"))
+    _single_missing(exc, "O2", "csv", 1)
+    # The same holds for a name the bath-gas table also knows.
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve("SPECIES\nAR\nEND\n", "AR,[Ar]\n")
+    _single_missing(exc, "AR", "csv", 1)
+
+
+def test_comment_smiles_without_mult_is_refused():
+    mech = parse_mechanism("SPECIES\nOXY  ! SMILES=O=O\nEND\n")
+    resolver = IdentityResolver()
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    _single_missing(exc, "OXY", "comment", None)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_one(mech.species[0])
+    _single_missing(exc, "OXY", "comment", None)
+
+
+def test_comment_smiles_with_mult_is_accepted():
+    mech = parse_mechanism("SPECIES\nOXY  ! SMILES=O=O  MULT=3\nEND\n")
+    assert IdentityResolver().resolve_mechanism(mech)["OXY"].multiplicity == 3
+
+
+_MIXED_MECH = "SPECIES\nOXY\nCMO  ! SMILES=[C]=O\nQQQ\nEND\n"
+
+
+def test_missing_multiplicities_are_reported_together():
+    csv_text = "name,smiles,charge,multiplicity\nOXY,O=O\n"
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve(_MIXED_MECH, csv_text)
+    msg = str(exc.value)
+    for fragment in ("OXY", "species-map row 2", "fourth column", "CMO", "MULT=<n>", "SPECIES entry CMO"):
+        assert fragment in msg
+    assert exc.value.unmapped == ["QQQ"]
+    assert [(m.name, m.source) for m in exc.value.missing_multiplicity] == [("CMO", "comment"), ("OXY", "csv")]
+
+
+def test_missing_multiplicity_message_suggests_no_value():
+    # The only numbers are the count of species and the row, so no value is hinted.
+    csv_text = "# map\n#\n\n#\nOXY,O=O\n"
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve("SPECIES\nOXY\nCMO  ! SMILES=[C]=O\nEND\n", csv_text)
+    msg = str(exc.value)
+    assert set(re.findall(r"\d+", msg)) == {"2", "5"}
+    assert not re.search(r"MULT\s*=\s*\d", msg)
+
+
+def test_missing_multiplicity_message_text():
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve("SPECIES\nO2\nCO  ! SMILES=[C]=O\nEND\n", "# map\nname,smiles\nO2,O=O\n")
+    assert str(exc.value) == (
+        "Multiplicity not stated for 2 species. The adapter does not derive a multiplicity "
+        "from a SMILES; state it and run again:\n"
+        "  CO: the structure comment on SPECIES entry CO has SMILES= and no MULT=. "
+        "Add MULT=<n> to that comment.\n"
+        "  O2: species-map row 3 has no multiplicity. Add it as the fourth column of that row "
+        "(name,smiles,charge,multiplicity; charge may be left empty)."
+    )
+
+
+def test_species_from_smiles_requires_a_multiplicity():
+    with pytest.raises(TypeError):
+        species_from_smiles("X", "[CH3]")
+
+
+def test_species_from_smiles_checks_parity():
+    with pytest.raises(ValueError):
+        species_from_smiles("X", "O=O", multiplicity=2)
+
+
+@pytest.mark.parametrize(
+    "name, smiles", [("AR", "[Ar]"), ("HE", "[He]"), ("NE", "[Ne]"), ("N2", "N#N")]
+)
+def test_bath_gases_are_singlets_from_the_table(name, smiles):
+    res = IdentityResolver().resolve_one(SpeciesDecl(name=name))
+    assert res is not None
+    assert res.smiles == canon(smiles)
+    assert (res.multiplicity, res.source) == (1, "bath_gas")
+    assert _BATH_GASES[name][1] == 1
+
+
+# --- the RMG multiplicity line --------------------------------------------------
+
+_CH3_ATOMS = (
+    "1 C u1 p0 c0 {2,S} {3,S} {4,S}\n2 H u0 p0 c0 {1,S}\n3 H u0 p0 c0 {1,S}\n4 H u0 p0 c0 {1,S}\n"
+)
+_CH4_ATOMS = "1 C u0 p0 c0 {2,S} {3,S} {4,S} {5,S}\n" + "".join(
+    f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4, 5)
+)
+_C2H4_BIRADICAL_ATOMS = (
+    "1 C u1 p0 c0 {2,S} {3,S} {4,S}\n2 C u1 p0 c0 {1,S} {5,S} {6,S}\n"
+    + "".join(f"{i} H u0 p0 c0 {{{c},S}}\n" for i, c in ((3, 1), (4, 1), (5, 2), (6, 2)))
+)
+
+
+def _adjlist(label, atoms, *extra_lines):
+    return label + "\n" + "".join(f"{ln}\n" for ln in extra_lines) + atoms + "\n"
+
+
+def test_adjlist_multiplicity_line_is_used():
+    singlet = parse_species_dictionary(_adjlist("C2H4(1)", _C2H4_BIRADICAL_ATOMS, "multiplicity 1"))
+    triplet = parse_species_dictionary(_adjlist("C2H4(2)", _C2H4_BIRADICAL_ATOMS, "multiplicity 3"))
+    assert singlet["C2H4(1)"].multiplicity == 1
+    assert triplet["C2H4(2)"].multiplicity == 3
+
+
+def test_adjlist_multiplicity_line_with_wrong_parity_is_refused():
+    with pytest.raises(ValueError, match=r"CH3\(1\).*disagrees"):
+        parse_species_dictionary(_adjlist("CH3(1)", _CH3_ATOMS, "multiplicity 1"))
+
+
+def test_adjlist_multiplicity_above_the_unpaired_count_is_refused():
+    with pytest.raises(ValueError, match=r"CH4\(1\).*unpaired"):
+        parse_species_dictionary(_adjlist("CH4(1)", _CH4_ATOMS, "multiplicity 3"))
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ["multiplicity [1,2]"],
+        ["multiplicity x"],
+        ["multiplicity 1 2"],
+        ["multiplicity"],
+        ["multiplicity 1", "multiplicity 1"],
+    ],
+)
+def test_adjlist_multiplicity_line_must_be_one_whole_number(lines):
+    with pytest.raises(ValueError, match=r"CH4\(1\)"):
+        parse_species_dictionary(_adjlist("CH4(1)", _CH4_ATOMS, *lines))
+
+
+def test_adjlist_without_a_line_uses_the_formats_rule(rmg_dict):
+    # The RMG format defines an absent line as unpaired electrons + 1.
+    assert [rmg_dict[n].multiplicity for n in ("CH3", "O", "CH4")] == [2, 3, 1]
