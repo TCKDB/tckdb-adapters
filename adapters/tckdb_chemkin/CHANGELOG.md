@@ -3,6 +3,29 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.11
+
+The adapter no longer derives a multiplicity from a SMILES. Earlier releases sent radical count +
+1 when a species-map row or a `SMILES=` comment stated none, which made `O=O` a singlet and
+`[C]=O` a triplet. This release refuses those inputs instead, because the same structure can be
+either spin state.
+
+- A species-map row with no fourth column, or a `SMILES=` comment with no `MULT=`, stops the run
+  before any upload. The error lists every affected species in one message, names the CSV row or
+  the SPECIES entry, and says where to add the value; it names no value. A map row the mechanism
+  does not use does not block the run. A row without a multiplicity is refused even when the RMG
+  dictionary, a comment or the bath-gas table also knows the name.
+- The multiplicity in a map row is validated like `MULT=`: a whole number of at least 1 whose
+  parity fits the electron count at the charge that is sent (a charge in the row overrides the
+  SMILES formal charge).
+- An RMG dictionary's `multiplicity N` line is now used. It was ignored. It must be one whole
+  number, fit the electron count and not exceed the unpaired electrons + 1. A block with no
+  line still takes unpaired electrons + 1, the rule the RMG format defines. A species whose line
+  differs from unpaired electrons + 1 now builds a different payload and so a different
+  idempotency key.
+- `species_from_smiles` takes `multiplicity` as a required keyword argument and checks it. The
+  bath-gas table states its multiplicities.
+
 ## 0.7.10
 
 Tracks TCKDB 67a812c (tckdb-schemas 0.177.3, tckdb-client 0.211.0). Requires

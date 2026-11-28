@@ -32,7 +32,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--thermo", help="Separate NASA-7 thermo file (therm.dat)")
     p.add_argument("--transport", help="Transport file (tran.dat)")
     p.add_argument("--species-dict", help="RMG species_dictionary.txt")
-    p.add_argument("--species-map", help="CSV map: name,smiles[,charge,multiplicity]")
+    p.add_argument("--species-map", help="CSV map: name,smiles,charge,multiplicity (charge may be empty)")
     p.add_argument("--mechanism-name", help="Mechanism name (workflow_tool_release)")
     p.add_argument("--mechanism-version", help="Mechanism version")
     p.add_argument("--mechanism-id", help="Stable id for idempotency (default: name)")

@@ -29,13 +29,27 @@ payloads and their idempotency keys without sending anything.
 CHEMKIN names carry no structure, so every species must be mapped to a SMILES,
 charge and multiplicity. The sources, in order:
 
-1. a CSV map (`--species-map`, `name,smiles[,charge,multiplicity]`);
+1. a CSV map (`--species-map`, `name,smiles,charge,multiplicity`; the charge
+   may be left empty, the multiplicity is required);
 2. an RMG `species_dictionary.txt` (`--species-dict`), read through RDKit;
-3. `! SMILES=...` (and `MULT=...`) comments on the SPECIES declarations;
-4. a built-in table for the bath gases AR, HE, NE and N2.
+3. `! SMILES=... MULT=<n>` comments on the SPECIES declarations (`MULT=` is
+   required beside `SMILES=`);
+4. a built-in table for the bath gases AR, HE, NE and N2, all singlets.
 
 A name no source resolves is an error, and nothing is uploaded. The adapter
 never guesses a structure.
+
+The adapter never derives a multiplicity from a SMILES, because one structure
+can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
+comment without a multiplicity stops the run before anything is uploaded; the
+error lists every affected species with its CSV row or species name and says
+where to add the value. A stated multiplicity must be a whole number of at
+least 1 whose parity fits the electron count at the charge that is sent. An RMG
+dictionary states the multiplicity by its `multiplicity N` line, which is used
+and checked; for a block with no line, the format's own rule applies
+(unpaired electrons + 1). A CSV row without a multiplicity is refused even when
+the dictionary or a comment also knows the name, because the source you chose
+for that name does not state it.
 
 ## Python API
 
