@@ -25,8 +25,6 @@ RDKit is confined to this module (the parser stays dependency-light).
 
 from __future__ import annotations
 
-_BOM = "﻿"  # a UTF-8 byte-order mark left at the top of a decoded file
-
 import re
 from dataclasses import dataclass, field
 
@@ -34,6 +32,8 @@ from rdkit import Chem
 from rdkit.Chem import rdMolDescriptors
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
+
+_BOM = "﻿"  # a UTF-8 byte-order mark left at the top of a decoded file
 
 _BOND_TYPES = {
     "S": Chem.BondType.SINGLE,
@@ -62,15 +62,21 @@ class MissingMultiplicity:
     row: int | None = None
 
 
+def _plain(text: str) -> str:
+    """User text for an error message, with non-ASCII characters escaped (no added quotes)."""
+    return text.encode("ascii", "backslashreplace").decode("ascii")
+
+
 def _missing_multiplicity_line(item: MissingMultiplicity) -> str:
+    name = _plain(item.name)
     if item.source == "csv":
         return (
-            f"  {item.name}: species-map row {item.row} has no multiplicity. "
+            f"  {name}: species-map row {item.row} has no multiplicity. "
             "Add it as the fourth column of that row "
             "(name,smiles,charge,multiplicity; charge may be left empty)."
         )
     return (
-        f"  {item.name}: the structure comment on SPECIES entry {item.name} "
+        f"  {name}: the structure comment on SPECIES entry {name} "
         "has SMILES= and no MULT=. Add MULT=<n> to that comment."
     )
 
@@ -99,11 +105,11 @@ class IdentityResolutionError(ValueError):
         if self.unmapped:
             parts.append(
                 "Unmapped species (no structure map entry): "
-                + ", ".join(self.unmapped)
+                + ", ".join(_plain(n) for n in self.unmapped)
             )
         if self.mismatches:
             detail = "; ".join(
-                f"{name}: resolved={res} vs thermo={thm}"
+                f"{_plain(name)}: resolved={_plain(res)} vs thermo={_plain(thm)}"
                 for name, (res, thm) in sorted(self.mismatches.items())
             )
             parts.append("Formula mismatches: " + detail)
@@ -174,7 +180,7 @@ def _read_smiles(smiles: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
     """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
-        raise ValueError(f"RDKit could not parse SMILES {smiles!r}.")
+        raise ValueError(f"RDKit could not parse SMILES {ascii(smiles)}.")
     return mol, Chem.MolToSmiles(mol), Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 
@@ -195,12 +201,12 @@ def _check_multiplicity(mult: int, *, electrons: int, structure: str, charge: in
     even = electrons % 2 == 0
     if mult > electrons + 1:
         raise ValueError(
-            f"{where}: multiplicity {mult} exceeds what the {electrons} electrons of the structure "
-            f"{structure!r} at charge {charge} allow (at most the number of electrons plus one)."
+            f"{where}: multiplicity {mult} is higher than the electron count of the structure "
+            f"{ascii(structure)} at charge {charge} allows."
         )
     if mult < 1 or even != (mult % 2 == 1):
         raise ValueError(
-            f"{where}: multiplicity {mult} disagrees with the structure {structure!r} "
+            f"{where}: multiplicity {mult} disagrees with the structure {ascii(structure)} "
             f"at charge {charge} ({electrons} electrons need an {'odd' if even else 'even'} multiplicity)."
         )
 
@@ -228,7 +234,7 @@ def species_from_smiles(
         electrons=_electron_count(mol, sent_charge),
         structure=smiles,
         charge=sent_charge,
-        where=where or f"Species {name!r}",
+        where=where or f"Species {ascii(name)}",
     )
     return ResolvedSpecies(
         name=name,
@@ -280,7 +286,7 @@ def _adjlist_to_species(
     for line in atom_lines:
         m = _ATOM_RE.match(line)
         if not m:
-            raise ValueError(f"Malformed adjacency-list atom line: {line!r}")
+            raise ValueError(f"Malformed adjacency-list atom line: {ascii(line)}")
         idx = int(m.group(1))
         element = m.group(2)
         u = int(m.group(3))
@@ -317,10 +323,10 @@ def _adjlist_to_species(
     charge = Chem.GetFormalCharge(mol)
     if stated_multiplicity is None:
         multiplicity = total_u + 1
-        where = f"Species {name!r} (species dictionary)"
+        where = f"Species {ascii(name)} (species dictionary)"
     else:
         multiplicity = stated_multiplicity
-        where = f"Species {name!r} (multiplicity line in the species dictionary)"
+        where = f"Species {ascii(name)} (multiplicity line in the species dictionary)"
         if multiplicity > total_u + 1:
             raise ValueError(
                 f"{where}: multiplicity {multiplicity} disagrees with the {total_u} "
@@ -375,7 +381,7 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
             if _ATOM_RE.match(ln):
                 atom_lines.append(ln)
             elif ln.split(None, 1)[0].lower() == "multiplicity":
-                where = f"Species {label!r} (multiplicity line in the species dictionary)"
+                where = f"Species {ascii(label)} (multiplicity line in the species dictionary)"
                 if stated is not None:
                     raise ValueError(f"{where}: more than one multiplicity line.")
                 tokens = ln.split()[1:]
@@ -391,8 +397,8 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
                 continue
             elif _ATOM_LIKE_RE.match(ln):
                 raise ValueError(
-                    f"Malformed adjacency-list atom line in species {label!r}: "
-                    f"{ln.strip()!r} (expected 'index element uN pN cN {{bonds}}'; "
+                    f"Malformed adjacency-list atom line in species {ascii(label)}: "
+                    f"{ascii(ln.strip())} (expected 'index element uN pN cN {{bonds}}'; "
                     "the line is not skipped, because dropping an atom would change "
                     "the species)."
                 )
@@ -450,19 +456,27 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMulti
             continue
         if len(cells) < 2 or not cells[0] or not cells[1]:
             raise ValueError(
-                f"Species-map row {line_no} needs at least name,smiles: {raw!r}"
+                f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}"
             )
         name = cells[0]
         smiles = cells[1]
         if name in rows:
             raise ValueError(
-                f"Species {name!r} is mapped twice in the species map (rows {rows[name]} and {line_no}); "
+                f"Species {ascii(name)} is mapped twice in the species map (rows {rows[name]} and {line_no}); "
                 "keep one row."
             )
         rows[name] = line_no
-        charge = int(cells[2]) if len(cells) > 2 and cells[2] else None
+        charge = None
+        if len(cells) > 2 and cells[2]:
+            try:
+                charge = int(cells[2])
+            except ValueError:
+                raise ValueError(
+                    f"Species {ascii(name)} (species-map row {line_no}): charge {ascii(cells[2])} "
+                    "is not a whole number."
+                ) from None
         if len(cells) > 3 and cells[3]:
-            where = f"Species {name!r} (species-map row {line_no})"
+            where = f"Species {ascii(name)} (species-map row {line_no})"
             resolved[name] = species_from_smiles(
                 name,
                 smiles,
@@ -477,7 +491,8 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMulti
     return resolved
 
 
-_COMMENT_SMILES_RE = re.compile(r"SMILES\s*[:=]\s*(\S+)", re.IGNORECASE)
+# The key is a whole token (``CANONICAL_SMILES=`` is not it), like ``MULT=``.
+_COMMENT_SMILES_RE = re.compile(r"(?<![\w])SMILES\s*[:=]\s*(\S+)", re.IGNORECASE)
 # ``MULT=<m>``: the spin multiplicity a TCKDB CHEMKIN export writes on every
 # species comment, so a structure shared by two spin states stays two species.
 # The key is a whole token (``STEREO_MULT=`` is not it) and case-insensitive,
@@ -491,12 +506,12 @@ def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultipli
     smiles_tokens = _COMMENT_SMILES_RE.findall(decl.comment)
     if not smiles_tokens:
         return None
-    where = f"Species {decl.name!r} (MULT= in the structure comment)"
+    where = f"Species {ascii(decl.name)} (MULT= in the structure comment)"
     # Two statements of one key cannot both be sent, and picking by position
     # would be a guess.
     if len(smiles_tokens) > 1:
         raise ValueError(
-            f"Species {decl.name!r} (structure comment): more than one SMILES= token; keep one."
+            f"Species {ascii(decl.name)} (structure comment): more than one SMILES= token; keep one."
         )
     mult_tokens = _COMMENT_MULT_RE.findall(decl.comment)
     if len(mult_tokens) > 1:

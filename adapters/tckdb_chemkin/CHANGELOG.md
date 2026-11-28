@@ -33,7 +33,8 @@ either spin state.
   electrons + 1), and so is a block with no label line. A leading byte-order mark in the CSV or
   the dictionary is ignored.
 - `tckdb-chemkin-import` prints one `INPUT ERROR:` line to stderr and exits with code 2 for an
-  invalid value in the species map, the species dictionary or a structure comment. It used to end
+  invalid value in the species map, the species dictionary or a structure comment, or an unreadable
+  value found while the mechanism is normalised (for example an unknown units token). It used to end
   in a traceback.
 - `species_from_smiles` takes `multiplicity` as a required keyword argument and checks it. The
   bath-gas table states its multiplicities.

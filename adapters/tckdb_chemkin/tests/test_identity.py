@@ -8,7 +8,6 @@ from rdkit import Chem
 
 from tckdb_chemkin.ast import SpeciesDecl
 from tckdb_chemkin.identity import (
-    _BATH_GASES,
     IdentityResolutionError,
     IdentityResolver,
     parse_species_dictionary,
@@ -386,7 +385,6 @@ def test_bath_gases_are_singlets_from_the_table(name, smiles):
     res = IdentityResolver().resolve_mechanism(mech)[name]
     assert res.smiles == canon(smiles)
     assert (res.multiplicity, res.source) == (1, "bath_gas")
-    assert _BATH_GASES[name][1] == 1
 
 
 # --- the RMG multiplicity line --------------------------------------------------
@@ -535,11 +533,11 @@ def test_comment_with_two_smiles_tokens_is_refused():
 
 
 def test_csv_multiplicity_above_what_the_electrons_allow_is_refused():
-    with pytest.raises(ValueError, match=r"row 1.*exceeds") as exc:
+    with pytest.raises(ValueError, match=r"row 1.*higher than the electron count") as exc:
         parse_species_map_csv("X,[H],,4\n")
     assert str(exc.value).isascii()
-    # Nothing in the message offers a replacement value.
-    assert not re.search(r"\b2\b", str(exc.value))
+    # The message names no limit and offers no replacement value.
+    assert not re.search(r"\b2\b|plus one|at most", str(exc.value))
 
 
 def test_csv_multiplicity_up_to_the_electron_bound_is_accepted():
@@ -555,7 +553,7 @@ def test_rmg_multiplicity_keeps_its_own_tighter_bound():
 
 # --- a UTF-8 byte-order mark ------------------------------------------------------------
 
-_BOM = "﻿"
+_BOM = "\ufeff"
 
 
 def test_csv_header_after_a_byte_order_mark_is_skipped():
@@ -570,3 +568,84 @@ def test_csv_data_row_after_a_byte_order_mark_is_read():
 def test_species_dictionary_after_a_byte_order_mark_is_read():
     text = _BOM + _adjlist("CH4(1)", _CH4_ATOMS)
     assert parse_species_dictionary(text)["CH4(1)"].multiplicity == 1
+
+
+# --- user input echoed in an error is ASCII --------------------------------------------
+
+_E_ACUTE = "é"
+
+
+def _assert_ascii_error(exc_info, fragment):
+    msg = str(exc_info.value)
+    assert fragment in msg
+    assert msg.isascii()
+
+
+def test_non_ascii_name_in_a_duplicate_row_error_is_ascii():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv(f"O2{_E_ACUTE},O=O\nO2{_E_ACUTE},O=O,0,1\n")
+    _assert_ascii_error(exc, "mapped twice")
+
+
+def test_non_ascii_name_in_a_parity_error_is_ascii():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv(f"O2{_E_ACUTE},O=O,0,2\n")
+    _assert_ascii_error(exc, "disagrees")
+
+
+def test_non_ascii_charge_in_the_csv_is_an_ascii_error():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv(f"X,C,{_E_ACUTE},1\n")
+    _assert_ascii_error(exc, "charge")
+
+
+def test_non_ascii_names_in_the_missing_multiplicity_block_are_ascii():
+    mech = f"SPECIES\nO2{_E_ACUTE}\nC{_E_ACUTE}  ! SMILES=[C]=O\nQ{_E_ACUTE}\nEND\n"
+    with pytest.raises(IdentityResolutionError) as exc:
+        _resolve(mech, f"O2{_E_ACUTE},O=O\n")
+    _assert_ascii_error(exc, "species-map row 1")
+    assert exc.value.unmapped == [f"Q{_E_ACUTE}"]
+
+
+def test_non_ascii_names_in_a_formula_mismatch_are_ascii():
+    exc = IdentityResolutionError(mismatches={f"C{_E_ACUTE}": ("H2O1", "C1H4")})
+    assert str(exc).isascii()
+
+
+def test_non_ascii_label_in_an_rmg_line_error_is_ascii():
+    label = f"CH3{_E_ACUTE}"
+    with pytest.raises(ValueError) as exc:
+        parse_species_dictionary(_adjlist(label, _CH3_ATOMS, "mult 2"))
+    _assert_ascii_error(exc, "Unrecognised line")
+    with pytest.raises(ValueError) as exc:
+        parse_species_dictionary(_adjlist(label, _CH3_ATOMS, "multiplicity 1"))
+    _assert_ascii_error(exc, "disagrees")
+    with pytest.raises(ValueError) as exc:
+        parse_species_dictionary(_adjlist(label, _CH3_ATOMS, "1 C u0 p0 c? {2,S}"))
+    _assert_ascii_error(exc, "Malformed")
+
+
+def test_non_ascii_smiles_error_is_ascii():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv(f"X,X{_E_ACUTE},0,1\n")
+    _assert_ascii_error(exc, "SMILES")
+
+
+# --- a structure comment key has a left boundary ---------------------------------------
+
+
+def test_a_longer_key_ending_in_smiles_is_not_a_structure_comment():
+    mech = parse_mechanism("SPECIES\nFOO  ! CANONICAL_SMILES=C\nEND\n")
+    with pytest.raises(IdentityResolutionError) as exc:
+        IdentityResolver().resolve_mechanism(mech)
+    assert exc.value.unmapped == ["FOO"]
+
+
+def test_a_longer_key_ending_in_smiles_is_not_a_second_smiles_token():
+    resolved = _comment_species("SMILES=O=O  MULT=3  CANONICAL_SMILES=O=O")
+    assert (resolved.smiles, resolved.multiplicity) == (canon("O=O"), 3)
+
+
+def test_the_colon_form_of_smiles_still_works():
+    resolved = _comment_species("SMILES: O=O  MULT=3")
+    assert (resolved.smiles, resolved.multiplicity) == (canon("O=O"), 3)
