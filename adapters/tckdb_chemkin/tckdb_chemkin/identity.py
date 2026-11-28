@@ -11,6 +11,14 @@ Structure-map sources, in priority order (spec §5):
   3. Inline ``! SMILES=...`` structure comments on SPECIES declarations.
   4. A small built-in table for unambiguous bath gases (AR, HE, NE, N2).
 
+A multiplicity is never derived from a SMILES: the same structure can be a
+singlet or a triplet (O=O, [C]=O), and a radical count cannot tell which. A CSV
+row states it in its fourth column, an inline comment states it with
+``MULT=<n>``, an RMG adjacency list states it with its ``multiplicity`` line (or,
+when the line is absent, by the format's own rule of unpaired electrons + 1), and
+the bath-gas table carries it. A CSV row or comment that states none is refused,
+with every affected species listed in one error.
+
 RDKit is confined to this module (the parser stays dependency-light).
 """
 
@@ -33,21 +41,57 @@ _BOND_TYPES = {
 }
 
 
+@dataclass(frozen=True)
+class MissingMultiplicity:
+    """A species a structure source names without a multiplicity.
+
+    It carries no multiplicity and no identity payload, so it cannot be sent by
+    mistake: using it as a resolved species fails.
+
+    :param name: The CHEMKIN species name.
+    :param source: ``"csv"`` (a species-map row) or ``"comment"`` (a ``SMILES=``
+        comment on the SPECIES entry).
+    :param row: The line number of the species-map row; ``None`` for a comment.
+    """
+
+    name: str
+    source: str
+    row: int | None = None
+
+
+def _missing_multiplicity_line(item: MissingMultiplicity) -> str:
+    if item.source == "csv":
+        return (
+            f"  {item.name}: species-map row {item.row} has no multiplicity. "
+            "Add it as the fourth column of that row "
+            "(name,smiles,charge,multiplicity; charge may be left empty)."
+        )
+    return (
+        f"  {item.name}: the structure comment on SPECIES entry {item.name} "
+        "has SMILES= and no MULT=. Add MULT=<n> to that comment."
+    )
+
+
 class IdentityResolutionError(ValueError):
     """Raised (fail-loud) when identity cannot be resolved for all species.
 
     :param unmapped: Species names no source could resolve.
     :param mismatches: ``name -> (resolved_formula, thermo_formula)`` for
         species whose resolved structure disagrees with the NASA composition.
+    :param missing_multiplicity: Species a CSV row or comment names with a
+        structure but no multiplicity. The message says where to state it and
+        names no value.
     """
 
     def __init__(
         self,
         unmapped: list[str] | None = None,
         mismatches: dict[str, tuple[str, str]] | None = None,
+        missing_multiplicity: list[MissingMultiplicity] | None = None,
     ) -> None:
         self.unmapped = sorted(unmapped or [])
         self.mismatches = mismatches or {}
+        self.missing_multiplicity = sorted(missing_multiplicity or [], key=lambda m: m.name)
         parts: list[str] = []
         if self.unmapped:
             parts.append(
@@ -60,6 +104,14 @@ class IdentityResolutionError(ValueError):
                 for name, (res, thm) in sorted(self.mismatches.items())
             )
             parts.append("Formula mismatches: " + detail)
+        if self.missing_multiplicity:
+            lines = [
+                f"Multiplicity not stated for {len(self.missing_multiplicity)} species. "
+                "The adapter does not derive a multiplicity from a SMILES; "
+                "state it and run again:"
+            ]
+            lines.extend(_missing_multiplicity_line(m) for m in self.missing_multiplicity)
+            parts.append("\n".join(lines))
         super().__init__(
             " | ".join(parts) or "Identity resolution failed."
         )
@@ -91,11 +143,12 @@ class ResolvedSpecies:
 # Built-in bath gases (unambiguous inerts, spec §5 source 4)
 # ---------------------------------------------------------------------------
 
-_BATH_GASES: dict[str, str] = {
-    "AR": "[Ar]",
-    "HE": "[He]",
-    "NE": "[Ne]",
-    "N2": "N#N",
+# name -> (SMILES, multiplicity). Closed-shell singlets, written here and not derived.
+_BATH_GASES: dict[str, tuple[str, int]] = {
+    "AR": ("[Ar]", 1),
+    "HE": ("[He]", 1),
+    "NE": ("[Ne]", 1),
+    "N2": ("N#N", 1),
 }
 
 
@@ -114,36 +167,66 @@ def _formula_from_mol(mol: Chem.Mol) -> dict[str, int]:
     return counts
 
 
-def _canonical_from_smiles(smiles: str) -> tuple[str, int, dict[str, int]]:
-    """Canonicalise a SMILES string; derive default multiplicity + formula."""
+def _read_smiles(smiles: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
+    """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula."""
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError(f"RDKit could not parse SMILES {smiles!r}.")
-    canonical = Chem.MolToSmiles(mol)
-    radicals = sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
-    multiplicity = radicals + 1
-    charge = Chem.GetFormalCharge(mol)
-    return canonical, multiplicity, charge, _formula_from_mol(mol)  # type: ignore[return-value]
+    return mol, Chem.MolToSmiles(mol), Chem.GetFormalCharge(mol), _formula_from_mol(mol)
+
+
+def _electron_count(mol: Chem.Mol, charge: int) -> int:
+    """Electrons of ``mol`` (hydrogens included) at the given net charge."""
+    return sum(a.GetAtomicNum() for a in Chem.AddHs(mol).GetAtoms()) - charge
+
+
+def _multiplicity_from_token(token: str, where: str) -> int:
+    """Read a stated multiplicity: a whole number >= 1, digits only."""
+    if not re.fullmatch(r"\d+", token) or int(token) < 1:
+        raise ValueError(f"{where}: multiplicity {token!r} is not a whole number >= 1.")
+    return int(token)
+
+
+def _check_multiplicity(mult: int, *, electrons: int, structure: str, charge: int, where: str) -> None:
+    """Refuse a multiplicity whose parity cannot fit the electron count."""
+    even = electrons % 2 == 0
+    if mult < 1 or even != (mult % 2 == 1):
+        raise ValueError(
+            f"{where}: multiplicity {mult} disagrees with the structure {structure!r} "
+            f"at charge {charge} ({electrons} electrons need an {'odd' if even else 'even'} multiplicity)."
+        )
 
 
 def species_from_smiles(
     name: str,
     smiles: str,
     charge: int | None = None,
-    multiplicity: int | None = None,
+    *,
+    multiplicity: int,
     source: str = "csv",
+    where: str | None = None,
 ) -> ResolvedSpecies:
-    """Build a :class:`ResolvedSpecies` from a SMILES string.
+    """Build a :class:`ResolvedSpecies` from a SMILES string and a stated multiplicity.
 
-    Charge/multiplicity default from the structure (radical count) when not
-    explicitly supplied; either can be overridden.
+    The multiplicity is required and is never derived from the structure. The
+    charge defaults to the SMILES formal charge. The multiplicity is checked
+    against the electron count at the charge that is sent. ``where`` names the
+    place the values came from in an error message.
     """
-    canonical, default_mult, default_charge, formula = _canonical_from_smiles(smiles)
+    mol, canonical, formal_charge, formula = _read_smiles(smiles)
+    sent_charge = charge if charge is not None else formal_charge
+    _check_multiplicity(
+        multiplicity,
+        electrons=_electron_count(mol, sent_charge),
+        structure=smiles,
+        charge=sent_charge,
+        where=where or f"Species {name!r}",
+    )
     return ResolvedSpecies(
         name=name,
         smiles=canonical,
-        charge=charge if charge is not None else default_charge,
-        multiplicity=multiplicity if multiplicity is not None else default_mult,
+        charge=sent_charge,
+        multiplicity=multiplicity,
         formula=formula,
         source=source,
     )
@@ -169,8 +252,15 @@ _ATOM_LIKE_RE = re.compile(r"^\s*\d+\s+\S")
 _BOND_RE = re.compile(r"\{(\d+),\s*([SDTQB])\}")
 
 
-def _adjlist_to_species(name: str, atom_lines: list[str]) -> ResolvedSpecies:
-    """Convert one RMG adjacency-list block into a :class:`ResolvedSpecies`."""
+def _adjlist_to_species(
+    name: str, atom_lines: list[str], stated_multiplicity: int | None = None
+) -> ResolvedSpecies:
+    """Convert one RMG adjacency-list block into a :class:`ResolvedSpecies`.
+
+    The block's ``multiplicity`` line is used when present. Without it the
+    multiplicity is unpaired electrons + 1, the rule the RMG format defines for an
+    absent line. Either way it is checked against the electron count.
+    """
     rw = Chem.RWMol()
     idx_map: dict[int, int] = {}
     parsed: list[tuple[int, int, list[tuple[int, str]]]] = []
@@ -214,11 +304,29 @@ def _adjlist_to_species(name: str, atom_lines: list[str]) -> ResolvedSpecies:
     has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
     canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
     charge = Chem.GetFormalCharge(mol)
+    if stated_multiplicity is None:
+        multiplicity = total_u + 1
+        where = f"Species {name!r} (species dictionary)"
+    else:
+        multiplicity = stated_multiplicity
+        where = f"Species {name!r} (multiplicity line in the species dictionary)"
+        if multiplicity > total_u + 1:
+            raise ValueError(
+                f"{where}: multiplicity {multiplicity} disagrees with the {total_u} "
+                "unpaired electrons the atom lines state."
+            )
+    _check_multiplicity(
+        multiplicity,
+        electrons=_electron_count(mol, charge),
+        structure=canonical,
+        charge=charge,
+        where=where,
+    )
     return ResolvedSpecies(
         name=name,
         smiles=canonical,
         charge=charge,
-        multiplicity=total_u + 1,
+        multiplicity=multiplicity,
         formula=formula,
         source="rmg_dict",
     )
@@ -228,8 +336,10 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
     """Parse an RMG ``species_dictionary.txt`` into name -> ResolvedSpecies.
 
     Blocks are separated by blank lines. The first non-atom line of a block is
-    the species label; an optional ``multiplicity N`` line is tolerated (the
-    value is cross-checked against the summed unpaired-electron count).
+    the species label. An optional ``multiplicity N`` line is used when present:
+    it must be one whole number >= 1, fit the electron count and not exceed the
+    summed unpaired electrons + 1. When it is absent the format's rule applies
+    (unpaired electrons + 1).
     """
     resolved: dict[str, ResolvedSpecies] = {}
     block: list[str] = []
@@ -240,9 +350,20 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
             return
         label = lines[0].strip()
         atom_lines = []
+        stated: int | None = None
         for ln in lines[1:]:
             if _ATOM_RE.match(ln):
                 atom_lines.append(ln)
+            elif ln.split(None, 1)[0].lower() == "multiplicity":
+                where = f"Species {label!r} (multiplicity line in the species dictionary)"
+                if stated is not None:
+                    raise ValueError(f"{where}: more than one multiplicity line.")
+                tokens = ln.split()[1:]
+                if len(tokens) != 1:
+                    raise ValueError(
+                        f"{where}: expected 'multiplicity <n>' with one whole number, got {ln.strip()!r}."
+                    )
+                stated = _multiplicity_from_token(tokens[0], where)
             elif _ATOM_LIKE_RE.match(ln):
                 raise ValueError(
                     f"Malformed adjacency-list atom line in species {label!r}: "
@@ -252,7 +373,7 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
                 )
         if not atom_lines:
             return
-        resolved[label] = _adjlist_to_species(label, atom_lines)
+        resolved[label] = _adjlist_to_species(label, atom_lines, stated)
 
     for raw in text.splitlines():
         if raw.strip() == "":
@@ -272,13 +393,17 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
 # ---------------------------------------------------------------------------
 
 
-def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies]:
-    """Parse a ``name,smiles[,charge,multiplicity]`` CSV map.
+def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMultiplicity]:
+    """Parse a ``name,smiles,charge,multiplicity`` CSV map (charge may be empty).
 
     Blank lines and ``#``-comment lines are skipped; an optional header row
-    whose first cell is ``name`` (case-insensitive) is ignored.
+    whose first cell is ``name`` (case-insensitive) is ignored. A row whose
+    fourth cell is empty or absent maps to a :class:`MissingMultiplicity`; it is
+    refused only if the mechanism resolves that name through the map. A stated
+    multiplicity is checked here, on any row: a whole number >= 1 whose parity
+    fits the electron count at the charge that is sent.
     """
-    resolved: dict[str, ResolvedSpecies] = {}
+    resolved: dict[str, ResolvedSpecies | MissingMultiplicity] = {}
     for line_no, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -295,8 +420,19 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies]:
         name = cells[0]
         smiles = cells[1]
         charge = int(cells[2]) if len(cells) > 2 and cells[2] else None
-        mult = int(cells[3]) if len(cells) > 3 and cells[3] else None
-        resolved[name] = species_from_smiles(name, smiles, charge, mult, source="csv")
+        if len(cells) > 3 and cells[3]:
+            where = f"Species {name!r} (species-map row {line_no})"
+            resolved[name] = species_from_smiles(
+                name,
+                smiles,
+                charge,
+                multiplicity=_multiplicity_from_token(cells[3], where),
+                source="csv",
+                where=where,
+            )
+        else:
+            _read_smiles(smiles)  # an unparsable SMILES is a broken file, not a missing value
+            resolved[name] = MissingMultiplicity(name, "csv", line_no)
     return resolved
 
 
@@ -308,50 +444,33 @@ _COMMENT_SMILES_RE = re.compile(r"SMILES\s*[:=]\s*(\S+)", re.IGNORECASE)
 _COMMENT_MULT_RE = re.compile(r"(?<![\w])MULT\s*=\s*(\S+)", re.IGNORECASE)
 
 
-def _electron_count(smiles: str) -> int:
-    mol = Chem.AddHs(Chem.MolFromSmiles(smiles))
-    return sum(a.GetAtomicNum() for a in mol.GetAtoms()) - Chem.GetFormalCharge(mol)
-
-
-def _comment_multiplicity(name: str, smiles: str, token: str) -> int:
-    """Validate a ``MULT=`` value: a whole integer >= 1 whose parity fits the structure."""
-    if not re.fullmatch(r"\d+", token) or int(token) < 1:
-        raise ValueError(
-            f"Species {name!r}: MULT={token!r} in the structure comment is not a whole number >= 1."
-        )
-    mult = int(token)
-    if Chem.MolFromSmiles(smiles) is None:
-        raise ValueError(f"RDKit could not parse SMILES {smiles!r}.")
-    electrons = _electron_count(smiles)
-    if (electrons % 2 == 0) != (mult % 2 == 1):
-        raise ValueError(
-            f"Species {name!r}: MULT={mult} disagrees with the structure {smiles!r} "
-            f"({electrons} electrons need an {'odd' if electrons % 2 == 0 else 'even'} multiplicity)."
-        )
-    return mult
-
-
-def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | None:
+def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | None:
     if not decl.comment:
         return None
     m = _COMMENT_SMILES_RE.search(decl.comment)
     if not m:
         return None
+    smiles = m.group(1)
     mult = _COMMENT_MULT_RE.search(decl.comment)
-    multiplicity = _comment_multiplicity(decl.name, m.group(1), mult.group(1)) if mult else None
+    if mult is None:
+        _read_smiles(smiles)  # an unparsable SMILES is still an error
+        return MissingMultiplicity(decl.name, "comment")
+    where = f"Species {decl.name!r} (MULT= in the structure comment)"
     return species_from_smiles(
         decl.name,
-        m.group(1),
-        multiplicity=multiplicity,
+        smiles,
+        multiplicity=_multiplicity_from_token(mult.group(1), where),
         source="comment",
+        where=where,
     )
 
 
 def _bath_gas(name: str) -> ResolvedSpecies | None:
-    smiles = _BATH_GASES.get(name.upper())
-    if smiles is None:
+    entry = _BATH_GASES.get(name.upper())
+    if entry is None:
         return None
-    return species_from_smiles(name, smiles, source="bath_gas")
+    smiles, multiplicity = entry
+    return species_from_smiles(name, smiles, multiplicity=multiplicity, source="bath_gas")
 
 
 # ---------------------------------------------------------------------------
@@ -367,11 +486,13 @@ class IdentityResolver:
     dictionary, then inline comments, then the built-in bath-gas table.
     """
 
-    csv_map: dict[str, ResolvedSpecies] = field(default_factory=dict)
+    csv_map: dict[str, ResolvedSpecies | MissingMultiplicity] = field(default_factory=dict)
     rmg_dict: dict[str, ResolvedSpecies] = field(default_factory=dict)
     allow_pseudo: bool = False
 
-    def resolve_one(self, decl: SpeciesDecl) -> ResolvedSpecies | None:
+    def _lookup(self, decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | None:
+        """The first source that knows the name; a source that names it without a
+        multiplicity is returned as a marker, never passed over for a later source."""
         name = decl.name
         if name in self.csv_map:
             return self.csv_map[name]
@@ -395,14 +516,22 @@ class IdentityResolver:
             )
         return None
 
+    def resolve_one(self, decl: SpeciesDecl) -> ResolvedSpecies | None:
+        found = self._lookup(decl)
+        if isinstance(found, MissingMultiplicity):
+            raise IdentityResolutionError(missing_multiplicity=[found])
+        return found
+
     def resolve_mechanism(self, mech: Mechanism) -> dict[str, ResolvedSpecies]:
-        """Resolve every SPECIES name; fail loud with the full unmapped list.
+        """Resolve every SPECIES name; fail loud with the full unmapped list and
+        the full list of species whose multiplicity is not stated.
 
         Also cross-checks each resolved structure's formula against the NASA
         thermo composition (spec §5) and raises on any mismatch.
         """
         resolved: dict[str, ResolvedSpecies] = {}
         unmapped: list[str] = []
+        missing: list[MissingMultiplicity] = []
 
         # Ensure we cover species referenced in reactions/thermo too, not just
         # the SPECIES block, by seeding declarations for any extra names.
@@ -418,14 +547,16 @@ class IdentityResolver:
             decls.setdefault(name, SpeciesDecl(name=name))
 
         for name, decl in decls.items():
-            res = self.resolve_one(decl)
+            res = self._lookup(decl)
             if res is None:
                 unmapped.append(name)
+            elif isinstance(res, MissingMultiplicity):
+                missing.append(res)
             else:
                 resolved[name] = res
 
-        if unmapped:
-            raise IdentityResolutionError(unmapped=unmapped)
+        if unmapped or missing:
+            raise IdentityResolutionError(unmapped=unmapped, missing_multiplicity=missing)
 
         mismatches = _formula_cross_check(resolved, mech.thermo)
         if mismatches:
