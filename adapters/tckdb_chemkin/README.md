@@ -51,6 +51,17 @@ and checked; for a block with no line, the format's own rule applies
 the dictionary or a comment also knows the name, because the source you chose
 for that name does not state it.
 
+Conflicting or unreadable input is refused, not resolved by position or
+skipped. A species named by two CSV rows, a comment with two `SMILES=` or two
+`MULT=` tokens, and a multiplicity above the electron count + 1 are errors. A
+line in an RMG dictionary block that is not an atom line, a `multiplicity N`
+line or a `metal`/`facet` line (the keyword lines RMG's reader accepts; the
+adapter does not use them) is an error, as is a block with no label line. A
+byte-order mark at the top of the CSV or the dictionary is ignored. These
+errors, and any invalid value in a structure source, print one
+`INPUT ERROR:` line to stderr and exit with code 2; a species with no stated
+multiplicity prints `IDENTITY ERROR:` instead.
+
 ## Python API
 
 The stages are importable on their own: `parse_mechanism`,

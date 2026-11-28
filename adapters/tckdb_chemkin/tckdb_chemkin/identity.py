@@ -6,7 +6,8 @@ name that cannot be resolved through one of the accepted structure-map sources
 is a hard error, and the run aborts before any upload (all-or-nothing identity).
 
 Structure-map sources, in priority order (spec §5):
-  1. User-supplied CSV/JSON map (``name,smiles[,charge,multiplicity]``).
+  1. User-supplied CSV map (``name,smiles,charge,multiplicity``; the charge
+     may be left empty, the multiplicity may not).
   2. RMG ``species_dictionary.txt`` (adjacency lists -> RDKit -> SMILES).
   3. Inline ``! SMILES=...`` structure comments on SPECIES declarations.
   4. A small built-in table for unambiguous bath gases (AR, HE, NE, N2).
@@ -23,6 +24,8 @@ RDKit is confined to this module (the parser stays dependency-light).
 """
 
 from __future__ import annotations
+
+_BOM = "﻿"  # a UTF-8 byte-order mark left at the top of a decoded file
 
 import re
 from dataclasses import dataclass, field
@@ -181,15 +184,20 @@ def _electron_count(mol: Chem.Mol, charge: int) -> int:
 
 
 def _multiplicity_from_token(token: str, where: str) -> int:
-    """Read a stated multiplicity: a whole number >= 1, digits only."""
-    if not re.fullmatch(r"\d+", token) or int(token) < 1:
-        raise ValueError(f"{where}: multiplicity {token!r} is not a whole number >= 1.")
+    """Read a stated multiplicity: a whole number >= 1 written with ASCII digits."""
+    if not re.fullmatch(r"[0-9]+", token) or int(token) < 1:
+        raise ValueError(f"{where}: multiplicity {ascii(token)} is not a whole number >= 1.")
     return int(token)
 
 
 def _check_multiplicity(mult: int, *, electrons: int, structure: str, charge: int, where: str) -> None:
-    """Refuse a multiplicity whose parity cannot fit the electron count."""
+    """Refuse a multiplicity that cannot fit the electron count (parity, upper bound)."""
     even = electrons % 2 == 0
+    if mult > electrons + 1:
+        raise ValueError(
+            f"{where}: multiplicity {mult} exceeds what the {electrons} electrons of the structure "
+            f"{structure!r} at charge {charge} allow (at most the number of electrons plus one)."
+        )
     if mult < 1 or even != (mult % 2 == 1):
         raise ValueError(
             f"{where}: multiplicity {mult} disagrees with the structure {structure!r} "
@@ -249,6 +257,9 @@ _ATOM_RE = re.compile(
 # Any line that opens like an atom (an index, then something). Such a line is
 # an error if the parser above does not accept it, never something to skip.
 _ATOM_LIKE_RE = re.compile(r"^\s*\d+\s+\S")
+# The keyword lines RMG's molecule adjacency-list reader accepts besides the
+# multiplicity line: ``metal <name>`` and ``facet <name>``.
+_KEYWORD_LINE_RE = re.compile(r"^\s*(?:metal|facet)\s+[A-Za-z0-9_]+\s*$")
 _BOND_RE = re.compile(r"\{(\d+),\s*([SDTQB])\}")
 
 
@@ -339,8 +350,12 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
     the species label. An optional ``multiplicity N`` line is used when present:
     it must be one whole number >= 1, fit the electron count and not exceed the
     summed unpaired electrons + 1. When it is absent the format's rule applies
-    (unpaired electrons + 1).
+    (unpaired electrons + 1). Every other line after the label must be an atom
+    line or a ``metal``/``facet`` keyword line; anything else is refused, so a
+    mistyped multiplicity line cannot be dropped. A block with no label line is
+    refused.
     """
+    text = text.removeprefix(_BOM)
     resolved: dict[str, ResolvedSpecies] = {}
     block: list[str] = []
 
@@ -349,6 +364,11 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
         if not lines:
             return
         label = lines[0].strip()
+        if _ATOM_LIKE_RE.match(label) or label.split(None, 1)[0].lower() == "multiplicity":
+            raise ValueError(
+                f"Species dictionary block has no label line (its first line is {ascii(label)}); "
+                "the first line of a block is the species label."
+            )
         atom_lines = []
         stated: int | None = None
         for ln in lines[1:]:
@@ -361,15 +381,27 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
                 tokens = ln.split()[1:]
                 if len(tokens) != 1:
                     raise ValueError(
-                        f"{where}: expected 'multiplicity <n>' with one whole number, got {ln.strip()!r}."
+                        f"{where}: expected 'multiplicity <n>' with one whole number, "
+                        f"got {ascii(ln.strip())}."
                     )
                 stated = _multiplicity_from_token(tokens[0], where)
+            elif _KEYWORD_LINE_RE.match(ln):
+                # RMG's molecule reader accepts ``metal <name>`` and ``facet <name>``
+                # lines beside the atoms. They state no spin and nothing here uses them.
+                continue
             elif _ATOM_LIKE_RE.match(ln):
                 raise ValueError(
                     f"Malformed adjacency-list atom line in species {label!r}: "
                     f"{ln.strip()!r} (expected 'index element uN pN cN {{bonds}}'; "
                     "the line is not skipped, because dropping an atom would change "
                     "the species)."
+                )
+            else:
+                raise ValueError(
+                    f"Unrecognised line in species {ascii(label)}: {ascii(ln.strip())} "
+                    "(expected an atom line, 'multiplicity <n>', 'metal <name>' or "
+                    "'facet <name>'; the line is not skipped, because it may be a "
+                    "mistyped multiplicity)."
                 )
         if not atom_lines:
             return
@@ -401,9 +433,12 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMulti
     fourth cell is empty or absent maps to a :class:`MissingMultiplicity`; it is
     refused only if the mechanism resolves that name through the map. A stated
     multiplicity is checked here, on any row: a whole number >= 1 whose parity
-    fits the electron count at the charge that is sent.
+    fits the electron count at the charge that is sent and does not exceed the
+    electron count + 1. A second row for a name is refused.
     """
+    text = text.removeprefix(_BOM)
     resolved: dict[str, ResolvedSpecies | MissingMultiplicity] = {}
+    rows: dict[str, int] = {}
     for line_no, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -419,6 +454,12 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMulti
             )
         name = cells[0]
         smiles = cells[1]
+        if name in rows:
+            raise ValueError(
+                f"Species {name!r} is mapped twice in the species map (rows {rows[name]} and {line_no}); "
+                "keep one row."
+            )
+        rows[name] = line_no
         charge = int(cells[2]) if len(cells) > 2 and cells[2] else None
         if len(cells) > 3 and cells[3]:
             where = f"Species {name!r} (species-map row {line_no})"
@@ -447,19 +488,27 @@ _COMMENT_MULT_RE = re.compile(r"(?<![\w])MULT\s*=\s*(\S+)", re.IGNORECASE)
 def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | None:
     if not decl.comment:
         return None
-    m = _COMMENT_SMILES_RE.search(decl.comment)
-    if not m:
+    smiles_tokens = _COMMENT_SMILES_RE.findall(decl.comment)
+    if not smiles_tokens:
         return None
-    smiles = m.group(1)
-    mult = _COMMENT_MULT_RE.search(decl.comment)
-    if mult is None:
+    where = f"Species {decl.name!r} (MULT= in the structure comment)"
+    # Two statements of one key cannot both be sent, and picking by position
+    # would be a guess.
+    if len(smiles_tokens) > 1:
+        raise ValueError(
+            f"Species {decl.name!r} (structure comment): more than one SMILES= token; keep one."
+        )
+    mult_tokens = _COMMENT_MULT_RE.findall(decl.comment)
+    if len(mult_tokens) > 1:
+        raise ValueError(f"{where}: more than one MULT= token; keep one.")
+    smiles = smiles_tokens[0]
+    if not mult_tokens:
         _read_smiles(smiles)  # an unparsable SMILES is still an error
         return MissingMultiplicity(decl.name, "comment")
-    where = f"Species {decl.name!r} (MULT= in the structure comment)"
     return species_from_smiles(
         decl.name,
         smiles,
-        multiplicity=_multiplicity_from_token(mult.group(1), where),
+        multiplicity=_multiplicity_from_token(mult_tokens[0], where),
         source="comment",
         where=where,
     )

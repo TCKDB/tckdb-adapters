@@ -382,8 +382,8 @@ def test_species_from_smiles_checks_parity():
     "name, smiles", [("AR", "[Ar]"), ("HE", "[He]"), ("NE", "[Ne]"), ("N2", "N#N")]
 )
 def test_bath_gases_are_singlets_from_the_table(name, smiles):
-    res = IdentityResolver().resolve_one(SpeciesDecl(name=name))
-    assert res is not None
+    mech = parse_mechanism(f"SPECIES\n{name}\nEND\n")
+    res = IdentityResolver().resolve_mechanism(mech)[name]
     assert res.smiles == canon(smiles)
     assert (res.multiplicity, res.source) == (1, "bath_gas")
     assert _BATH_GASES[name][1] == 1
@@ -442,3 +442,131 @@ def test_adjlist_multiplicity_line_must_be_one_whole_number(lines):
 def test_adjlist_without_a_line_uses_the_formats_rule(rmg_dict):
     # The RMG format defines an absent line as unpaired electrons + 1.
     assert [rmg_dict[n].multiplicity for n in ("CH3", "O", "CH4")] == [2, 3, 1]
+
+
+# --- the RMG block admits only atom lines and RMG's keyword lines -----------------
+
+_O2_ATOMS = "1 O u1 p2 c0 {2,S}\n2 O u1 p2 c0 {1,S}\n"
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["mult 1", "multiplicity1", "spin 1", "Multiplicity: 1"],
+)
+def test_adjlist_line_that_is_not_an_atom_or_a_keyword_is_refused(line):
+    # A mistyped multiplicity line must not fall back to unpaired electrons + 1.
+    with pytest.raises(ValueError, match=r"O2\(1\)"):
+        parse_species_dictionary(_adjlist("O2(1)", _O2_ATOMS, line))
+
+
+def test_adjlist_block_without_a_label_is_refused():
+    with pytest.raises(ValueError, match="label"):
+        parse_species_dictionary("multiplicity 1\n" + _O2_ATOMS + "\n")
+    with pytest.raises(ValueError, match="label"):
+        parse_species_dictionary(_O2_ATOMS + "\n")
+
+
+@pytest.mark.parametrize("line", ["metal Fe", "facet 111"])
+def test_adjlist_metal_and_facet_lines_are_accepted_and_unused(line):
+    # RMG's molecule reader accepts these keyword lines beside the atoms.
+    resolved = parse_species_dictionary(_adjlist("CH4(1)", _CH4_ATOMS, line))["CH4(1)"]
+    assert resolved.multiplicity == 1
+
+
+@pytest.mark.parametrize("line", ["metal [Cu,Fe]", "metal", "facet [111]", "facet 1 2"])
+def test_adjlist_metal_and_facet_lines_must_have_the_molecule_form(line):
+    with pytest.raises(ValueError, match=r"CH4\(1\)"):
+        parse_species_dictionary(_adjlist("CH4(1)", _CH4_ATOMS, line))
+
+
+# --- ASCII digits only ---------------------------------------------------------------
+
+_FULLWIDTH_THREE = "３"
+
+
+def _assert_refused_in_ascii(exc_info):
+    assert "whole number" in str(exc_info.value)
+    assert str(exc_info.value).isascii()
+
+
+def test_fullwidth_digits_are_not_a_multiplicity_in_the_csv():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv(f"O2,O=O,0,{_FULLWIDTH_THREE}\n")
+    _assert_refused_in_ascii(exc)
+
+
+def test_fullwidth_digits_are_not_a_multiplicity_in_mult():
+    with pytest.raises(ValueError) as exc:
+        _comment_species(f"SMILES=O=O  MULT={_FULLWIDTH_THREE}")
+    _assert_refused_in_ascii(exc)
+
+
+def test_fullwidth_digits_are_not_a_multiplicity_on_the_rmg_line():
+    with pytest.raises(ValueError) as exc:
+        parse_species_dictionary(_adjlist("O2(1)", _O2_ATOMS, f"multiplicity {_FULLWIDTH_THREE}"))
+    _assert_refused_in_ascii(exc)
+
+
+def test_a_mistyped_rmg_line_is_reported_in_ascii():
+    with pytest.raises(ValueError) as exc:
+        parse_species_dictionary(_adjlist("O2(1)", _O2_ATOMS, f"mult {_FULLWIDTH_THREE}"))
+    assert str(exc.value).isascii()
+
+
+# --- conflicting statements are refused, not resolved by order -----------------------
+
+
+def test_csv_second_row_for_a_name_is_refused():
+    with pytest.raises(ValueError, match=r"'O2'.*rows 1 and 3"):
+        parse_species_map_csv("O2,O=O\nCH4,C,0,1\nO2,O=O,0,1\n")
+
+
+def test_comment_with_two_mult_tokens_is_refused():
+    with pytest.raises(ValueError, match=r"FOO.*MULT"):
+        _comment_species("SMILES=O=O  MULT=1  MULT=3")
+
+
+def test_comment_with_two_smiles_tokens_is_refused():
+    with pytest.raises(ValueError, match=r"FOO.*SMILES"):
+        _comment_species("SMILES=O=O  SMILES=C  MULT=3")
+
+
+# --- a stated multiplicity has an upper bound --------------------------------------
+
+
+def test_csv_multiplicity_above_what_the_electrons_allow_is_refused():
+    with pytest.raises(ValueError, match=r"row 1.*exceeds") as exc:
+        parse_species_map_csv("X,[H],,4\n")
+    assert str(exc.value).isascii()
+    # Nothing in the message offers a replacement value.
+    assert not re.search(r"\b2\b", str(exc.value))
+
+
+def test_csv_multiplicity_up_to_the_electron_bound_is_accepted():
+    m = parse_species_map_csv("X,[H],,2\nO,[O],,5\n")
+    assert (m["X"].multiplicity, m["O"].multiplicity) == (2, 5)
+
+
+def test_rmg_multiplicity_keeps_its_own_tighter_bound():
+    # 10 electrons would allow 11, but 0 unpaired electrons are stated.
+    with pytest.raises(ValueError, match="unpaired"):
+        parse_species_dictionary(_adjlist("CH4(1)", _CH4_ATOMS, "multiplicity 5"))
+
+
+# --- a UTF-8 byte-order mark ------------------------------------------------------------
+
+_BOM = "﻿"
+
+
+def test_csv_header_after_a_byte_order_mark_is_skipped():
+    m = parse_species_map_csv(_BOM + "name,smiles,charge,multiplicity\nCH4,C,0,1\n")
+    assert m["CH4"].multiplicity == 1
+
+
+def test_csv_data_row_after_a_byte_order_mark_is_read():
+    assert parse_species_map_csv(_BOM + "CH4,C,0,1\n")["CH4"].multiplicity == 1
+
+
+def test_species_dictionary_after_a_byte_order_mark_is_read():
+    text = _BOM + _adjlist("CH4(1)", _CH4_ATOMS)
+    assert parse_species_dictionary(text)["CH4(1)"].multiplicity == 1

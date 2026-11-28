@@ -23,6 +23,18 @@ either spin state.
   line still takes unpaired electrons + 1, the rule the RMG format defines. A species whose line
   differs from unpaired electrons + 1 now builds a different payload and so a different
   idempotency key.
+- A stated multiplicity above the electron count + 1 is refused. Multiplicity tokens accept ASCII
+  digits only.
+- Input that states two things is refused instead of resolved by position: a second species-map
+  row for a name (the last row used to win) and a comment with more than one `MULT=` or `SMILES=`
+  token (the first used to win).
+- A line in an RMG dictionary block that is not an atom line, a `multiplicity N` line or a
+  `metal`/`facet` line is refused (it was ignored, so a mistyped `mult 1` fell back to unpaired
+  electrons + 1), and so is a block with no label line. A leading byte-order mark in the CSV or
+  the dictionary is ignored.
+- `tckdb-chemkin-import` prints one `INPUT ERROR:` line to stderr and exits with code 2 for an
+  invalid value in the species map, the species dictionary or a structure comment. It used to end
+  in a traceback.
 - `species_from_smiles` takes `multiplicity` as a required keyword argument and checks it. The
   bath-gas table states its multiplicities.
 

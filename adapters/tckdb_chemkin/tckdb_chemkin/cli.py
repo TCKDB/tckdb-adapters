@@ -59,10 +59,14 @@ def main(argv: list[str] | None = None) -> int:
         mech.transport = parse_transport_file(_read(args.transport))
 
     resolver = IdentityResolver(allow_pseudo=args.allow_pseudo)
-    if args.species_map:
-        resolver.csv_map = parse_species_map_csv(_read(args.species_map))
-    if args.species_dict:
-        resolver.rmg_dict = parse_species_dictionary(_read(args.species_dict))
+    try:
+        if args.species_map:
+            resolver.csv_map = parse_species_map_csv(_read(args.species_map))
+        if args.species_dict:
+            resolver.rmg_dict = parse_species_dictionary(_read(args.species_dict))
+    except ValueError as exc:
+        print(f"INPUT ERROR: {exc}", file=sys.stderr)
+        return 2
 
     config = ImportConfig(
         scientific_origin=args.scientific_origin,
@@ -75,6 +79,11 @@ def main(argv: list[str] | None = None) -> int:
         payloads = build_all_payloads(mech, resolver, config, normalized=normalized)
     except IdentityResolutionError as exc:
         print(f"IDENTITY ERROR: {exc}", file=sys.stderr)
+        return 2
+    except ValueError as exc:
+        # A structure source that states something invalid (a bad SMILES, a
+        # multiplicity that does not fit the structure) is an input error.
+        print(f"INPUT ERROR: {exc}", file=sys.stderr)
         return 2
 
     summary = {
