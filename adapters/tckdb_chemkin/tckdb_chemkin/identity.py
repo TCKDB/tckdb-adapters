@@ -33,7 +33,7 @@ from rdkit.Chem import rdMolDescriptors
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
 
-_BOM = "﻿"  # a UTF-8 byte-order mark left at the top of a decoded file
+_BOM = "\ufeff"  # a UTF-8 byte-order mark left at the top of a decoded file
 
 _BOND_TYPES = {
     "S": Chem.BondType.SINGLE,
