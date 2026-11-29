@@ -20,6 +20,16 @@ when the line is absent, by the format's own rule of unpaired electrons + 1), an
 the bath-gas table carries it. A CSV row or comment that states none is refused,
 with every affected species listed in one error.
 
+A CSV charge that differs from the formal charge of the row's SMILES is refused: the
+two would describe different species. A SMILES that contains a character outside the
+SMILES alphabet is refused before RDKit reads it, because RDKit drops trailing junk.
+
+Every problem in the structure inputs is collected, not just the first. A row, block
+or comment with a problem is recorded as a :class:`StructureProblem` (in the map under
+its species name when it has one), so it is never used and never falls through to a
+lower-priority source. :meth:`IdentityResolver.resolve_mechanism` raises one
+:class:`IdentityResolutionError` that carries all of them.
+
 RDKit is confined to this module (the parser stays dependency-light).
 """
 
@@ -67,6 +77,47 @@ def _plain(text: str) -> str:
     return text.encode("ascii", "backslashreplace").decode("ascii")
 
 
+class StructureValueError(ValueError):
+    """An invalid value in a structure source (a map row, a dictionary block, a comment)."""
+
+
+# Where a problem was found, in the order a report lists the groups.
+_SOURCE_ORDER = {"csv": 0, "rmg_dict": 1, "comment": 2}
+_SOURCE_HEADING = {
+    "csv": "Species-map CSV:",
+    "rmg_dict": "RMG species dictionary:",
+    "comment": "Structure comments:",
+}
+
+
+@dataclass(frozen=True)
+class StructureProblem:
+    """An invalid row, block or comment in a structure source.
+
+    The parsers store it in their map under the species name (when the entry has one),
+    so the species is neither resolved from that entry nor from a lower-priority source,
+    and neither reported as unmapped. It carries no identity, so it cannot be sent.
+
+    :param name: The CHEMKIN species name, or ``None`` when the entry has none (a map
+        row without a name, a dictionary block without a label).
+    :param source: ``"csv"``, ``"rmg_dict"`` or ``"comment"``.
+    :param message: What is wrong, naming the species and where; ASCII.
+    :param position: The CSV line number or the dictionary line the block starts on;
+        ``None`` for a comment. It orders the report.
+    """
+
+    name: str | None
+    source: str
+    message: str
+    position: int | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "message", _plain(self.message))
+
+    def sort_key(self) -> tuple:
+        return (_SOURCE_ORDER[self.source], self.position or 0, self.name or "", self.message)
+
+
 def _missing_multiplicity_line(item: MissingMultiplicity) -> str:
     name = _plain(item.name)
     if item.source == "csv":
@@ -90,6 +141,14 @@ class IdentityResolutionError(ValueError):
     :param missing_multiplicity: Species a CSV row or comment names with a
         structure but no multiplicity. The message says where to state it and
         names no value.
+    :param problems: Invalid rows, blocks and comments (see
+        :class:`StructureProblem`).
+
+    The message is one report: a first line with the number of problems, then
+    one group per kind under a short heading. The order is fixed: problems by
+    source (species map, dictionary, comments) then position then name; missing
+    multiplicities, unmapped species and mismatches by name. The report suggests
+    no multiplicity and no charge, and is ASCII.
     """
 
     def __init__(
@@ -97,22 +156,17 @@ class IdentityResolutionError(ValueError):
         unmapped: list[str] | None = None,
         mismatches: dict[str, tuple[str, str]] | None = None,
         missing_multiplicity: list[MissingMultiplicity] | None = None,
+        problems: list[StructureProblem] | None = None,
     ) -> None:
         self.unmapped = sorted(unmapped or [])
         self.mismatches = mismatches or {}
         self.missing_multiplicity = sorted(missing_multiplicity or [], key=lambda m: m.name)
-        parts: list[str] = []
-        if self.unmapped:
-            parts.append(
-                "Unmapped species (no structure map entry): "
-                + ", ".join(_plain(n) for n in self.unmapped)
-            )
-        if self.mismatches:
-            detail = "; ".join(
-                f"{_plain(name)}: resolved={_plain(res)} vs thermo={_plain(thm)}"
-                for name, (res, thm) in sorted(self.mismatches.items())
-            )
-            parts.append("Formula mismatches: " + detail)
+        self.problems = sorted(set(problems or []), key=StructureProblem.sort_key)
+        sections: list[str] = []
+        for source, heading in _SOURCE_HEADING.items():
+            lines = [f"  {p.message}" for p in self.problems if p.source == source]
+            if lines:
+                sections.append("\n".join([heading, *lines]))
         if self.missing_multiplicity:
             lines = [
                 f"Multiplicity not stated for {len(self.missing_multiplicity)} species. "
@@ -120,10 +174,32 @@ class IdentityResolutionError(ValueError):
                 "state it and run again:"
             ]
             lines.extend(_missing_multiplicity_line(m) for m in self.missing_multiplicity)
-            parts.append("\n".join(lines))
-        super().__init__(
-            " | ".join(parts) or "Identity resolution failed."
+            sections.append("\n".join(lines))
+        if self.unmapped:
+            sections.append(
+                "\n".join(
+                    [f"Unmapped species (no structure map entry), {len(self.unmapped)}:"]
+                    + [f"  {_plain(n)}" for n in self.unmapped]
+                )
+            )
+        if self.mismatches:
+            sections.append(
+                "\n".join(
+                    [f"Formula mismatches (structure vs thermo composition), {len(self.mismatches)}:"]
+                    + [
+                        f"  {_plain(name)}: resolved={_plain(res)} vs thermo={_plain(thm)}"
+                        for name, (res, thm) in sorted(self.mismatches.items())
+                    ]
+                )
+            )
+        self.count = (
+            len(self.problems) + len(self.missing_multiplicity) + len(self.unmapped) + len(self.mismatches)
         )
+        if not sections:
+            super().__init__("Identity resolution failed.")
+            return
+        noun = "problem" if self.count == 1 else "problems"
+        super().__init__("\n".join([f"{self.count} {noun} in the structure inputs:", *sections]))
 
 
 @dataclass
@@ -176,11 +252,48 @@ def _formula_from_mol(mol: Chem.Mol) -> dict[str, int]:
     return counts
 
 
-def _read_smiles(smiles: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
+# The characters a SMILES string may contain. RDKit reads a prefix of its input and
+# drops the rest ("CC<junk>" is ethane), so the string is checked by character
+# before RDKit sees it; RDKit still does all the parsing. Each group says what it is for.
+_SMILES_ALPHABET_GROUPS = (
+    # Element symbols, aromatic atoms (c, n, o, s), the H of a hydrogen count and the
+    # chirality classes (@TH, @SP, @OH are letters after '@').
+    (frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"), "letters"),
+    # Ring-closure numbers, isotope mass numbers, hydrogen counts, charge magnitudes and
+    # atom-map numbers.
+    (frozenset("0123456789"), "digits"),
+    # '[' ']' bracket an atom; '(' ')' bracket a branch.
+    (frozenset("[]()"), "brackets"),
+    # '=' '#' '$' ':' are the double, triple, quadruple and aromatic bonds (':' also
+    # prefixes an atom-map number); '-' is the single bond and the negative charge;
+    # '/' '\' are the directional bonds of double-bond stereo; '.' separates components.
+    (frozenset("=#$:-/\\."), "bonds"),
+    # '@' is tetrahedral chirality; '+' is the positive charge; '%' opens a two-digit
+    # ring closure; '*' is the unspecified atom.
+    (frozenset("@+%*"), "atom and ring markers"),
+    # '<' and '>' appear only in the dative bond, '->' or '<-', which RDKit reads and
+    # also writes in its canonical SMILES for a donor-acceptor complex.
+    (frozenset("<>"), "dative bond"),
+)
+_SMILES_ALPHABET = frozenset().union(*(chars for chars, _ in _SMILES_ALPHABET_GROUPS))
+
+
+def _check_smiles_text(smiles: str, where: str) -> None:
+    """Refuse an empty SMILES or one with a character outside the SMILES alphabet."""
+    if not smiles:
+        raise StructureValueError(f"{where}: SMILES {ascii(smiles)} is empty.")
+    if not set(smiles) <= _SMILES_ALPHABET:
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)} contains a character that is not part of SMILES."
+        )
+
+
+def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
     """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula."""
+    _check_smiles_text(smiles, where)
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
-        raise ValueError(f"RDKit could not parse SMILES {ascii(smiles)}.")
+        raise StructureValueError(f"{where}: RDKit could not parse SMILES {ascii(smiles)}.")
     return mol, Chem.MolToSmiles(mol), Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 
@@ -192,7 +305,7 @@ def _electron_count(mol: Chem.Mol, charge: int) -> int:
 def _multiplicity_from_token(token: str, where: str) -> int:
     """Read a stated multiplicity: a whole number >= 1 written with ASCII digits."""
     if not re.fullmatch(r"[0-9]+", token) or int(token) < 1:
-        raise ValueError(f"{where}: multiplicity {ascii(token)} is not a whole number >= 1.")
+        raise StructureValueError(f"{where}: multiplicity {ascii(token)} is not a whole number >= 1.")
     return int(token)
 
 
@@ -200,14 +313,23 @@ def _check_multiplicity(mult: int, *, electrons: int, structure: str, charge: in
     """Refuse a multiplicity that cannot fit the electron count (parity, upper bound)."""
     even = electrons % 2 == 0
     if mult > electrons + 1:
-        raise ValueError(
+        raise StructureValueError(
             f"{where}: multiplicity {mult} is higher than the electron count of the structure "
             f"{ascii(structure)} at charge {charge} allows."
         )
     if mult < 1 or even != (mult % 2 == 1):
-        raise ValueError(
+        raise StructureValueError(
             f"{where}: multiplicity {mult} disagrees with the structure {ascii(structure)} "
             f"at charge {charge} ({electrons} electrons need an {'odd' if even else 'even'} multiplicity)."
+        )
+
+
+def _check_charge(charge: int | None, formal_charge: int, smiles: str, where: str) -> None:
+    """Refuse a given charge that differs from the formal charge of its SMILES."""
+    if charge is not None and charge != formal_charge:
+        raise StructureValueError(
+            f"{where}: charge {charge} disagrees with the formal charge {formal_charge} of the SMILES "
+            f"{ascii(smiles)}; the charge must be written in the SMILES (or the charge cell left empty)."
         )
 
 
@@ -223,18 +345,24 @@ def species_from_smiles(
     """Build a :class:`ResolvedSpecies` from a SMILES string and a stated multiplicity.
 
     The multiplicity is required and is never derived from the structure. The
-    charge defaults to the SMILES formal charge. The multiplicity is checked
-    against the electron count at the charge that is sent. ``where`` names the
-    place the values came from in an error message.
+    charge defaults to the SMILES formal charge; a charge that is given must equal
+    it, because a different charge would describe a different species than the
+    SMILES writes. The multiplicity is checked against the electron count at the
+    charge that is sent. The SMILES may contain only characters of the SMILES
+    alphabet. ``where`` names the place the values came from in an error message.
+
+    :raises StructureValueError: (a :class:`ValueError`) for any of the above.
     """
-    mol, canonical, formal_charge, formula = _read_smiles(smiles)
-    sent_charge = charge if charge is not None else formal_charge
+    where = where or f"Species {ascii(name)}"
+    mol, canonical, formal_charge, formula = _read_smiles(smiles, where)
+    _check_charge(charge, formal_charge, smiles, where)
+    sent_charge = formal_charge
     _check_multiplicity(
         multiplicity,
         electrons=_electron_count(mol, sent_charge),
         structure=smiles,
         charge=sent_charge,
-        where=where or f"Species {ascii(name)}",
+        where=where,
     )
     return ResolvedSpecies(
         name=name,
@@ -278,6 +406,7 @@ def _adjlist_to_species(
     multiplicity is unpaired electrons + 1, the rule the RMG format defines for an
     absent line. Either way it is checked against the electron count.
     """
+    label = f"Species {ascii(name)} (species dictionary)"
     rw = Chem.RWMol()
     idx_map: dict[int, int] = {}
     parsed: list[tuple[int, int, list[tuple[int, str]]]] = []
@@ -286,14 +415,19 @@ def _adjlist_to_species(
     for line in atom_lines:
         m = _ATOM_RE.match(line)
         if not m:
-            raise ValueError(f"Malformed adjacency-list atom line: {ascii(line)}")
+            raise StructureValueError(f"{label}: malformed adjacency-list atom line {ascii(line)}.")
         idx = int(m.group(1))
         element = m.group(2)
         u = int(m.group(3))
         c = int(m.group(5))
         bonds = [(int(a), b) for a, b in _BOND_RE.findall(m.group(7))]
         total_u += u
-        atom = Chem.Atom(element)
+        try:
+            atom = Chem.Atom(element)
+        except RuntimeError:
+            raise StructureValueError(
+                f"{label}: atom line {ascii(line.strip())} names an element RDKit does not know."
+            ) from None
         if m.group(6) is not None:
             # An isotope tag is chemistry (13CH4 is not CH4): keep it in the SMILES.
             atom.SetIsotope(int(m.group(6)))
@@ -310,10 +444,20 @@ def _adjlist_to_species(
             if key in seen:
                 continue
             seen.add(key)
+            if other not in idx_map or other == idx:
+                raise StructureValueError(
+                    f"{label}: atom {idx} has a bond to atom {other}, "
+                    + ("which is itself." if other == idx else "which no atom line defines.")
+                )
             rw.AddBond(idx_map[idx], idx_map[other], _BOND_TYPES[btype])
 
     mol = rw.GetMol()
-    Chem.SanitizeMol(mol)
+    try:
+        Chem.SanitizeMol(mol)
+    except ValueError as exc:  # RDKit's sanitisation errors (valence, kekulisation)
+        raise StructureValueError(
+            f"{label}: RDKit could not sanitise the structure ({_plain(str(exc))})."
+        ) from None
     formula = _formula_from_mol(mol)  # explicit H already present
     # Drop explicit H to the implicit-count canonical form (matches TCKDB
     # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
@@ -328,7 +472,7 @@ def _adjlist_to_species(
         multiplicity = stated_multiplicity
         where = f"Species {ascii(name)} (multiplicity line in the species dictionary)"
         if multiplicity > total_u + 1:
-            raise ValueError(
+            raise StructureValueError(
                 f"{where}: multiplicity {multiplicity} disagrees with the {total_u} "
                 "unpaired electrons the atom lines state."
             )
@@ -349,7 +493,53 @@ def _adjlist_to_species(
     )
 
 
-def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
+def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
+    """One dictionary block (the lines after its label); ``None`` when it has no atom line.
+
+    Raises :class:`StructureValueError` for the first invalid line or value.
+    """
+    atom_lines = []
+    stated: int | None = None
+    for ln in lines:
+        if _ATOM_RE.match(ln):
+            atom_lines.append(ln)
+        elif ln.split(None, 1)[0].lower() == "multiplicity":
+            where = f"Species {ascii(label)} (multiplicity line in the species dictionary)"
+            if stated is not None:
+                raise StructureValueError(f"{where}: more than one multiplicity line.")
+            tokens = ln.split()[1:]
+            if len(tokens) != 1:
+                raise StructureValueError(
+                    f"{where}: expected 'multiplicity <n>' with one whole number, "
+                    f"got {ascii(ln.strip())}."
+                )
+            stated = _multiplicity_from_token(tokens[0], where)
+        elif _KEYWORD_LINE_RE.match(ln):
+            # RMG's molecule reader accepts ``metal <name>`` and ``facet <name>``
+            # lines beside the atoms. They state no spin and nothing here uses them.
+            continue
+        elif _ATOM_LIKE_RE.match(ln):
+            raise StructureValueError(
+                f"Malformed adjacency-list atom line in species {ascii(label)}: "
+                f"{ascii(ln.strip())} (expected 'index element uN pN cN {{bonds}}'; "
+                "the line is not skipped, because dropping an atom would change "
+                "the species)."
+            )
+        else:
+            raise StructureValueError(
+                f"Unrecognised line in species {ascii(label)}: {ascii(ln.strip())} "
+                "(expected an atom line, 'multiplicity <n>', 'metal <name>' or "
+                "'facet <name>'; the line is not skipped, because it may be a "
+                "mistyped multiplicity)."
+            )
+    if not atom_lines:
+        return None
+    return _adjlist_to_species(label, atom_lines, stated)
+
+
+def parse_species_dictionary(
+    text: str, problems: list[StructureProblem] | None = None
+) -> dict[str, ResolvedSpecies | StructureProblem]:
     """Parse an RMG ``species_dictionary.txt`` into name -> ResolvedSpecies.
 
     Blocks are separated by blank lines. The first non-atom line of a block is
@@ -360,69 +550,59 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
     line or a ``metal``/``facet`` keyword line; anything else is refused, so a
     mistyped multiplicity line cannot be dropped. A block with no label line is
     refused.
+
+    Every block is checked, whether or not the mechanism uses it, and one invalid
+    block does not stop the others from being checked (the first invalid line or
+    value in a block is the one reported for it).
+
+    :param problems: ``None`` (the default): when any block is invalid, raise one
+        :class:`IdentityResolutionError` listing every invalid block, and return
+        nothing. A list: append each invalid block to it as a
+        :class:`StructureProblem` and return the map, in which a label with an
+        invalid block maps to that problem, never to a usable species. The caller
+        must report the list (the CLI hands it to the resolver).
     """
     text = text.removeprefix(_BOM)
-    resolved: dict[str, ResolvedSpecies] = {}
-    block: list[str] = []
+    resolved: dict[str, ResolvedSpecies | StructureProblem] = {}
+    found: list[StructureProblem] = []
 
-    def flush(block_lines: list[str]) -> None:
+    def flush(block_lines: list[str], position: int) -> None:
         lines = [ln for ln in block_lines if ln.strip()]
         if not lines:
             return
         label = lines[0].strip()
-        if _ATOM_LIKE_RE.match(label) or label.split(None, 1)[0].lower() == "multiplicity":
-            raise ValueError(
-                f"Species dictionary block has no label line (its first line is {ascii(label)}); "
-                "the first line of a block is the species label."
-            )
-        atom_lines = []
-        stated: int | None = None
-        for ln in lines[1:]:
-            if _ATOM_RE.match(ln):
-                atom_lines.append(ln)
-            elif ln.split(None, 1)[0].lower() == "multiplicity":
-                where = f"Species {ascii(label)} (multiplicity line in the species dictionary)"
-                if stated is not None:
-                    raise ValueError(f"{where}: more than one multiplicity line.")
-                tokens = ln.split()[1:]
-                if len(tokens) != 1:
-                    raise ValueError(
-                        f"{where}: expected 'multiplicity <n>' with one whole number, "
-                        f"got {ascii(ln.strip())}."
-                    )
-                stated = _multiplicity_from_token(tokens[0], where)
-            elif _KEYWORD_LINE_RE.match(ln):
-                # RMG's molecule reader accepts ``metal <name>`` and ``facet <name>``
-                # lines beside the atoms. They state no spin and nothing here uses them.
-                continue
-            elif _ATOM_LIKE_RE.match(ln):
-                raise ValueError(
-                    f"Malformed adjacency-list atom line in species {ascii(label)}: "
-                    f"{ascii(ln.strip())} (expected 'index element uN pN cN {{bonds}}'; "
-                    "the line is not skipped, because dropping an atom would change "
-                    "the species)."
+        no_label = bool(_ATOM_LIKE_RE.match(label)) or label.split(None, 1)[0].lower() == "multiplicity"
+        try:
+            if no_label:
+                raise StructureValueError(
+                    f"Species dictionary block has no label line (its first line is {ascii(label)}); "
+                    "the first line of a block is the species label."
                 )
-            else:
-                raise ValueError(
-                    f"Unrecognised line in species {ascii(label)}: {ascii(ln.strip())} "
-                    "(expected an atom line, 'multiplicity <n>', 'metal <name>' or "
-                    "'facet <name>'; the line is not skipped, because it may be a "
-                    "mistyped multiplicity)."
-                )
-        if not atom_lines:
+            species = _block_species(label, lines[1:])
+        except StructureValueError as exc:
+            problem = StructureProblem(None if no_label else label, "rmg_dict", str(exc), position)
+            found.append(problem)
+            if problem.name is not None:
+                resolved[label] = problem
             return
-        resolved[label] = _adjlist_to_species(label, atom_lines, stated)
+        if species is not None:
+            resolved[label] = species
 
-    for raw in text.splitlines():
+    block: list[str] = []
+    start = 0
+    for line_no, raw in enumerate(text.splitlines(), start=1):
         if raw.strip() == "":
-            flush(block)
+            flush(block, start)
             block = []
         else:
             # Skip pure comment lines.
             if raw.lstrip().startswith(("//", "#")):
                 continue
+            if not block:
+                start = line_no
             block.append(raw)
-    flush(block)
+    flush(block, start)
+    _hand_over(found, problems)
     return resolved
 
 
@@ -431,7 +611,43 @@ def parse_species_dictionary(text: str) -> dict[str, ResolvedSpecies]:
 # ---------------------------------------------------------------------------
 
 
-def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMultiplicity]:
+def _hand_over(found: list[StructureProblem], problems: list[StructureProblem] | None) -> None:
+    """With no list, raise one error holding every problem found; with a list, append to it."""
+    if problems is not None:
+        problems.extend(found)
+    elif found:
+        raise IdentityResolutionError(problems=found)
+
+
+def _csv_row(name: str, cells: list[str], line_no: int, raw: str) -> ResolvedSpecies | MissingMultiplicity:
+    """One species-map row; raises :class:`StructureValueError` for the first invalid value."""
+    where = f"Species {ascii(name)} (species-map row {line_no})"
+    if len(cells) < 2 or not cells[1]:
+        raise StructureValueError(f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}")
+    smiles = cells[1]
+    charge = None
+    if len(cells) > 2 and cells[2]:
+        if not re.fullmatch(r"[+-]?[0-9]+", cells[2]):
+            raise StructureValueError(f"{where}: charge {ascii(cells[2])} is not a whole number.")
+        charge = int(cells[2])
+    if len(cells) > 3 and cells[3]:
+        return species_from_smiles(
+            name,
+            smiles,
+            charge,
+            multiplicity=_multiplicity_from_token(cells[3], where),
+            source="csv",
+            where=where,
+        )
+    # An unparsable SMILES or a charge that disagrees with it is a broken file, not a missing value.
+    _mol, _canonical, formal_charge, _formula = _read_smiles(smiles, where)
+    _check_charge(charge, formal_charge, smiles, where)
+    return MissingMultiplicity(name, "csv", line_no)
+
+
+def parse_species_map_csv(
+    text: str, problems: list[StructureProblem] | None = None
+) -> dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem]:
     """Parse a ``name,smiles,charge,multiplicity`` CSV map (charge may be empty).
 
     Blank lines and ``#``-comment lines are skipped; an optional header row
@@ -440,11 +656,31 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMulti
     refused only if the mechanism resolves that name through the map. A stated
     multiplicity is checked here, on any row: a whole number >= 1 whose parity
     fits the electron count at the charge that is sent and does not exceed the
-    electron count + 1. A second row for a name is refused.
+    electron count + 1. A charge that is given must equal the formal charge of
+    the SMILES. A second row for a name is refused.
+
+    Every row is checked, whether or not the mechanism uses it, and one invalid
+    row does not stop the others from being checked (the first invalid value in
+    a row is the one reported for it).
+
+    :param problems: ``None`` (the default): when any row is invalid, raise one
+        :class:`IdentityResolutionError` listing every invalid row, and return
+        nothing. A list: append each invalid row to it as a
+        :class:`StructureProblem` and return the map, in which a name with an
+        invalid row maps to that problem, never to a usable species. The caller
+        must report the list (the CLI hands it to the resolver).
     """
     text = text.removeprefix(_BOM)
-    resolved: dict[str, ResolvedSpecies | MissingMultiplicity] = {}
+    resolved: dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem] = {}
     rows: dict[str, int] = {}
+    found: list[StructureProblem] = []
+
+    def record(name: str | None, line_no: int, message: str) -> None:
+        problem = StructureProblem(name, "csv", message, line_no)
+        found.append(problem)
+        if name is not None:
+            resolved[name] = problem
+
     for line_no, raw in enumerate(text.splitlines(), start=1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -454,40 +690,24 @@ def parse_species_map_csv(text: str) -> dict[str, ResolvedSpecies | MissingMulti
         # (a leading ``#`` comment can push it past line 1).
         if cells[0].lower() == "name" and len(cells) > 1 and cells[1].lower() == "smiles":
             continue
-        if len(cells) < 2 or not cells[0] or not cells[1]:
-            raise ValueError(
-                f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}"
-            )
         name = cells[0]
-        smiles = cells[1]
+        if not name:
+            record(None, line_no, f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}")
+            continue
         if name in rows:
-            raise ValueError(
-                f"Species {ascii(name)} is mapped twice in the species map (rows {rows[name]} and {line_no}); "
-                "keep one row."
-            )
-        rows[name] = line_no
-        charge = None
-        if len(cells) > 2 and cells[2]:
-            try:
-                charge = int(cells[2])
-            except ValueError:
-                raise ValueError(
-                    f"Species {ascii(name)} (species-map row {line_no}): charge {ascii(cells[2])} "
-                    "is not a whole number."
-                ) from None
-        if len(cells) > 3 and cells[3]:
-            where = f"Species {ascii(name)} (species-map row {line_no})"
-            resolved[name] = species_from_smiles(
+            record(
                 name,
-                smiles,
-                charge,
-                multiplicity=_multiplicity_from_token(cells[3], where),
-                source="csv",
-                where=where,
+                line_no,
+                f"Species {ascii(name)} is mapped twice in the species map (rows {rows[name]} and {line_no}); "
+                "keep one row.",
             )
-        else:
-            _read_smiles(smiles)  # an unparsable SMILES is a broken file, not a missing value
-            resolved[name] = MissingMultiplicity(name, "csv", line_no)
+            continue
+        rows[name] = line_no
+        try:
+            resolved[name] = _csv_row(name, cells, line_no, raw)
+        except StructureValueError as exc:
+            record(name, line_no, str(exc))
+    _hand_over(found, problems)
     return resolved
 
 
@@ -500,33 +720,41 @@ _COMMENT_SMILES_RE = re.compile(r"(?<![\w])SMILES\s*[:=]\s*(\S+)", re.IGNORECASE
 _COMMENT_MULT_RE = re.compile(r"(?<![\w])MULT\s*=\s*(\S+)", re.IGNORECASE)
 
 
-def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | None:
+def _comment_identity(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | None:
     if not decl.comment:
         return None
     smiles_tokens = _COMMENT_SMILES_RE.findall(decl.comment)
     if not smiles_tokens:
         return None
-    where = f"Species {ascii(decl.name)} (MULT= in the structure comment)"
+    where = f"Species {ascii(decl.name)} (structure comment)"
+    mult_where = f"Species {ascii(decl.name)} (MULT= in the structure comment)"
     # Two statements of one key cannot both be sent, and picking by position
     # would be a guess.
     if len(smiles_tokens) > 1:
-        raise ValueError(
-            f"Species {ascii(decl.name)} (structure comment): more than one SMILES= token; keep one."
-        )
+        raise StructureValueError(f"{where}: more than one SMILES= token; keep one.")
     mult_tokens = _COMMENT_MULT_RE.findall(decl.comment)
     if len(mult_tokens) > 1:
-        raise ValueError(f"{where}: more than one MULT= token; keep one.")
+        raise StructureValueError(f"{mult_where}: more than one MULT= token; keep one.")
     smiles = smiles_tokens[0]
     if not mult_tokens:
-        _read_smiles(smiles)  # an unparsable SMILES is still an error
+        _read_smiles(smiles, where)  # an unparsable SMILES is still an error
         return MissingMultiplicity(decl.name, "comment")
     return species_from_smiles(
         decl.name,
         smiles,
-        multiplicity=_multiplicity_from_token(mult_tokens[0], where),
+        multiplicity=_multiplicity_from_token(mult_tokens[0], mult_where),
         source="comment",
         where=where,
     )
+
+
+def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | StructureProblem | None:
+    """The identity a SPECIES comment states, a :class:`StructureProblem` when it states
+    something invalid, or ``None`` when it states no structure."""
+    try:
+        return _comment_identity(decl)
+    except StructureValueError as exc:
+        return StructureProblem(decl.name, "comment", str(exc))
 
 
 def _bath_gas(name: str) -> ResolvedSpecies | None:
@@ -548,15 +776,27 @@ class IdentityResolver:
 
     Later-added sources have *lower* priority: CSV map first, then the RMG
     dictionary, then inline comments, then the built-in bath-gas table.
+
+    ``problems`` is the list the two parsers collected (see
+    :func:`parse_species_map_csv`); :meth:`resolve_mechanism` reports all of it,
+    for every row and block, used or not. Without it, a map entry that is a
+    :class:`StructureProblem` still stops the resolution of the species that
+    uses it, but an invalid entry the mechanism never uses is not reported.
     """
 
-    csv_map: dict[str, ResolvedSpecies | MissingMultiplicity] = field(default_factory=dict)
-    rmg_dict: dict[str, ResolvedSpecies] = field(default_factory=dict)
+    csv_map: dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem] = field(
+        default_factory=dict
+    )
+    rmg_dict: dict[str, ResolvedSpecies | StructureProblem] = field(default_factory=dict)
     allow_pseudo: bool = False
+    problems: list[StructureProblem] = field(default_factory=list)
 
-    def _lookup(self, decl: SpeciesDecl) -> ResolvedSpecies | MissingMultiplicity | None:
+    def _lookup(
+        self, decl: SpeciesDecl
+    ) -> ResolvedSpecies | MissingMultiplicity | StructureProblem | None:
         """The first source that knows the name; a source that names it without a
-        multiplicity is returned as a marker, never passed over for a later source."""
+        multiplicity, or with an invalid entry, is returned as a marker, never
+        passed over for a later source."""
         name = decl.name
         if name in self.csv_map:
             return self.csv_map[name]
@@ -584,18 +824,25 @@ class IdentityResolver:
         found = self._lookup(decl)
         if isinstance(found, MissingMultiplicity):
             raise IdentityResolutionError(missing_multiplicity=[found])
+        if isinstance(found, StructureProblem):
+            raise IdentityResolutionError(problems=[found])
         return found
 
     def resolve_mechanism(self, mech: Mechanism) -> dict[str, ResolvedSpecies]:
-        """Resolve every SPECIES name; fail loud with the full unmapped list and
-        the full list of species whose multiplicity is not stated.
+        """Resolve every SPECIES name, or raise one :class:`IdentityResolutionError`.
 
-        Also cross-checks each resolved structure's formula against the NASA
-        thermo composition (spec §5) and raises on any mismatch.
+        The error carries every problem in the structure inputs at once: the
+        collected problems of the species map and the dictionary (``problems``),
+        the invalid structure comments of the species this mechanism resolves
+        through a comment, the species whose multiplicity is not stated, the
+        unmapped species, and the formula mismatches of the species that did
+        resolve (spec section 5: each resolved structure's formula is cross-checked
+        against the NASA thermo composition).
         """
         resolved: dict[str, ResolvedSpecies] = {}
         unmapped: list[str] = []
         missing: list[MissingMultiplicity] = []
+        problems: list[StructureProblem] = list(self.problems)
 
         # Ensure we cover species referenced in reactions/thermo too, not just
         # the SPECIES block, by seeding declarations for any extra names.
@@ -616,15 +863,19 @@ class IdentityResolver:
                 unmapped.append(name)
             elif isinstance(res, MissingMultiplicity):
                 missing.append(res)
+            elif isinstance(res, StructureProblem):
+                problems.append(res)  # the error drops a problem it already has
             else:
                 resolved[name] = res
 
-        if unmapped or missing:
-            raise IdentityResolutionError(unmapped=unmapped, missing_multiplicity=missing)
-
         mismatches = _formula_cross_check(resolved, mech.thermo)
-        if mismatches:
-            raise IdentityResolutionError(mismatches=mismatches)
+        if unmapped or missing or problems or mismatches:
+            raise IdentityResolutionError(
+                unmapped=unmapped,
+                mismatches=mismatches,
+                missing_multiplicity=missing,
+                problems=problems,
+            )
 
         return resolved
 

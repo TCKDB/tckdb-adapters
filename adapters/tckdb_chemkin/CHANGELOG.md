@@ -12,12 +12,22 @@ either spin state.
 
 - A species-map row with no fourth column, or a `SMILES=` comment with no `MULT=`, stops the run
   before any upload. The error lists every affected species in one message, names the CSV row or
-  the SPECIES entry, and says where to add the value; it names no value. A map row the mechanism
-  does not use does not block the run. A row without a multiplicity is refused even when the RMG
+  the SPECIES entry, and says where to add the value; it names no value. A map row without a
+  multiplicity that the mechanism does not use does not block the run. A row without a multiplicity is refused even when the RMG
   dictionary, a comment or the bath-gas table also knows the name.
 - The multiplicity in a map row is validated like `MULT=`: a whole number of at least 1 whose
-  parity fits the electron count at the charge that is sent (a charge in the row overrides the
-  SMILES formal charge).
+  parity fits the electron count at the charge that is sent.
+- A charge in a map row must equal the formal charge of the row's SMILES. A filled charge cell
+  that differs (`X,[CH3],1,1`) is refused, where it used to override the SMILES and describe a
+  different species; the charge is written in the SMILES (`[CH3+]`) or the cell is left empty,
+  and an empty cell still takes the formal charge. `species_from_smiles` applies the same rule to
+  its `charge` argument. The charge cell takes ASCII digits with an optional sign.
+- A SMILES (a map row, a `SMILES=` comment, `species_from_smiles`) is refused when it is empty or
+  contains a character outside the SMILES alphabet: ASCII letters and digits and
+  `[ ] ( ) = # $ : / \ @ + - . % * < >`. RDKit reads the start of a string and drops the rest, so
+  `CC` followed by stray characters, a space or a tab used to upload as ethane. The check is by
+  character only; RDKit still does the parsing. `<` and `>` are in the alphabet because RDKit
+  writes and reads a dative bond (`->`, `<-`).
 - An RMG dictionary's `multiplicity N` line is now used. It was ignored. It must be one whole
   number, fit the electron count and not exceed the unpaired electrons + 1. A block with no
   line still takes unpaired electrons + 1, the rule the RMG format defines. A species whose line
@@ -32,12 +42,38 @@ either spin state.
   `metal`/`facet` line is refused (it was ignored, so a mistyped `mult 1` fell back to unpaired
   electrons + 1), and so is a block with no label line. A leading byte-order mark in the CSV or
   the dictionary is ignored.
-- `tckdb-chemkin-import` prints one `INPUT ERROR:` line to stderr and exits with code 2 for an
-  invalid value in the species map, the species dictionary or a structure comment, or an unreadable
-  value found while the mechanism is normalised (for example an unknown units token). It used to end
-  in a traceback.
+- One run reports every problem in the structure inputs, not the first. `tckdb-chemkin-import`
+  checks every row of the species map and every block of the dictionary, whether or not the
+  mechanism uses it, and the structure comments of the species the mechanism resolves through a
+  comment. It prints one `IDENTITY ERROR:` report to stderr and exits with code 2 before any
+  upload. The report gives the number of problems and groups them under headings (species map,
+  dictionary, structure comments, multiplicity not stated, unmapped species, formula mismatches
+  of the species that did resolve), in a fixed order, in ASCII, and suggests no multiplicity or
+  charge. A row or block with a problem is not used and does not fall through to a
+  lower-priority source, and its species is not also reported as unmapped. An unreadable value
+  found while the mechanism is normalised (for example an unknown units token) still prints one
+  `INPUT ERROR:` line; the CLI resolves structure identity first, so that line cannot hide the
+  structure report. Both used to end in a traceback or stop at the first problem.
+- An RMG dictionary block with an impossible valence, an unknown element or a bond to an atom
+  that no line defines is a reported problem for that block, not a traceback.
+- Public API. `parse_species_map_csv(text, problems=None)` and
+  `parse_species_dictionary(text, problems=None)` take an optional list. With none, a file with
+  any invalid row or block raises one `IdentityResolutionError` (a `ValueError`, as before) that
+  lists every one of them, instead of the first. With a list, each invalid row or block is
+  appended to it as a `StructureProblem` and stored in the returned map under its species name
+  (the map's value type widens to include `StructureProblem`), and nothing is raised.
+  `IdentityResolver` has a `problems` field for that list and `resolve_mechanism` raises one
+  `IdentityResolutionError` with everything; the resolver also raises for a used species whose
+  entry is a `StructureProblem` when it was not given the list. `IdentityResolutionError` has a
+  `problems` argument and attribute, and its message is the grouped report (it used to join the
+  groups with ` | `). `StructureProblem` is importable from `tckdb_chemkin.identity`. A
+  structure comment with an invalid value no longer raises from `resolve_one` as a bare
+  `ValueError`; it raises `IdentityResolutionError`.
 - `species_from_smiles` takes `multiplicity` as a required keyword argument and checks it. The
   bath-gas table states its multiplicities.
+- `--allow-pseudo` help states that a pseudo species is sent with charge 0 and multiplicity 1 and
+  that these are placeholders the adapter fills in, not properties of the lumped species. The
+  behaviour is unchanged.
 
 ## 0.7.10
 

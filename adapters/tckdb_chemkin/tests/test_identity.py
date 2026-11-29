@@ -891,7 +891,7 @@ def test_the_report_is_grouped_under_headings_in_a_fixed_order():
 def test_the_order_does_not_depend_on_the_order_the_problems_were_found():
     a = StructureProblem("B", "csv", "Species 'B' (species-map row 9): bad.", 9)
     b = StructureProblem("A", "csv", "Species 'A' (species-map row 2): bad.", 2)
-    c = StructureProblem("Z", "rmg_dict", "Species 'Z': bad.", 1)
+    c = StructureProblem("Z", "rmg_dict", "Species 'Z' (species dictionary): bad.", 1)
     d = StructureProblem("M", "comment", "Species 'M' (structure comment): bad.")
     e = StructureProblem("C", "comment", "Species 'C' (structure comment): bad.")
     texts = {str(IdentityResolutionError(problems=list(p))) for p in itertools.permutations([a, b, c, d, e])}

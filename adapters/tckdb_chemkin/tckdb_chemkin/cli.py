@@ -42,7 +42,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["experimental", "estimated", "computed"],
     )
     p.add_argument("--allow-pseudo", action="store_true",
-                   help="Map unresolved names to pseudo species (needs a source note).")
+                   help="Map unresolved names to pseudo species (needs a source note). "
+                        "A pseudo species is sent with charge 0 and multiplicity 1; these two values "
+                        "are placeholders the adapter fills in, not properties of the lumped species.")
     p.add_argument("--upload", action="store_true", help="POST to a live TCKDB API.")
     p.add_argument("--dry-run", action="store_true",
                    help="Build payloads + idempotency keys without sending.")
@@ -59,14 +61,12 @@ def main(argv: list[str] | None = None) -> int:
         mech.transport = parse_transport_file(_read(args.transport))
 
     resolver = IdentityResolver(allow_pseudo=args.allow_pseudo)
-    try:
-        if args.species_map:
-            resolver.csv_map = parse_species_map_csv(_read(args.species_map))
-        if args.species_dict:
-            resolver.rmg_dict = parse_species_dictionary(_read(args.species_dict))
-    except ValueError as exc:
-        print(f"INPUT ERROR: {exc}", file=sys.stderr)
-        return 2
+    # Both parsers append every invalid row and block to resolver.problems, so one
+    # run reports all of them together with the unmapped and the unstated species.
+    if args.species_map:
+        resolver.csv_map = parse_species_map_csv(_read(args.species_map), problems=resolver.problems)
+    if args.species_dict:
+        resolver.rmg_dict = parse_species_dictionary(_read(args.species_dict), problems=resolver.problems)
 
     config = ImportConfig(
         scientific_origin=args.scientific_origin,
@@ -75,14 +75,17 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        # Structure identity first, so a units problem found while normalising cannot
+        # hide the structure report. build_all_payloads resolves again; that is cheap.
+        resolver.resolve_mechanism(mech)
         normalized = normalize_mechanism(mech)
         payloads = build_all_payloads(mech, resolver, config, normalized=normalized)
     except IdentityResolutionError as exc:
         print(f"IDENTITY ERROR: {exc}", file=sys.stderr)
         return 2
     except ValueError as exc:
-        # A structure source that states something invalid (a bad SMILES, a
-        # multiplicity that does not fit the structure) is an input error.
+        # Structure identity is reported above. What reaches here is another unreadable
+        # input value found while normalising or building (for example an unknown units token).
         print(f"INPUT ERROR: {exc}", file=sys.stderr)
         return 2
 
