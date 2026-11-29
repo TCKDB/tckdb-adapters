@@ -1702,3 +1702,106 @@ def test_a_number_beyond_the_range_still_says_outside_the_range():
         species_from_smiles("X", "[70000C]", multiplicity=1)
     with pytest.raises(ValueError, match=r"isotope .*outside the range 0 to 65535"):
         species_from_smiles("X", "[00070000C]", multiplicity=1)
+
+
+# === the surface message holds wherever the X line sits in the block ===========================
+
+_PHYSISORBED_CH4 = (
+    "1 C u0 p0 c0 {2,S} {3,S} {4,S} {5,S} {6,vdW}\n"
+    + "".join(f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4, 5))
+    + "6 X u0 p0 c0 {1,vdW}\n"
+)
+
+
+@pytest.mark.parametrize(
+    "atoms",
+    [
+        "1 H u0 p0 c0 {2,vdW}\n2 X u0 p0 c0 {1,vdW}\n",  # the adsorbate first, X last, as RMG writes it
+        _PHYSISORBED_CH4,
+        "1 C u9 p0 c0 junk\n2 X u0 p0 c0\n",  # an earlier line is malformed in another way
+        "1 * X u0 p0 c0\n",  # a label with no digits
+        "1 *1 X u0 p0 c0 {2,vdW}\n2 H u0 p0 c0 {1,vdW}\n",
+    ],
+)
+def test_the_surface_message_is_given_whichever_line_the_x_atom_is(atoms):
+    problems = []
+    parse_species_dictionary(_adjlist("SURF(1)", atoms), problems=problems)
+    assert [p.name for p in problems] == ["SURF(1)"]
+    msg = problems[0].message
+    assert "surface species are not supported" in msg and "Malformed" not in msg and msg.isascii()
+    assert " X u0 p0 c0" in msg
+    # An unused block of that shape is still skipped, and counted.
+    skipped = []
+    rmg = parse_species_dictionary(_adjlist("SURF(1)", atoms), problems=skipped, names={"OTHER"})
+    assert skipped == [] and dict(rmg) == {} and rmg.unchecked_blocks == 1
+
+
+def test_xenon_after_other_atoms_is_not_a_surface_site():
+    problems = []
+    parse_species_dictionary(_adjlist("XeH(1)", "1 H u0 p0 c0 {2,S}\n2 Xe u0 p3 c0 {1,S}\n"), problems=problems)
+    assert all("surface" not in p.message for p in problems)
+
+
+# === a used block with a label and no atom line is a problem, never a fall-through ===========
+
+
+@pytest.mark.parametrize("block", ["AR\nmultiplicity 3\n", "AR\n", "AR\nmetal Pt\n"])
+def test_a_block_with_a_label_and_no_atom_line_is_a_problem_lenient_and_strict(block):
+    problems = []
+    rmg = parse_species_dictionary(block + "\n" + _adjlist("CH4(1)", _CH4), problems=problems)
+    assert [(p.name, p.position) for p in problems] == [("AR", 1)]
+    assert "no atom lines" in problems[0].message and "Species dictionary line 1" in problems[0].message
+    assert "'AR'" in problems[0].message and problems[0].message.isascii()
+    assert isinstance(rmg["AR"], StructureProblem) and rmg["CH4(1)"].multiplicity == 1
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(block)
+    assert [p.name for p in exc.value.problems] == ["AR"] and "no atom lines" in str(exc.value)
+
+
+def test_a_used_block_with_no_atom_line_does_not_fall_through_to_the_bath_gas_table():
+    mech = parse_mechanism("SPECIES\nAR\nEND\n")
+    problems = []
+    rmg = parse_species_dictionary("AR\nmultiplicity 3\n", problems=problems, names={"AR"})
+    resolver = IdentityResolver(rmg_dict=rmg, problems=problems)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["AR"] and exc.value.unmapped == []
+    assert "no atom lines" in str(exc.value)
+
+
+def test_a_used_block_with_no_atom_line_does_not_fall_through_to_a_pseudo_species():
+    mech = parse_mechanism("SPECIES\nLUMP*A\nEND\n")
+    problems = []
+    rmg = parse_species_dictionary("LUMP*A\n", problems=problems, names={"LUMP*A"})
+    resolver = IdentityResolver(rmg_dict=rmg, problems=problems, allow_pseudo=True)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["LUMP*A"] and exc.value.unmapped == []
+
+
+def test_an_unused_block_with_no_atom_line_is_skipped_and_counted():
+    problems = []
+    rmg = parse_species_dictionary(
+        "AR\nmultiplicity 3\n\nHE\n\n" + _adjlist("CH4(1)", _CH4), problems=problems, names={"CH4(1)"}
+    )
+    assert problems == [] and set(rmg) == {"CH4(1)"} and rmg.unchecked_blocks == 2
+
+
+# === small message and coverage fixes ============================================================
+
+
+@pytest.mark.parametrize("bonds", ["{2,}", "{2, }"])
+def test_an_empty_bond_order_is_called_empty(bonds):
+    problems = []
+    parse_species_dictionary(_adjlist("E(1)", f"1 C u0 p0 c0 {bonds}\n2 H u0 p0 c0 {{1,S}}\n"), problems=problems)
+    msg = problems[0].message
+    assert "the bond order is empty" in msg and "''" not in msg and msg.isascii()
+
+
+@pytest.mark.parametrize("token", ["x", "0", "3x"])
+def test_an_invalid_lone_mult_beside_a_dictionary_block_is_a_problem(token):
+    resolver, mech = _lone_mult("O2(1)", f"MULT={token}", rmg_text=_adjlist("O2(1)", _O2_ATOMS, "multiplicity 3"))
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["O2(1)"] and exc.value.unmapped == []
+    assert "MULT" in exc.value.problems[0].message
