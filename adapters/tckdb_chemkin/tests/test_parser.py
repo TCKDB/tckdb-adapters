@@ -931,7 +931,7 @@ def test_a_first_line_with_fewer_than_two_temperatures_is_refused_with_the_line(
 
 def test_a_non_number_in_a_coefficient_line_names_the_line_and_species():
     lines = _coefficient_lines()
-    lines[1] = lines[1][:15] + "   1.0x00000E+00" + lines[1][30:]
+    lines[1] = lines[1][:15] + " 1.0x00000E+00" + lines[1][30:]
     message = _unreadable(
         _thermo_text(_first_line(name="BAD"), *lines), "Thermo section line 5", "'BAD'", "NASA-7 card"
     )
@@ -1351,7 +1351,9 @@ def test_a_first_line_moved_four_columns_to_the_left_is_refused():
     message = _unreadable(
         _thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "is not the first line of a NASA-7 card"
     )
-    assert "column 45 holds" in message or "composition field" in message or "temperature field" in message
+    # The line is read from column 25 on: the count `2` of H is in its symbol columns.
+    assert "composition field 1 (columns 25-29) holds '2    ': '2' is not an element symbol" in message
+    assert "column 45 holds '3', where a phase letter or a blank belongs" in message
 
 
 def test_a_tab_after_a_short_name_is_refused():
@@ -1551,19 +1553,6 @@ def test_abutting_signed_numbers_are_still_fixed_width_fields():
     text = "".join(f"{v:+15.8E}" for v in (1.0, -2.0, 3.0, -4.0, 5.0)).ljust(79) + "3"
     entry = parse_thermo_file(_thermo_text(_first_line("X"), *_lines_with(line_3=text)))["X"]
     assert entry.coeffs_high[5:] == [1.0, -2.0] and entry.coeffs_low[:3] == [3.0, -4.0, 5.0]
-
-
-def test_a_real_card_with_glued_numbers_and_a_shifted_field_is_refused_as_not_laid_out_in_fields():
-    # Fields 2 and 3 are glued and the fifth runs into column 76: neither 15-column fields nor
-    # whitespace-separated numbers.
-    first = "HCOOCH3                 C   2H   4O   2     G   300.00   5000.00  1000.00      1"
-    lines = (
-        " 0.65293950E+01 0.13690880E-01-0.48712490E-05 0.80277180E-09 -0.50610280E-13   2",
-        "-0.45021240E+05-0.58936040E+01 0.85531940E+00 0.29057660E-01-0.18263180E-04    3",
-        " 0.42703160E-08 0.17189620E-12-0.43477960E+05 0.23419240E+02                   4",
-    )
-    message = _unreadable(_thermo_text(first, *lines), "Thermo section line 4", "'HCOOCH3'", "card line 2")
-    assert "is not a number" in message
 
 
 # --- a line that is not part of a card is reported where it is --------------------------------
@@ -2142,3 +2131,218 @@ def test_species_and_efficiencies_that_share_letters_with_surface_keywords_still
     mech = parse_mechanism(text)
     assert mech.reactions[0].efficiencies == {"STICKY": 2.0, "COV2": 3.0}
     assert mech.reactions[1].efficiencies == {"STICK": 2.0, "COV": 3.0}
+
+
+# --- the index columns of a coefficient line: a number never runs into them ----------------------
+
+
+def test_an_index_glued_to_the_last_coefficient_is_not_read_as_part_of_its_exponent():
+    # Line 2 is 76 characters long: the card index 2 is written in column 76, touching E+00. It
+    # was read as E+002, a fifth coefficient of 550.0.
+    line = " 1.10000000E+00 2.20000000E-03 3.30000000E-06 4.40000000E-10 5.50000000E+002"
+    assert len(line) == 76
+    _unreadable(_thermo_text(_first_line("X"), *_lines_with(line_2=line)), "Thermo section line 4", "'X'", "columns 76-79")
+
+
+def test_a_free_format_line_whose_index_is_glued_to_the_last_number_is_refused_as_ambiguous():
+    # The last number ends in column 79 and the index is column 80: read together they are
+    # 5.5E-142 (a fifth coefficient of about 1e-142), read apart 5.5E-14 and the index 2.
+    line = "1.1 2.2 3.3 4.4".ljust(72) + "5.5E-14" + "2"
+    assert len(line) == 80
+    message = _unreadable(
+        _thermo_text(_first_line("X"), *_lines_with(line_2=line)), "Thermo section line 4", "'X'", "card line 2"
+    )
+    assert "ambiguous" in message and "5.5E-142" in message
+
+
+def test_a_free_format_number_that_runs_into_the_index_columns_is_refused():
+    line = "1.1 2.2 3.3 4.4".ljust(72) + "5.5E-14"
+    assert len(line) == 79
+    message = _unreadable(_thermo_text(_first_line("X"), *_lines_with(line_2=line)), "Thermo section line 4", "'X'")
+    assert "runs into columns 76-80" in message
+
+
+def test_three_digit_exponents_in_fields_that_end_before_column_76_are_read():
+    fields = [" 1.0000000E+100", "-2.0000000E-100", " 3.0000000E+000", " 4.0000000E+099", "-5.0000000E-101"]
+    assert all(len(f) == 15 for f in fields)
+    entry = parse_thermo_file(_thermo_text(_first_line("X"), _raw_line(fields, 2), *_coefficient_lines()[1:]))["X"]
+    assert entry.coeffs_high[:5] == [1e100, -2e-100, 3.0, 4e99, -5e-101]
+    free = "1.0E+100 2.0E-100 3.0 4.0E+099 5.0E-101".ljust(79) + "2"
+    entry = parse_thermo_file(_thermo_text(_first_line("X"), free, *_coefficient_lines()[1:]))["X"]
+    assert entry.coeffs_high[:5] == [1e100, 2e-100, 3.0, 4e99, 5e-101]
+
+
+def test_a_line_that_is_fixed_width_in_columns_1_to_75_is_classified_by_them_alone():
+    # Columns 1-75 are five fields. What sits in columns 76-80 does not make the line free-format
+    # (so a field is never read as a whitespace-separated number), and any text in 76-79 is refused.
+    line = "".join(f"{v:15.8E}" for v in (1.0, 2.0, 3.0, 4.0, 5.0)) + "x" + "   2"
+    assert len(line) == 80 and line[75] == "x"
+    _unreadable(_thermo_text(_first_line("X"), *_lines_with(line_2=line)), "Thermo section line 4", "columns 76-79")
+
+
+def test_a_coefficient_line_whose_last_field_runs_into_column_76_is_refused_not_misread():
+    # A real card (Konnov's thermo file): the fifth field is written one column to the right of its
+    # place, so its last digit is in column 76 and the 15 columns of the field hold -0.50610280E-1.
+    # Its zero-padded composition field (`0   0`) is read; the card is refused for its line 2.
+    first = "HCOOCH3                 C   2H   4O   20   0G   300.00   5000.00  1000.00      1"
+    lines = (
+        " 0.65293950E+01 0.13690880E-01-0.48712490E-05 0.80277180E-09 -0.50610280E-13   2",
+        "-0.45021240E+05-0.58936040E+01 0.85531940E+00 0.29057660E-01-0.18263180E-04    3",
+        " 0.42703160E-08 0.17189620E-12-0.43477960E+05 0.23419240E+02                   4",
+    )
+    assert len(lines[0]) == 80 and lines[0][75] == "3"
+    message = _unreadable(_thermo_text(first, *lines), "Thermo section line 4", "'HCOOCH3'", "card line 2", "columns 76-79")
+    assert "composition" not in message
+
+
+# --- zero-padded composition fields ---------------------------------------------------------------
+
+_KONNOV_H = (
+    "H                 L 6/94H   10   00   00   0G   200.000  6000.00  1000.0       1",
+    " 0.25000000E+01 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2",
+    " 0.25473660E+05-0.44668285E+00 0.25000000E+01 0.00000000E+00 0.00000000E+00    3",
+    " 0.00000000E+00 0.00000000E+00 0.25473660E+05-0.44668285E+00 0.26219035E+05    4",
+)
+_KONNOV_HCO = (
+    "HCO               T 5/03H   1C   1O   10   0G   200.000  6000.00  1000.0       1",
+    " 3.92001542E+00 2.52279324E-03-6.71004164E-07 1.05615948E-10-7.43798261E-15    2",
+    " 3.65342928E+03 3.58077056E+00 4.23754610E+00-3.32075257E-03 1.40030264E-05    3",
+    "-1.34239995E-08 4.37416208E-12 3.87241185E+03 3.30834869E+00 5.08749163E+03    4",
+)
+
+
+def test_konnov_cards_with_zero_padded_composition_fields_are_read():
+    assert all(len(card[0]) == 80 for card in (_KONNOV_H, _KONNOV_HCO))
+    thermo = parse_thermo_file(_thermo_text(*_KONNOV_H, *_KONNOV_HCO))
+    assert thermo["H"].composition == {"H": 1}
+    assert thermo["HCO"].composition == {"C": 1, "H": 1, "O": 1}
+    assert (thermo["H"].t_low, thermo["H"].t_high, thermo["H"].t_common) == (200.0, 6000.0, 1000.0)
+
+
+@pytest.mark.parametrize(
+    "comp, expected",
+    [
+        ("H   10   00   00   0", {"H": 1}),
+        ("H   10   0", {"H": 1}),
+        ("H   1 0  0", {"H": 1}),
+        ("H   10  00", {"H": 1}),
+        ("H   10  0.", {"H": 1}),
+        ("H   10  0 ", {"H": 1}),
+        ("H   1O   0", {"H": 1}),
+        ("00  0H   2", {"H": 2}),
+    ],
+)
+def test_a_field_with_a_zero_count_and_symbol_columns_blank_or_zeros_is_an_absent_element(comp, expected):
+    entry = parse_thermo_file(_thermo_text(_comp_first_line(comp), *_coefficient_lines()))["X"]
+    assert entry.composition == expected
+
+
+@pytest.mark.parametrize(
+    "comp, field, fragment",
+    [
+        ("H   1.   0", 2, "is not an element symbol"),
+        ("H   11   0", 2, "is not an element symbol"),
+        ("H   10   1", 2, "is not an element symbol"),
+        ("H   1X1  0", 2, "is not an element symbol"),
+    ],
+)
+def test_a_zero_padded_field_with_anything_else_in_its_symbol_columns_or_a_count_is_still_refused(comp, field, fragment):
+    first_column = 25 + 5 * (field - 1)
+    _unreadable(
+        _thermo_text(_comp_first_line(comp, name="BAD"), *_coefficient_lines()),
+        "Thermo section line 3",
+        "'BAD'",
+        f"composition field {field} (columns {first_column}-{first_column + 4})",
+        fragment,
+    )
+
+
+def test_the_hint_about_a_count_of_more_than_3_digits_appears_only_when_that_is_what_happened():
+    wide = _unreadable(
+        _thermo_text(_comp_first_line("C 1250H 812   ", name="BAD"), *_coefficient_lines()), "composition field 2"
+    )
+    assert "count of more than 3 digits" in wide
+    narrow = _unreadable(
+        _thermo_text(_comp_first_line("H   41   B", name="BAD"), *_coefficient_lines()), "composition field 2"
+    )
+    assert "count of more than 3 digits" not in narrow
+
+
+# --- a number or text in columns 76-79 of a first line ---------------------------------------------
+
+
+def test_a_common_temperature_that_runs_past_column_75_is_refused_not_cut():
+    # The number sits in columns 73-78; it was read as 656.0.
+    line = "CH4                     C   1H   4          G    10.000  3000.000       656.95 1"
+    assert len(line) == 80 and line[72:78] == "656.95"
+    message = _unreadable(_thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "'CH4'", "columns 76-79")
+    assert "656" in message
+
+
+def test_text_in_columns_76_to_78_of_a_first_line_with_no_fifth_element_is_refused():
+    line = list(_first_line("X"))
+    line[75:78] = "12 "
+    _unreadable(_thermo_text("".join(line), *_coefficient_lines()), "Thermo section line 3", "'X'", "columns 76-79")
+
+
+def test_a_lone_digit_in_column_79_of_a_first_line_is_read_as_real_files_write_it():
+    # Konnov's file writes `1385.000    31`: a stray digit in column 79 and the index 1 in column 80.
+    line = list(_first_line("X"))
+    line[78] = "3"
+    entry = parse_thermo_file(_thermo_text("".join(line), *_coefficient_lines()))["X"]
+    assert entry.t_common == 1000.0
+
+
+# --- a stray line at the last position of an indexed card --------------------------------------
+
+
+def test_an_extra_line_before_line_4_of_an_indexed_card_is_reported_as_an_extra_line_of_that_card():
+    card = list(_HE_CARD)
+    # Five numbers in their fields and no index: taken for line 4, its fifth number ignored.
+    card.insert(3, "".join(f"{v:15.8E}" for v in (1.0, 2.0, 3.0, 4.0, 5.0)))
+    message = _unreadable(_thermo_text(*card), "Thermo section line 7", "card index 4", "'He'", "starts on line 3", "extra line")
+    assert "line 6" in message
+    assert "is not the first line of a NASA-7 card" not in message
+
+
+def test_an_extra_line_in_a_card_with_no_indices_is_reported_as_a_possible_extra_or_missing_line():
+    bare = [line[:79].rstrip() for line in _HE_CARD]
+    message = _unreadable(
+        _thermo_text(*bare, *_HE_CARD[1:]), "Thermo section line 7", "card index 2", "'He'", "starts on line 3"
+    )
+    assert "no card indices" in message and "extra or missing line" in message
+
+
+def test_a_card_line_with_an_index_where_a_card_starts_names_both_possible_causes_when_the_card_before_is_indexed():
+    message = _unreadable(
+        _thermo_text(*_HE_CARD, *_HE_CARD[1:]), "Thermo section line 7", "card index 2", "'He'", "starts on line 3"
+    )
+    assert "extra line" in message and "first line of the next card is missing" in message
+
+
+# --- glued numbers on a line that is not fixed-width -----------------------------------------------
+
+
+def test_a_line_shifted_one_column_with_glued_negatives_is_a_coefficient_line_with_unreadable_fields_not_a_stray_line():
+    line = (" " + "".join(f"{v:15.8E}" for v in (1.0, -2.0, 3.0, -4.0))).ljust(79) + "4"
+    assert "E+00-2.00000000E+00" in line
+    message = _unreadable(
+        _thermo_text(_first_line("X"), *_lines_with(line_4=line)), "Thermo section line 6", "'X'", "card line 4"
+    )
+    assert "is not a coefficient line" not in message and "interrupts" not in message
+
+
+# --- duplicate cards: phase letters, and the line a message names -------------------------------
+
+
+def test_duplicate_cards_whose_phase_letters_differ_only_in_case_are_the_same_card():
+    other = [_HE_CARD[0].replace("G   200", "g   200"), *_HE_CARD[1:]]
+    assert other[0] != _HE_CARD[0]
+    thermo = parse_thermo_file(_thermo_text(*_HE_CARD, *other))
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 3
+
+
+def test_a_differing_card_after_several_identical_ones_names_the_first_cards_line():
+    other = _changed_he("9.28724000E-01", "9.28724001E-01")
+    text = _thermo_text(*_HE_CARD, *_HE_CARD, *_HE_CARD, *other)
+    _unreadable(text, "Thermo section line 15", "'He'", "differs from the card for 'He' on line 3")

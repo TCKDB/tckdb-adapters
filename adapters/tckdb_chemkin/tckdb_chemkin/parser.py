@@ -259,9 +259,11 @@ def _composition_field(field: str, previous: str) -> tuple[str, int] | str | Non
     column; case is not significant) and a count in its last three. Blank is no element. A
     count is a whole number written as digits, with or without a trailing point and zeros after it
     (``3``, ``3.``, ``3.0``), anywhere in its three columns. A count of zero means the element is
-    absent, with or without a symbol (writers pad a card with ``0`` fields). Everything else is
-    returned as the text of the problem; ``previous`` is the field to the left, to say when a
-    count too wide for its columns has run into this one.
+    absent when the symbol columns are blank, hold only ``0`` characters (Konnov's files pad an empty
+    field as ``0   0``), or hold a letter symbol (``O   0``). A zero count beside any other
+    symbol (``.   0``, ``1   0``) is refused, as is a ``0`` symbol with a count that is not zero.
+    Everything else is returned as the text of the problem; ``previous`` is the field to the left,
+    to say when a count too wide for its columns has run into this one.
     """
     if _has_non_ascii_digit(field):
         return "a digit that is not 0-9 (only ASCII digits are read)"
@@ -277,9 +279,11 @@ def _composition_field(field: str, previous: str) -> tuple[str, int] | str | Non
         if value is not None:
             return "a count with no element symbol"
         return "characters that are neither an element symbol nor a count"
+    if value == 0 and set(symbol) == {"0"}:
+        return None
     if not (symbol.isascii() and symbol.isalpha()):
         text = f"{_show(symbol)} is not an element symbol"
-        if symbol[0].isdigit() and previous[4:5].isdigit():
+        if symbol[0].isdigit() and previous[2:5].isdigit():
             text += " (a count of more than 3 digits in the field before it would end here)"
         return text
     if not count:
@@ -380,7 +384,12 @@ def _read_first_line(
     common temperature is the number in columns 66-73, or in columns 66-75 when columns
     74-78 hold no element symbol (some writers write it across column 73); it may be blank,
     and then the default temperature after ``THERMO`` is used. The temperatures must satisfy
-    low < high and low <= common <= high. Nothing is read from outside these fields.
+    low < high and low <= common <= high. Nothing is read from outside these fields, and
+    nothing may be written past them: columns 76-79 must be blank, except that real files write
+    one stray digit there after a blank (``1385.000    31``, ``1000.00    0 1``) and it is
+    accepted and not read; columns 76-78 hold the count of a fifth element when columns 74-78
+    hold a letter. Any other text there is refused, because a common temperature written across
+    it would be cut. With a fifth element the common temperature must not run into column 74.
     """
     shown = _show(line1.strip())
     if line1.rstrip().endswith("&"):
@@ -397,6 +406,21 @@ def _read_first_line(
         problems.append(f"column 45 holds {ascii(phase)}, where a phase letter or a blank belongs")
 
     has_fifth_element = re.search("[A-Za-z]", fields[73:78]) is not None
+    tail = fields[75:79].strip()
+    if has_fifth_element:
+        # Columns 76-78 hold the count of the fifth element; only column 79 is left over.
+        tail = fields[78:79].strip()
+    # What real files write past column 75 is one stray digit with a blank before it (``1000.0    31``,
+    # ``1000.00    0 1``); a longer text, or a character touching column 75, may be the end of a number.
+    stray_digit = len(tail) == 1 and tail.isascii() and tail.isdigit() and not fields[74:75].strip()
+    if tail and not stray_digit:
+        problems.append(
+            f"columns 76-79 hold {_show(fields[75:79].strip())}: the common temperature field ends in "
+            "column 75 and a number running past it is not read (columns 76-79 must be blank, or hold "
+            "one digit after a blank)"
+        )
+    if has_fifth_element and fields[72:73].strip() and fields[73:74].strip() and not fields[73:74].isalpha():
+        problems.append("the common temperature field ends in column 73 (a fifth element follows) and a number running past it is not read")
     common_cols = "66-73" if has_fifth_element else "66-75"
     common_field = fields[65:73] if has_fifth_element else fields[65:75]
     values: dict[str, float] = {}
@@ -493,6 +517,16 @@ class _CoefficientError(ChemkinParseError):
 
 
 _FIELD_WIDTH = 15
+# A token that begins like a number and holds nothing a number does not (digits, a point, an
+# exponent letter and signs): a long prose line is not taken for a number running into column 76.
+_RUNS_ON_RE = re.compile(r"[+-]?[0-9.][0-9.EeDd+\-]*")
+# A sign that follows a digit or a point starts a new number; the sign of an exponent follows a letter.
+_GLUED_SIGN_RE = re.compile(r"(?<=[0-9.])(?=[+-])")
+
+
+def _split_glued(tok: str) -> list[str]:
+    """The numbers written without a blank between them in a token: ``1.0E+00-2.0E+00`` -> two."""
+    return _GLUED_SIGN_RE.split(tok)
 
 
 def _is_fixed_width(text: str) -> bool:
@@ -500,9 +534,12 @@ def _is_fixed_width(text: str) -> bool:
 
     Every field is blank or holds one number, and no number runs across the edge of its field:
     two fields may touch only where the second starts with a sign (a negative number fills its
-    whole field in the usual ``E15.8``), and a field must not touch column 76. A line where this
-    does not hold is not laid out in the fields at all.
+    whole field in the usual ``E15.8``). A line where this does not hold is not laid out in the
+    fields at all. Only columns 1-75 decide: what sits in columns 76-80 (a card index, or text
+    glued to the last number) never makes a line free-format, so it cannot change how the
+    numbers before it are read.
     """
+    text = text[:75]
     for q in range(5):
         start = _FIELD_WIDTH * q
         field = text[start : start + _FIELD_WIDTH].strip()
@@ -510,7 +547,7 @@ def _is_fixed_width(text: str) -> bool:
             return False
         if q > 0 and text[start - 1 : start].strip() and text[start : start + 1].strip() not in ("", "+", "-"):
             return False
-    return not (text[74:75].strip() and text[75:76].strip())
+    return True
 
 
 def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
@@ -531,7 +568,12 @@ def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
     single digit that is this line's card index (``2``, ``3`` or ``4``), wherever it sits (column
     80 or not), that token is the index and is never a number. A free-format line 4 with a fifth
     number is refused: unlike a number in columns 61-75 of a fixed-width line, a fifth token
-    cannot be told from a card index written in the wrong place.
+    cannot be told from a card index written in the wrong place. A number that begins before
+    column 76 and ends in one of the columns 76-80 is refused, because it runs into the index
+    columns (a number that runs past column 80 leaves no index column at all and is read);
+    when it ends in column 80 with an exponent of more than two digits whose last digit is this
+    line's card index it is refused as ambiguous (``5.5E-14`` and the index ``2`` written without
+    a blank read as ``5.5E-142``).
     """
     if _is_fixed_width(text):
         values = []
@@ -551,6 +593,23 @@ def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
             )
         return values
 
+    for m in re.finditer(r"\S+", text):
+        tok = m.group()
+        if m.start() < 75 < m.end() <= 80 and _RUNS_ON_RE.fullmatch(tok):
+            if (
+                m.end() == 80
+                and tok[-1] == str(index)
+                and re.search(r"[0-9.][EeDd][+-]?[0-9]{3,}$", tok)
+            ):
+                raise _CoefficientError(
+                    f"the number {_show(tok)} ends in column 80 with the digit {index}, this line's card index, "
+                    "and its exponent has more than two digits: it is ambiguous whether that digit is part of "
+                    "the exponent or the index written without a blank"
+                )
+            raise _CoefficientError(
+                f"the number {_show(tok)} runs into columns 76-80, where the card index belongs"
+            )
+
     tokens = text.split()
     removed = bool(tokens) and tokens[-1] == str(index)
     if removed:
@@ -563,9 +622,13 @@ def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
         except _BadNumber as exc:
             bad = bad or exc
     if bad is not None:
+        # Numbers written without a blank between them (``E+00-2.0``) are counted as the numbers
+        # they are: a line of them is a coefficient line with unreadable fields, not a stray line.
+        parts = [part for tok in tokens for part in _split_glued(tok)]
+        numbers = sum(1 for part in parts if _NUMBER_RE.fullmatch(part))
         raise _CoefficientError(
             f"{bad}; the line is neither laid out in 15-column fields nor whitespace-separated numbers",
-            stray=2 * len(values) < len(tokens),
+            stray=2 * numbers < len(parts),
         )
     if len(values) != count:
         note = f" (the last token, {index}, was read as the card index)" if removed else ""
@@ -630,7 +693,7 @@ def _same_card(a: ThermoEntry, b: ThermoEntry) -> bool:
     """True when two cards state the same thing (everything but the line they were read from)."""
     return (
         a.composition == b.composition
-        and a.phase == b.phase
+        and a.phase.upper() == b.phase.upper()
         and (a.t_low, a.t_high, a.t_common) == (b.t_low, b.t_high, b.t_common)
         and a.coeffs_high == b.coeffs_high
         and a.coeffs_low == b.coeffs_low
@@ -656,7 +719,12 @@ def _first_difference(a: ThermoEntry, b: ThermoEntry) -> str:
         items += [
             (f"coefficient {k + 1} of the {label}-temperature range", x, y) for k, (x, y) in enumerate(zip(xs, ys))
         ]
-    different = [item for item in items if item[1] != item[2]]
+    # A phase letter is compared as the payload maps it, without regard to case (``G`` and ``g``).
+    different = [
+        item
+        for item in items
+        if (item[1].upper() != item[2].upper() if item[0] == "phase" else item[1] != item[2])
+    ]
     label, x, y = different[0]
     text = f"{label}: {x!r} on line {a.line_no}, {y!r} on line {b.line_no}"
     if isinstance(x, float) and isinstance(y, float) and x != 0.0:
@@ -668,15 +736,55 @@ def _first_difference(a: ThermoEntry, b: ThermoEntry) -> str:
 
 
 def _add_thermo(entries: dict[str, ThermoEntry], entry: ThermoEntry) -> None:
-    """Add a card; a second card for a species must state the same thing as the first."""
+    """Add a card; a second card for a species must state the same thing as the first.
+
+    The first card is the one kept, so a message names its line, not the line of the last card
+    that agreed with it.
+    """
     first = entries.get(entry.name)
-    if first is not None and not _same_card(first, entry):
+    if first is None:
+        entries[entry.name] = entry
+    elif not _same_card(first, entry):
         raise _thermo_error(
             entry.line_no,
             f"the NASA-7 card for {_show(entry.name)} differs from the card for {_show(entry.name)} "
             f"on line {first.line_no}: {_first_difference(first, entry)}",
         )
-    entries[entry.name] = entry
+
+
+def _refuse_a_coefficient_line_at_a_card_start(cards: list[tuple[int, str]], i: int, previous_name: str) -> None:
+    """Refuse a line that carries card index 2, 3 or 4 and holds only numbers where a card starts.
+
+    Such a line is a coefficient line of a card, so the card before it (the four lines from
+    ``cards[i - 4]``) has an extra line, or the first line of the next card is missing. The message
+    names that card; when exactly one of its lines 2-4 carries no card index, that line is named
+    as the extra one, and when none of them carries an index it says only that the card may have
+    an extra or missing line.
+    """
+    no, text = cards[i]
+    stated = _card_index(text)
+    if stated is None or stated == 1:
+        return
+    tokens = [part for tok in text[:79].split() for part in _split_glued(tok)]
+    if len(tokens) < 3 or not all(_NUMBER_RE.fullmatch(part) for part in tokens):
+        return
+    start_no = cards[i - 4][0]
+    name = _show(previous_name)
+    without = [q for q in (2, 3, 4) if _card_index(cards[i - 4 + q - 1][1]) is None]
+    where = f"the NASA-7 card for {name} that starts on line {start_no}"
+    if len(without) == 3:
+        cause = f"{where} carries no card indices, so it may have an extra or missing line"
+    elif len(without) == 1:
+        q = without[0]
+        cause = (
+            f"{where} has an extra line: its card line {q} (line {cards[i - 4 + q - 1][0]}) is the one "
+            "that carries no card index"
+        )
+    else:
+        cause = f"{where} may have an extra line, or the first line of the next card is missing"
+    raise _thermo_error(
+        no, f"{_show(text.strip())} carries card index {stated} where a new card starts: {cause}"
+    )
 
 
 def _parse_thermo_block(
@@ -703,9 +811,12 @@ def _parse_thermo_block(
     with a later index means a line of the card is missing; a line with an earlier index means
     the lines before it that carry no index are not part of the card, and the first of them is
     reported by its own line. A line that cannot be a coefficient line at all is reported by its
-    own line, naming the card it interrupts. A card cut short by the end of the section is
-    refused. Every number goes through :func:`_number`. Two cards for one species must state the
-    same thing. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
+    own line, naming the card it interrupts. Where a card should start, a line of numbers that
+    carries card index 2, 3 or 4 is refused as the sign of an extra line in the card before it
+    (see :func:`_refuse_a_coefficient_line_at_a_card_start`). A card cut short by the end of the
+    section is refused. Every number goes through :func:`_number`. Two cards for one species
+    must state the same thing (phase letters compared without regard to case, as the payload
+    maps them); the first card is the one kept. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
     section line N``) and, where it is known, the species.
     """
     rows = [(no, text) for no, text in body if text.strip()]
@@ -728,9 +839,12 @@ def _parse_thermo_block(
 
     cards = rows
     entries: dict[str, ThermoEntry] = {}
+    previous_name = ""
     i = 0
     while i < len(cards):
         no, line1 = cards[i]
+        if i >= 4:
+            _refuse_a_coefficient_line_at_a_card_start(cards, i, previous_name)
         name, comp, phase, t_low, t_high, t_common = _read_card_first_line(no, line1, default_common)
         present = len(cards) - i
         if present < 4:
@@ -791,6 +905,7 @@ def _parse_thermo_block(
                 line_no=no,
             ),
         )
+        previous_name = name
         i += 4
     return entries
 

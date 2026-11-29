@@ -69,6 +69,11 @@ What 0.7.13 did:
   fifth field read the index as the fifth coefficient; a line 4 with three fields read the
   index `4` as the fourth. A real card whose fifth coefficient is written one column too far to
   the right (its last digit in column 76) read `-0.50610280E-1` for `-0.50610280E-13`.
+- A card index written without a blank against the last number was part of the number or was lost:
+  a line 2 of 76 characters whose fifth field `5.50000000E+00` is followed by the index `2` in
+  column 76 read `5.5` and dropped the `2`, and a whitespace-separated line ending `5.5E-14` and
+  the index `2` with no blank read `5.5e-142`. A common temperature written in columns 73-78
+  (`656.95`) was cut to the part in columns 66-75 (read as `6.0`), with no message.
 - When columns 46-73 held fewer than two numbers, the rest of the line was scanned for them, so the
   card index or the fifth-element count was read as a temperature: a card with only a low
   temperature read `(300.0, 1.0, 1000.0)`, and a card with a blank high temperature read the
@@ -135,12 +140,17 @@ What 0.7.14 does:
   in columns 74-78 when a letter starts there (without one those columns hold the end of a
   common temperature). A field is blank, or an element symbol of one or two ASCII letters in its
   first two columns (either column, either case) and a whole-number count in its last three
-  columns (`3`, `3.`, `3.0`, left- or right-justified). A count of 0, with or without a symbol,
-  means the element is absent (writers pad a card with `0` fields). Refused, with the
+  columns (`3`, `3.`, `3.0`, left- or right-justified). A field whose count is 0 (`0`, `00`,
+  `0.`, anywhere in its three columns) is an absent element when its symbol columns are blank,
+  hold only `0` characters (Konnov's thermo file pads an empty field as `0   0`, so hydrogen is
+  written `H   10   00   00   0`, and 0.7.13 read those cards) or hold a letter symbol (`O   0`). A zero count
+  beside any other symbol (`.   0`, as in Konnov's `CHX excited` card, `1   0`) is refused, and so is a
+  `0` symbol with a count that is not 0. Refused, with the
   thermo-section line, the field number and its columns: a symbol with no count, a count with no
   symbol, a count that is not a whole number, a negative count, a symbol that is not letters (which
   is also how a count too wide for its three columns shows: `C 1250H 812` reads `0H` as the next
-  symbol), and any other character, including digits of other scripts. Cantera's `ck2yaml` reads
+  symbol, and the message then says so; it says nothing of the kind for another field), and any other
+  character, including digits of other scripts. Cantera's `ck2yaml` reads
   the same fields but drops what it cannot read: a symbol with no count or a count that is not a
   number is skipped, `1.5` becomes 1, a negative count is kept and a count with no symbol is
   skipped; it reads a fifth field only beyond column 80.
@@ -157,21 +167,37 @@ What 0.7.14 does:
   may be blank when a default temperature line follows THERMO; with neither the card is refused
   (`no common temperature on the card and no default temperature line after THERMO`) where
   0.7.13 used 1000.0 K. The temperatures must satisfy low < high and low <= common <= high.
+  Nothing may be written past those fields: columns 76-79 of a first line (when columns 74-78
+  hold no fifth element, or column 79 when they do) must be blank, except for one digit after a
+  blank, which real files write (`1385.000    31`, `1000.00    0 1`, in Konnov's thermo file and in a
+  hand-edited RMG file) and which is accepted and not read. A common temperature that runs past
+  column 75 (`656.95` in columns 73-78) is refused where 0.7.13 cut it; Cantera's single-range
+  `thermo_single_Tint.dat`, which holds a molecular weight in columns 66-78, is refused for the
+  same reason (0.7.13 read `26.0`, the weight cut at column 75, as the common temperature of
+  `AL(cr)`).
 - A coefficient line is either fixed-width or free-format, decided once from the line, and the two
   are never mixed. It is fixed-width when its numbers sit in the five 15-column fields of columns
   1-75 (every field is blank or one number, and no number runs across the edge of its field; a
   negative number may fill its field and touch the next one). Then each expected field must hold
   exactly one number: a blank field is refused with its number (`coefficient field 3 (columns
   31-45) is blank`), nothing is closed up into its place and there is no fallback to another
-  reading, whatever else the line holds. Columns 76-79 must be blank (the index is in column
-  80). On line 4, columns 61-75 may hold a fifth number, as some writers put one there (a number
+  reading, whatever else the line holds. Only columns 1-75 decide whether a line is fixed-width, and
+  anything in columns 76-79 of a fixed-width line is refused (the index is in column 80), so an
+  index written in column 76 against the last number is refused, where 0.7.13 dropped it, and the
+  real HCOOCH3 card of Konnov's file, whose fifth coefficient ends in column 76, is refused at its
+  line 2 (`columns 76-79 hold '3'`) where 0.7.13 read `-0.50610280E-1`. On line 4, columns 61-75 may hold a fifth number, as some writers put one there (a number
   such as `+0.00000000E+00`); it is not a coefficient and is ignored. Any other line is
   free-format: whitespace-separated numbers, exactly 5 (4 on line 4); a last token that is the
   single digit equal to the line's own number (2, 3 or 4) is the card index, wherever it sits, and
   is never a number. A line with another count is refused, including a free-format line 4 with a
-  fifth number (a fifth token cannot be told from an index written in the wrong place). A
-  line that is neither (glued numbers that do not split at field edges) is refused with the token
-  that is not a number.
+  fifth number (a fifth token cannot be told from an index written in the wrong place). A number
+  that begins before column 76 and ends in columns 76-80 is refused (`runs into columns 76-80`),
+  and one that ends in column 80 with an exponent of more than two digits whose last digit is the
+  line's own index (`5.5E-14` and the index `2` written as `5.5E-142`) is refused as ambiguous;
+  three-digit exponents that end before column 76 (`E+100`) are read. A line that is neither
+  (glued numbers that do not split at field edges) is refused with the token that is not a number;
+  numbers glued by a sign (`E+00-2.0E+00`) are counted as the numbers they are, so such a line is
+  reported as a coefficient line with unreadable fields and not as a stray line.
 - The card index in column 80 of lines 2 to 4 (a `1`-`4` after a blank in column 79) must be the
   number of that line. A card with a line missing is refused at the line that does not fit:
   `Thermo section line N: expected line 3 of the NASA-7 card that starts on line M, found card
@@ -182,7 +208,10 @@ What 0.7.14 does:
   NASA-7 card for 'X' that starts on line M`), when it holds text that is not numbers, or when
   a later line of the card carries the index of the position the stray line holds. A stray line
   that looks like a coefficient line, in a card whose lines carry no indices, is still read as the
-  line it stands in for.
+  line it stands in for, unless the line after the card carries index 2, 3 or 4 where a card
+  starts: that line is refused (`... carries card index 4 where a new card starts`), naming the
+  card before it and, when exactly one of that card's lines 2-4 carries no index, that line as the
+  extra one, and saying that a card with no indices may have an extra or missing line.
 - A card cut short by the end of the section is refused (`Thermo section line N: the NASA-7 card
   for 'X' has 3 of its 4 lines before the end of the section`), and so is a first line that ends
   in `&` (extended composition, which is not read).
@@ -204,7 +233,9 @@ What 0.7.14 does:
   NASA-7 card for 'He' differs from the card for 'He' on line 6: coefficient 3 of the
   low-temperature range: 1.0 on line 6, 1.1 on line 13 (relative difference 1.0E-01)`), so a
   rounding difference can be told from another fit. The same holds for two THERMO sections of one
-  mechanism. A separate thermo file still replaces a card of the
+  mechanism. Phase letters are compared without regard to case (`G` and `g` both map to gas), and
+  the message of a differing card names the line of the first card of the species, however many
+  identical cards follow it. A separate thermo file still replaces a card of the
   mechanism, as before.
 - Every number of a thermo section is read by the number grammar of the reaction lines: an
   optional sign, ASCII digits with an optional point, an optional `E`, `e`, `D` or `d` exponent,

@@ -217,12 +217,15 @@ A first line must hold a composition, a phase column that is blank or holds an A
 and leaves the phase undeclared), and a low and a high temperature in their own fields. The
 composition is four fields of five columns (columns 25-44), and a fifth in columns 74-78 when a
 letter starts there. A field is blank, or an element symbol of one or two letters in its first two
-columns and a whole-number count in its last three, in any position there (`3`, `3.`, `3.0`); a count
-of 0 means the element is absent, with or without a symbol. A symbol with no count, a count with no
+columns and a whole-number count in its last three, in any position there (`3`, `3.`, `3.0`); a field
+whose count is 0 is an absent element when its symbol columns are blank, hold only `0` characters (a
+padding of `0   0`) or hold a letter (`O   0`), and a zero count beside any other symbol is refused. A symbol with no count, a count with no
 symbol, a count that is not a whole number or is negative, a symbol that is not letters (a count too
 wide for its columns runs into the next field) and any other character are refused with the line
 and the field number. The common temperature is in columns 66-73 (66-75 when no element symbol
-follows), or the default temperatures supply it, and a card with neither is refused. The default
+follows), or the default temperatures supply it, and a card with neither is refused. Columns 76-79
+of a first line must be blank (one digit after a blank is accepted and not read), so a common
+temperature that runs past column 75 is refused and not cut. The default
 temperatures (low, common, high) are exactly three numbers, either after `THERMO` or `THERMO ALL`
 on the header line itself or alone on the first line after the header; a line of only numbers or
 numeric-looking tokens that is not three numbers (`300 1000`, `nan nan nan`, `300,1000,5000`) is
@@ -232,17 +235,22 @@ A coefficient line is fixed-width or free-format, decided once from the line, an
 mixed. It is fixed-width when its numbers sit in the five 15-column fields of columns 1-75 (a
 negative number may fill its field and touch the next one): then every field must hold exactly one
 number, a blank field is refused and not closed up, whatever else the line holds, and columns 76-79
-must be blank (on line 4, columns 61-75 may hold a fifth number, which is ignored). Any other line is
-free-format: whitespace-separated numbers, exactly five (four on line 4), where a last token that is
-the single digit equal to the line's own number (2, 3 or 4) is the card index, wherever it sits, and
-is never a number. The index in column 80 of lines 2 to 4, where a line has one, must be the number
+must be blank, so a card index written against the last number is refused (on line 4, columns 61-75
+may hold a fifth number, which is ignored). Only columns 1-75 decide whether a line is fixed-width.
+Any other line is free-format: whitespace-separated numbers, exactly five (four on line 4), where a
+last token that is the single digit equal to the line's own number (2, 3 or 4) is the card index,
+wherever it sits, and is never a number; a number that ends in columns 76-80 is refused, as is one
+whose exponent of more than two digits ends in the line's own index. The index in column 80 of lines 2 to 4, where a line has one, must be the number
 of the line, so a card with a line missing is refused at the line found in its place. A line that
 is not part of a card is refused at its own line, naming the card it interrupts, when it stands where a
 first line belongs, when it stands where a coefficient line belongs and holds text that is not
-numbers, or when a later line of the card carries the index of the position it holds. A stray line that
+numbers, or when a later line of the card carries the index of the position it holds; a line that
+carries index 2, 3 or 4 where a card starts is refused as a sign of an extra line in the card before
+it. A stray line that
 looks like a coefficient line, in a card whose lines carry no indices, is read as the coefficient
-line it stands in for. Two cards for one species must agree, and the message names the first value
-that differs and its line in each card. Every number is read by the same number grammar as the
+line it stands in for. Two cards for one species must agree (phase letters without regard to case),
+and the message names the first value that differs and the line of each card, the first card's line
+for the first. Every number is read by the same number grammar as the
 reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a number
 that is not one are refused with the line, the species and the token. An input line or field echoed
 in a thermo error is cut at 80 characters.
