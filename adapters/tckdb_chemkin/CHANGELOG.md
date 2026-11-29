@@ -12,16 +12,30 @@ both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H
 
 - A term that is exactly a declared species name is that species with coefficient 1, even when
   a coefficient reading is also possible. Otherwise the shortest run of leading digits whose
-  remainder is a declared species is the coefficient (`21-C4H9` is 2 x `1-C4H9`, and
-  `121-C4H9` is one `21-C4H9` when both are declared). A term whose remainder is not declared is
-  split as before. This is the reading of Cantera's `ck2yaml` and RMG-Py.
+  remainder is a declared species is the coefficient (`21-C4H9` is 2 x `1-C4H9`, `121-C4H9` is
+  one `21-C4H9` when both are declared, and `222` is 2 x `22` when `22` is declared). A run of
+  digits whose value is 0 is not taken as a coefficient (`02H2` is 2 x `H2`). A term whose
+  remainder is not declared is split as before.
+- Where a declared name decides the reading, it matches Cantera's `ck2yaml` and RMG-Py. The
+  differences: a term whose remainder is not declared keeps its split-off leading number (both
+  readers refuse an undeclared species); a non-integer coefficient is refused (Cantera reads
+  it); whitespace inside a term is not removed (`2 H2 O` is not `2 H2O`).
 - SPECIES is read before REACTIONS, whatever the order of the blocks in the file.
 - A term with a non-integer coefficient (`0.5 O2`, `1.5H2`) is refused with the line number and
-  the term. It used to be read as a species named `.5 O2` or `.5H2`.
+  the term. It used to be read as a species named `.5 O2` or `.5H2`. A lone decimal term
+  (`1.5`) is refused too.
+- A declared species whose name is `M` preceded by digits (`2M`) is that species. It used to be
+  read as 2 x `M` and marked a third body; it no longer does.
 - A coefficient written with a space (`2 1-C4H9`) is refused when the joined text (`21-C4H9`) is
   also a declared species, because Cantera and RMG-Py remove the space and read the joined name.
-- The DUPLICATE warnings write a coefficient before a name that starts with a digit with a space
-  (`2 1-C4H9`), so the equation does not read as `21-C4H9`.
+- The DUPLICATE warnings write a coefficient with a space when the name starts with a digit
+  (`2 1-C4H9`) or when the joined text is a declared species (`2 C2H4(9)` beside a declared
+  `2C2H4(9)`), so the equation does not read as another species. Warnings for other names are
+  unchanged.
+- A token of a reaction line that is not a number (a rate parameter, a number between slashes,
+  a collider efficiency) is refused with the line number and the token, written in ASCII. It
+  used to raise Python's own `could not convert string to float` message, which echoed the
+  token as written.
 - The payloads of a reaction with such a term change, so a re-upload of such a mechanism is
   recorded by TCKDB as a new deposit.
 
@@ -69,7 +83,10 @@ either spin state.
 - A line in an RMG dictionary block that is not an atom line, a `multiplicity N` line or a
   `metal`/`facet` line is refused (it was ignored, so a mistyped `mult 1` fell back to unpaired
   electrons + 1), and so is a block with no label line. A leading byte-order mark in the CSV or
-  the dictionary is ignored.
+  the dictionary is ignored. In a whole-file parse without `names=`, a block that has a label and
+  no atom line is refused too, so a title line or a stray `END` line in a species dictionary is
+  refused by the library's whole-file parse; the command line skips it as an unused block. A
+  label-only block beside a real block of the same label is refused as a repeated label.
 - One run reports every problem in the structure inputs, not the first. `tckdb-chemkin-import`
   checks every row of the species map, the dictionary blocks the mechanism uses (see below) and the
   structure comments of the species the mechanism resolves through a comment. It prints one

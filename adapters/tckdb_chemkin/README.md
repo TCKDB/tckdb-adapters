@@ -155,9 +155,12 @@ Reaction terms are read against the names in the SPECIES section, which is read 
 REACTIONS. A term that is exactly a declared name is that species, so `1-C11H23(151)` is one
 species and not a coefficient 1 and `-C11H23(151)`. Otherwise leading digits are the
 stoichiometric coefficient, taking the fewest digits that leave a declared name (`21-C4H9` is 2 x
-`1-C4H9`). A non-integer coefficient (`0.5 O2`) is refused, and so is a spaced coefficient whose
-joined text is also a declared name (`2 1-C4H9` beside a declared `21-C4H9`). This is how Cantera
-and RMG-Py read them.
+`1-C4H9`). When no remainder is a declared name, the leading digits are still split off as the
+coefficient, as they always were (Cantera and RMG-Py refuse an undeclared species). A
+non-integer coefficient (`0.5 O2`) is refused, and so is a spaced coefficient whose joined text
+is also a declared name (`2 1-C4H9` beside a declared `21-C4H9`). Where a declared name decides
+the reading it matches Cantera's `ck2yaml` and RMG-Py; whitespace inside a term is not removed
+(`2 H2 O` is not `2 H2O`), and a non-integer coefficient, which Cantera reads, is refused.
 
 ## Python API
 

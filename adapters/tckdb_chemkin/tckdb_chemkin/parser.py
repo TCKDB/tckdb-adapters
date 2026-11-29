@@ -346,11 +346,15 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
        ``21-C4H9`` declared), the file does not say which is meant and the term is
        refused, because Cantera and RMG-Py remove the space and would read the
        joined name.
-    4. Digits directly followed by text: the shortest run of leading digits whose
+    4. A term that starts with digits: the shortest run of leading digits whose
        remainder is a declared name is the coefficient (``21-C4H9`` is 2 x
-       ``1-C4H9``). When no remainder is declared the longest run is the
-       coefficient and the rest the name, as it always was.
-    5. Anything else is one species with coefficient 1.
+       ``1-C4H9``, and ``222`` is 2 x ``22`` when ``22`` is declared). A run whose
+       value is 0 (``0`` in ``02H2``) is skipped and a longer one is tried. When no
+       remainder is declared and the digits are followed by text, the longest run
+       is the coefficient and the rest the name, as it always was (so a literal
+       ``0H2`` is 0 x ``H2``).
+    5. Anything else (including digits with nothing declared) is one species with
+       coefficient 1.
 
     Only slicing and ``re`` are used, so nothing here can raise ``IndexError``.
     """
@@ -372,11 +376,14 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
             )
         return int(digits), name
     run = _LEADING_DIGITS_RE.match(tok)
-    if run and run.end() < len(tok):
-        for k in range(1, run.end() + 1):
-            if tok[k:] in declared:
+    if run:
+        # A term of only digits can split too (222 is 2 x 22 when 22 is declared), but
+        # never leaves an empty name.
+        for k in range(1, min(run.end(), len(tok) - 1) + 1):
+            if tok[k:] in declared and int(tok[:k]) != 0:
                 return int(tok[:k]), tok[k:]
-        return int(run.group()), tok[run.end() :].strip()
+        if run.end() < len(tok):
+            return int(run.group()), tok[run.end() :].strip()
     return 1, tok
 
 
@@ -443,10 +450,25 @@ def _parse_equation(
     return reactants, products, reversible, is_third_body, is_falloff, falloff_collider
 
 
+class _BadNumber(ChemkinParseError):
+    """A token of a reaction line that is not a number; the caller adds the line."""
+
+
+def _number(tok: str, fortran_exponent: bool = False) -> float:
+    """``float(tok)`` or a :class:`_BadNumber` naming the token.
+
+    ``fortran_exponent`` also reads ``1.0D5`` as ``1.0E5``.
+    """
+    try:
+        return float(tok.replace("D", "E").replace("d", "e") if fortran_exponent else tok)
+    except ValueError:
+        raise _BadNumber(f"{ascii(tok)} is not a number") from None
+
+
 def _slash_floats(text: str) -> list[float]:
     """Extract the numbers between the first pair of slashes."""
     inner = text[text.find("/") + 1 : text.rfind("/")]
-    return [float(t.replace("D", "E").replace("d", "e")) for t in inner.split()]
+    return [_number(t, fortran_exponent=True) for t in inner.split()]
 
 
 def _parse_efficiency_line(text: str) -> dict[str, float]:
@@ -456,7 +478,7 @@ def _parse_efficiency_line(text: str) -> dict[str, float]:
     effs: dict[str, float] = {}
     for i in range(0, len(tokens) - 1, 2):
         name = tokens[i]
-        value = float(tokens[i + 1])
+        value = _number(tokens[i + 1])
         effs[name] = value
     return effs
 
@@ -518,7 +540,7 @@ def _parse_reactions_block(
                     raise ChemkinParseError(
                         f"Reaction line {no} has too few tokens: {ascii(text)}"
                     )
-                a, n, ea = (float(t) for t in tokens[-3:])
+                a, n, ea = (_number(t) for t in tokens[-3:])
                 equation = " ".join(tokens[:-3])
                 try:
                     (
@@ -596,6 +618,10 @@ def _parse_reactions_block(
                 continue
 
             raise ChemkinParseError(f"Unrecognised reaction aux line {no}: {ascii(text)}")
+        except _BadNumber as exc:
+            raise ChemkinParseError(
+                f"Reaction section line {no}: {exc} -- {ascii(text.strip())}"
+            ) from None
         except IndexError:
             # A keyword line with fewer values than it needs (LOW, TROE, PLOG, CHEB, ...).
             raise ChemkinParseError(
