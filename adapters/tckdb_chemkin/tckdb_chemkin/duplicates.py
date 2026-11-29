@@ -79,7 +79,12 @@ def _eq(rxn: Reaction) -> str:
     """The equation as written, third body and falloff included."""
 
     def side(pairs: list[tuple[int, str]]) -> str:
-        text = " + ".join(f"{c if c != 1 else ''}{n}" for c, n in pairs)
+        # A coefficient before a name that starts with a digit is written with a
+        # space, so that 2 x 1-C4H9 does not read as 21-C4H9.
+        text = " + ".join(
+            f"{c} {n}" if c != 1 and n[:1].isdigit() else f"{c if c != 1 else ''}{n}"
+            for c, n in pairs
+        )
         if rxn.is_falloff:
             text += f" (+{rxn.falloff_collider or 'M'})"
         elif rxn.is_third_body:

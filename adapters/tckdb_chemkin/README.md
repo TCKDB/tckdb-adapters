@@ -151,6 +151,14 @@ once. An unreadable value found while the mechanism is normalised (for example a
 unknown units token) prints the same kind of line; the structure report comes
 first, so a units problem cannot hide it.
 
+Reaction terms are read against the names in the SPECIES section, which is read before
+REACTIONS. A term that is exactly a declared name is that species, so `1-C11H23(151)` is one
+species and not a coefficient 1 and `-C11H23(151)`. Otherwise leading digits are the
+stoichiometric coefficient, taking the fewest digits that leave a declared name (`21-C4H9` is 2 x
+`1-C4H9`). A non-integer coefficient (`0.5 O2`) is refused, and so is a spaced coefficient whose
+joined text is also a declared name (`2 1-C4H9` beside a declared `21-C4H9`). This is how Cantera
+and RMG-Py read them.
+
 ## Python API
 
 The stages are importable on their own: `parse_mechanism`,

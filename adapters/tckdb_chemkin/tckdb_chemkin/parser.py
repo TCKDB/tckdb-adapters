@@ -317,33 +317,91 @@ _FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+)\s*\)")
 _SLASH_TOKEN_RE = re.compile(r"[^/]+")
 
 
-def _split_side(side: str) -> list[tuple[int, str]]:
+# A term that starts with a decimal number and has more text after it: a real coefficient.
+_REAL_COEFF_RE = re.compile(r"^(?:\d+\.\d*|\.\d+)(?=.)")
+# Digits, whitespace, then a name: a coefficient written apart from its species.
+_SPACED_COEFF_RE = re.compile(r"^(\d+)\s+(\S.*)$")
+_LEADING_DIGITS_RE = re.compile(r"\d+")
+
+
+class _TermError(ChemkinParseError):
+    """A reaction term that cannot be read; the caller adds the line number and text."""
+
+
+def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
+    """Read one ``+``-separated term as ``(coefficient, species)``.
+
+    ``tok`` is stripped and non-empty; ``declared`` holds the names of the SPECIES
+    section. The checks run in this order:
+
+    1. A term that is exactly a declared name is that species with coefficient 1,
+       even when a coefficient reading is also possible (``2C2H4(9)`` is the species
+       of that name when it is declared). This is how Cantera's ``ck2yaml`` and
+       RMG-Py read it.
+    2. A term that starts with a decimal number and has more text after it
+       (``0.5 O2``, ``1.5H2``) has a non-integer coefficient and is refused. A lone
+       number such as ``1.5`` is refused the same way.
+    3. Digits, whitespace and a name: the digits are the coefficient. When the
+       digits joined to the name spell a declared species (``2 1-C4H9`` with
+       ``21-C4H9`` declared), the file does not say which is meant and the term is
+       refused, because Cantera and RMG-Py remove the space and would read the
+       joined name.
+    4. Digits directly followed by text: the shortest run of leading digits whose
+       remainder is a declared name is the coefficient (``21-C4H9`` is 2 x
+       ``1-C4H9``). When no remainder is declared the longest run is the
+       coefficient and the rest the name, as it always was.
+    5. Anything else is one species with coefficient 1.
+
+    Only slicing and ``re`` are used, so nothing here can raise ``IndexError``.
+    """
+    if tok in declared:
+        return 1, tok
+    if _REAL_COEFF_RE.match(tok):
+        raise _TermError(
+            f"the term {ascii(tok)} has a non-integer stoichiometric coefficient, "
+            "which tckdb-chemkin does not read"
+        )
+    spaced = _SPACED_COEFF_RE.match(tok)
+    if spaced:
+        digits, name = spaced.group(1), spaced.group(2)
+        if digits + name in declared:
+            raise _TermError(
+                f"the term {ascii(tok)} reads as {int(digits)} x {ascii(name)} or, with the "
+                "space removed as Cantera and RMG read it, as the declared species "
+                f"{ascii(digits + name)}; the file does not say which is meant"
+            )
+        return int(digits), name
+    run = _LEADING_DIGITS_RE.match(tok)
+    if run and run.end() < len(tok):
+        for k in range(1, run.end() + 1):
+            if tok[k:] in declared:
+                return int(tok[:k]), tok[k:]
+        return int(run.group()), tok[run.end() :].strip()
+    return 1, tok
+
+
+def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple[int, str]]:
     """Split one side of a reaction into ``(coefficient, species)`` pairs.
 
-    Handles ``2 H2`` and ``2H2`` stoichiometric prefixes. A bare ``M`` term is
-    left in place here; the caller strips it.
+    Each ``+``-separated term is read by :func:`_split_term` against the declared
+    species names. A bare ``M`` term is left in place here; the caller strips it.
     """
     out: list[tuple[int, str]] = []
     for term in re.split(r"\+", side):
         tok = term.strip()
         if not tok:
             continue
-        m = re.match(r"^(\d+)\s*(.*)$", tok)
-        if m and m.group(2):
-            coeff = int(m.group(1))
-            name = m.group(2).strip()
-        else:
-            coeff = 1
-            name = tok
-        out.append((coeff, name))
+        out.append(_split_term(tok, declared))
     return out
 
 
 def _parse_equation(
     equation: str,
+    declared: frozenset[str] = frozenset(),
 ) -> tuple[list[tuple[int, str]], list[tuple[int, str]], bool, bool, bool, str | None]:
     """Parse a reaction equation string.
 
+    :param declared: The SPECIES names, used to read terms that start with a digit.
     :returns: ``(reactants, products, reversible, is_third_body, is_falloff,
         falloff_collider)`` with the third-body / falloff markers stripped from
         the species lists.
@@ -364,8 +422,8 @@ def _parse_equation(
     lhs = equation[: arrow.start()]
     rhs = equation[arrow.end() :]
 
-    reactants = _split_side(lhs)
-    products = _split_side(rhs)
+    reactants = _split_side(lhs, declared)
+    products = _split_side(rhs, declared)
 
     is_third_body = False
 
@@ -420,8 +478,13 @@ def _aux_keyword(line: str) -> str | None:
 
 def _parse_reactions_block(
     body: list[tuple[int, str]],
+    declared: frozenset[str] = frozenset(),
 ) -> tuple[list[Reaction], str, str]:
-    """Parse a REACTIONS section into reactions + header units."""
+    """Parse a REACTIONS section into reactions + header units.
+
+    ``declared`` is the set of SPECIES names; it decides how a term that starts with
+    a digit is read (see :func:`_split_term`).
+    """
     ea_units = DEFAULT_EA_TOKEN
     a_basis = DEFAULT_A_CONC_BASIS
 
@@ -457,14 +520,19 @@ def _parse_reactions_block(
                     )
                 a, n, ea = (float(t) for t in tokens[-3:])
                 equation = " ".join(tokens[:-3])
-                (
-                    reactants,
-                    products,
-                    reversible,
-                    is_tb,
-                    is_fo,
-                    collider,
-                ) = _parse_equation(equation)
+                try:
+                    (
+                        reactants,
+                        products,
+                        reversible,
+                        is_tb,
+                        is_fo,
+                        collider,
+                    ) = _parse_equation(equation, declared)
+                except _TermError as exc:
+                    raise ChemkinParseError(
+                        f"Reaction section line {no}: {exc} -- {ascii(text.strip())}"
+                    ) from None
                 current = Reaction(
                     reactants=reactants,
                     products=products,
@@ -592,16 +660,21 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     mech = Mechanism()
     raw_line_index: dict[int, str] = {i: raw for i, raw in enumerate(lines, start=1)}
 
+    # SPECIES is read first, whatever the order of the blocks: the declared names
+    # decide how a reaction term that starts with a digit is read.
+    for name, _header_no, body in blocks:
+        if name == "SPECIES":
+            species_raw = [(no, raw_line_index[no]) for no, _t in body if no in raw_line_index]
+            mech.species = _parse_species(species_raw)
+    declared = frozenset(mech.species_names)
+
     for name, header_no, body in blocks:
         if name == "ELEMENTS":
             mech.elements = _parse_elements(body)
-        elif name == "SPECIES":
-            species_raw = [(no, raw_line_index[no]) for no, _t in body if no in raw_line_index]
-            mech.species = _parse_species(species_raw)
         elif name == "THERMO":
             mech.thermo.update(_parse_thermo_block(body))
         elif name == "REACTIONS":
-            reactions, ea_units, a_basis = _parse_reactions_block(body)
+            reactions, ea_units, a_basis = _parse_reactions_block(body, declared)
             mech.reactions = reactions
             mech.ea_units = ea_units
             mech.a_conc_basis = a_basis

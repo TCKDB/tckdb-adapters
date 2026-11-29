@@ -3,6 +3,28 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.12
+
+A reaction term that starts with a digit is read against the declared species. Before, the
+leading digits of every term were taken as the stoichiometric coefficient, so the RMG species
+`1-C11H23(151)` was read as one `-C11H23(151)` and reported as an unmapped species, and with
+both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H4(9)`.
+
+- A term that is exactly a declared species name is that species with coefficient 1, even when
+  a coefficient reading is also possible. Otherwise the shortest run of leading digits whose
+  remainder is a declared species is the coefficient (`21-C4H9` is 2 x `1-C4H9`, and
+  `121-C4H9` is one `21-C4H9` when both are declared). A term whose remainder is not declared is
+  split as before. This is the reading of Cantera's `ck2yaml` and RMG-Py.
+- SPECIES is read before REACTIONS, whatever the order of the blocks in the file.
+- A term with a non-integer coefficient (`0.5 O2`, `1.5H2`) is refused with the line number and
+  the term. It used to be read as a species named `.5 O2` or `.5H2`.
+- A coefficient written with a space (`2 1-C4H9`) is refused when the joined text (`21-C4H9`) is
+  also a declared species, because Cantera and RMG-Py remove the space and read the joined name.
+- The DUPLICATE warnings write a coefficient before a name that starts with a digit with a space
+  (`2 1-C4H9`), so the equation does not read as `21-C4H9`.
+- The payloads of a reaction with such a term change, so a re-upload of such a mechanism is
+  recorded by TCKDB as a new deposit.
+
 ## 0.7.11
 
 The adapter no longer derives a multiplicity from a SMILES. Earlier releases sent radical count +
