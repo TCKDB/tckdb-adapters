@@ -1175,7 +1175,9 @@ def test_any_exception_rdkit_raises_while_building_a_block_is_a_block_problem(mo
     assert isinstance(rmg["CH4(1)"], StructureProblem)
 
 
-@pytest.mark.parametrize("own_function", ["_check_multiplicity", "_number_in_range"])
+@pytest.mark.parametrize(
+    "own_function", ["_check_multiplicity", "_number_in_range", "_formula_from_mol", "_electron_count"]
+)
 def test_an_error_in_the_adapters_own_block_code_is_not_blamed_on_rdkit(monkeypatch, own_function):
     def boom(*_args, **_kwargs):
         raise TypeError("a bug in the adapter")

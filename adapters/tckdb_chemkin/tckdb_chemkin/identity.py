@@ -46,7 +46,7 @@ from __future__ import annotations
 import functools
 import re
 from collections.abc import Collection, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 
 from rdkit import Chem, rdBase
@@ -326,13 +326,26 @@ _BATH_GASES: dict[str, tuple[str, int]] = {
 # ---------------------------------------------------------------------------
 
 
-def _formula_from_mol(mol: Chem.Mol) -> dict[str, int]:
-    """Element symbol (upper-case) -> atom count, including hydrogens."""
+def _atoms_with_hydrogens(mol: Chem.Mol) -> list[tuple[str, int]]:
+    """(upper-case element symbol, atomic number) of every atom of ``mol`` with hydrogens added.
+
+    Only RDKit calls; a caller that wants RDKit's exceptions reported for a block runs the
+    helpers below with that block's name.
+    """
+    return [(a.GetSymbol().upper(), a.GetAtomicNum()) for a in Chem.AddHs(mol).GetAtoms()]
+
+
+def _formula_from_mol(mol: Chem.Mol, rdkit_name: str | None = None) -> dict[str, int]:
+    """Element symbol (upper-case) -> atom count, including hydrogens.
+
+    With ``rdkit_name``, an exception RDKit raises is a problem with that species
+    (:func:`_rdkit_call`); the counting is the adapter's own and is never guarded.
+    """
+    with _rdkit_call(rdkit_name) if rdkit_name is not None else nullcontext():
+        atoms = _atoms_with_hydrogens(mol)
     counts: dict[str, int] = {}
-    mol_h = Chem.AddHs(mol)
-    for atom in mol_h.GetAtoms():
-        sym = atom.GetSymbol().upper()
-        counts[sym] = counts.get(sym, 0) + 1
+    for symbol, _number in atoms:
+        counts[symbol] = counts.get(symbol, 0) + 1
     return counts
 
 
@@ -408,9 +421,14 @@ def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str,
     return mol, Chem.MolToSmiles(mol), Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 
-def _electron_count(mol: Chem.Mol, charge: int) -> int:
-    """Electrons of ``mol`` (hydrogens included) at the given net charge."""
-    return sum(a.GetAtomicNum() for a in Chem.AddHs(mol).GetAtoms()) - charge
+def _electron_count(mol: Chem.Mol, charge: int, rdkit_name: str | None = None) -> int:
+    """Electrons of ``mol`` (hydrogens included) at the given net charge.
+
+    ``rdkit_name`` guards the RDKit call as in :func:`_formula_from_mol`.
+    """
+    with _rdkit_call(rdkit_name) if rdkit_name is not None else nullcontext():
+        atoms = _atoms_with_hydrogens(mol)
+    return sum(number for _symbol, number in atoms) - charge
 
 
 def _multiplicity_from_token(token: str, where: str) -> int:
@@ -608,6 +626,7 @@ def _adjlist_to_species(
                 with _rdkit_call(name):
                     rw.AddBond(idx_map[idx], idx_map[other], bond_type)
 
+    # Only the calls into RDKit are guarded; the adapter's own counting between them is not.
     with _rdkit_call(name):
         mol = rw.GetMol()
         try:
@@ -616,14 +635,16 @@ def _adjlist_to_species(
             raise StructureValueError(
                 f"{label}: RDKit could not sanitise the structure ({_plain(str(exc))})."
             ) from None
-        formula = _formula_from_mol(mol)  # explicit H already present
-        # Drop explicit H to the implicit-count canonical form (matches TCKDB
-        # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
-        # atom) -- RDKit would only warn and leave it unchanged anyway.
-        has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
-        canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
+        atomic_numbers = [a.GetAtomicNum() for a in mol.GetAtoms()]
         charge = Chem.GetFormalCharge(mol)
-        electrons = _electron_count(mol, charge)
+    formula = _formula_from_mol(mol, name)  # explicit H already present
+    # Drop explicit H to the implicit-count canonical form (matches TCKDB
+    # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
+    # atom) -- RDKit would only warn and leave it unchanged anyway.
+    has_heavy = any(number > 1 for number in atomic_numbers)
+    with _rdkit_call(name):
+        canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
+    electrons = _electron_count(mol, charge, name)
     if stated_multiplicity is None:
         multiplicity = total_u + 1
         where = f"Species {ascii(name)} (species dictionary)"
