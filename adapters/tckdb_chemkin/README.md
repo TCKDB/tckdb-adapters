@@ -57,15 +57,18 @@ the dictionary or a comment also knows the name, because the source you chose
 for that name does not state it.
 
 A `MULT=<n>` in a species comment with no `SMILES=` beside it resolves nothing
-by itself: a species no other source knows stays unmapped. When a source does
+by itself: a species no other source knows stays unmapped (or, with
+`--allow-pseudo`, is sent as a pseudo species), and the value is ignored in
+whatever form it is written there. When a source does
 resolve the species (the species map, the dictionary or the bath-gas table), the
 value must equal that source's multiplicity, and a different one is refused
 (`AR ! MULT=3` against the singlet in the bath-gas table). The message names the
 species, the comment and the source it contradicts, and does not say which is
 right. An equal value is accepted silently. The same rule holds for the map and
 the dictionary. A map row is itself a full statement: `AR,[Ar],0,3` is accepted
-and does not contradict the bath-gas table. A `MULT=` that is not a whole number
-of at least 1, or a second `MULT=`, is refused as before.
+and does not contradict the bath-gas table. Beside a source that resolves the
+species, a `MULT=` that is not a whole number of at least 1, or a second `MULT=`,
+is refused too.
 
 A charge in the CSV must agree with the SMILES. When the charge cell is filled
 and differs from the formal charge of the row's SMILES, the row is refused,
@@ -95,8 +98,13 @@ RMG dictionary block that is not an atom line, a `multiplicity N` line or a
 not use them) is an error, as is a block with no label line. So is an atom line
 whose element is not in the periodic table (`R` or `L`) or whose values do not
 fit an atom: unpaired electrons and lone pairs from 0 to 8, a formal charge from
--128 to 127, an isotope from 0 to 65535. A surface site (RMG's element `X`) is
-refused with the message "surface species are not supported". The bond lists of a
+-128 to 127, an isotope from 0 to 65535. A number written with more than six
+digits is refused, and a zero-padded one (`i0000002`) is reported for its digits
+and not for a range. A surface site (RMG's element `X`) is refused with the
+message "surface species are not supported", whatever its bond list looks like
+(RMG writes orders such as `vdW` there). On any other atom a bond order that is
+not `S`, `D`, `T`, `Q` or `B` is refused with a message that says the order is not
+supported. The bond lists of a
 block must agree, as RMG's own reader requires: a bond listed by one atom and not
 by the other, a bond stated with two different orders (`{2,S}` on atom 1 and
 `{1,D}` on atom 2), an atom index used by two atom lines and the same partner
@@ -121,7 +129,7 @@ mechanism does not use were not checked.`; it is not counted as a problem.
 One run reports every problem in the structure inputs, not the first. It checks
 every row of the species map, the dictionary blocks described above and the
 structure comments of the species the mechanism resolves through a comment (and a
-lone `MULT=` of any species). It prints one `IDENTITY ERROR:` report on stderr,
+lone `MULT=` beside a species that a source resolves). It prints one `IDENTITY ERROR:` report on stderr,
 exits with code 2 and uploads nothing. The report states the number of problems
 and groups them under headings: the species map, the dictionary, the structure
 comments, the species with no stated multiplicity, the unmapped species and the

@@ -78,6 +78,18 @@ def _number_in_range(text: str, bounds: tuple[int, int]) -> bool:
     return len(text.lstrip("+-")) <= 6 and bounds[0] <= int(text) <= bounds[1]
 
 
+def _out_of_range(text: str, bounds: tuple[int, int]) -> str:
+    """Why ``text``, a number :func:`_number_in_range` refused, is refused.
+
+    A run of more than six digits is refused because RDKit's fields are narrower than that,
+    but a zero-padded number (``0000002``) is not outside the range: say it has too many digits.
+    """
+    significant = text.lstrip("+-").lstrip("0")
+    if len(significant) <= 6 and bounds[0] <= int(text) <= bounds[1]:
+        return "has too many digits (more than 6, leading zeros included)"
+    return f"is outside the range {bounds[0]} to {bounds[1]}"
+
+
 def _quiet_rdkit(func):
     """Run ``func`` with RDKit's own logging blocked, then restore it.
 
@@ -349,8 +361,8 @@ def _check_smiles_text(smiles: str, where: str) -> None:
         isotope = re.match(r"[0-9]+", content)
         if isotope and not _number_in_range(isotope.group(), _ISOTOPE_RANGE):
             raise StructureValueError(
-                f"{where}: SMILES {ascii(smiles)} states isotope {isotope.group()[:12]} "
-                f"outside the range {_ISOTOPE_RANGE[0]} to {_ISOTOPE_RANGE[1]}."
+                f"{where}: SMILES {ascii(smiles)} states isotope {isotope.group()[:12]}, which "
+                f"{_out_of_range(isotope.group(), _ISOTOPE_RANGE)}."
             )
         charge = re.search(r"([+-])([0-9]+)|([+-])\3*", content)
         if charge:
@@ -360,8 +372,8 @@ def _check_smiles_text(smiles: str, where: str) -> None:
                 text = charge.group(3) + str(len(charge.group(0)))
             if not _number_in_range(text, _CHARGE_RANGE):
                 raise StructureValueError(
-                    f"{where}: SMILES {ascii(smiles)} states a charge outside the range "
-                    f"{_CHARGE_RANGE[0]} to {_CHARGE_RANGE[1]}."
+                    f"{where}: SMILES {ascii(smiles)} states a charge that "
+                    f"{_out_of_range(text, _CHARGE_RANGE)}."
                 )
 
 
@@ -473,6 +485,10 @@ _ATOM_LIKE_RE = re.compile(r"^\s*\d+\s+\S")
 # multiplicity line: ``metal <name>`` and ``facet <name>``.
 _KEYWORD_LINE_RE = re.compile(r"^\s*(?:metal|facet)\s+[A-Za-z0-9_]+\s*$")
 _BOND_RE = re.compile(r"\{(\d+),\s*([SDTQB])\}")
+# An atom line whose element field is RMG's surface site, whatever follows.
+_SURFACE_ATOM_RE = re.compile(r"^\s*\d+\s+(?:\*\d+\s+)?X(?:\s|$)")
+# The order token of each ``{n,order}`` in a bond list, read loosely to name an unread order.
+_BOND_ORDER_TOKEN_RE = re.compile(r"\{\s*\d+\s*,\s*([^{}\s]*)\s*\}")
 
 
 def _adjlist_to_species_checked(
@@ -495,11 +511,6 @@ def _adjlist_to_species_checked(
         if not m:
             raise StructureValueError(f"{label}: malformed adjacency-list atom line {ascii(line)}.")
         element = m.group(2)
-        if element == "X":  # RMG's symbol for a surface site
-            raise StructureValueError(
-                f"{label}: atom line {ascii(line.strip())} is a surface site (element X); "
-                "surface species are not supported."
-            )
         if element not in _ELEMENT_SYMBOLS:
             raise StructureValueError(
                 f"{label}: atom line {ascii(line.strip())} names an element that is not in the periodic table."
@@ -513,7 +524,7 @@ def _adjlist_to_species_checked(
             if text is not None and not _number_in_range(text, bounds):
                 raise StructureValueError(
                     f"{label}: atom line {ascii(line.strip())}: {what} {ascii(text[:12])} "
-                    f"is outside the range {bounds[0]} to {bounds[1]}."
+                    f"{_out_of_range(text, bounds)}."
                 )
         idx = int(m.group(1))
         u = int(m.group(3))
@@ -633,6 +644,13 @@ def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
     atom_lines = []
     stated: int | None = None
     for ln in lines:
+        if _SURFACE_ATOM_RE.match(ln):
+            # Decided on the element field alone, whatever the bond list looks like: RMG writes
+            # bond orders this adapter does not read (vdW, H, numbers) on a surface site.
+            raise StructureValueError(
+                f"Species {ascii(label)} (species dictionary): atom line {ascii(ln.strip())} is a surface "
+                "site (element X); surface species are not supported."
+            )
         if _ATOM_RE.match(ln):
             atom_lines.append(ln)
         elif ln.split(None, 1)[0].lower() == "multiplicity":
@@ -651,6 +669,13 @@ def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
             # lines beside the atoms. They state no spin and nothing here uses them.
             continue
         elif _ATOM_LIKE_RE.match(ln):
+            unread = [t for t in _BOND_ORDER_TOKEN_RE.findall(ln) if t not in _BOND_TYPES]
+            if unread:
+                raise StructureValueError(
+                    f"Malformed adjacency-list atom line in species {ascii(label)}: {ascii(ln.strip())} "
+                    f"(the bond order {ascii(unread[0])} is not supported; the adapter reads S, D, T, Q and B; "
+                    "the line is not skipped, because dropping an atom would change the species)."
+                )
             raise StructureValueError(
                 f"Malformed adjacency-list atom line in species {ascii(label)}: "
                 f"{ascii(ln.strip())} (expected 'index element uN pN cN {{bonds}}'; "
@@ -754,8 +779,8 @@ def parse_species_dictionary(
         are checked and can produce problems (a label repeated among them is a
         problem); every other block is skipped unread, is counted in
         :attr:`SpeciesDictionary.unchecked_blocks` (once per block) and does not
-        appear in the map. A block with no label line cannot be tied to a name, so it
-        is a problem whatever ``names`` is. :func:`dictionary_labels_in_use` gives
+        appear in the map, so resolve only the names that were passed. A block with no
+        label line cannot be tied to a name, so it is a problem whatever ``names`` is. :func:`dictionary_labels_in_use` gives
         the labels a mechanism can use.
     """
     resolved = SpeciesDictionary()
@@ -1007,17 +1032,19 @@ def _lone_mult_problem(
 ) -> StructureProblem | None:
     """A problem for a ``MULT=`` the species' comment states without ``SMILES=``, or ``None``.
 
-    Such a value resolves nothing by itself. It is a statement about the species, so it must
-    be a valid whole number and, when another source resolves the species, equal that
-    source's multiplicity. A source that carries no multiplicity to compare (a species-map
-    row with none, an invalid entry, a pseudo species) is not compared; the species is
+    Such a value resolves nothing by itself, so it matters only beside a source that does
+    resolve the species (the species map, the dictionary or the bath-gas table): there it must
+    be a valid whole number and equal that source's multiplicity. When no source resolved the
+    species, or only a pseudo species stands for it, the value is ignored in any form: the
+    species is unmapped (or sent as a pseudo species). An entry that carries no multiplicity to
+    compare (a species-map row with none, an invalid entry) is not compared; the species is
     reported for that already.
     """
     comment = decl.comment
     if not comment or _COMMENT_SMILES_RE.search(comment):
         return None
     tokens = _COMMENT_MULT_RE.findall(comment)
-    if not tokens or isinstance(found, (MissingMultiplicity, StructureProblem)):
+    if not tokens or not isinstance(found, ResolvedSpecies) or found.source not in _SOURCE_PHRASE:
         return None
     where = f"Species {ascii(decl.name)} (MULT= in the structure comment)"
     try:
@@ -1026,7 +1053,7 @@ def _lone_mult_problem(
         stated = _multiplicity_from_token(tokens[0], where)
     except StructureValueError as exc:
         return StructureProblem(decl.name, "comment", str(exc))
-    if found is None or found.source not in _SOURCE_PHRASE or stated == found.multiplicity:
+    if stated == found.multiplicity:
         return None
     return StructureProblem(
         decl.name,

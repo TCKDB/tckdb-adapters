@@ -73,18 +73,26 @@ either spin state.
   checked.` (`1 block ... was not checked.` for one). The line is not counted as a problem.
 - A surface site (RMG's element `X`) in a block the mechanism uses is refused with the message
   "surface species are not supported", naming the species and the line the block starts on. Other
-  symbols that are not elements (`R`, `L`) keep the "not in the periodic table" message.
+  symbols that are not elements (`R`, `L`) keep the "not in the periodic table" message. An atom
+  line whose element is `X` gets this message whatever its bond list looks like, including bond
+  orders RMG writes on a surface site that the adapter does not read (`vdW`, `H`, numbers). On any
+  other atom a bond order outside `S`, `D`, `T`, `Q`, `B` is still refused, and the message now
+  says the order is not supported.
+- A number with more than six digits in an RMG atom line or a bracket atom is refused, as before. A
+  zero-padded one (`i0000002`, `[0000013C]`) is now reported as having too many digits and not as
+  outside a range it is inside.
 - A `MULT=<n>` in a species comment with no `SMILES=` beside it was ignored. It still resolves
-  nothing by itself (an otherwise unmapped species stays unmapped), but when a source resolves the
+  nothing by itself (an otherwise unmapped species stays unmapped, or is sent as a pseudo species
+  with `--allow-pseudo`, and the value is ignored in any form there), but when a source resolves the
   species (the species map, the dictionary or the bath-gas table) the value must equal that
   source's multiplicity: `AR ! MULT=3` is refused where it used to be sent as a singlet. The message
   names the species, the comment and the source it contradicts and does not say which is right. An
   equal value is accepted silently. A map row is a full statement and wins by priority:
   `AR,[Ar],0,3` is accepted and does not contradict the bath-gas table. A `MULT=` that is not a
-  whole number of at least 1, or a second `MULT=`, is a problem here too. A species with no
+  whole number of at least 1, or a second `MULT=`, is a problem here too, beside such a source
+  only. A species with no
   multiplicity in the map, or whose entry is already a problem, is reported for that and its lone
-  `MULT=` is not compared. A pseudo species (`--allow-pseudo`) has a placeholder multiplicity and
-  is not compared.
+  `MULT=` is not compared.
 - The bond lists of an RMG block must agree, as RMG's own reader requires. Refused, with the
   species, the line the block starts on and the atoms: a bond listed by one atom and not by the
   other, a bond stated with two orders (`{2,S}` on atom 1, `{1,D}` on atom 2; the first used to
@@ -98,8 +106,9 @@ either spin state.
   `--species-map` and `--species-dict`: a file that is missing or unreadable (`OSError`), a file
   that is not valid UTF-8 (`UnicodeDecodeError`; the files are now read as UTF-8 and not in the
   locale's encoding) and a file that does not parse (`ChemkinParseError` and the `ValueError` and
-  `IndexError` the parsers raise for a bad number or a keyword line with too few values). The line
-  names the file, as Python writes its path, and the reason, in ASCII. All files are read before
+  `IndexError` the parsers raise). A reaction-section keyword line with too few values (`LOW / 1 2 /`)
+  is a `ChemkinParseError` that names the line number and the line. The `INPUT ERROR` line names
+  the file, as Python writes its path, and the reason, in ASCII. All files are read before
   any is parsed, so an unreadable file stops the run at once. These used to end in a traceback with
   exit code 1.
 - An RMG dictionary block that RDKit cannot build is a reported problem for that block and not a
