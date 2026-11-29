@@ -322,9 +322,9 @@ def test_a_literal_zero_coefficient_is_read_as_it_always_was(term):
         ("H + H <=> H2  1 0 abc\n", r"line 5.*'abc'"),
         ("H + H <=> H2  1 0 0\n    LOW / 1 x 3 /\n", r"line 6.*'x'"),
         ("H + H <=> H2  1 0 0\n    AR/xyz/\n", r"line 6.*'xyz'"),
-        ("H + H <=> H2  1 0 é\n", r"line 5.*'\\xe9'"),
-        ("H + H <=> H2  1 0 0\n    LOW / 1 é 3 /\n", r"line 6.*'\\xe9'"),
-        ("H + H <=> H2  1 0 0\n    AR/é/\n", r"line 6.*'\\xe9'"),
+        ("H + H <=> H2  1 0 \u00e9\n", r"line 5.*'\\xe9'"),
+        ("H + H <=> H2  1 0 0\n    LOW / 1 \u00e9 3 /\n", r"line 6.*'\\xe9'"),
+        ("H + H <=> H2  1 0 0\n    AR/\u00e9/\n", r"line 6.*'\\xe9'"),
     ],
 )
 def test_a_number_that_is_not_one_is_a_parse_error_naming_the_line_and_the_token(line, fragment):
@@ -340,7 +340,7 @@ def test_a_number_that_is_not_one_is_a_parse_error_naming_the_line_and_the_token
 def test_a_thermo_card_with_too_few_coefficients_names_the_species_in_ascii():
     from tckdb_chemkin.parser import ChemkinParseError
 
-    head = "café".ljust(24) + "H   2".ljust(20) + "G" + "   300.000  3000.000  1000.00"
+    head = "caf\u00e9".ljust(24) + "H   2".ljust(20) + "G" + "   300.000  3000.000  1000.00"
     card = "\n".join([head.ljust(79) + "1", "1.0 2.0".ljust(79) + "2", "1.0 2.0 3.0 4.0 5.0".ljust(79) + "3", "1.0 2.0 3.0 4.0".ljust(79) + "4"])
     with pytest.raises(ChemkinParseError, match=r"NASA thermo card for 'caf\\xe9' \(line \d+\) has \d+ coefficients") as exc:
         parse_thermo_file("THERMO ALL\n   300.000  1000.000  3000.000\n" + card + "\nEND\n")
