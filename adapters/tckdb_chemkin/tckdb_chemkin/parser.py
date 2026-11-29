@@ -359,7 +359,8 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
        joined name. (``2 1.2-C4H6`` is 2 x ``1.2-C4H6``.)
     5. A term that starts with digits and has text after them, with no declared
        remainder: the longest run is the coefficient and the rest the name, as it
-       always was (so ``0H2`` is 0 x ``H2``).
+       always was (so ``0H2`` is split into 0 and ``H2``; :func:`_split_side` refuses
+       a coefficient of 0).
     6. Anything else, including a term of only digits and a term that starts with a
        non-ASCII digit, is one species with coefficient 1.
 
@@ -399,13 +400,23 @@ def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple
 
     Each ``+``-separated term is read by :func:`_split_term` against the declared
     species names. A bare ``M`` term is left in place here; the caller strips it.
+
+    :raises _TermError: when a term has a stoichiometric coefficient of 0. The reaction
+        would not be the one written if the term were dropped, and TCKDB cannot store a
+        participant that takes part 0 times.
     """
     out: list[tuple[int, str]] = []
     for term in re.split(r"\+", side):
         tok = term.strip()
         if not tok:
             continue
-        out.append(_split_term(tok, declared))
+        coeff, name = _split_term(tok, declared)
+        if coeff == 0:
+            raise _TermError(
+                f"the term {ascii(tok)} has a stoichiometric coefficient of 0, "
+                "which tckdb-chemkin does not read"
+            )
+        out.append((coeff, name))
     return out
 
 

@@ -160,6 +160,21 @@ class Reaction:
         return [name for _, name in self.products]
 
     @property
+    def reactant_occurrences(self) -> list[str]:
+        """One reactant name per occurrence, in the order written.
+
+        A term with a coefficient contributes its name that many times, in place:
+        ``2H2+O2`` gives ``["H2", "H2", "O2"]`` and ``H+O2+H`` gives ``["H", "O2", "H"]``.
+        The result is as long as :attr:`molecularity`.
+        """
+        return [name for coeff, name in self.reactants for _ in range(coeff)]
+
+    @property
+    def product_occurrences(self) -> list[str]:
+        """One product name per occurrence, in the order written (see :attr:`reactant_occurrences`)."""
+        return [name for coeff, name in self.products for _ in range(coeff)]
+
+    @property
     def molecularity(self) -> int:
         """Reactant-side molecularity (sum of stoichiometric coefficients).
 
