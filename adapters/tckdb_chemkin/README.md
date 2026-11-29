@@ -45,14 +45,19 @@ species.
 The adapter never derives a multiplicity from a SMILES, because one structure
 can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
 comment without a multiplicity stops the run before anything is uploaded when
-the mechanism uses that species through the map or the comment (a row for a
-species the mechanism does not use blocks nothing); the error lists every
-affected species with its CSV row or species name and says where to add the
-value. A stated multiplicity must be a whole number of at
-least 1 whose parity fits the electron count at the charge that is sent. An RMG
+the mechanism uses that species through the map or the comment; the error lists
+every affected species with its CSV row or species name and says where to add
+the value. Only a missing multiplicity on a row for a species the mechanism does
+not use blocks nothing: every row of the map is checked, so an invalid row (a
+SMILES RDKit cannot read, a charge that disagrees with the SMILES, a stated
+multiplicity that does not fit) stops the run whether or not the mechanism uses
+the species. A stated multiplicity must be a whole number of at
+least 1 whose parity fits the electron count at the charge that is sent, and it
+may not exceed the electron count + 1. An RMG
 dictionary states the multiplicity by its `multiplicity N` line, which is used
-and checked; for a block with no line, the format's own rule applies
-(unpaired electrons + 1). A CSV row without a multiplicity is refused even when
+and checked; the RMG rule applies to it: the line may not exceed the unpaired
+electrons the atom lines state + 1. For a block with no line, the format's own
+rule applies (unpaired electrons + 1). A CSV row without a multiplicity is refused even when
 the dictionary or a comment also knows the name, because the source you chose
 for that name does not state it.
 
@@ -165,15 +170,28 @@ to the list as a `StructureProblem` (from `tckdb_chemkin.identity`) and stored i
 the returned map under its species name, where it is never used as a species.
 Give the same list to `IdentityResolver(problems=...)`, and `resolve_mechanism`
 raises one `IdentityResolutionError` with everything (its `.problems`,
-`.unmapped`, `.missing_multiplicity` and `.mismatches`).
+`.unmapped`, `.missing_multiplicity` and `.mismatches`). The values of the map
+`parse_species_map_csv` returns can be a `ResolvedSpecies`, a
+`MissingMultiplicity` (a row with no multiplicity) or a `StructureProblem` (an
+invalid row); the values of the dictionary map are a `ResolvedSpecies` or a
+`StructureProblem`. A value that is not a species cannot be sent: the resolver
+reports it. `IdentityResolver.resolve_one` raises `IdentityResolutionError` for
+such a name. `species_from_smiles(name, smiles, charge=None, *, multiplicity)`
+requires `multiplicity` as a keyword argument; the adapter derives none. The
+multiplicity and the charge must be integers (not a `bool`, a float or a string),
+and an invalid value raises `StructureValueError` (a `ValueError`, importable from
+`tckdb_chemkin.identity`).
 
 Without `names`, `parse_species_dictionary` checks every block. Pass
 `names=dictionary_labels_in_use(mech, csv_map)` (from `tckdb_chemkin.identity`;
 `csv_map` is the result of `parse_species_map_csv`, and may be omitted) to check
 only the blocks the mechanism uses, as the command does. The returned map is a
 `dict` subclass, `SpeciesDictionary`, whose `unchecked_blocks` attribute is the
-number of blocks that were skipped (once per block, 0 without `names`); a skipped
-label is not in the map.
+number of blocks that were skipped (once per block, 0 without `names`), and whose
+`unchecked_labels` attribute is the set of their labels. A skipped label is not in
+the map, and `IdentityResolver` reports such a name as a problem (unless the species
+map has a row for it) instead of resolving it from a comment, the bath-gas table or
+a pseudo species.
 
 ## Links
 

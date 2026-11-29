@@ -5,161 +5,199 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.11
 
-The adapter no longer derives a multiplicity from a SMILES. Earlier releases sent radical count +
-1 when a species-map row or a `SMILES=` comment stated none, which made `O=O` a singlet and
-`[C]=O` a triplet. This release refuses those inputs instead, because the same structure can be
-either spin state.
+The adapter no longer derives a multiplicity from a SMILES, and it checks the structure inputs
+(species map, RMG dictionary, structure comments) instead of passing doubtful values on. One run
+reports every problem it finds in them and uploads nothing.
 
-- A species-map row with no fourth column, or a `SMILES=` comment with no `MULT=`, stops the run
-  before any upload. The error lists every affected species in one message, names the CSV row or
-  the SPECIES entry, and says where to add the value; it names no value. A map row without a
-  multiplicity that the mechanism does not use does not block the run. A row without a
-  multiplicity is refused even when the RMG dictionary, a comment or the bath-gas table also
-  knows the name.
-- The multiplicity in a map row is validated like `MULT=`: a whole number of at least 1 whose
-  parity fits the electron count at the charge that is sent.
-- A charge in a map row must equal the formal charge of the row's SMILES. A filled charge cell
-  that differs (`X,[CH3],1,1`) is refused, where it used to override the SMILES and describe a
-  different species. The message does not say which of the two is wrong. A row with no
-  multiplicity is checked too. An empty cell still takes the formal charge. `species_from_smiles` applies the same rule to
-  its `charge` argument. The charge cell takes ASCII digits with an optional sign.
-- A SMILES (a map row, a `SMILES=` comment, `species_from_smiles`) is refused when it is empty or
-  contains a character outside the SMILES alphabet: ASCII letters and digits and
-  `[ ] ( ) = # $ : / \ @ + - . % < >`. RDKit reads the start of a string and drops the rest, so
-  `CC` followed by stray characters, a space or a tab used to upload as ethane. The check is by
-  character only; RDKit still does the parsing. `<` and `>` are in the alphabet because RDKit
-  writes and reads a dative bond (`->`, `<-`). `~` (a SMARTS any-bond RDKit also reads) is refused.
-  A wildcard atom (`*`, `[*]`) is refused with the message that a wildcard atom is not a species;
-  an atom-map number (`[CH3:1]`) is accepted. `--allow-pseudo` does not go through this check.
-  The isotope and charge a bracket atom states must fit what RDKit stores (isotope 0 to 65535,
-  charge -128 to 127): RDKit wraps `[70000C]` to isotope 4464 and `[C+300]` to charge 44, so the
-  text is checked, not the parsed value.
-- An RMG dictionary's `multiplicity N` line is now used. It was ignored. It must be one whole
-  number, fit the electron count and not exceed the unpaired electrons + 1. A block with no
-  line still takes unpaired electrons + 1, the rule the RMG format defines. A species whose line
-  differs from unpaired electrons + 1 now builds a different payload and so a different
-  idempotency key.
-- A stated multiplicity above the electron count + 1 is refused. Multiplicity tokens accept ASCII
-  digits only.
-- Input that states two things is refused instead of resolved by position: a second species-map
-  row for a name (the last row used to win) and a comment with more than one `MULT=` or `SMILES=`
-  token (the first used to win).
-- A line in an RMG dictionary block that is not an atom line, a `multiplicity N` line or a
-  `metal`/`facet` line is refused (it was ignored, so a mistyped `mult 1` fell back to unpaired
-  electrons + 1), and so is a block with no label line. A leading byte-order mark in the CSV or
-  the dictionary is ignored.
-- One run reports every problem in the structure inputs, not the first. `tckdb-chemkin-import`
-  checks every row of the species map, the dictionary blocks the mechanism uses (see below) and the
-  structure comments of the species the mechanism resolves through a comment. It prints one
-  `IDENTITY ERROR:` report to stderr and exits with code 2 before any
-  upload. The report gives the number of problems and groups them under headings (species map,
-  dictionary, structure comments, multiplicity not stated, unmapped species, formula mismatches
-  of the species that did resolve), in a fixed order, in ASCII, and suggests no multiplicity or
-  charge. A row or block with a problem is not used and does not fall through to a
-  lower-priority source, and its species is not also reported as unmapped. An unreadable value
-  found while the mechanism is normalised (for example an unknown units token) still prints one
-  `INPUT ERROR:` line; the CLI resolves structure identity first, so that line cannot hide the
-  structure report. Both used to end in a traceback or stop at the first problem.
-- Only the dictionary blocks the mechanism uses are checked, so a gas-phase mechanism can be given
-  a dictionary that also holds surface species (element `X`). A block is used when its label is a
+### Multiplicity
+
+- 0.7.10 sent unpaired electrons + 1 for a species-map row with no fourth column and for a
+  `SMILES=` comment with no `MULT=`, so `O=O` became a singlet and `[C]=O` a triplet. Both are
+  refused: one structure can be either spin state. The error lists every affected species, names
+  the CSV row or the SPECIES entry, says where to add the value, and names no value. A row with no
+  multiplicity for a species the mechanism does not use blocks nothing. A row with no
+  multiplicity is refused when the mechanism uses the species, even if the RMG dictionary, a
+  comment or the bath-gas table also knows the name.
+- A stated multiplicity (a map row, `MULT=`, an RMG `multiplicity` line) must be a whole number
+  written with ASCII digits, at least 1, whose parity fits the electron count at the charge that is
+  sent, and not above the electron count + 1. 0.7.10 checked only `MULT=`, and only for a whole
+  number and parity; a map row took any integer (`0`, `-1`, a wrong parity, a value above the
+  electron count, `1_0` as 10), and `MULT=` took `MULT=5` on H2 and digits of other scripts.
+- An RMG `multiplicity N` line is used. 0.7.10 ignored it and always took unpaired electrons + 1. The
+  line must be one whole number, valid as above, and not above unpaired electrons + 1. A block with
+  no line takes unpaired electrons + 1, the rule the RMG format defines.
+
+### Species map (CSV)
+
+- A charge cell must equal the formal charge of the row's SMILES (`X,[CH3],1,2` is refused; 0.7.10
+  let the cell override the SMILES). The message does not say which of the two is wrong. A row
+  with no multiplicity is checked too. An empty cell takes the formal charge. The cell takes an
+  optional sign and ASCII digits (0.7.10 read `1_0` as 10, and digits of other scripts).
+- A second row for a name is refused (in 0.7.10 the last row won).
+- A non-empty cell after the fourth (`O2,O=O,0,3,extra`) is refused, naming the row and the cell
+  position (0.7.10 ignored it). Trailing empty cells (`O2,O=O,0,3,,`) are accepted.
+- A leading byte-order mark is ignored (in 0.7.10 it became part of the first species name, or
+  made a header row fail with a bare `ValueError`).
+- Every row is checked, including rows for species the mechanism does not use. Only a missing
+  multiplicity is allowed on such a row.
+
+### SMILES
+
+- A SMILES (a map row, a `SMILES=` comment, `species_from_smiles`) may contain only ASCII letters
+  and digits and `[ ] ( ) = # $ : / \ @ + - . % < >`. An empty SMILES and any other character are
+  refused. 0.7.10 let RDKit read the start of the string and drop the rest: `CC xyz` became `CC`,
+  a non-ASCII letter after `C` was dropped, and an empty string was accepted. `<` and `>` are allowed for RDKit's dative
+  bond (`->`, `<-`). `~` (a SMARTS any-bond that RDKit also reads) is refused.
+- A wildcard atom (`*`, `[*]`) is refused with the message that a wildcard atom is not a species
+  (0.7.10 accepted it).
+- The isotope of a bracket atom must be 0 to 65535 and its charge -128 to 127, checked on the text.
+  0.7.10 let RDKit wrap the value: `[70000C]` became isotope 4464, `[1234567C]` isotope 54919,
+  `[C+300]` charge 44 and `[C-129]` charge +127.
+
+### RMG species dictionary
+
+- Only the blocks the mechanism uses are checked, so a gas-phase mechanism can be given a
+  dictionary that also holds surface species (element `X`); 0.7.10 read every block, and such a
+  dictionary ended in a traceback with a C++ stack trace. A block is used when its label is a
   species name of the mechanism (declared in SPECIES, or used in a reaction, an efficiency list or
-  as a fall-off collider) and the species map
-  has no row for that name; a map row, valid or not, wins its name, so the dictionary block under
-  it is not used. A block that is not used is not read: it is never a problem and never a species.
-  A label that names more than one block is refused when the mechanism uses it and skipped when it
-  does not. A block with no label line cannot be tied to a name, so it is always a problem. When
-  blocks were skipped, the command prints one line on stderr after any report, on a successful
-  run and on a failed one: `Species dictionary: 3 blocks the mechanism does not use were not
-  checked.` (`1 block ... was not checked.` for one). The line is not counted as a problem.
-- A surface site (RMG's element `X`) in a block the mechanism uses is refused with the message
-  "surface species are not supported", naming the species and the line the block starts on. Other
-  symbols that are not elements (`R`, `L`) keep the "not in the periodic table" message. An atom
-  line whose element is `X` gets this message whatever its bond list looks like, including bond
-  orders RMG writes on a surface site that the adapter does not read (`vdW`, `H`, numbers), and
-  wherever the line sits in the block: RMG writes the adsorbate first and `X` last, and a
-  malformed line before it does not hide the message. An atom label written `*` with no digits is
-  accepted on that line. On any other atom a bond order outside `S`, `D`, `T`, `Q`, `B` is still
-  refused, and the message now says the order is not supported (or that it is empty, for `{2,}`).
-- A block the mechanism uses that has a label and no atom line (`AR` and a `multiplicity 3` line,
-  or a label alone) is a problem naming the species and the line the block starts on. It used to
-  be dropped, so the name fell through to a lower source: `AR` went to the bath-gas table as a
-  singlet and an unknown name to a pseudo species under `--allow-pseudo`. A block of that shape the
-  mechanism does not use is still skipped and counted.
-- Messages the mechanism parser raises that quote the input (a reaction or auxiliary line, an
-  equation, a species name on a thermo card) are ASCII: a non-ASCII character is written as an
-  escape.
-- A number with more than six digits in an RMG atom line or a bracket atom is refused, as before. A
-  zero-padded one (`i0000002`, `[0000013C]`) is now reported as having too many digits and not as
-  outside a range it is inside.
-- A `MULT=<n>` in a species comment with no `SMILES=` beside it was ignored. It still resolves
-  nothing by itself (an otherwise unmapped species stays unmapped, or is sent as a pseudo species
-  with `--allow-pseudo`, and the value is ignored in any form there), but when a source resolves the
-  species (the species map, the dictionary or the bath-gas table) the value must equal that
-  source's multiplicity: `AR ! MULT=3` is refused where it used to be sent as a singlet. The message
-  names the species, the comment and the source it contradicts and does not say which is right. An
-  equal value is accepted silently. A map row is a full statement and wins by priority:
-  `AR,[Ar],0,3` is accepted and does not contradict the bath-gas table. A `MULT=` that is not a
-  whole number of at least 1, or a second `MULT=`, is a problem here too, beside such a source
-  only. A species with no
-  multiplicity in the map, or whose entry is already a problem, is reported for that and its lone
-  `MULT=` is not compared.
-- The bond lists of an RMG block must agree, as RMG's own reader requires. Refused, with the
-  species, the line the block starts on and the atoms: a bond listed by one atom and not by the
-  other, a bond stated with two orders (`{2,S}` on atom 1, `{1,D}` on atom 2; the first used to
-  win), an atom index used by two atom lines and the same partner listed twice on one atom (RMG's
-  reader does not check the last two, but its writer never produces them).
-- A species-map row with a non-empty cell after the fourth (`O2,O=O,0,3,extra`) is refused, naming
-  the row and the cell position. Trailing empty cells (`O2,O=O,0,3,,`) are accepted. A header row
-  is recognised by its first two cells, `name` and `smiles`, and skipped whatever follows.
+  as a fall-off collider) and the species map has no row for that name; a map row, valid or not,
+  wins its name, so the dictionary block under it is not used. A block that is not used is not
+  read: it is never a problem and never a species. The command counts the skipped blocks and, when
+  there are any, prints one line on stderr after any report, on a successful run and on a failed
+  one: `Species dictionary: 3 blocks the mechanism does not use were not checked.` (`1 block ...
+  was not checked.` for one). The line is not a problem.
+- A block the mechanism uses never falls through to a lower-priority source (a comment, the
+  bath-gas table, a pseudo species). A block with a problem is not used, and its species is not
+  also reported as unmapped.
+- A label that names more than one block is refused when the mechanism uses it, identical blocks
+  included, and skipped when it does not (in 0.7.10 the last block won silently). The one problem
+  names the label and every block's starting line, and none of the blocks is used.
+- A block with no label line (its first line is an atom line or a `multiplicity` line) is always a
+  problem, because it cannot be tied to a name. 0.7.10 took the first atom line as the label and
+  lost that atom.
+- A block with a label and no atom line (`AR` with a `multiplicity 3` line, a label alone, a title
+  line, a stray `END`) was dropped in 0.7.10, so its name fell through to the bath-gas table (`AR`
+  became a singlet) or, under `--allow-pseudo`, to a pseudo species. When the mechanism uses it,
+  it is now a problem. In a whole-file parse (`parse_species_dictionary` without `names`) such a
+  block is refused whether or not anything uses it, so the library refuses a title line or a stray
+  `END`, where the command skips it as an unused block. A label-only block beside a real block
+  with the same label is refused as a repeated label (in 0.7.10 the real block was used).
+- A line after the label that is not an atom line, a `multiplicity N` line or a `metal`/`facet`
+  line is refused. 0.7.10 ignored it, so a mistyped `mult 1` fell back to unpaired electrons + 1.
+- The values of an atom line must fit an atom: unpaired electrons and lone pairs 0 to 8, formal
+  charge -128 to 127, isotope 0 to 65535, and no number of more than six digits, leading zeros
+  included. In 0.7.10 RDKit raised `OverflowError` for `u-1` or a 23-digit number, and wrapped or
+  took the rest: `u9` gave multiplicity 10, `c+300` charge 44, `i70000` isotope 4464, `i65536`
+  isotope 0, `i0000002` isotope 2, and lone pairs were not read at all.
+- An element that is not in the periodic table (`R`, `L`) is refused with that message (0.7.10
+  raised `RuntimeError` with a C++ stack trace). A surface site (element `X`) is refused with
+  "surface species are not supported", naming the species and the line the block starts on,
+  whatever the atom's bond list looks like (RMG writes orders such as `vdW` on a surface site) and
+  wherever the line sits in the block (RMG writes the adsorbate first and `X` last). 0.7.10 raised
+  the same `RuntimeError` for a plain `X` and a generic "malformed atom line" for an `X` with `vdW`.
+- On any other atom, a bond order outside `S`, `D`, `T`, `Q`, `B` is named in the message
+  (`'vdW' is not supported`, or "is empty" for `{2,}`); 0.7.10 refused the line too but said only
+  that it was malformed.
+- The bond lists of a block must agree, as RMG's own reader requires. Refused, naming the species,
+  the line the block starts on and the atoms: a bond listed by one atom and not by the other, a
+  bond stated with two orders (`{2,S}` on atom 1, `{1,D}` on atom 2), an atom index used by two
+  atom lines, the same partner listed twice on one atom, a bond to an atom that no line defines
+  and a bond to the atom itself. 0.7.10 accepted the first, third and fourth, took the first order
+  of two, and raised `KeyError` and `RuntimeError` for the last two.
+- A block RDKit cannot build is a problem for that block: an impossible valence, a kekulisation
+  failure, and any `OverflowError`, `RuntimeError`, `TypeError`, `ValueError` or Boost
+  `ArgumentError` RDKit raises while the block is built (0.7.10 ended in a traceback). Only the
+  calls into RDKit are guarded, so a bug in the adapter's own code is not reported as RDKit's.
+  RDKit's own stderr output (parse errors, warnings, a C++ stack trace) is blocked while a
+  structure is parsed.
+- A problem in a block names the line the block starts on. A leading byte-order mark is ignored (in
+  0.7.10 it became part of the first label).
+
+### Structure comments
+
+- `SMILES=` must be a whole token: `CANONICAL_SMILES=C` is not it (0.7.10 read it as `SMILES=C`).
+- A comment with more than one `SMILES=` or more than one `MULT=` token is refused (0.7.10 used the
+  first).
+- A `MULT=<n>` with no `SMILES=` beside it was ignored in 0.7.10 (`AR ! MULT=3` was sent as a
+  singlet). It still resolves nothing by itself: an otherwise unmapped species stays unmapped, or
+  is sent as a pseudo species with `--allow-pseudo`, and the value is ignored in any form there.
+  When a source resolves the species (the species map, the dictionary or the bath-gas table), the
+  value must equal that source's multiplicity; a different one is refused, naming the species, the
+  comment and the source, and not saying which is right. An equal value is accepted silently. A
+  map row is a full statement and wins by priority: `AR,[Ar],0,3` is accepted and does not
+  contradict the bath-gas table. Beside such a source, a `MULT=` that is not a whole number of at
+  least 1, or a second `MULT=`, is a problem too. A species whose map row states no multiplicity,
+  or whose entry is already a problem, is reported for that and its lone `MULT=` is not compared.
+
+### Errors and the command line
+
+- One run reports every problem in the structure inputs. `tckdb-chemkin-import` checks every row of
+  the species map, the dictionary blocks the mechanism uses and the structure comments of the
+  species resolved through a comment, prints one `IDENTITY ERROR:` report on stderr, exits with
+  code 2 and uploads nothing. 0.7.10 stopped at the first invalid row or block, usually with a
+  traceback, and joined the unmapped species and the formula mismatches with ` | `. The report
+  gives the number of problems and groups them under headings in a fixed order (species map,
+  dictionary, structure comments, multiplicity not stated, unmapped species, formula mismatches of
+  the species that did resolve), in ASCII, and suggests no multiplicity or charge.
 - An input file that cannot be used prints one `INPUT ERROR:` line on stderr and exits with code 2,
-  with no traceback and nothing uploaded. It covers the mechanism, `--thermo`, `--transport`,
-  `--species-map` and `--species-dict`: a file that is missing or unreadable (`OSError`), a file
-  that is not valid UTF-8 (`UnicodeDecodeError`; the files are now read as UTF-8 and not in the
-  locale's encoding) and a file that does not parse (`ChemkinParseError` and the `ValueError` and
-  `IndexError` the parsers raise). A reaction-section keyword line with too few values (`LOW / 1 2 /`)
-  is a `ChemkinParseError` that names the line number and the line. The `INPUT ERROR` line names
-  the file, as Python writes its path, and the reason, in ASCII. All files are read before
-  any is parsed, so an unreadable file stops the run at once. These used to end in a traceback with
-  exit code 1.
-- An RMG dictionary block that RDKit cannot build is a reported problem for that block and not a
-  traceback: an impossible valence, an element that is not in the periodic table (`R` or `L`), a
-  bond to an atom that no line defines or to itself, an unpaired-electron or
-  lone-pair count outside 0 to 8, a formal charge outside -128 to 127, an isotope outside 0 to
-  65535 (RDKit raised `OverflowError` or wrapped the value for these), and any `OverflowError`,
-  `RuntimeError`, `TypeError`, `ValueError` or Boost `ArgumentError` RDKit raises while the block
-  is built. RDKit's own stderr output (parse errors, a C++ stack trace for an unknown element) is
-  blocked while the adapter parses a structure and restored afterwards. A problem in a block
-  names the line the block starts on.
-- A label that names more than one dictionary block is refused when the mechanism uses it,
-  identical blocks included (the last block used to win silently). The one problem names the label
-  and every block's starting line, and none of the blocks is used.
-- Public API. `parse_species_map_csv(text, problems=None)` and
-  `parse_species_dictionary(text, problems=None, *, names=None)` take an optional list. With none,
-  a file with any invalid row or block raises one `IdentityResolutionError` (a `ValueError`, as
-  before) that lists every one of them, instead of the first. With a list, each invalid row or block is
-  appended to it as a `StructureProblem` and stored in the returned map under its species name
-  (the map's value type widens to include `StructureProblem`), and nothing is raised.
-  `IdentityResolver` has a `problems` field for that list and `resolve_mechanism` raises one
-  `IdentityResolutionError` with everything; the resolver also raises for a used species whose
-  entry is a `StructureProblem` when it was not given the list. The CSV map's values can also be
-  `MissingMultiplicity` (a row with no multiplicity). `IdentityResolutionError` has
-  `missing_multiplicity` and `problems` arguments and attributes beside `unmapped` and
-  `mismatches`, and its message is the grouped report (it used to join the groups with ` | `).
-  `StructureProblem` and `MissingMultiplicity` are importable from `tckdb_chemkin.identity`.
-- Public API for the dictionary scope. `parse_species_dictionary` without `names` checks every
-  block, as before. With `names`, a collection of labels, it checks only those blocks and skips
-  the rest unread. It returns a `SpeciesDictionary` (a `dict` subclass, importable from
-  `tckdb_chemkin.identity`) whose `unchecked_blocks` is the number of skipped blocks, counted once
-  per block, 0 without `names`. `dictionary_labels_in_use(mech, csv_map=None)` gives the labels a
-  mechanism can use, which is what the command passes as `names`.
-  `resolve_one` raises `IdentityResolutionError` for a CSV row or a comment with no
-  multiplicity and for an invalid entry; a structure comment with an invalid value no longer
-  raises a bare `ValueError` from it.
-- `species_from_smiles` takes `multiplicity` as a required keyword argument and checks it. The
-  bath-gas table states its multiplicities.
-- `--allow-pseudo` help states that a pseudo species is sent with charge 0 and multiplicity 1 and
-  that these are placeholders the adapter fills in, not properties of the lumped species. The
+  with no traceback and nothing uploaded (0.7.10 ended in a traceback with exit code 1). It covers
+  the mechanism, `--thermo`, `--transport`, `--species-map` and `--species-dict`: a file that is
+  missing or unreadable, a file that is not valid UTF-8, and a file that does not parse. The line
+  names the file, as Python writes its path, and the reason, in ASCII. Every file is read before any
+  is parsed. Files are read as UTF-8; 0.7.10 used the locale's encoding, so a UTF-8 file failed to
+  decode under a non-UTF-8 locale.
+- A reaction-section keyword line with too few values (`LOW / 1 2 /`) is a `ChemkinParseError` that
+  names the line number and the line (0.7.10 raised `IndexError`, a traceback).
+- An unreadable value found while the mechanism is normalised (an unknown units token) prints an
+  `INPUT ERROR:` line (0.7.10 ended in a traceback). The command resolves structure identity first,
+  so that line cannot hide the structure report.
+- Parser messages that quote the input (a reaction line, an auxiliary line, a species name on a
+  thermo card) are ASCII: a non-ASCII character is written as an escape.
+- The `--allow-pseudo` help states that a pseudo species is sent with charge 0 and multiplicity 1
+  and that these are placeholders the adapter fills in, not properties of the lumped species. The
   behaviour is unchanged.
+
+### Python API
+
+- `species_from_smiles(name, smiles, charge=None, *, multiplicity, source="csv", where=None)`
+  takes `multiplicity` as a required keyword argument (0.7.10: optional, derived from the SMILES)
+  and validates it as above. `multiplicity` and `charge` must be integers (not a `bool`, a float or
+  a string); anything else raises `StructureValueError` naming the species and the value. A charge
+  that differs from the SMILES' formal charge is refused (0.7.10 overrode it). The bath-gas table
+  states its multiplicities.
+- `parse_species_map_csv(text, problems=None)` and
+  `parse_species_dictionary(text, problems=None, *, names=None)`. With no list, a file with any
+  invalid row or block raises one `IdentityResolutionError` (a `ValueError`) that lists every one of
+  them (0.7.10 raised at the first, as a `ValueError`, `KeyError` or `RuntimeError`). With a list,
+  each invalid row or block is appended to it as a `StructureProblem` and stored in the returned
+  map under its species name, and nothing is raised. The values of the species map can be
+  `ResolvedSpecies`, `MissingMultiplicity` (a row with no multiplicity) or `StructureProblem`; the
+  values of the dictionary map are `ResolvedSpecies` or `StructureProblem`.
+- `names`, a collection of labels, makes `parse_species_dictionary` check only the blocks with
+  those labels and skip the rest unread. Without `names` every block is checked.
+  The result is a `SpeciesDictionary` (a `dict` subclass) whose `unchecked_blocks` is the number of
+  skipped blocks, counted once per block (0 without `names`) and whose `unchecked_labels` is the set
+  of their labels. `IdentityResolver` returns a problem for a name in `unchecked_labels` that the
+  species map has no row for, instead of resolving it from a comment, the bath-gas table or a
+  pseudo species: the dictionary has a block for it that nobody checked. A species-map row still
+  wins its name, and a plain `dict` still works as `rmg_dict`. `dictionary_labels_in_use(mech,
+  csv_map=None)` gives the labels a mechanism can use, which is what the command passes as `names`.
+- `IdentityResolver` has a `problems` field for the list the parsers collected, and
+  `resolve_mechanism` raises one `IdentityResolutionError` with everything. When it was not given
+  the list, it still raises for a used species whose entry is a `StructureProblem`.
+  `resolve_one` raises `IdentityResolutionError` for a map row or a comment with no multiplicity
+  (0.7.10 returned a species with a derived multiplicity) and for an invalid entry (an invalid
+  comment value raised a bare `ValueError`).
+- `IdentityResolutionError(unmapped, mismatches, missing_multiplicity, problems)` has those four
+  arguments and attributes, and a `count`. Its message is the grouped report (0.7.10 joined the
+  groups with ` | `).
+- `StructureProblem`, `MissingMultiplicity`, `StructureValueError` (a `ValueError`) and
+  `SpeciesDictionary` are importable from `tckdb_chemkin.identity`.
+
+### Payloads
+
+- A species whose RMG `multiplicity` line differs from unpaired electrons + 1 builds a different
+  identity payload, and so a different idempotency key for its thermo record, than 0.7.10 did.
 
 ## 0.7.10
 
