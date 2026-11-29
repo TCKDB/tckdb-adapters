@@ -573,6 +573,69 @@ def test_a_keyword_line_with_too_few_values_names_the_line_and_its_text(tmp_path
     assert "list index out of range" not in err
 
 
+# --- a thermo card the parser cannot read ------------------------------------------------------
+
+_NE_CARD = (
+    "PS_scission_tail_2_mu0        Ne  1               G   200.000  6000.000 1000.00      1\n"
+    " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2\n"
+    "-7.45375000E+02 3.35532000E+00 2.50000000E+00 0.00000000E+00 0.00000000E+00    3\n"
+    " 0.00000000E+00 0.00000000E+00-7.45375000E+02 3.35532000E+00                   4\n"
+)
+_HE_CARD = (
+    "He                      He  1               G   200.000  6000.000 1000.00      1\n"
+    " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2\n"
+    "-7.45375000E+02 9.28724000E-01 2.50000000E+00 0.00000000E+00 0.00000000E+00    3\n"
+    " 0.00000000E+00 0.00000000E+00-7.45375000E+02 9.28724000E-01                   4\n"
+)
+_THERMO_HEAD = "THERMO ALL\n   300.000  1000.000  5000.000\n"
+
+
+def test_a_thermo_card_that_cannot_be_read_is_one_input_error_line_naming_the_line(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    # The stray line is line 10; the first line of the card after it is taken as its line 2.
+    mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + _NE_CARD + "############################\n" + _HE_CARD + "END\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(
+        rc, err, upload_calls, ascii(str(mech)), "Thermo section line 11", "card that starts on line 10"
+    )
+    assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
+    assert "list index out of range" not in err and "could not convert" not in err
+
+
+def test_a_card_with_unreadable_temperatures_is_one_input_error_line_naming_the_species(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    bad = _HE_CARD.replace("6000.000", "6xyz.000", 1)
+    mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + bad + "END\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "Thermo section line 6", "'He'", "temperatures")
+    assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
+
+
+def test_a_thermo_file_with_a_card_that_cannot_be_read_names_the_line(tmp_path, capsys, upload_calls):
+    thermo = tmp_path / "therm.dat"
+    thermo.write_text(_THERMO_HEAD + _HE_CARD.rsplit("\n", 2)[0] + "\nEND\n")
+    rc = cli.main(_argv(tmp_path, thermo=thermo))
+    err = capsys.readouterr().err
+    _assert_one_input_error(rc, err, upload_calls, ascii(str(thermo)), "Thermo section line 3", "'He'", "3 of its 4 lines")
+    assert err.startswith("INPUT ERROR: cannot parse the thermo file")
+
+
+def test_a_shifted_long_name_card_is_read_in_a_dry_run(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nPS_scission_tail_2_mu0\nEND\n" + _THERMO_HEAD + _NE_CARD + "END\n")
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text("PS_scission_tail_2_mu0,[Ne],,1\n")
+    rc = cli.main([str(mech), "--species-map", str(csv_path), "--dry-run"])
+    err = capsys.readouterr().err
+    assert rc == 0, err
+    assert len(upload_calls) == 1
+    built = upload_calls[0][0][0]
+    assert built.thermo_names == ["PS_scission_tail_2_mu0"]
+    assert len(built.thermo) == 1
+
+
 # --- a species name that starts with a digit --------------------------------------------------
 
 

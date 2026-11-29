@@ -640,3 +640,444 @@ def test_a_declared_name_that_starts_with_zero_wins_over_the_zero_refusal():
     # With the name undeclared the term is split, and the zero is refused.
     with pytest.raises(ChemkinParseError, match=r"coefficient of 0"):
         _one_reaction("H2 X", "0H2<=>X")
+
+
+# --- NASA-7 thermo cards ----------------------------------------------------------------------
+#
+# The card lines below are copied from real files: RMG's and Arkane's writer puts a species name
+# of more than 16 characters in front of the other fields of the first line and so shifts all of
+# them to the right; lines 2 to 4 of such a card keep the standard layout.
+
+_NE_COEFFS = (
+    " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2",
+    "-7.45375000E+02 3.35532000E+00 2.50000000E+00 0.00000000E+00 0.00000000E+00    3",
+    " 0.00000000E+00 0.00000000E+00-7.45375000E+02 3.35532000E+00                   4",
+)
+_NE_SHIFTED_6 = "PS_scission_tail_2_mu0        Ne  1               G   200.000  6000.000 1000.00      1"
+_NE_STANDARD_22 = "PS_scission_tail_2_mu0  Ne  1               G   200.000  6000.000 1000.00      1"
+_NE_STANDARD_20 = "PS_scission_tail_mu1    Ne  1               G   200.000  6000.000 1000.00      1"
+_HE_CARD = (
+    "He                      He  1               G   200.000  6000.000 1000.00      1",
+    " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2",
+    "-7.45375000E+02 9.28724000E-01 2.50000000E+00 0.00000000E+00 0.00000000E+00    3",
+    " 0.00000000E+00 0.00000000E+00-7.45375000E+02 9.28724000E-01                   4",
+)
+_STRAY = "############################"
+_THERMO_HEAD = "THERMO ALL\n   300.000  1000.000  5000.000\n"
+
+
+def _thermo_text(*lines):
+    """A THERMO section: the header takes lines 1 and 2, the first card line is line 3."""
+    return _THERMO_HEAD + "\n".join(lines) + "\nEND\n"
+
+
+def _ne_card(first):
+    return (first, *_NE_COEFFS)
+
+
+def _coefficient_lines(values=None):
+    """Lines 2 to 4 of a card, each field written in E15.8 as CHEMKIN files do, index in column 80."""
+    values = values if values is not None else [(i + 1) * 1.5 for i in range(14)]
+    out = []
+    for n, row in enumerate([values[0:5], values[5:10], values[10:14]], start=2):
+        text = "".join(f"{v:15.8E}" if not isinstance(v, str) else v for v in row)
+        out.append(text.ljust(79) + str(n))
+    return out
+
+
+def _first_line(name="X", comp="H   2", temps="   300.000  3000.000 1000.00"):
+    """A standard first line, 80 columns, index 1 in column 80."""
+    return (name.ljust(24) + comp.ljust(20) + "G" + temps).ljust(79) + "1"
+
+
+_SHIFTED_CARDS = [
+    pytest.param(
+        (
+            "1-propene-12-diol        C   3H   6O   2     G    10.000  3000.000  467.50      1",
+            " 2.14230543E+00 4.03925374E-02-2.66526035E-05 8.30276862E-09-9.83022894E-13    2",
+            "-4.27259654E+04 1.58044260E+01 3.89618033E+00 6.88922500E-03 1.40192340E-04    3",
+            "-3.14252643E-07 2.16762887E-10-4.26878199E+04 1.08383991E+01                   4",
+        ),
+        "1-propene-12-diol",
+        {"C": 3, "H": 6, "O": 2},
+        467.50,
+        (2.14230543, 10.8383991),
+        id="17-characters",
+    ),
+    pytest.param(
+        (
+            "anchor_nitroethane        C   2H   5N   1O   2G    10.000  3000.000 1049.29      1",
+            " 4.50361383E+00 2.67074738E-02-1.34974936E-05 3.30291133E-09-3.16781924E-13    2",
+            "-1.54243744E+04 4.11157106E+00 3.96096575E+00 1.51295742E-02 2.25616522E-05    3",
+            "-3.20016648E-08 1.10477786E-11-1.45592422E+04 1.03354472E+01                   4",
+        ),
+        "anchor_nitroethane",
+        {"C": 2, "H": 5, "N": 1, "O": 2},
+        1049.29,
+        (4.50361383, 10.3354472),
+        id="18-characters",
+    ),
+    pytest.param(
+        (
+            "bac_219_nitromethane        C   1H   3N   1O   2G    10.000  3000.000  656.95      1",
+            " 6.30128654E-01 2.26058464E-02-1.32528463E-05 3.74985171E-09-4.11106855E-13    2",
+            "-1.02083824E+04 2.20858473E+01 4.08945811E+00-6.79185285E-03 7.29010579E-05    3",
+            "-1.02990808E-07 4.75580703E-11-1.04830495E+04 8.21887665E+00                   4",
+        ),
+        "bac_219_nitromethane",
+        {"C": 1, "H": 3, "N": 1, "O": 2},
+        656.95,
+        (0.630128654, 8.21887665),
+        id="20-characters",
+    ),
+    pytest.param(
+        (
+            "anchor_2_methyl_2_nitropropane        C   4H   9N   1O   2G    10.000  3000.000  360.31      1",
+            " 1.11585115E+00 5.69175767E-02-3.26567668E-05 9.08423063E-09-9.82694079E-13    2",
+            "-2.33203105E+04 2.13355767E+01 3.64945756E+00 2.87902233E-02 8.44413351E-05    3",
+            "-2.07580551E-07 1.49351599E-10-2.35028847E+04 1.16987070E+01                   4",
+        ),
+        "anchor_2_methyl_2_nitropropane",
+        {"C": 4, "H": 9, "N": 1, "O": 2},
+        360.31,
+        (1.11585115, 11.698707),
+        id="30-characters",
+    ),
+]
+
+
+def test_a_long_name_card_shifted_by_the_rmg_writer_is_read():
+    entry = parse_thermo_file(_thermo_text(*_ne_card(_NE_SHIFTED_6)))["PS_scission_tail_2_mu0"]
+    assert entry.composition == {"NE": 1}
+    assert entry.phase == "G"
+    assert (entry.t_low, entry.t_high, entry.t_common) == (200.0, 6000.0, 1000.0)
+    assert entry.coeffs_high[5] == -745.375
+    assert entry.coeffs_low[6] == 3.35532
+    assert entry.line_no == 3
+
+
+@pytest.mark.parametrize("card, name, composition, t_common, ends", _SHIFTED_CARDS)
+def test_shifted_cards_for_long_names_are_read_whole(card, name, composition, t_common, ends):
+    thermo = parse_thermo_file(_thermo_text(*card))
+    assert list(thermo) == [name]
+    entry = thermo[name]
+    assert entry.composition == composition
+    assert entry.phase == "G"
+    assert (entry.t_low, entry.t_high, entry.t_common) == (10.0, 3000.0, t_common)
+    assert entry.coeffs_high[0] == pytest.approx(ends[0])
+    assert entry.coeffs_low[6] == pytest.approx(ends[1])
+
+
+def test_a_shifted_card_in_a_mechanism_is_read_beside_standard_cards():
+    text = "SPECIES\nPS_scission_tail_2_mu0 He\nEND\n" + _thermo_text(*_ne_card(_NE_SHIFTED_6), *_HE_CARD)
+    parsed = parse_mechanism(text)
+    assert list(parsed.thermo) == ["PS_scission_tail_2_mu0", "He"]
+    assert parsed.thermo["PS_scission_tail_2_mu0"].composition == {"NE": 1}
+    assert parsed.thermo["He"].composition == {"HE": 1}
+    assert parsed.thermo["He"].coeffs_low[6] == pytest.approx(0.928724)
+
+
+def test_parse_thermo_file_reads_a_shifted_card():
+    # A therm.dat without a THERMO header: the card is the whole file.
+    thermo = parse_thermo_file("\n".join(_ne_card(_NE_SHIFTED_6)) + "\n")
+    assert thermo["PS_scission_tail_2_mu0"].t_high == 6000.0
+
+
+def test_a_19_to_24_character_name_in_columns_1_to_24_is_read_whole():
+    thermo = parse_thermo_file(_thermo_text(*_ne_card(_NE_STANDARD_22), *_ne_card(_NE_STANDARD_20)))
+    assert list(thermo) == ["PS_scission_tail_2_mu0", "PS_scission_tail_mu1"]
+    for entry in thermo.values():
+        assert entry.composition == {"NE": 1}
+        assert (entry.t_low, entry.t_high, entry.t_common) == (200.0, 6000.0, 1000.0)
+
+
+@pytest.mark.parametrize("length", [17, 18, 19, 24])
+def test_a_name_of_any_length_up_to_24_in_standard_columns_is_read_whole(length):
+    name = "N" * length
+    thermo = parse_thermo_file(_thermo_text(_first_line(name=name), *_coefficient_lines()))
+    assert list(thermo) == [name]
+    assert thermo[name].composition == {"H": 2}
+
+
+def test_the_declared_species_with_long_names_get_their_thermo():
+    # Names of 19 to 24 characters were cut to 18, so these two declared species had no thermo.
+    text = "SPECIES\nPS_scission_tail_2_mu0\nPS_scission_tail_mu1\nEND\n" + _thermo_text(
+        *_ne_card(_NE_STANDARD_22), *_ne_card(_NE_STANDARD_20)
+    )
+    parsed = parse_mechanism(text)
+    assert set(parsed.thermo) == {"PS_scission_tail_2_mu0", "PS_scission_tail_mu1"}
+    assert set(parsed.thermo) <= set(parsed.species_names)
+
+
+def _unreadable(text, *fragments):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_thermo_file(text)
+    message = str(exc.value)
+    assert message.isascii()
+    for fragment in fragments:
+        assert fragment in message, (fragment, message)
+    assert "could not convert" not in message
+    return message
+
+
+# A first line is a shifted one only when all of these hold: its name begins in column 1 and is
+# longer than 16 characters; it is 80 + (name length - 16) characters long without trailing
+# blanks and ends in the card index 1; exactly 8 blanks follow the name. Any other first line
+# is read in the standard columns.
+
+
+def test_a_first_line_shifted_by_more_than_its_name_demands_is_not_read_as_shifted():
+    # Two blanks too many for the 20-character name: the shift is not the name length minus 16.
+    first = "bac_219_nitromethane          C   1H   3N   1O   2G    10.000  3000.000  656.95      1"
+    assert len(first) == 86
+    _unreadable(_thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "'bac_219_nitromethane'")
+
+
+def test_a_first_line_without_the_card_index_is_not_read_as_shifted():
+    first = "bac_219_nitromethane        C   1H   3N   1O   2G    10.000  3000.000  656.95"
+    _unreadable(_thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "'bac_219_nitromethane'")
+
+
+def test_a_first_line_with_text_in_the_gap_after_the_name_is_not_read_as_shifted():
+    first = "bac_219_nitromethane  x     C   1H   3N   1O   2G    10.000  3000.000  656.95      1"
+    assert len(first) == 84
+    _unreadable(_thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "'bac_219_nitromethane'")
+
+
+# --- a line that is not part of a card, a card cut short, extended composition -----------------
+
+
+def test_a_line_that_is_not_part_of_a_card_is_refused():
+    text = _thermo_text(*_ne_card(_NE_SHIFTED_6), _STRAY, *_HE_CARD)
+    # The stray line is line 7; the He first line, taken as line 2 of the card, is line 8.
+    _unreadable(
+        text,
+        "Thermo section line 8",
+        "expected line 2 of the NASA-7 card that starts on line 7",
+        "found card index 1 in column 80",
+    )
+
+
+def test_a_blank_line_between_cards_does_not_move_a_card():
+    text = _thermo_text(*_HE_CARD, "", _first_line(name="Ar"), *_coefficient_lines())
+    assert list(parse_thermo_file(text)) == ["He", "Ar"]
+
+
+def test_a_blank_line_between_a_shifted_card_and_the_next_does_not_move_a_card():
+    text = _thermo_text(*_ne_card(_NE_SHIFTED_6), "", *_HE_CARD)
+    assert list(parse_thermo_file(text)) == ["PS_scission_tail_2_mu0", "He"]
+
+
+def test_a_stray_line_before_the_first_card_is_refused():
+    _unreadable(
+        _thermo_text(_STRAY, *_HE_CARD),
+        "Thermo section line 4",
+        "expected line 2 of the NASA-7 card that starts on line 3",
+    )
+
+
+def test_a_card_that_lacks_a_line_is_refused_at_the_line_that_does_not_fit():
+    card = list(_ne_card(_NE_SHIFTED_6))
+    del card[2]  # line 3 of the card is missing: the next card's first line is taken as line 4
+    _unreadable(
+        _thermo_text(*card, *_HE_CARD),
+        "Thermo section line 6",
+        "expected line 4 of the NASA-7 card that starts on line 3",
+    )
+
+
+def test_a_card_cut_short_at_the_end_of_the_section_is_refused():
+    _unreadable(_thermo_text(*_HE_CARD[:3]), "Thermo section line 3", "'He'", "3 of its 4 lines")
+
+
+def test_a_lone_first_line_at_the_end_of_the_section_is_refused():
+    _unreadable(
+        _thermo_text(*_HE_CARD, _NE_SHIFTED_6),
+        "Thermo section line 7",
+        "'PS_scission_tail_2_mu0'",
+        "1 of its 4 lines",
+    )
+
+
+def test_an_ampersand_composition_card_is_refused():
+    first = "CMPLXSPECIES            C   2H   6N   2O   1&"
+    _unreadable(
+        _thermo_text(first, "G   300.000  3000.000  1000.00      1", *_coefficient_lines()),
+        "Thermo section line 3",
+        "'CMPLXSPECIES'",
+        "'&'",
+    )
+
+
+# --- messages that name the line and the species ----------------------------------------------
+
+
+def test_unreadable_temperatures_name_the_line_and_species():
+    first = _first_line(name="BAD", temps="   300.000  abcd.000 1000.00")
+    message = _unreadable(
+        _thermo_text(first, *_coefficient_lines()),
+        "Thermo section line 3",
+        "'BAD'",
+        "cannot read the temperatures",
+    )
+    assert "'abcd.000' is not a number" in message
+
+
+def test_a_first_line_with_fewer_than_two_temperatures_is_refused_with_the_line():
+    first = "BAD".ljust(24) + "H   2".ljust(20) + "G" + "   300.000"
+    message = _unreadable(
+        _thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "is not the first line of a NASA-7 card"
+    )
+    assert "no low and high temperature" in message
+
+
+def test_a_non_number_in_a_coefficient_line_names_the_line_and_species():
+    lines = _coefficient_lines()
+    lines[1] = lines[1][:15] + "   1.0x00000E+00" + lines[1][30:]
+    message = _unreadable(
+        _thermo_text(_first_line(name="BAD"), *lines), "Thermo section line 5", "'BAD'", "NASA-7 card"
+    )
+    assert "is not a number" in message
+
+
+def _bad_temperatures(name):
+    return (_first_line(name=name, temps="   300.000  abcd.000 1000.00"), *_coefficient_lines())
+
+
+def _bad_coefficient(name):
+    lines = _coefficient_lines()
+    lines[1] = "x".ljust(79) + "3"
+    return (_first_line(name=name), *lines)
+
+
+def _cut_short(name):
+    return (_first_line(name=name), *_coefficient_lines()[:2])
+
+
+def _wrong_index(name):
+    lines = _coefficient_lines()
+    lines[0] = name.ljust(79) + "3"
+    return (_first_line(name="X"), *lines)
+
+
+def _ampersand(name):
+    return (_first_line(name=name).rstrip("1").rstrip() + "&", *_coefficient_lines())
+
+
+def _composition_digit(name):
+    return (_first_line(name=name, comp="H   \u0663"), *_coefficient_lines())
+
+
+@pytest.mark.parametrize(
+    "build",
+    [_bad_temperatures, _bad_coefficient, _cut_short, _wrong_index, _ampersand, _composition_digit],
+)
+def test_thermo_messages_are_ascii_and_echo_non_ascii_input_escaped(build):
+    message = _unreadable(_thermo_text(*build("caf\u00e9")), "Thermo section line")
+    assert "caf\\xe9" in message
+
+
+# --- the numbers of a thermo block follow the number grammar of the reaction lines ------------
+
+
+def _card_with_coefficient(token, field=0, line=0):
+    lines = _coefficient_lines()
+    row = lines[line]
+    lines[line] = row[: field * 15] + token.rjust(15) + row[(field + 1) * 15 :]
+    return _thermo_text(_first_line(name="X"), *lines)
+
+
+@pytest.mark.parametrize("token", ["nan", "inf", "-inf", "1_0.0E+00", "\u0663.0E+00", "1.0E+999", "0x1", "--1.0"])
+def test_a_coefficient_outside_the_number_grammar_is_refused_with_line_and_species(token):
+    message = _unreadable(_card_with_coefficient(token, field=2, line=1), "Thermo section line 5", "'X'")
+    assert "is not a number" in message or "too large" in message
+
+
+@pytest.mark.parametrize("token", ["nan", "inf", "1_0.0", "\u0663\u0660\u0660.0", "1.0E+999"])
+def test_a_temperature_outside_the_number_grammar_is_refused_with_line_and_species(token):
+    first = _first_line(name="X", temps=f"   300.000  {token.rjust(8)} 1000.00")
+    _unreadable(_thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "'X'", "cannot read the temperatures")
+
+
+@pytest.mark.parametrize("token", ["nan", "inf", "\u0663\u0660\u0660.0"])
+def test_a_non_number_in_the_default_temperature_line_is_not_a_default(token):
+    text = f"THERMO ALL\n   300.000  {token}  5000.000\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    # It is no longer taken for the three default temperatures, so it is read as a card line,
+    # and the card is refused.
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError, match="Thermo section line"):
+        parse_thermo_file(text)
+
+
+@pytest.mark.parametrize(
+    "token, value",
+    [
+        ("0.", 0.0),
+        ("-.5E+00", -0.5),
+        (".5", 0.5),
+        ("+1.5E+00", 1.5),
+        ("1.00000000D+01", 10.0),
+        ("-1.23456789E+01", -12.3456789),
+        ("1.0e-3", 0.001),
+        ("7", 7.0),
+    ],
+)
+def test_the_fortran_shapes_of_a_coefficient_field_are_read(token, value):
+    entry = parse_thermo_file(_card_with_coefficient(token, field=2, line=1))["X"]
+    assert entry.coeffs_high[0] == pytest.approx(1.5)
+    # Field 3 of card line 3 is the 8th coefficient, the first of the low range.
+    assert entry.coeffs_low[0] == pytest.approx(value)
+
+
+def test_adjacent_coefficient_fields_with_no_space_between_them_are_read():
+    # As written by the RMG writer: a negative number fills its whole field.
+    entry = parse_thermo_file(_thermo_text(*_ne_card(_NE_SHIFTED_6)))["PS_scission_tail_2_mu0"]
+    assert entry.coeffs_low[5:] == [-745.375, 3.35532]
+
+
+def test_a_coefficient_line_written_with_single_spaces_is_read():
+    lines = _coefficient_lines()
+    lines[0] = " 1.0 2.0 3.0 4.0 5.0".ljust(79) + "2"
+    entry = parse_thermo_file(_thermo_text(_first_line(name="X"), *lines))["X"]
+    assert entry.coeffs_high[:5] == [1.0, 2.0, 3.0, 4.0, 5.0]
+
+
+def test_a_loose_coefficient_line_with_a_digit_in_column_80_is_not_taken_for_a_card_index():
+    # Whitespace-separated numbers can run past column 80; a digit there is part of a number.
+    lines = _coefficient_lines()
+    lines[0] = " ".join(["1.23456789012345"] * 5)
+    assert lines[0][79] == "1" and lines[0][78] != " " and len(lines[0]) > 80
+    entry = parse_thermo_file(_thermo_text(_first_line(name="X"), *lines))["X"]
+    assert entry.coeffs_high[:5] == [1.23456789012345] * 5
+
+
+def test_a_card_without_any_index_is_read_as_before():
+    lines = [line[:79].rstrip() for line in _coefficient_lines()]
+    first = _first_line(name="X")[:79].rstrip()
+    entry = parse_thermo_file(_thermo_text(first, *lines))["X"]
+    assert entry.composition == {"H": 2} and len(entry.coeffs_low) == 7
+
+
+@pytest.mark.parametrize("digit", ["\u0663", "\u0f23", "\uff13"])
+def test_a_non_ascii_digit_in_the_composition_is_refused_not_dropped(digit):
+    first = _first_line(name="X", comp=f"H   {digit}")
+    message = _unreadable(
+        _thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "'X'", "elemental composition"
+    )
+    assert "not 0-9" in message
+
+
+@pytest.mark.parametrize("digit", ["\u0663", "\u0f23", "\uff13"])
+def test_a_non_ascii_digit_in_a_temperature_found_by_the_fallback_is_refused_not_dropped(digit):
+    # Only one temperature sits in columns 46-73, so the whole rest of the line is scanned.
+    first = ("X".ljust(24) + "H   2".ljust(20) + "G" + "   300.000").ljust(79) + f"  {digit}000.000  1000.00"
+    _unreadable(_thermo_text(first, *_coefficient_lines()), "Thermo section line 3", "'X'", "not 0-9")
+
+
+def test_the_temperatures_found_by_the_fallback_are_read():
+    first = ("X".ljust(24) + "H   2".ljust(20) + "G" + "   300.000").ljust(79) + "  3000.000  1000.00"
+    entry = parse_thermo_file(_thermo_text(first, *_coefficient_lines()))["X"]
+    assert (entry.t_low, entry.t_high, entry.t_common) == (300.0, 3000.0, 1000.0)
