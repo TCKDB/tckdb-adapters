@@ -2011,6 +2011,41 @@ def test_a_free_format_number_that_runs_into_the_index_columns_is_refused():
     assert "runs into columns 76-80" in message
 
 
+def test_a_free_format_number_that_ends_in_column_76_is_refused():
+    line = "1.1 2.2 3.3 4.4".ljust(70) + "5.5E+0"
+    assert len(line) == 76 and line[75] == "0"
+    message = _unreadable(_thermo_text(_first_line("X"), *_lines_with(line_2=line)), "Thermo section line 4", "'X'")
+    assert "runs into columns 76-80" in message
+
+
+@pytest.mark.parametrize(
+    "start, token",
+    [
+        (76, "0.02"),  # columns 77-80: 0.0 and the index 2, or 0.02
+        (76, "1.52"),
+        (75, "-1.52"),  # columns 76-80
+        (75, "1E-52"),
+    ],
+)
+def test_a_free_format_number_that_ends_in_column_80_with_the_lines_index_is_refused_as_ambiguous(start, token):
+    line = "1.1 2.2 3.3 4.4".ljust(start) + token
+    assert len(line) == 80 and line[79] == "2" and line[start - 1] == " "
+    message = _unreadable(
+        _thermo_text(_first_line("X"), *_lines_with(line_2=line)), "Thermo section line 4", "'X'", "card line 2"
+    )
+    assert "ambiguous" in message and repr(token) in message and "column 80" in message
+
+
+def test_a_free_format_line_with_its_index_standing_alone_in_column_80_is_read():
+    line = "1.1 2.2 3.3 4.4 0.02".ljust(79) + "2"
+    entry = parse_thermo_file(_thermo_text(_first_line("X"), *_lines_with(line_2=line)))["X"]
+    assert entry.coeffs_high[:5] == [1.1, 2.2, 3.3, 4.4, 0.02]
+    short = ("1.1 2.2 3.3 4.4".ljust(70) + "0.02").ljust(79) + "2"
+    assert len(short) == 80 and short[79] == "2" and short[78] == " "
+    entry = parse_thermo_file(_thermo_text(_first_line("X"), *_lines_with(line_2=short)))["X"]
+    assert entry.coeffs_high[:5] == [1.1, 2.2, 3.3, 4.4, 0.02]
+
+
 def test_three_digit_exponents_in_fields_that_end_before_column_76_are_read():
     fields = [" 1.0000000E+100", "-2.0000000E-100", " 3.0000000E+000", " 4.0000000E+099", "-5.0000000E-101"]
     assert all(len(f) == 15 for f in fields)
@@ -2121,7 +2156,7 @@ def test_the_hint_about_a_count_of_more_than_3_digits_appears_only_when_that_is_
 
 
 def test_a_common_temperature_that_runs_past_column_75_is_refused_not_cut():
-    # The number sits in columns 73-78; it was read as 656.0.
+    # The number sits in columns 73-78; 0.7.13 read the temperatures of columns 46-73 and so read 6.0.
     line = "CH4                     C   1H   4          G    10.000  3000.000       656.95 1"
     assert len(line) == 80 and line[72:78] == "656.95"
     message = _unreadable(_thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "'CH4'", "columns 76-79")
@@ -2140,6 +2175,73 @@ def test_a_lone_digit_in_column_79_of_a_first_line_is_read_as_real_files_write_i
     line[78] = "3"
     entry = parse_thermo_file(_thermo_text("".join(line), *_coefficient_lines()))["X"]
     assert entry.t_common == 1000.0
+
+
+def _first_line_with_fifth(fifth, column_79=" "):
+    """A CH4-style first line: the fifth element in columns 74-78, column 79 as given, the index in 80."""
+    assert len(fifth) == 5 and len(column_79) == 1
+    line = _first_line("CH4", comp="C   1H   4")[:73] + fifth + column_79 + "1"
+    assert len(line) == 80 and line[73:78] == fifth and line[78] == column_79
+    return line
+
+
+@pytest.mark.parametrize(
+    "fifth, column_79",
+    [
+        ("N  12", "3"),  # a count of 12 with a 3 against it: not 123, and not 12 with a stray digit
+        ("N   1", "2"),  # a count of 1 with a 2 in column 79
+        ("AR  1", "5"),  # a two-letter symbol: column 75 is a letter, not the end of a temperature
+        ("N 123", "4"),  # a count that fills its columns
+    ],
+)
+def test_text_in_column_79_after_a_fifth_element_is_refused_not_cut(fifth, column_79):
+    message = _unreadable(
+        _thermo_text(_first_line_with_fifth(fifth, column_79), *_coefficient_lines()),
+        "Thermo section line 3",
+        "'CH4'",
+        "column 79",
+        "fifth element",
+    )
+    assert repr(column_79) in message
+    assert "ends in column 75" not in message and "must be blank, or hold one digit" not in message
+
+
+def test_a_fifth_element_with_its_count_in_columns_76_to_78_and_a_blank_column_79_is_read():
+    entry = parse_thermo_file(_thermo_text(_first_line_with_fifth("N  12"), *_coefficient_lines()))["CH4"]
+    assert entry.composition == {"C": 1, "H": 4, "N": 12}
+    assert entry.t_common == 1000.0
+
+
+def test_the_digit_in_column_79_of_the_real_shape_with_no_fifth_element_is_still_read():
+    # Konnov's `1385.000    31`: no element in columns 74-78, a digit in column 79 after blanks.
+    line = _KONNOV_INDEX_31[0]
+    assert line[78] == "3" and line[74:78] == "    " and line[79] == "1" and not re.search("[A-Za-z]", line[73:78])
+    entry = parse_thermo_file(_thermo_text(*_KONNOV_INDEX_31))["C4H71-3OH"]
+    assert entry.t_common == 1385.0 and entry.composition == {"C": 4, "H": 8, "O": 1}
+    # The same with the temperature ending in column 73: five blanks before the digit.
+    five = list(_first_line("X", temps="   300.000  5000.0001385.000"))
+    five[78] = "3"
+    five = "".join(five)
+    assert five[73:78] == "     " and five[78] == "3" and five[79] == "1"
+    assert parse_thermo_file(_thermo_text(five, *_coefficient_lines()))["X"].t_common == 1385.0
+
+
+def test_a_digit_after_a_number_that_touches_column_76_is_refused_not_read_as_the_end_of_it():
+    # `  1000.000` fills columns 66-75 and a 5 sits in column 76: the 5 may be the end of the number.
+    line = (_first_line("X", temps="   300.000  3000.000")[:65] + "  1000.000" + "5").ljust(79) + "1"
+    assert line[65:76] == "  1000.0005"
+    _unreadable(_thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "'X'", "columns 76-79")
+
+
+def test_a_common_temperature_that_runs_into_column_74_before_a_fifth_element_is_refused():
+    # Columns 66-74 hold 1000.0000 and an element starts in column 75: the temperature field of that
+    # layout ends in column 73.
+    line = (_first_line("X", temps="   300.000  3000.000")[:65] + "1000.0000" + "N  1").ljust(79) + "1"
+    assert line[65:74] == "1000.0000" and line[73:78] == "0N  1"
+    message = _unreadable(_thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "'X'")
+    assert "ends in column 73" in message
+    clean = (_first_line("X", temps="   300.000  3000.000")[:65] + " 1000.00" + "N  12").ljust(79) + "1"
+    assert parse_thermo_file(_thermo_text(clean, *_coefficient_lines()))["X"].t_common == 1000.0
 
 
 # --- a stray line at the last position of an indexed card --------------------------------------
@@ -2169,6 +2271,25 @@ def test_a_card_line_with_an_index_where_a_card_starts_names_both_possible_cause
     assert "extra line" in message and "first line of the next card is missing" in message
 
 
+def test_a_complete_card_with_one_unindexed_line_followed_by_a_card_that_lost_its_first_line_does_not_blame_the_card():
+    # AAA is four lines, its line 3 (file line 5) carries no card index; the next card is BBB whose
+    # first line is missing, so its line 2 stands where a card starts.
+    aaa = [_HE_CARD[0].replace("He  ", "AAA ", 1), _HE_CARD[1], _HE_CARD[2][:79].rstrip(), _HE_CARD[3]]
+    message = _unreadable(
+        _thermo_text(*aaa, *_HE_CARD[1:]), "Thermo section line 7", "card index 2", "'AAA'", "starts on line 3"
+    )
+    assert "AAA' has an extra line" not in message
+    assert "may have an extra line" in message and "card line 3 (line 5)" in message
+    assert "the first line of the next card is missing" in message
+
+
+def test_a_line_with_a_card_index_where_a_card_starts_that_is_not_all_numbers_is_not_a_stray_coefficient_line():
+    text = " 1.0 2.0 3.0 4.0 x.5".ljust(79) + "2"
+    message = _unreadable(_thermo_text(*_HE_CARD, text, *_HE_CARD[1:]), "Thermo section line 7")
+    assert "is not the first line of a NASA-7 card" in message
+    assert "carries card index" not in message
+
+
 # --- glued numbers on a line that is not fixed-width -----------------------------------------------
 
 
@@ -2195,3 +2316,12 @@ def test_a_differing_card_after_several_identical_ones_names_the_first_cards_lin
     other = _changed_he("9.28724000E-01", "9.28724001E-01")
     text = _thermo_text(*_HE_CARD, *_HE_CARD, *_HE_CARD, *other)
     _unreadable(text, "Thermo section line 15", "'He'", "differs from the card for 'He' on line 3")
+
+
+def test_the_first_difference_of_two_cards_ignores_a_phase_letter_that_differs_only_in_case():
+    other = _changed_he("9.28724000E-01", "9.28724001E-01")
+    other[0] = other[0].replace("G   200", "g   200")
+    assert other[0] != _HE_CARD[0]
+    message = _unreadable(_thermo_text(*_HE_CARD, *other), "'He'", "differs from the card for 'He' on line 3")
+    assert "coefficient 7 of the high-temperature range" in message
+    assert "phase" not in message
