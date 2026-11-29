@@ -326,6 +326,24 @@ _SPACED_COEFF_RE = re.compile(r"^([0-9]+)\s+(\S.*)$")
 _LEADING_DIGITS_RE = re.compile(r"[0-9]+")
 
 
+# The largest stoichiometric coefficient read. TCKDB stores the number of times a species takes part
+# on one side of a reaction in a 16-bit signed integer, so a larger coefficient cannot be stored.
+_MAX_COEFFICIENT = 32767
+
+
+def _coefficient(digits: str) -> int:
+    """The value of a run of ASCII digits, as ``int`` reads it, but never above ``_MAX_COEFFICIENT + 1``.
+
+    A run of thousands of digits would make ``int`` raise its own ``ValueError`` (Python limits the digits it
+    converts), so a value that cannot be a coefficient is not converted: it is reported as one more than the
+    largest, which :func:`_split_side` refuses.
+    """
+    significant = digits.lstrip("0")
+    if len(significant) > len(str(_MAX_COEFFICIENT)):
+        return _MAX_COEFFICIENT + 1
+    return int(significant or "0")
+
+
 class _TermError(ChemkinParseError):
     """A reaction term that cannot be read; the caller adds the line number and text."""
 
@@ -373,8 +391,8 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
         # A term of only digits can split too (222 is 2 x 22 when 22 is declared), but
         # never leaves an empty name.
         for k in range(1, min(run.end(), len(tok) - 1) + 1):
-            if tok[k:] in declared and int(tok[:k]) != 0:
-                return int(tok[:k]), tok[k:]
+            if tok[k:] in declared and _coefficient(tok[:k]) != 0:
+                return _coefficient(tok[:k]), tok[k:]
     if _DECIMAL_TERM_RE.match(tok):
         raise _TermError(
             f"the term {ascii(tok)} starts with a decimal number, a non-integer "
@@ -385,13 +403,13 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
         digits, name = spaced.group(1), spaced.group(2)
         if digits + name in declared:
             raise _TermError(
-                f"the term {ascii(tok)} reads as {int(digits)} x {ascii(name)} or, with the "
+                f"the term {ascii(tok)} reads as {digits.lstrip('0') or '0'} x {ascii(name)} or, with the "
                 "space removed as Cantera and RMG read it, as the declared species "
                 f"{ascii(digits + name)}; the file does not say which is meant"
             )
-        return int(digits), name
+        return _coefficient(digits), name
     if run and run.end() < len(tok):
-        return int(run.group()), tok[run.end() :].strip()
+        return _coefficient(run.group()), tok[run.end() :].strip()
     return 1, tok
 
 
@@ -401,9 +419,10 @@ def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple
     Each ``+``-separated term is read by :func:`_split_term` against the declared
     species names. A bare ``M`` term is left in place here; the caller strips it.
 
-    :raises _TermError: when a term has a stoichiometric coefficient of 0. The reaction
-        would not be the one written if the term were dropped, and TCKDB cannot store a
-        participant that takes part 0 times.
+    :raises _TermError: when a term has a stoichiometric coefficient of 0 or above
+        ``_MAX_COEFFICIENT``. The reaction would not be the one written if a term of 0 were
+        dropped, and TCKDB can store neither a participant that takes part 0 times nor one that
+        takes part more than ``_MAX_COEFFICIENT`` times.
     """
     out: list[tuple[int, str]] = []
     for term in re.split(r"\+", side):
@@ -415,6 +434,11 @@ def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple
             raise _TermError(
                 f"the term {ascii(tok)} has a stoichiometric coefficient of 0, "
                 "which tckdb-chemkin does not read"
+            )
+        if coeff > _MAX_COEFFICIENT:
+            raise _TermError(
+                f"the term {ascii(tok)} has a stoichiometric coefficient above {_MAX_COEFFICIENT}, "
+                "the largest TCKDB stores"
             )
         out.append((coeff, name))
     return out

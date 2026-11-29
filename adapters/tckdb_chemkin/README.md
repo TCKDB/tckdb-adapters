@@ -174,19 +174,25 @@ beside a declared `21-C4H9`) is refused, and `2 1.2-C4H6` is 2 x `1.2-C4H6`. Whe
 decides the reading it matches Cantera's `ck2yaml` and RMG-Py, with these differences: a term whose
 remainder is not declared keeps its split-off leading number (both readers refuse an undeclared
 species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
-not removed (`2 H2 O` is not `2 H2O`); a term with a leading zero (`02H2`) is read by the rules
-above, where Cantera does not read it; and a coefficient of 0 (`0H2`) is refused, where Cantera
-reads it.
+not removed (`2 H2 O` is not `2 H2O`); a term with a leading zero (`02H2`) is 2 x `H2` here and
+in Cantera when only `H2` is declared, but Cantera fails (`list index out of range`) when a
+declared name could also match part of the term, for example `02H2` with both `H2` and `2H2`
+declared, where the rules above decide here; and a coefficient of 0 (`0H2`) is refused, where
+Cantera reads it as 0 x `H2`.
 
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
 coefficient field and states a species that takes part n times by listing it n times. Each side of
 a reaction lists one participant per occurrence, in the order written: `2H2 + O2` is sent as
 `H2 + H2 + O2`, and `H + O2 + H` is sent as `H + O2 + H`, never sorted or regrouped. The third body
-(`M`, `(+M)`, a `(+X)` collider) is never a participant. A coefficient of 0 is refused with the
-line number. A DUPLICATE group is the reactions that have the same species the same number of times
+(`M`, `(+M)`, a `(+X)` collider) is never a participant. A coefficient of 0, or above 32767 (the
+largest count TCKDB stores for one participant), is refused with the line number. A DUPLICATE group is the reactions that have the same species the same number of times
 on each side and the same reversibility, whatever the order of the terms: `2OH <=> H2O2` and
 `OH + OH <=> H2O2` are one group, as are `A + B <=> C` and `B + A <=> C`, while `2A => 2B` and
-`A => B`, or `A <=> B` and `B <=> A`, are not.
+`A => B`, or `A <=> B` and `B <=> A`, are not. The members of a group that are plain or modified
+Arrhenius rates, with or without a simple `+M` third body, are sent as one multi-Arrhenius
+reaction when they agree on the third body (the same collider efficiencies); PLOG, fall-off and
+Chebyshev duplicates, and members that disagree on the third body, are sent as separate reactions,
+and so is a DUPLICATE line with no partner.
 
 A number on a reaction line (a rate parameter, a value between slashes, a collider efficiency) is
 a plain decimal number in ASCII: an optional sign, digits with an optional decimal point, and an

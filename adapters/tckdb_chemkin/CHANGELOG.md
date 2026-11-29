@@ -5,9 +5,10 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.13
 
-A stoichiometric coefficient above 1 is sent as repeated participants. Before, a reaction's
-participants were its distinct species names, so `2H2+O2=>2H2O` was sent as one `H2`, one `O2`
-and one `H2O` while its A-units (`cm6_mol2_s`) stayed those of a termolecular rate. TCKDB's
+A stoichiometric coefficient above 1 is sent as repeated participants. Before, a reaction was
+sent with one participant per term and the coefficient was ignored (`H+O2+H=>HO2` was sent as
+`H`, `O2`, `H`, but `2H2+O2=>2H2O` as one `H2`, one `O2` and one `H2O`) while its A-units
+(`cm6_mol2_s`) stayed those of a termolecular rate. TCKDB's
 participant has no coefficient field and states a species that takes part n times by listing it
 n times, so a reaction sent that way does not match its A-units (which count the reactants as
 written) and does not balance, and is not the reaction the file states.
@@ -28,6 +29,12 @@ written) and does not balance, and is not the reaction the file states.
   the term, because TCKDB cannot store a participant that takes part 0 times. It used to be read
   as 0 x `H2` and the reaction was sent with `H2` once, under the A-units of the remaining
   reactants. A term with a leading zero and a non-zero value (`02H2`) is still 2 x `H2`.
+- A stoichiometric coefficient above 32767 (`A=>32768B`) is refused with the line number and the
+  term, on either side of the reaction, because TCKDB stores the number of times a species takes
+  part in a 16-bit signed integer. It used to be read and the species was sent once, and a
+  coefficient of thousands of digits stopped the run with Python's own conversion error. A
+  reactant coefficient up to 32767 that makes the rate order unsupported (4 and above) is still
+  refused by the rate-order check (`Unsupported rate order`), before any name is repeated.
 - `NormalizedReaction.reactant_names` and `product_names` are now `reactant_occurrences` and
   `product_occurrences`, one name per occurrence. `Reaction` gains the properties of the same
   names; its `reactant_names` and `product_names` still list each name once per term.
