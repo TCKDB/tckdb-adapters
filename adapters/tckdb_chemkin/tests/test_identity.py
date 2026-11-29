@@ -1,5 +1,6 @@
 """M2: identity resolution (RMG adjlist + CSV), fail-loud, formula cross-check."""
 
+import itertools
 import re
 from pathlib import Path
 
@@ -10,6 +11,8 @@ from tckdb_chemkin.ast import SpeciesDecl
 from tckdb_chemkin.identity import (
     IdentityResolutionError,
     IdentityResolver,
+    MissingMultiplicity,
+    StructureProblem,
     parse_species_dictionary,
     parse_species_map_csv,
     species_from_smiles,
@@ -291,10 +294,10 @@ def test_csv_multiplicity_must_be_a_whole_number(token):
 
 
 def test_csv_parity_uses_the_charge_that_is_sent():
-    # [CH3] has 9 electrons at its own charge 0 and 8 at the charge 1 the row sends.
-    assert parse_species_map_csv("X,[CH3],1,1\n")["X"].multiplicity == 1
-    with pytest.raises(ValueError, match=r"row 1.*disagrees"):
-        parse_species_map_csv("X,[CH3],1,2\n")
+    # [CH3+] has 8 electrons: it takes an odd multiplicity, not the even one a neutral CH3 takes.
+    assert parse_species_map_csv("X,[CH3+],1,1\n")["X"].multiplicity == 1
+    with pytest.raises(ValueError, match=r"row 1.*multiplicity 2 disagrees"):
+        parse_species_map_csv("X,[CH3+],1,2\n")
 
 
 def test_csv_row_the_mechanism_never_uses_does_not_block():
@@ -358,6 +361,7 @@ def test_missing_multiplicity_message_text():
     with pytest.raises(IdentityResolutionError) as exc:
         _resolve("SPECIES\nO2\nCO  ! SMILES=[C]=O\nEND\n", "# map\nname,smiles\nO2,O=O\n")
     assert str(exc.value) == (
+        "2 problems in the structure inputs:\n"
         "Multiplicity not stated for 2 species. The adapter does not derive a multiplicity "
         "from a SMILES; state it and run again:\n"
         "  CO: the structure comment on SPECIES entry CO has SMILES= and no MULT=. "
@@ -479,7 +483,7 @@ def test_adjlist_metal_and_facet_lines_must_have_the_molecule_form(line):
 
 # --- ASCII digits only ---------------------------------------------------------------
 
-_FULLWIDTH_THREE = "３"
+_FULLWIDTH_THREE = "\uff13"
 
 
 def _assert_refused_in_ascii(exc_info):
@@ -572,7 +576,7 @@ def test_species_dictionary_after_a_byte_order_mark_is_read():
 
 # --- user input echoed in an error is ASCII --------------------------------------------
 
-_E_ACUTE = "é"
+_E_ACUTE = "\u00e9"
 
 
 def _assert_ascii_error(exc_info, fragment):
@@ -649,3 +653,407 @@ def test_a_longer_key_ending_in_smiles_is_not_a_second_smiles_token():
 def test_the_colon_form_of_smiles_still_works():
     resolved = _comment_species("SMILES: O=O  MULT=3")
     assert (resolved.smiles, resolved.multiplicity) == (canon("O=O"), 3)
+
+
+# --- a CSV charge must agree with the SMILES ---------------------------------------------
+
+
+def test_csv_charge_that_disagrees_with_the_smiles_is_refused():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv("X,[CH3],1,1\n")
+    msg = str(exc.value)
+    assert "'X'" in msg and "row 1" in msg
+    assert "charge 1" in msg and "formal charge 0" in msg
+    assert "written in the SMILES" in msg and "left empty" in msg
+    assert msg.isascii()
+
+
+@pytest.mark.parametrize("row", ["X,[CH3+],0,1", "X,C,-1,1", "X,[O-],0,2"])
+def test_csv_charge_that_differs_from_the_smiles_in_either_direction_is_refused(row):
+    with pytest.raises(ValueError, match=r"row 1.*disagrees with the formal charge"):
+        parse_species_map_csv(row + "\n")
+
+
+@pytest.mark.parametrize(
+    "row, charge",
+    [
+        ("X,[CH3+],1,1", 1),
+        ("X,[NH4+],1,1", 1),
+        ("X,[CH3+],,1", 1),  # an empty cell takes the formal charge of the SMILES
+        ("X,[O-],-1,2", -1),
+        ("X,[CH3],0,2", 0),
+        ("X,C,,1", 0),
+    ],
+)
+def test_csv_charge_that_agrees_with_the_smiles_or_is_empty_is_accepted(row, charge):
+    assert parse_species_map_csv(row + "\n")["X"].charge == charge
+
+
+def test_species_from_smiles_refuses_a_charge_that_disagrees_with_the_smiles():
+    with pytest.raises(ValueError, match=r"charge 1 disagrees with the formal charge 0"):
+        species_from_smiles("X", "[CH3]", 1, multiplicity=1)
+    assert species_from_smiles("X", "[CH3+]", 1, multiplicity=1).charge == 1
+
+
+# --- one report for every problem -------------------------------------------------------
+
+# One row per problem; the numbers are the CSV line numbers.
+_BAD_CSV = (
+    "A,O=O,0,2\n"  # 1 wrong parity
+    "B,[CH3],1,1\n"  # 2 charge disagrees with the SMILES
+    "C,CC,0,x\n"  # 3 bad multiplicity token
+    "D,C(,0,1\n"  # 4 unparsable SMILES
+    "E,CC,q,1\n"  # 5 bad charge
+    "F,[H],,4\n"  # 6 multiplicity too high
+    "G\n"  # 7 malformed row with a name
+    ",CC\n"  # 8 malformed row without a name
+    "A,C,0,1\n"  # 9 duplicate name
+    "H,CC,0,1\n"  # 10 valid
+    "I,CC\n"  # 11 no multiplicity (not an invalid value)
+)
+
+_CH4 = (
+    "1 C u0 p0 c0 {2,S} {3,S} {4,S} {5,S}\n"
+    + "".join(f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4, 5))
+)
+_CH3 = "1 C u1 p0 c0 {2,S} {3,S} {4,S}\n" + "".join(f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4))
+_C5H = (
+    "1 C u0 p0 c0 {2,S} {3,S} {4,S} {5,S} {6,S}\n"
+    + "".join(f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4, 5, 6))
+)
+
+_BAD_DICT = (
+    _adjlist("GOOD(1)", _CH4)
+    + _adjlist("LINE(2)", _CH4, "mult 1")  # unrecognised line
+    + _adjlist("ATOM(3)", "1 C u0 p0 c? {2,S}\n2 H u0 p0 c0 {1,S}\n")  # malformed atom line
+    + _adjlist("TOKEN(4)", _CH4, "multiplicity x")  # bad multiplicity
+    + _adjlist("TWICE(5)", _CH4, "multiplicity 1", "multiplicity 1")  # repeated line
+    + _adjlist("PARITY(6)", _CH3, "multiplicity 1")  # wrong parity
+    + _adjlist("HIGH(7)", _CH4, "multiplicity 3")  # above unpaired + 1
+    + _O2_ATOMS + "\n"  # no label line
+    + _adjlist("VALENCE(8)", _C5H)  # impossible valence
+    + _adjlist("DANGLING(9)", "1 C u0 p0 c0 {2,S}\n")  # bond to an atom no line defines
+)
+
+
+def _collect(csv_text=None, rmg_text=None):
+    """Parse the way the CLI does: every problem goes into one shared list."""
+    problems = []
+    csv_map = parse_species_map_csv(csv_text, problems=problems) if csv_text is not None else {}
+    rmg = parse_species_dictionary(rmg_text, problems=problems) if rmg_text is not None else {}
+    return csv_map, rmg, problems
+
+
+def test_csv_collects_every_invalid_row_not_the_first():
+    csv_map, _rmg, problems = _collect(csv_text=_BAD_CSV)
+    assert [p.position for p in problems] == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+    assert [p.name for p in problems] == ["A", "B", "C", "D", "E", "F", "G", None, "A"]
+    assert {p.source for p in problems} == {"csv"}
+    # A name with a problem maps to the problem, never to a usable species.
+    for name in "ABCDEFG":
+        assert isinstance(csv_map[name], StructureProblem), name
+    assert csv_map["H"].multiplicity == 1
+    assert isinstance(csv_map["I"], MissingMultiplicity)
+    assert "" not in csv_map
+
+
+def test_csv_strict_parse_raises_one_error_listing_every_row():
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_map_csv(_BAD_CSV)
+    assert isinstance(exc.value, ValueError)
+    assert len(exc.value.problems) == 9
+    assert str(exc.value).startswith("9 problems in the structure inputs:\n")
+
+
+def test_dictionary_collects_every_invalid_block_not_the_first():
+    _csv, rmg, problems = _collect(rmg_text=_BAD_DICT)
+    assert [p.name for p in problems] == [
+        "LINE(2)", "ATOM(3)", "TOKEN(4)", "TWICE(5)", "PARITY(6)", "HIGH(7)", None, "VALENCE(8)", "DANGLING(9)",
+    ]
+    positions = [p.position for p in problems]
+    assert positions == sorted(positions) and len(set(positions)) == len(positions)
+    assert {p.source for p in problems} == {"rmg_dict"}
+    assert rmg["GOOD(1)"].multiplicity == 1
+    for label in ("LINE(2)", "ATOM(3)", "TOKEN(4)", "TWICE(5)", "PARITY(6)", "HIGH(7)", "VALENCE(8)", "DANGLING(9)"):
+        assert isinstance(rmg[label], StructureProblem), label
+
+
+def test_dictionary_strict_parse_raises_one_error_listing_every_block():
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(_BAD_DICT)
+    assert len(exc.value.problems) == 9
+
+
+def test_a_block_with_an_impossible_valence_or_a_dangling_bond_is_a_problem_not_a_traceback():
+    _csv, _rmg, problems = _collect(rmg_text=_BAD_DICT)
+    by_name = {p.name: p.message for p in problems}
+    assert "VALENCE(8)" in by_name["VALENCE(8)"] and "RDKit" in by_name["VALENCE(8)"]
+    assert "DANGLING(9)" in by_name["DANGLING(9)"] and "atom 2" in by_name["DANGLING(9)"]
+    assert all(m.isascii() for m in by_name.values())
+
+
+def test_invalid_csv_row_does_not_fall_through_to_the_dictionary_or_become_unmapped(rmg_dict):
+    csv_map, _rmg, problems = _collect(csv_text="O2,O=O,0,2\n")
+    mech = parse_mechanism("SPECIES\nO2\nEND\n")
+    for kwargs in ({"problems": problems}, {}):  # the CLI hands the list over; a library caller may not
+        resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg_dict, **kwargs)
+        with pytest.raises(IdentityResolutionError) as exc:
+            resolver.resolve_mechanism(mech)
+        assert exc.value.unmapped == []
+        assert [p.name for p in exc.value.problems] == ["O2"]
+        assert str(exc.value).count("'O2'") == 1
+        with pytest.raises(IdentityResolutionError):
+            resolver.resolve_one(mech.species[0])
+
+
+def test_invalid_dictionary_block_does_not_fall_through_to_the_bath_gas():
+    _csv, rmg, problems = _collect(rmg_text=_adjlist("N2", _CH4, "mult 1"))
+    mech = parse_mechanism("SPECIES\nN2\nEND\n")
+    resolver = IdentityResolver(rmg_dict=rmg, problems=problems)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["N2"]
+    assert exc.value.unmapped == []
+
+
+def test_an_invalid_row_the_mechanism_never_uses_is_still_reported():
+    csv_map, _rmg, problems = _collect(csv_text="CH4,C,0,1\nZZ,O=O,0,2\n")
+    resolver = IdentityResolver(csv_map=csv_map, problems=problems)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4\nEND\n"))
+    assert [(p.name, p.position) for p in exc.value.problems] == [("ZZ", 2)]
+
+
+def test_a_library_caller_that_ignores_the_problems_still_gets_no_invalid_species():
+    csv_map, _rmg, _problems = _collect(csv_text="CH4,C,0,1\nZZ,O=O,0,2\n")  # the list is dropped
+    resolver = IdentityResolver(csv_map=csv_map)
+    # An unused invalid row blocks nothing and yields nothing.
+    resolved = resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4\nEND\n"))
+    assert set(resolved) == {"CH4"}
+    # A used one raises.
+    with pytest.raises(IdentityResolutionError):
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nZZ\nEND\n"))
+
+
+def test_an_invalid_structure_comment_is_a_problem_of_the_species_that_uses_it():
+    mech = parse_mechanism(
+        "SPECIES\nBAD1  ! SMILES=O=O  MULT=x\nBAD2  ! SMILES=O=O  MULT=3  MULT=3\nOK  ! SMILES=O=O  MULT=3\nEND\n"
+    )
+    with pytest.raises(IdentityResolutionError) as exc:
+        IdentityResolver().resolve_mechanism(mech)
+    assert [(p.name, p.source) for p in exc.value.problems] == [("BAD1", "comment"), ("BAD2", "comment")]
+
+
+_REPORT_MECH = (
+    "SPECIES\nWRONGPAR\nNOMULTCSV\nBADMULT  ! SMILES=O=O  MULT=x\nNOMULTCMT  ! SMILES=[C]=O\n"
+    "RMGBLOCK\nUNMAPPED\nEND\n"
+)
+_REPORT_CSV = "WRONGPAR,O=O,0,2\nNOMULTCSV,O=O\nUNUSEDBAD,CC,0,x\n"
+_REPORT_DICT = _adjlist("RMGBLOCK", _O2_ATOMS, "mult 3")
+
+
+def _report():
+    csv_map, rmg, problems = _collect(_REPORT_CSV, _REPORT_DICT)
+    resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg, problems=problems)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism(_REPORT_MECH))
+    return exc.value
+
+
+def test_one_report_holds_every_kind_of_problem_once():
+    err = _report()
+    text = str(err)
+    assert text.startswith("7 problems in the structure inputs:\n")
+    for name in ("WRONGPAR", "UNUSEDBAD", "RMGBLOCK", "BADMULT", "NOMULTCSV", "NOMULTCMT", "UNMAPPED"):
+        entries = [ln for ln in text.splitlines() if ln.startswith("  ") and re.search(rf"\b{name}\b", ln)]
+        assert len(entries) == 1, (name, entries)
+    assert err.unmapped == ["UNMAPPED"]
+    assert [m.name for m in err.missing_multiplicity] == ["NOMULTCMT", "NOMULTCSV"]
+    assert [p.name for p in err.problems] == ["WRONGPAR", "UNUSEDBAD", "RMGBLOCK", "BADMULT"]
+
+
+def test_the_report_is_grouped_under_headings_in_a_fixed_order():
+    text = str(_report())
+    headings = [
+        "Species-map CSV:",
+        "RMG species dictionary:",
+        "Structure comments:",
+        "Multiplicity not stated for 2 species.",
+        "Unmapped species (no structure map entry), 1:",
+    ]
+    positions = [text.index(h) for h in headings]
+    assert positions == sorted(positions)
+    # Within the CSV group the rows are in row order.
+    assert text.index("WRONGPAR") < text.index("UNUSEDBAD")
+    assert str(_report()) == text  # and the same on every run
+
+
+def test_the_order_does_not_depend_on_the_order_the_problems_were_found():
+    a = StructureProblem("B", "csv", "Species 'B' (species-map row 9): bad.", 9)
+    b = StructureProblem("A", "csv", "Species 'A' (species-map row 2): bad.", 2)
+    c = StructureProblem("Z", "rmg_dict", "Species 'Z': bad.", 1)
+    d = StructureProblem("M", "comment", "Species 'M' (structure comment): bad.")
+    e = StructureProblem("C", "comment", "Species 'C' (structure comment): bad.")
+    texts = {str(IdentityResolutionError(problems=list(p))) for p in itertools.permutations([a, b, c, d, e])}
+    assert len(texts) == 1
+    lines = texts.pop().splitlines()
+    assert [ln.strip().split()[1] for ln in lines if ln.startswith("  Species")] == ["'A'", "'B'", "'Z'", "'C'", "'M'"]
+
+
+def test_the_report_counts_one_problem_in_the_singular():
+    err = IdentityResolutionError(unmapped=["Q"])
+    assert str(err).startswith("1 problem in the structure inputs:\n")
+
+
+def test_the_report_is_ascii_for_non_ascii_input_in_every_group():
+    e = _E_ACUTE
+    mech = (
+        f"SPECIES\nWP{e}\nNM{e}\nBM{e}  ! SMILES=O=O  MULT=x{e}\nNC{e}  ! SMILES=[C]=O\nRB{e}\nUN{e}\nEND\n"
+    )
+    csv_text = f"WP{e},O=O,0,2\nNM{e},O=O\nUB{e},CC{e},0,1\n"
+    dict_text = _adjlist(f"RB{e}", _O2_ATOMS, f"mult {e}")
+    csv_map, rmg, problems = _collect(csv_text, dict_text)
+    with pytest.raises(IdentityResolutionError) as exc:
+        IdentityResolver(csv_map=csv_map, rmg_dict=rmg, problems=problems).resolve_mechanism(parse_mechanism(mech))
+    assert str(exc.value).isascii()
+    assert str(exc.value).startswith("7 problems in the structure inputs:")
+
+
+def test_the_report_suggests_no_multiplicity_or_charge():
+    # In the missing-multiplicity group the only digits are the species count and the CSV row.
+    text = str(_report())
+    section = text[text.index("Multiplicity not stated"):text.index("Unmapped species")]
+    assert re.findall(r"\d+", section) == ["2", "2"]
+    assert not re.search(r"(?i)\buse\b|\btry\b|should be", text)
+
+
+def test_a_formula_mismatch_is_reported_with_the_other_problems():
+    mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
+    csv_map, rmg, problems = _collect("CH4,O,0,1\nBAD,O=O,0,2\n", read("species_dictionary.txt"))
+    resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg, problems=problems)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert "CH4" in exc.value.mismatches
+    assert [p.name for p in exc.value.problems] == ["BAD"]
+    text = str(exc.value)
+    assert text.startswith("2 problems in the structure inputs:\n")
+    assert "Formula mismatches" in text and "resolved=H2O1 vs thermo=C1H4" in text
+
+
+# --- SMILES alphabet -----------------------------------------------------------------------
+
+_JUNK_SMILES = [
+    "CC\u00e9\u00e9",  # RDKit drops the trailing junk and reads ethane
+    "\uff23",  # a fullwidth C
+    "C C",  # RDKit reads C and drops the rest
+    "CC name",
+    "CC\tname",
+    "CC ",
+    " CC",
+    "CC\n",
+    "CC\r",
+    "CC\u00a0",
+    "CC\u200b",
+    "C\u0308",  # C and a combining mark
+    "\ufeffCC",
+]
+
+
+def _assert_not_smiles(exc_info, name="X"):
+    msg = str(exc_info.value)
+    assert "not part of SMILES" in msg
+    assert f"'{name}'" in msg
+    assert msg.isascii()
+
+
+@pytest.mark.parametrize("smiles", _JUNK_SMILES)
+def test_species_from_smiles_refuses_a_character_outside_the_smiles_alphabet(smiles):
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=1)
+    _assert_not_smiles(exc)
+    assert ascii(smiles) in str(exc.value)
+
+
+def test_species_from_smiles_refuses_an_empty_smiles():
+    with pytest.raises(ValueError, match=r"'X'.*SMILES '' is empty"):
+        species_from_smiles("X", "", multiplicity=1)
+
+
+def test_csv_refuses_a_smiles_with_trailing_junk():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv("X,CC\u00e9\u00e9,0,1\n")
+    _assert_not_smiles(exc)
+    assert "row 1" in str(exc.value)
+
+
+def test_csv_refuses_a_smiles_with_trailing_junk_when_the_multiplicity_is_missing_too():
+    with pytest.raises(ValueError) as exc:
+        parse_species_map_csv("X,CC\u00e9\u00e9\n")
+    _assert_not_smiles(exc)
+
+
+def test_comment_refuses_a_smiles_with_trailing_junk():
+    with pytest.raises(ValueError) as exc:
+        _comment_species("SMILES=CC\u00e9\u00e9  MULT=1")
+    msg = str(exc.value)
+    assert "FOO" in msg and "not part of SMILES" in msg and msg.isascii()
+    with pytest.raises(ValueError) as exc:  # also when MULT= is absent
+        _comment_species("SMILES=CC\u00e9\u00e9")
+    assert "not part of SMILES" in str(exc.value)
+
+
+def _any_valid_multiplicity(smiles):
+    mol = Chem.MolFromSmiles(smiles)
+    electrons = sum(a.GetAtomicNum() for a in Chem.AddHs(mol).GetAtoms()) - Chem.GetFormalCharge(mol)
+    return 1 if electrons % 2 == 0 else 2
+
+
+_VALID_SMILES = [
+    "[13CH4]",
+    "[NH4+]",
+    "C/C=C\\C",
+    "C/C=C/C",
+    "[C@H](F)(Cl)Br",
+    "F[C@@H](Cl)Br",
+    "c1ccccc1",
+    "C%10CCCCCCCCC%10",
+    "[H][H]",
+    "[O-][N+]#N",
+    "*",
+    "[CH3:1]",  # an atom-map number
+    "C$C",  # a quadruple bond
+    "C=C",
+    "C#C",
+    "C:C",
+    "[Na+].[Cl-]",  # a dot
+    "C[Si](C)(C)C",
+    "[C-]#[O+]",
+    "[2H]C",
+    "[NH3]->[Cu]",  # RDKit writes a dative bond with '>'
+    "[Cu]<-N",
+]
+
+
+@pytest.mark.parametrize("smiles", _VALID_SMILES)
+def test_a_valid_smiles_is_still_accepted(smiles):
+    res = species_from_smiles("X", smiles, multiplicity=_any_valid_multiplicity(smiles))
+    assert res.smiles == canon(smiles)
+
+
+def test_every_smiles_in_the_fixtures_and_their_canonical_forms_is_accepted(rmg_dict):
+    cells = [
+        line.split(",")[1:4]
+        for line in read("species_map.csv").splitlines()
+        if line and not line.startswith(("#", "name"))
+    ]
+    for smiles, _charge, mult in cells:
+        assert species_from_smiles("X", smiles, multiplicity=int(mult)).smiles == canon(smiles)
+    for res in rmg_dict.values():
+        again = species_from_smiles(res.name, res.smiles, multiplicity=res.multiplicity)
+        assert again.smiles == res.smiles
+
+
+@pytest.mark.parametrize("smiles", ["C(", "C1", "[CH5", "X", "CC)", "C==C"])
+def test_a_smiles_rdkit_cannot_read_is_still_refused_by_rdkit(smiles):
+    with pytest.raises(ValueError, match="RDKit could not parse"):
+        species_from_smiles("X", smiles, multiplicity=1)
