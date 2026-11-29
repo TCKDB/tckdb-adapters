@@ -421,9 +421,10 @@ def _read_first_line(
     low < high and low <= common <= high. Nothing is read from outside these fields, and
     nothing may be written past them: columns 76-79 must be blank, except that real files write
     one stray digit there after a blank (``1385.000    31``, ``1000.00    0 1``) and it is
-    accepted and not read; columns 76-78 hold the count of a fifth element when columns 74-78
-    hold a letter. Any other text there is refused, because a common temperature written across
-    it would be cut. With a fifth element the common temperature must not run into column 74.
+    accepted and not read. Any other text there is refused, because a common temperature written
+    across it would be cut. When columns 74-78 hold a letter, they are a fifth element and its
+    count; the common temperature field is then columns 66-73, it must not run into column 74,
+    and column 79 must be blank (a digit there may be the end of the count, so none is excepted).
     """
     shown = _show(line1.strip())
     if line1.rstrip().endswith("&"):
@@ -440,19 +441,26 @@ def _read_first_line(
         problems.append(f"column 45 holds {ascii(phase)}, where a phase letter or a blank belongs")
 
     has_fifth_element = re.search("[A-Za-z]", fields[73:78]) is not None
-    tail = fields[75:79].strip()
     if has_fifth_element:
-        # Columns 76-78 hold the count of the fifth element; only column 79 is left over.
-        tail = fields[78:79].strip()
-    # What real files write past column 75 is one stray digit with a blank before it (``1000.0    31``,
-    # ``1000.00    0 1``); a longer text, or a character touching column 75, may be the end of a number.
-    stray_digit = len(tail) == 1 and tail.isascii() and tail.isdigit() and not fields[74:75].strip()
-    if tail and not stray_digit:
-        problems.append(
-            f"columns 76-79 hold {_show(fields[75:79].strip())}: the common temperature field ends in "
-            "column 75 and a number running past it is not read (columns 76-79 must be blank, or hold "
-            "one digit after a blank)"
-        )
+        # Columns 76-78 hold the count of the fifth element and the common temperature field is
+        # columns 66-73; column 79 is left over and must be blank, because a digit there may be the
+        # end of the count (``N  12`` and a 3 would be 123), whatever the column before it holds.
+        if fields[78:79].strip():
+            problems.append(
+                f"column 79 holds {_show(fields[78:79])}: with a fifth element in columns 74-78 its count "
+                "ends in column 78, so column 79 must be blank (a count running past column 78 is not read)"
+            )
+    else:
+        # What real files write past column 75 is one stray digit with a blank before it (``1000.0    31``,
+        # ``1000.00    0 1``); a longer text, or a character touching column 75, may be the end of a number.
+        tail = fields[75:79].strip()
+        stray_digit = len(tail) == 1 and tail.isascii() and tail.isdigit() and not fields[74:75].strip()
+        if tail and not stray_digit:
+            problems.append(
+                f"columns 76-79 hold {_show(tail)}: the common temperature field ends in "
+                "column 75 and a number running past it is not read (columns 76-79 must be blank, or hold "
+                "one digit after a blank)"
+            )
     if has_fifth_element and fields[72:73].strip() and fields[73:74].strip() and not fields[73:74].isalpha():
         problems.append("the common temperature field ends in column 73 (a fifth element follows) and a number running past it is not read")
     common_cols = "66-73" if has_fifth_element else "66-75"
@@ -607,7 +615,10 @@ def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
     columns (a number that runs past column 80 leaves no index column at all and is read);
     when it ends in column 80 with an exponent of more than two digits whose last digit is this
     line's card index it is refused as ambiguous (``5.5E-14`` and the index ``2`` written without
-    a blank read as ``5.5E-142``).
+    a blank read as ``5.5E-142``). A number token of more than one character that starts in column
+    76 or later and ends in column 80 with this line's card index as its last character is refused as
+    ambiguous too (``0.02`` in columns 77-80 on line 2 is ``0.0`` and the index, or ``0.02``), and
+    only a lone index digit in column 80 after a blank is the index.
     """
     if _is_fixed_width(text):
         values = []
@@ -629,6 +640,14 @@ def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
 
     for m in re.finditer(r"\S+", text):
         tok = m.group()
+        if m.start() >= 75 and m.end() == 80 and len(tok) > 1 and tok[-1] == str(index) and _RUNS_ON_RE.fullmatch(tok):
+            # A number that starts after column 75 is not caught by the check below. It is a number,
+            # or a number with the index written against it without a blank, and the line does not say which.
+            raise _CoefficientError(
+                f"the token {_show(tok)} ends in column 80 with the digit {index}, this line's card index: "
+                f"it is ambiguous whether it is a number ({_show(tok)}) or a number ({_show(tok[:-1])}) "
+                "with the card index written against it without a blank"
+            )
         if m.start() < 75 < m.end() <= 80 and _RUNS_ON_RE.fullmatch(tok):
             if (
                 m.end() == 80
@@ -792,7 +811,8 @@ def _refuse_a_coefficient_line_at_a_card_start(cards: list[tuple[int, str]], i: 
     Such a line is a coefficient line of a card, so the card before it (the four lines from
     ``cards[i - 4]``) has an extra line, or the first line of the next card is missing. The message
     names that card; when exactly one of its lines 2-4 carries no card index, that line is named
-    as the extra one, and when none of them carries an index it says only that the card may have
+    as the one that may be the extra line (the card may be complete and the first line of the next
+    card missing), and when none of them carries an index it says only that the card may have
     an extra or missing line.
     """
     no, text = cards[i]
@@ -811,8 +831,8 @@ def _refuse_a_coefficient_line_at_a_card_start(cards: list[tuple[int, str]], i: 
     elif len(without) == 1:
         q = without[0]
         cause = (
-            f"{where} has an extra line: its card line {q} (line {cards[i - 4 + q - 1][0]}) is the one "
-            "that carries no card index"
+            f"{where} may have an extra line (its card line {q}, line {cards[i - 4 + q - 1][0]}, is the one "
+            "that carries no card index), or the first line of the next card is missing"
         )
     else:
         cause = f"{where} may have an extra line, or the first line of the next card is missing"

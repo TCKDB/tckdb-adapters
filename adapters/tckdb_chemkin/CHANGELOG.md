@@ -87,7 +87,8 @@ What 0.7.13 did:
   a line 2 of 76 characters whose fifth field `5.50000000E+00` is followed by the index `2` in
   column 76 read `5.5` and dropped the `2`, and a whitespace-separated line ending `5.5E-14` and
   the index `2` with no blank read `5.5e-142`. A common temperature written in columns 73-78
-  (`656.95`) was cut to the part in columns 66-75 (read as `6.0`), with no message.
+  (`656.95`) was cut at column 73, because 0.7.13 read the temperatures from columns 46-73 (it
+  read `6.0`), with no message.
 - When columns 46-73 held fewer than two numbers, the rest of the line was scanned for them, so the
   card index or the fifth-element count was read as a temperature: a card with only a low
   temperature read `(300.0, 1.0, 1000.0)`, and a card with a blank high temperature read the
@@ -181,14 +182,17 @@ What 0.7.14 does:
   may be blank when a default temperature line follows THERMO; with neither the card is refused
   (`no common temperature on the card and no default temperature line after THERMO`) where
   0.7.13 used 1000.0 K. The temperatures must satisfy low < high and low <= common <= high.
-  Nothing may be written past those fields: columns 76-79 of a first line (when columns 74-78
-  hold no fifth element, or column 79 when they do) must be blank, except for one digit after a
-  blank, which real files write (`1385.000    31`, `1000.00    0 1`, in Konnov's thermo file and in a
-  hand-edited RMG file) and which is accepted and not read. A common temperature that runs past
-  column 75 (`656.95` in columns 73-78) is refused where 0.7.13 cut it; Cantera's single-range
-  `thermo_single_Tint.dat`, which holds a molecular weight in columns 66-78, is refused for the
-  same reason (0.7.13 read `26.0`, the weight cut at column 75, as the common temperature of
-  `AL(cr)`).
+  Nothing may be written past those fields. When columns 74-78 hold no fifth element, columns
+  76-79 of a first line must be blank, except for one digit after a blank, which real files write
+  (`1385.000    31`, `1000.00    0 1`, in Konnov's thermo file and in a hand-edited RMG file) and
+  which is accepted and not read. When columns 74-78 hold a fifth element (and its count in
+  columns 76-78), the common temperature field is columns 66-73 and column 79 must be blank, with no
+  exception: a digit there may be the end of the count (`N  12` and a `3` would be 123, and `N   1`
+  and a `2` is not `N:1`), so the line is refused and the message says so. A common temperature
+  that runs past column 75 (`656.95` in columns 73-78) is refused where 0.7.13 cut it at column 73;
+  Cantera's single-range `thermo_single_Tint.dat`, which holds a molecular weight in columns
+  66-78, is refused for the same reason (0.7.13 read `26.0`, the weight cut at column 73, as the
+  common temperature of `AL(cr)`).
 - A coefficient line is either fixed-width or free-format, decided once from the line, and the two
   are never mixed. It is fixed-width when its numbers sit in the five 15-column fields of columns
   1-75 (every field is blank or one number, and no number runs across the edge of its field; a
@@ -207,7 +211,11 @@ What 0.7.14 does:
   fifth number (a fifth token cannot be told from an index written in the wrong place). A number
   that begins before column 76 and ends in columns 76-80 is refused (`runs into columns 76-80`),
   and one that ends in column 80 with an exponent of more than two digits whose last digit is the
-  line's own index (`5.5E-14` and the index `2` written as `5.5E-142`) is refused as ambiguous;
+  line's own index (`5.5E-14` and the index `2` written as `5.5E-142`) is refused as ambiguous,
+  and so is a number token that starts in column 76 or later and ends in column 80 with the
+  line's own index as its last character, wherever it starts (`0.02` in columns 77-80 of a line 2
+  is `0.0` and the index, or `0.02`; likewise `1.52`, `-1.52`, `1E-52`), while a lone index digit
+  in column 80 after a blank is the index;
   three-digit exponents that end before column 76 (`E+100`) are read. A line that is neither
   (glued numbers that do not split at field edges) is refused with the token that is not a number;
   numbers glued by a sign (`E+00-2.0E+00`) are counted as the numbers they are, so such a line is
@@ -225,7 +233,9 @@ What 0.7.14 does:
   line it stands in for, unless the line after the card carries index 2, 3 or 4 where a card
   starts: that line is refused (`... carries card index 4 where a new card starts`), naming the
   card before it and, when exactly one of that card's lines 2-4 carries no index, that line as the
-  extra one, and saying that a card with no indices may have an extra or missing line.
+  one that may be an extra line (the card may be complete and the first line of the next card
+  missing; the message names both), and saying that a card with no indices may have an extra or
+  missing line.
 - A card cut short by the end of the section is refused (`Thermo section line N: the NASA-7 card
   for 'X' has 3 of its 4 lines before the end of the section`), and so is a first line that ends
   in `&` (extended composition, which is not read).

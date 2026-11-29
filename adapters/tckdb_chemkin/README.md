@@ -228,7 +228,8 @@ wide for its columns runs into the next field) and any other character are refus
 and the field number. The common temperature is in columns 66-73 (66-75 when no element symbol
 follows), or the default temperatures supply it, and a card with neither is refused. Columns 76-79
 of a first line must be blank (one digit after a blank is accepted and not read), so a common
-temperature that runs past column 75 is refused and not cut. The default
+temperature that runs past column 75 is refused and not cut; with a fifth element, column 79 must
+be blank (no digit is excepted: it may be the end of the count). The default
 temperatures (low, common, high) are exactly three numbers, either after `THERMO` or `THERMO ALL`
 on the header line itself or alone on the first line after the header; a line of only numbers or
 numeric-looking tokens that is not three numbers (`300 1000`, `nan nan nan`, `300,1000,5000`) is
@@ -243,7 +244,9 @@ may hold a fifth number, which is ignored). Only columns 1-75 decide whether a l
 Any other line is free-format: whitespace-separated numbers, exactly five (four on line 4), where a
 last token that is the single digit equal to the line's own number (2, 3 or 4) is the card index,
 wherever it sits, and is never a number; a number that ends in columns 76-80 is refused, as is one
-whose exponent of more than two digits ends in the line's own index. The index in column 80 of lines 2 to 4, where a line has one, must be the number
+whose exponent of more than two digits ends in the line's own index and one that ends in column 80
+with the line's own index as its last character, wherever it starts (it may be a number or a number
+with the index glued on). The index in column 80 of lines 2 to 4, where a line has one, must be the number
 of the line, so a card with a line missing is refused at the line found in its place. A line that
 is not part of a card is refused at its own line, naming the card it interrupts, when it stands where a
 first line belongs, when it stands where a coefficient line belongs and holds text that is not
