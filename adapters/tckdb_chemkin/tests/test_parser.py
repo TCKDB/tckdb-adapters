@@ -273,8 +273,78 @@ def test_digit_leading_names_in_a_falloff_collider_and_an_efficiency_list():
 
 
 def test_declared_names_match_with_case():
-    reactants, _ = _terms("C2H4 X", "2c2h4<=>X")
+    # A case-insensitive whole-term match would read 2c2h4 as the species 2C2H4 (rule A).
+    reactants, _ = _terms("2C2H4 C2H4 X", "2c2h4<=>X")
     assert reactants == [(2, "c2h4")]
+    # A case-insensitive remainder match would read 21-c4h9 as 2 x 1-c4h9 (rule C).
+    reactants, _ = _terms("1-C4H9 X", "21-c4h9<=>X")
+    assert reactants == [(21, "-c4h9")]
+
+
+def test_a_term_of_only_digits_is_split_when_the_remainder_is_declared():
+    reactants, _ = _terms("22 X", "222<=>X")
+    assert reactants == [(2, "22")]
+
+
+def test_a_term_of_only_digits_that_is_declared_is_that_species():
+    reactants, _ = _terms("222 22 X", "222<=>X")
+    assert reactants == [(1, "222")]
+
+
+def test_a_term_of_only_digits_takes_the_shortest_prefix():
+    reactants, _ = _terms("2 22 X", "222<=>X")
+    assert reactants == [(2, "22")]
+
+
+def test_a_term_of_only_digits_with_nothing_declared_is_one_species_as_before():
+    reactants, _ = _terms("X", "222<=>X")
+    assert reactants == [(1, "222")]
+
+
+def test_a_leading_zero_is_not_a_coefficient_of_zero():
+    reactants, _ = _terms("2H2 H2 X", "02H2<=>X")
+    assert reactants == [(2, "H2")]
+    # Every prefix that could split 001A is zero or leaves an undeclared remainder:
+    # the split is the greedy one.
+    reactants, _ = _terms("1A 01A X", "001A<=>X")
+    assert reactants == [(1, "A")]
+
+
+@pytest.mark.parametrize("term", ["0H2", "0 H2"])
+def test_a_literal_zero_coefficient_is_read_as_it_always_was(term):
+    reactants, _ = _terms("H2 X", f"{term}<=>X")
+    assert reactants == [(0, "H2")]
+
+
+@pytest.mark.parametrize(
+    "line, fragment",
+    [
+        ("H + H <=> H2  1 0 abc\n", r"line 5.*'abc'"),
+        ("H + H <=> H2  1 0 0\n    LOW / 1 x 3 /\n", r"line 6.*'x'"),
+        ("H + H <=> H2  1 0 0\n    AR/xyz/\n", r"line 6.*'xyz'"),
+        ("H + H <=> H2  1 0 é\n", r"line 5.*'\\xe9'"),
+        ("H + H <=> H2  1 0 0\n    LOW / 1 é 3 /\n", r"line 6.*'\\xe9'"),
+        ("H + H <=> H2  1 0 0\n    AR/é/\n", r"line 6.*'\\xe9'"),
+    ],
+)
+def test_a_number_that_is_not_one_is_a_parse_error_naming_the_line_and_the_token(line, fragment):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\nH H2\nEND\nREACTIONS\n" + line + "END\n"
+    with pytest.raises(ChemkinParseError, match=fragment) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+    assert "could not convert" not in str(exc.value)
+
+
+def test_a_thermo_card_with_too_few_coefficients_names_the_species_in_ascii():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    head = "café".ljust(24) + "H   2".ljust(20) + "G" + "   300.000  3000.000  1000.00"
+    card = "\n".join([head.ljust(79) + "1", "1.0 2.0".ljust(79) + "2", "1.0 2.0 3.0 4.0 5.0".ljust(79) + "3", "1.0 2.0 3.0 4.0".ljust(79) + "4"])
+    with pytest.raises(ChemkinParseError, match=r"NASA thermo card for 'caf\\xe9' \(line \d+\) has \d+ coefficients") as exc:
+        parse_thermo_file("THERMO ALL\n   300.000  1000.000  3000.000\n" + card + "\nEND\n")
+    assert str(exc.value).isascii()
 
 
 def test_a_coefficient_on_a_third_body_reaction_and_a_ford_line():

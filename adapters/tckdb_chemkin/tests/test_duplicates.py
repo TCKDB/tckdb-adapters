@@ -188,6 +188,27 @@ def test_the_same_rows_with_only_the_plain_name_declared_are_a_repeat():
     assert len(w) == 1 and "undeclared" in w[0]
 
 
+def test_a_coefficient_that_would_spell_a_declared_name_is_written_with_a_space():
+    text = "SPECIES\nC2H4(9) X\nEND\nREACTIONS\n2 C2H4(9)<=>X   1.0 0.0 0.0\nDUPLICATE\nEND\n"
+    reactions = parse_mechanism(text).reactions
+    assert reactions[0].reactants == [(2, "C2H4(9)")]
+    w = duplicate_flag_warnings(reactions, frozenset({"2C2H4(9)", "C2H4(9)", "X"}))
+    assert len(w) == 1 and "'2 C2H4(9) <=> X'" in w[0]
+    # With no declared names given, an ordinary name is written as it always was.
+    (w,) = duplicate_flag_warnings(reactions)
+    assert "'2C2H4(9) <=> X'" in w
+
+
+def test_the_payload_warnings_use_the_declared_names():
+    # 02C2H4(9) is 2 x C2H4(9), whose plain spelling 2C2H4(9) is also a declared species.
+    text = "SPECIES\n2C2H4(9) C2H4(9) X\nEND\nREACTIONS\n02C2H4(9)<=>X   1.0 0.0 0.0\nDUPLICATE\nEND\n"
+    mech = parse_mechanism(text)
+    built = build_all_payloads(
+        mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental")
+    )
+    assert any("'2 C2H4(9) <=> X'" in x for x in built.warnings)
+
+
 def test_a_coefficient_before_a_digit_leading_name_is_written_with_a_space():
     w = _declared("1-C4H9 X", "21-C4H9<=>X   1.0 0.0 0.0\nDUPLICATE\n")
     assert len(w) == 1 and "no partner" in w[0]
