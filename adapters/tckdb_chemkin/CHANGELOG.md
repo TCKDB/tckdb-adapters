@@ -12,18 +12,24 @@ both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H
 
 - A term that is exactly a declared species name is that species with coefficient 1, even when
   a coefficient reading is also possible. Otherwise the shortest run of leading digits whose
-  remainder is a declared species is the coefficient (`21-C4H9` is 2 x `1-C4H9`, `121-C4H9` is
-  one `21-C4H9` when both are declared, and `222` is 2 x `22` when `22` is declared). A run of
-  digits whose value is 0 is not taken as a coefficient (`02H2` is 2 x `H2`). A term whose
-  remainder is not declared is split as before.
+  value is not 0 and whose remainder is a declared species is the coefficient (`21-C4H9` is
+  2 x `1-C4H9`, `01A` is 1 x `A`, `121-C4H9` is one `21-C4H9` when both are declared, and `222`
+  is 2 x `22` when `22` is declared). A prefix of value 0 is not taken when choosing the shortest
+  prefix; when no other prefix leaves a declared name, the old split applies, so `0H2` is
+  0 x `H2`. A term whose remainder is not declared is split as before (a term of only digits
+  stays whole).
 - Where a declared name decides the reading, it matches Cantera's `ck2yaml` and RMG-Py. The
   differences: a term whose remainder is not declared keeps its split-off leading number (both
   readers refuse an undeclared species); a non-integer coefficient is refused (Cantera reads
-  it); whitespace inside a term is not removed (`2 H2 O` is not `2 H2O`).
+  it); whitespace inside a term is not removed (`2 H2 O` is not `2 H2O`); a term with a leading
+  zero (`02H2`, `0H2`) is read by the rules above, where Cantera does not read it.
 - SPECIES is read before REACTIONS, whatever the order of the blocks in the file.
-- A term with a non-integer coefficient (`0.5 O2`, `1.5H2`) is refused with the line number and
-  the term. It used to be read as a species named `.5 O2` or `.5H2`. A lone decimal term
-  (`1.5`) is refused too.
+- A term that starts with a decimal number (`0.5 O2`, `1.5H2`, `1.5`, `.5`, `1.`, `10.`) is
+  refused with the line number and the term, unless the whole term is a declared name (a
+  species `1.2-C4H6` is read as that species). It used to be read as a species named `.5 O2`
+  or `.5H2` (the digit before the point taken as the coefficient), `1.5` as 1 x `.5` and `10.`
+  as 10 x `.`. A coefficient written before such a name with no space
+  (`21.2-C4H6`) starts with a decimal number and is refused as well.
 - A declared species whose name is `M` preceded by digits (`2M`) is that species. It used to be
   read as 2 x `M` and marked a third body; it no longer does.
 - A coefficient written with a space (`2 1-C4H9`) is refused when the joined text (`21-C4H9`) is
@@ -32,10 +38,18 @@ both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H
   (`2 1-C4H9`) or when the joined text is a declared species (`2 C2H4(9)` beside a declared
   `2C2H4(9)`), so the equation does not read as another species. Warnings for other names are
   unchanged.
-- A token of a reaction line that is not a number (a rate parameter, a number between slashes,
-  a collider efficiency) is refused with the line number and the token, written in ASCII. It
-  used to raise Python's own `could not convert string to float` message, which echoed the
-  token as written.
+- A number on a reaction line (a rate parameter, a number between slashes, a collider
+  efficiency) must be a plain decimal number in ASCII: an optional sign, digits with an optional
+  decimal point (`1`, `1.`, `.5`, `1.5`) and an optional exponent `E`, `e`, `D` or `d` with an
+  optional sign and digits. Anything else is refused with the line number and the token, written
+  in ASCII, where it used to raise Python's own `could not convert string to float` message. This
+  refuses `inf`, `nan`, `Infinity`, numbers with underscores (`1_000`), non-ASCII digits and a
+  value too large for a float, which Python's `float` read (a rate parameter of `nan` or `inf`
+  would have been uploaded).
+- A Fortran `D` exponent (`1.0D13`, `1.d0`) is read on the Arrhenius line and as a collider
+  efficiency (`AR/1.0D0/`), as it already was in the slash lists of `LOW`, `TROE`, `SRI`,
+  `REV`, `PLOG` and `CHEB`. Those inputs used to be refused, so a mechanism written with `D`
+  exponents now parses.
 - The payloads of a reaction with such a term change, so a re-upload of such a mechanism is
   recorded by TCKDB as a new deposit.
 
