@@ -22,13 +22,21 @@ with every affected species listed in one error.
 
 A CSV charge that differs from the formal charge of the row's SMILES is refused: the
 two would describe different species. A SMILES that contains a character outside the
-SMILES alphabet is refused before RDKit reads it, because RDKit drops trailing junk.
+SMILES alphabet, or a wildcard atom (``*``), is refused before RDKit reads it, because
+RDKit drops trailing junk. A ``MULT=`` in a species comment with no ``SMILES=`` beside it
+resolves nothing; it must equal the multiplicity of the source that does resolve the
+species, and a different value is refused.
 
 Every problem in the structure inputs is collected, not just the first. A row, block
 or comment with a problem is recorded as a :class:`StructureProblem` (in the map under
 its species name when it has one), so it is never used and never falls through to a
 lower-priority source. :meth:`IdentityResolver.resolve_mechanism` raises one
 :class:`IdentityResolutionError` that carries all of them.
+
+Every row of the species map is checked. A species dictionary is checked block by block
+for the labels a mechanism can use (:func:`dictionary_labels_in_use`) when the parser is
+given them, and every block otherwise: a dictionary that also holds surface species
+serves a gas-phase mechanism, and the blocks it does not use are counted, not read.
 
 RDKit is confined to this module (the parser stays dependency-light).
 """
@@ -37,6 +45,7 @@ from __future__ import annotations
 
 import functools
 import re
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 
 from rdkit import Chem, rdBase
@@ -311,8 +320,8 @@ _SMILES_ALPHABET_GROUPS = (
     # '/' '\' are the directional bonds of double-bond stereo; '.' separates components.
     (frozenset("=#$:-/\\."), "bonds"),
     # '@' is tetrahedral chirality; '+' is the positive charge; '%' opens a two-digit
-    # ring closure; '*' is the unspecified atom.
-    (frozenset("@+%*"), "atom and ring markers"),
+    # ring closure. '*' (the unspecified atom) is not here: a wildcard atom is not a species.
+    (frozenset("@+%"), "atom and ring markers"),
     # '<' and '>' appear only in the dative bond, '->' or '<-', which RDKit reads and
     # also writes in its canonical SMILES for a donor-acceptor complex.
     (frozenset("<>"), "dative bond"),
@@ -321,9 +330,13 @@ _SMILES_ALPHABET = frozenset().union(*(chars for chars, _ in _SMILES_ALPHABET_GR
 
 
 def _check_smiles_text(smiles: str, where: str) -> None:
-    """Refuse an empty SMILES or one with a character outside the SMILES alphabet."""
+    """Refuse an empty SMILES, a wildcard atom or a character outside the SMILES alphabet."""
     if not smiles:
         raise StructureValueError(f"{where}: SMILES {ascii(smiles)} is empty.")
+    if "*" in smiles:
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)} contains '*', a wildcard atom; a wildcard atom is not a species."
+        )
     if not set(smiles) <= _SMILES_ALPHABET:
         raise StructureValueError(
             f"{where}: SMILES {ascii(smiles)} contains a character that is not part of SMILES."
@@ -482,6 +495,11 @@ def _adjlist_to_species_checked(
         if not m:
             raise StructureValueError(f"{label}: malformed adjacency-list atom line {ascii(line)}.")
         element = m.group(2)
+        if element == "X":  # RMG's symbol for a surface site
+            raise StructureValueError(
+                f"{label}: atom line {ascii(line.strip())} is a surface site (element X); "
+                "surface species are not supported."
+            )
         if element not in _ELEMENT_SYMBOLS:
             raise StructureValueError(
                 f"{label}: atom line {ascii(line.strip())} names an element that is not in the periodic table."
@@ -509,22 +527,41 @@ def _adjlist_to_species_checked(
         atom.SetFormalCharge(c)
         atom.SetNumRadicalElectrons(u)
         atom.SetNoImplicit(True)
+        if idx in idx_map:
+            raise StructureValueError(f"{label}: atom index {idx} is used by more than one atom line.")
         idx_map[idx] = rw.AddAtom(atom)
         parsed.append((idx, u, bonds))
 
-    seen: set[tuple[int, int]] = set()
+    # The bond lists must agree, as RMG's own reader requires: every bond is stated by both
+    # atoms, with one order, and once per atom. Nothing is resolved by position.
+    listed: dict[int, dict[int, str]] = {}
     for idx, _u, bonds in parsed:
+        mine: dict[int, str] = {}
         for other, btype in bonds:
-            key = (min(idx, other), max(idx, other))
-            if key in seen:
-                continue
-            seen.add(key)
             if other not in idx_map or other == idx:
                 raise StructureValueError(
                     f"{label}: atom {idx} has a bond to atom {other}, "
                     + ("which is itself." if other == idx else "which no atom line defines.")
                 )
-            rw.AddBond(idx_map[idx], idx_map[other], _BOND_TYPES[btype])
+            if other in mine:
+                raise StructureValueError(f"{label}: atom {idx} lists the bond to atom {other} more than once.")
+            mine[other] = btype
+        listed[idx] = mine
+    for idx, mine in listed.items():
+        for other, btype in mine.items():
+            back = listed[other].get(idx)
+            if back is None:
+                raise StructureValueError(
+                    f"{label}: atom {idx} lists a bond to atom {other}, "
+                    f"but atom {other} does not list a bond to atom {idx}."
+                )
+            if back != btype:
+                raise StructureValueError(
+                    f"{label}: atoms {idx} and {other} state the bond differently: "
+                    f"atom {idx} lists {{{other},{btype}}}, atom {other} lists {{{idx},{back}}}."
+                )
+            if idx < other:
+                rw.AddBond(idx_map[idx], idx_map[other], _BOND_TYPES[btype])
 
     mol = rw.GetMol()
     try:
@@ -632,9 +669,64 @@ def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
     return _adjlist_to_species(label, atom_lines, stated)
 
 
+class SpeciesDictionary(dict):
+    """The map :func:`parse_species_dictionary` returns: label -> species or problem.
+
+    :ivar unchecked_blocks: How many blocks were skipped, unvalidated, because their
+        label was not in the ``names`` the parser was given. Always 0 for a parse
+        without ``names``. A skipped block is neither a species nor a problem, and
+        its label is not in the map.
+    """
+
+    unchecked_blocks: int = 0
+
+
+@dataclass(frozen=True)
+class _DictBlock:
+    """One blank-line-separated block of a species dictionary."""
+
+    label: str | None  # the label line; None when the block has no label line
+    lines: tuple[str, ...]  # the lines after the label (every line when there is no label)
+    position: int  # the line the block starts on
+
+
+def _split_dictionary(text: str) -> list[_DictBlock]:
+    """Split a species dictionary into blocks, without reading the atoms.
+
+    Blocks are separated by blank lines; pure comment lines are dropped. A block whose
+    first line is an atom line or a ``multiplicity`` line has no label line.
+    """
+    blocks: list[_DictBlock] = []
+
+    def flush(block_lines: list[str], position: int) -> None:
+        lines = [ln for ln in block_lines if ln.strip()]
+        if not lines:
+            return
+        first = lines[0].strip()
+        if _ATOM_LIKE_RE.match(first) or first.split(None, 1)[0].lower() == "multiplicity":
+            blocks.append(_DictBlock(None, tuple(lines), position))
+        else:
+            blocks.append(_DictBlock(first, tuple(lines[1:]), position))
+
+    block: list[str] = []
+    start = 0
+    for line_no, raw in enumerate(text.removeprefix(_BOM).splitlines(), start=1):
+        if raw.strip() == "":
+            flush(block, start)
+            block = []
+        else:
+            if raw.lstrip().startswith(("//", "#")):  # a pure comment line
+                continue
+            if not block:
+                start = line_no
+            block.append(raw)
+    flush(block, start)
+    return blocks
+
+
 def parse_species_dictionary(
-    text: str, problems: list[StructureProblem] | None = None
-) -> dict[str, ResolvedSpecies | StructureProblem]:
+    text: str, problems: list[StructureProblem] | None = None, *, names: Collection[str] | None = None
+) -> SpeciesDictionary:
     """Parse an RMG ``species_dictionary.txt`` into name -> ResolvedSpecies.
 
     Blocks are separated by blank lines. The first non-atom line of a block is
@@ -644,11 +736,12 @@ def parse_species_dictionary(
     (unpaired electrons + 1). Every other line after the label must be an atom
     line or a ``metal``/``facet`` keyword line; anything else is refused, so a
     mistyped multiplicity line cannot be dropped. A block with no label line is
-    refused.
+    refused. A surface site (RMG's element ``X``) is refused: surface species are
+    not supported. The bond lists of a block must agree: each bond is listed by
+    both atoms, with one order, once per atom, and each atom index is used once.
 
-    Every block is checked, whether or not the mechanism uses it, and one invalid
-    block does not stop the others from being checked (the first invalid line or
-    value in a block is the one reported for it).
+    One invalid block does not stop the others from being checked (the first invalid
+    line or value in a block is the one reported for it).
 
     :param problems: ``None`` (the default): when any block is invalid, raise one
         :class:`IdentityResolutionError` listing every invalid block, and return
@@ -656,53 +749,49 @@ def parse_species_dictionary(
         :class:`StructureProblem` and return the map, in which a label with an
         invalid block maps to that problem, never to a usable species. The caller
         must report the list (the CLI hands it to the resolver).
+    :param names: ``None`` (the default): every block is checked, whether or not any
+        mechanism uses it. A collection of labels: only the blocks with those labels
+        are checked and can produce problems (a label repeated among them is a
+        problem); every other block is skipped unread, is counted in
+        :attr:`SpeciesDictionary.unchecked_blocks` (once per block) and does not
+        appear in the map. A block with no label line cannot be tied to a name, so it
+        is a problem whatever ``names`` is. :func:`dictionary_labels_in_use` gives
+        the labels a mechanism can use.
     """
-    text = text.removeprefix(_BOM)
-    resolved: dict[str, ResolvedSpecies | StructureProblem] = {}
+    resolved = SpeciesDictionary()
     found: list[StructureProblem] = []
+    starts: dict[str, list[int]] = {}  # label -> the lines its checked blocks start on
 
-    starts: dict[str, list[int]] = {}  # label -> the lines its blocks start on
-
-    def flush(block_lines: list[str], position: int) -> None:
-        lines = [ln for ln in block_lines if ln.strip()]
-        if not lines:
-            return
-        label = lines[0].strip()
-        no_label = bool(_ATOM_LIKE_RE.match(label)) or label.split(None, 1)[0].lower() == "multiplicity"
-        try:
-            if no_label:
-                raise StructureValueError(
-                    f"the block has no label line (its first line is {ascii(label)}); "
-                    "the first line of a block is the species label."
+    for block in _split_dictionary(text):
+        label = block.label
+        if label is None:
+            found.append(
+                StructureProblem(
+                    None,
+                    "rmg_dict",
+                    f"Species dictionary line {block.position}: the block has no label line "
+                    f"(its first line is {ascii(block.lines[0].strip())}); "
+                    "the first line of a block is the species label.",
+                    block.position,
                 )
-            species = _block_species(label, lines[1:])
+            )
+            continue
+        if names is not None and label not in names:
+            resolved.unchecked_blocks += 1
+            continue
+        try:
+            species = _block_species(label, list(block.lines))
         except StructureValueError as exc:
             problem = StructureProblem(
-                None if no_label else label, "rmg_dict", f"Species dictionary line {position}: {exc}", position
+                label, "rmg_dict", f"Species dictionary line {block.position}: {exc}", block.position
             )
             found.append(problem)
-            if problem.name is not None:
-                resolved[label] = problem
-                starts.setdefault(label, []).append(position)
-            return
+            resolved[label] = problem
+            starts.setdefault(label, []).append(block.position)
+            continue
         if species is not None:
             resolved[label] = species
-            starts.setdefault(label, []).append(position)
-
-    block: list[str] = []
-    start = 0
-    for line_no, raw in enumerate(text.splitlines(), start=1):
-        if raw.strip() == "":
-            flush(block, start)
-            block = []
-        else:
-            # Skip pure comment lines.
-            if raw.lstrip().startswith(("//", "#")):
-                continue
-            if not block:
-                start = line_no
-            block.append(raw)
-    flush(block, start)
+            starts.setdefault(label, []).append(block.position)
     # A label that names more than one block is ambiguous, whichever block would win and
     # whether or not the blocks are identical: none of them is usable, and it is one problem.
     for label, lines_of in starts.items():
@@ -719,6 +808,31 @@ def parse_species_dictionary(
             resolved[label] = problem
     _hand_over(found, problems)
     return resolved
+
+
+def _reaction_species_names(mech: Mechanism) -> set[str]:
+    """The names the reactions use: reactants, products, efficiency lists and fall-off colliders."""
+    names: set[str] = set()
+    for rxn in mech.reactions:
+        names.update(rxn.reactant_names)
+        names.update(rxn.product_names)
+        names.update(rxn.efficiencies.keys())
+        if rxn.falloff_collider and rxn.falloff_collider.upper() != "M":
+            names.add(rxn.falloff_collider)
+    return names
+
+
+def dictionary_labels_in_use(mech: Mechanism, csv_map: Mapping[str, object] | None = None) -> set[str]:
+    """The dictionary labels a mechanism can use: the species it names (declared in SPECIES or
+    used in a reaction, an efficiency list or as a fall-off collider) that the species map has
+    no row for.
+
+    A species-map row, valid or not, wins its name by priority and does not fall through to the
+    dictionary, so a dictionary block under a mapped name is not used. Pass the result as
+    ``names`` to :func:`parse_species_dictionary`.
+    """
+    names = {s.name for s in mech.species} | _reaction_species_names(mech)
+    return names - set(csv_map or ())
 
 
 # ---------------------------------------------------------------------------
@@ -739,6 +853,12 @@ def _csv_row(name: str, cells: list[str], line_no: int, raw: str) -> ResolvedSpe
     where = f"Species {ascii(name)} (species-map row {line_no})"
     if len(cells) < 2 or not cells[1]:
         raise StructureValueError(f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}")
+    for position, cell in enumerate(cells[4:], start=5):
+        if cell:
+            raise StructureValueError(
+                f"{where}: cell {position} is not empty ({ascii(cell)}); "
+                "a row has four cells, name,smiles,charge,multiplicity, and only trailing empty cells may follow."
+            )
     smiles = cells[1]
     charge = None
     if len(cells) > 2 and cells[2]:
@@ -766,7 +886,9 @@ def parse_species_map_csv(
     """Parse a ``name,smiles,charge,multiplicity`` CSV map (charge may be empty).
 
     Blank lines and ``#``-comment lines are skipped; an optional header row
-    whose first cell is ``name`` (case-insensitive) is ignored. A row whose
+    whose first two cells are ``name`` and ``smiles`` (case-insensitive) is
+    ignored, whatever cells follow. A non-empty cell after the fourth is refused
+    (trailing empty cells are accepted). A row whose
     fourth cell is empty or absent maps to a :class:`MissingMultiplicity`; it is
     refused only if the mechanism resolves that name through the map. A stated
     multiplicity is checked here, on any row: a whole number >= 1 whose parity
@@ -872,6 +994,48 @@ def _from_inline_comment(decl: SpeciesDecl) -> ResolvedSpecies | MissingMultipli
         return StructureProblem(decl.name, "comment", str(exc))
 
 
+# What a ResolvedSpecies.source is called in a message about a contradicting MULT=.
+_SOURCE_PHRASE = {
+    "csv": "the species map",
+    "rmg_dict": "the species dictionary",
+    "bath_gas": "the built-in bath-gas table",
+}
+
+
+def _lone_mult_problem(
+    decl: SpeciesDecl, found: ResolvedSpecies | MissingMultiplicity | StructureProblem | None
+) -> StructureProblem | None:
+    """A problem for a ``MULT=`` the species' comment states without ``SMILES=``, or ``None``.
+
+    Such a value resolves nothing by itself. It is a statement about the species, so it must
+    be a valid whole number and, when another source resolves the species, equal that
+    source's multiplicity. A source that carries no multiplicity to compare (a species-map
+    row with none, an invalid entry, a pseudo species) is not compared; the species is
+    reported for that already.
+    """
+    comment = decl.comment
+    if not comment or _COMMENT_SMILES_RE.search(comment):
+        return None
+    tokens = _COMMENT_MULT_RE.findall(comment)
+    if not tokens or isinstance(found, (MissingMultiplicity, StructureProblem)):
+        return None
+    where = f"Species {ascii(decl.name)} (MULT= in the structure comment)"
+    try:
+        if len(tokens) > 1:
+            raise StructureValueError(f"{where}: more than one MULT= token; keep one.")
+        stated = _multiplicity_from_token(tokens[0], where)
+    except StructureValueError as exc:
+        return StructureProblem(decl.name, "comment", str(exc))
+    if found is None or found.source not in _SOURCE_PHRASE or stated == found.multiplicity:
+        return None
+    return StructureProblem(
+        decl.name,
+        "comment",
+        f"{where}: MULT={stated} contradicts multiplicity {found.multiplicity}, "
+        f"which {_SOURCE_PHRASE[found.source]} states for the species.",
+    )
+
+
 def _bath_gas(name: str) -> ResolvedSpecies | None:
     entry = _BATH_GASES.get(name.upper())
     if entry is None:
@@ -894,9 +1058,9 @@ class IdentityResolver:
 
     ``problems`` is the list the two parsers collected (see
     :func:`parse_species_map_csv`); :meth:`resolve_mechanism` reports all of it,
-    for every row and block, used or not. Without it, a map entry that is a
-    :class:`StructureProblem` still stops the resolution of the species that
-    uses it, but an invalid entry the mechanism never uses is not reported.
+    for every row and every block the parsers checked, used or not. Without it, a
+    map entry that is a :class:`StructureProblem` still stops the resolution of the
+    species that uses it, but an invalid entry the mechanism never uses is not reported.
     """
 
     csv_map: dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem] = field(
@@ -911,7 +1075,15 @@ class IdentityResolver:
     ) -> ResolvedSpecies | MissingMultiplicity | StructureProblem | None:
         """The first source that knows the name; a source that names it without a
         multiplicity, or with an invalid entry, is returned as a marker, never
-        passed over for a later source."""
+        passed over for a later source. A ``MULT=`` in the species' comment that
+        has no ``SMILES=`` beside it is checked against what the source states
+        (:func:`_lone_mult_problem`); it never resolves a species on its own."""
+        found = self._lookup_source(decl)
+        return _lone_mult_problem(decl, found) or found
+
+    def _lookup_source(
+        self, decl: SpeciesDecl
+    ) -> ResolvedSpecies | MissingMultiplicity | StructureProblem | None:
         name = decl.name
         if name in self.csv_map:
             return self.csv_map[name]
@@ -962,14 +1134,7 @@ class IdentityResolver:
         # Ensure we cover species referenced in reactions/thermo too, not just
         # the SPECIES block, by seeding declarations for any extra names.
         decls: dict[str, SpeciesDecl] = {s.name: s for s in mech.species}
-        extra_names: set[str] = set()
-        for rxn in mech.reactions:
-            extra_names.update(rxn.reactant_names)
-            extra_names.update(rxn.product_names)
-            extra_names.update(rxn.efficiencies.keys())
-            if rxn.falloff_collider and rxn.falloff_collider.upper() != "M":
-                extra_names.add(rxn.falloff_collider)
-        for name in extra_names:
+        for name in _reaction_species_names(mech):
             decls.setdefault(name, SpeciesDecl(name=name))
 
         for name, decl in decls.items():

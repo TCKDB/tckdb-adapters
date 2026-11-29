@@ -337,7 +337,7 @@ def test_the_skipped_block_line_also_appears_with_a_report_and_is_not_a_problem(
     )
     assert rc == 2
     assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\n")
-    assert err.count(_note(3)) == 1 and err.endswith(_note(3))
+    assert err.count(_note(4)) == 1 and err.endswith(_note(4))  # CH3(2), SURF(3), BAD(4) and O2(5)
     assert "SURF" not in err and "BAD(4)" not in err
     assert upload_calls == []
 

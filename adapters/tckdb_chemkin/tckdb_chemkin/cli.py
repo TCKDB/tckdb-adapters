@@ -15,15 +15,59 @@ import json
 import sys
 from pathlib import Path
 
-from .identity import IdentityResolutionError, IdentityResolver, parse_species_dictionary, parse_species_map_csv
+from .identity import (
+    IdentityResolutionError,
+    IdentityResolver,
+    dictionary_labels_in_use,
+    parse_species_dictionary,
+    parse_species_map_csv,
+)
 from .normalizer import normalize_mechanism
 from .parser import parse_mechanism, parse_thermo_file
 from .payloads import ImportConfig, build_all_payloads
 from .transport import parse_transport_file
 
 
-def _read(path: str | None) -> str | None:
-    return Path(path).read_text() if path else None
+class _InputError(Exception):
+    """An input the run cannot use. Its message is the one line printed after ``INPUT ERROR:``."""
+
+
+def _one_ascii_line(text: str) -> str:
+    return " ".join(text.split()).encode("ascii", "backslashreplace").decode("ascii")
+
+
+def _read(path: str | None, what: str) -> str | None:
+    """The text of an input file (UTF-8), or an :class:`_InputError` naming the file and the reason."""
+    if not path:
+        return None
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise _InputError(
+            f"cannot read the {what} file {ascii(path)}: it is not valid UTF-8 ({exc.reason} at byte {exc.start})"
+        ) from None
+    except OSError as exc:
+        raise _InputError(f"cannot read the {what} file {ascii(path)}: {exc.strerror or type(exc).__name__}") from None
+
+
+def _parsed(what: str, path: str, parse, text: str):
+    """``parse(text)``; an error the parser raises for malformed input becomes an :class:`_InputError`.
+
+    The parsers raise :class:`ChemkinParseError` and ``ValueError`` (a number that is not one,
+    a transport row that is short) and, for a keyword line with too few values, ``IndexError``.
+    """
+    try:
+        return parse(text)
+    except ValueError as exc:
+        raise _InputError(f"cannot parse the {what} file {ascii(path)}: {exc}") from None
+    except IndexError as exc:
+        raise _InputError(f"cannot parse the {what} file {ascii(path)}: a line is malformed ({exc})") from None
+
+
+def _unchecked_note(count: int) -> str:
+    if count == 1:
+        return "Species dictionary: 1 block the mechanism does not use was not checked."
+    return f"Species dictionary: {count} blocks the mechanism does not use were not checked."
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -55,18 +99,46 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    notes: list[str] = []
+    try:
+        rc = _run(args, notes)
+    except _InputError as exc:
+        print(f"INPUT ERROR: {_one_ascii_line(str(exc))}", file=sys.stderr)
+        rc = 2
+    for note in notes:
+        print(note, file=sys.stderr)
+    return rc
 
-    mech = parse_mechanism(_read(args.mechanism), thermo_text=_read(args.thermo))
-    if args.transport:
-        mech.transport = parse_transport_file(_read(args.transport))
+
+def _run(args: argparse.Namespace, notes: list[str]) -> int:
+    # Every file is read first: one that cannot be read stops the run at once.
+    mechanism_text = _read(args.mechanism, "mechanism")
+    thermo_text = _read(args.thermo, "thermo")
+    transport_text = _read(args.transport, "transport")
+    species_map_text = _read(args.species_map, "species-map")
+    species_dict_text = _read(args.species_dict, "species-dictionary")
+
+    mech = _parsed("mechanism", args.mechanism, parse_mechanism, mechanism_text)
+    if thermo_text is not None:
+        mech.thermo.update(_parsed("thermo", args.thermo, parse_thermo_file, thermo_text))
+    if transport_text is not None:
+        mech.transport = _parsed("transport", args.transport, parse_transport_file, transport_text)
 
     resolver = IdentityResolver(allow_pseudo=args.allow_pseudo)
     # Both parsers append every invalid row and block to resolver.problems, so one
     # run reports all of them together with the unmapped and the unstated species.
-    if args.species_map:
-        resolver.csv_map = parse_species_map_csv(_read(args.species_map), problems=resolver.problems)
-    if args.species_dict:
-        resolver.rmg_dict = parse_species_dictionary(_read(args.species_dict), problems=resolver.problems)
+    if species_map_text is not None:
+        resolver.csv_map = parse_species_map_csv(species_map_text, problems=resolver.problems)
+    if species_dict_text is not None:
+        # Only the blocks the mechanism can use are checked (a dictionary may also hold
+        # species of another phase); the others are counted and reported in one line.
+        resolver.rmg_dict = parse_species_dictionary(
+            species_dict_text,
+            problems=resolver.problems,
+            names=dictionary_labels_in_use(mech, resolver.csv_map),
+        )
+        if resolver.rmg_dict.unchecked_blocks:
+            notes.append(_unchecked_note(resolver.rmg_dict.unchecked_blocks))
 
     config = ImportConfig(
         scientific_origin=args.scientific_origin,
@@ -86,8 +158,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         # Structure identity is reported above. What reaches here is another unreadable
         # input value found while normalising or building (for example an unknown units token).
-        print(f"INPUT ERROR: {exc}", file=sys.stderr)
-        return 2
+        raise _InputError(str(exc)) from None
 
     summary = {
         "counts": payloads.counts(),
