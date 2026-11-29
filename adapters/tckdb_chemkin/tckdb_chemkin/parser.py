@@ -12,6 +12,7 @@ a whitespace fallback, so it handles both canonical and loosely-formatted files.
 
 from __future__ import annotations
 
+import math
 import re
 
 from .ast import (
@@ -317,8 +318,9 @@ _FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+)\s*\)")
 _SLASH_TOKEN_RE = re.compile(r"[^/]+")
 
 
-# A term that starts with a decimal number and has more text after it: a real coefficient.
-_REAL_COEFF_RE = re.compile(r"^(?:\d+\.\d*|\.\d+)(?=.)")
+# A term that starts with a decimal number: digits and a point (with or without digits after
+# it) or a point and digits. Whatever follows the number, the term is refused.
+_DECIMAL_TERM_RE = re.compile(r"(?:[0-9]+\.|\.[0-9])")
 # Digits, whitespace, then a name: a coefficient written apart from its species.
 _SPACED_COEFF_RE = re.compile(r"^(\d+)\s+(\S.*)$")
 _LEADING_DIGITS_RE = re.compile(r"\d+")
@@ -338,21 +340,25 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
        even when a coefficient reading is also possible (``2C2H4(9)`` is the species
        of that name when it is declared). This is how Cantera's ``ck2yaml`` and
        RMG-Py read it.
-    2. A term that starts with a decimal number and has more text after it
-       (``0.5 O2``, ``1.5H2``) has a non-integer coefficient and is refused. A lone
-       number such as ``1.5`` is refused the same way.
+    2. A term that starts with a decimal number (digits and a point, with or without
+       digits after it, or a point and digits: ``1.5``, ``10.``, ``.5``, ``0.5 O2``,
+       ``1.5H2``) has a non-integer coefficient or is no species, and is refused.
+       This runs before the coefficient split of step 4, so ``21.2-C4H6`` is refused
+       even when ``1.2-C4H6`` is declared (``1.2-C4H6`` alone is step 1, and
+       ``2 1.2-C4H6`` is step 3).
     3. Digits, whitespace and a name: the digits are the coefficient. When the
        digits joined to the name spell a declared species (``2 1-C4H9`` with
        ``21-C4H9`` declared), the file does not say which is meant and the term is
        refused, because Cantera and RMG-Py remove the space and would read the
        joined name.
     4. A term that starts with digits: the shortest run of leading digits whose
-       remainder is a declared name is the coefficient (``21-C4H9`` is 2 x
-       ``1-C4H9``, and ``222`` is 2 x ``22`` when ``22`` is declared). A run whose
-       value is 0 (``0`` in ``02H2``) is skipped and a longer one is tried. When no
-       remainder is declared and the digits are followed by text, the longest run
-       is the coefficient and the rest the name, as it always was (so a literal
-       ``0H2`` is 0 x ``H2``).
+       value is not 0 and whose remainder is a declared name is the coefficient
+       (``21-C4H9`` is 2 x ``1-C4H9``, ``01A`` is 1 x ``A`` and ``222`` is 2 x
+       ``22`` when ``22`` is declared). A run whose value is 0 is not taken as the
+       coefficient while another run leaves a declared name. When no run does, and
+       the digits are followed by text, the longest run is the coefficient and the
+       rest the name, as it always was (so ``0H2`` is 0 x ``H2``); a term of only
+       digits stays whole.
     5. Anything else (including digits with nothing declared) is one species with
        coefficient 1.
 
@@ -360,10 +366,10 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
     """
     if tok in declared:
         return 1, tok
-    if _REAL_COEFF_RE.match(tok):
+    if _DECIMAL_TERM_RE.match(tok):
         raise _TermError(
-            f"the term {ascii(tok)} has a non-integer stoichiometric coefficient, "
-            "which tckdb-chemkin does not read"
+            f"the term {ascii(tok)} starts with a decimal number, a non-integer "
+            "stoichiometric coefficient, which tckdb-chemkin does not read"
         )
     spaced = _SPACED_COEFF_RE.match(tok)
     if spaced:
@@ -454,21 +460,31 @@ class _BadNumber(ChemkinParseError):
     """A token of a reaction line that is not a number; the caller adds the line."""
 
 
-def _number(tok: str, fortran_exponent: bool = False) -> float:
-    """``float(tok)`` or a :class:`_BadNumber` naming the token.
+# A plain decimal number in ASCII: an optional sign, digits with an optional point (or a
+# point and digits), and an optional exponent whose letter is E or D in either case.
+_NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?")
 
-    ``fortran_exponent`` also reads ``1.0D5`` as ``1.0E5``.
+
+def _number(tok: str) -> float:
+    """Read a number of a reaction line, or raise a :class:`_BadNumber` naming the token.
+
+    Only a plain decimal number is read (``1``, ``1.``, ``.5``, ``+1.5``, ``1.0E+13``,
+    ``1.0D13``). Python's own ``float`` also takes ``inf``, ``nan``, ``1_000`` and
+    non-ASCII digits, none of which is a CHEMKIN number. A value too large for a
+    float is refused rather than read as infinity.
     """
-    try:
-        return float(tok.replace("D", "E").replace("d", "e") if fortran_exponent else tok)
-    except ValueError:
-        raise _BadNumber(f"{ascii(tok)} is not a number") from None
+    if not _NUMBER_RE.fullmatch(tok):
+        raise _BadNumber(f"{ascii(tok)} is not a number")
+    value = float(tok.replace("D", "E").replace("d", "e"))
+    if not math.isfinite(value):
+        raise _BadNumber(f"{ascii(tok)} is too large to read as a number")
+    return value
 
 
 def _slash_floats(text: str) -> list[float]:
     """Extract the numbers between the first pair of slashes."""
     inner = text[text.find("/") + 1 : text.rfind("/")]
-    return [_number(t, fortran_exponent=True) for t in inner.split()]
+    return [_number(t) for t in inner.split()]
 
 
 def _parse_efficiency_line(text: str) -> dict[str, float]:
