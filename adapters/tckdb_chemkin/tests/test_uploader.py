@@ -101,6 +101,44 @@ def test_species_sharing_smiles_and_spin_fall_back_to_the_chemkin_label_and_say_
     assert any("keyed by their CHEMKIN label" in w for w in report.warnings)
 
 
+_STRUCTURES = "name,smiles,charge,multiplicity\nH2,[H][H],0,1\nO2,[O][O],0,3\nH2O,O,0,1\n"
+
+
+def _built_from(body, species="H2 O2 H2O"):
+    from tckdb_chemkin.identity import parse_species_map_csv
+
+    text = f"SPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(_STRUCTURES), allow_pseudo=True)
+    return build_all_payloads(parse_mechanism(text), resolver, ImportConfig())
+
+
+def test_the_reaction_key_counts_each_occurrence():
+    from tckdb_chemkin.uploader import _reaction_key
+
+    coefficient = _built_from("2H2+O2=>2H2O  1.0E+10 0.0 0.0\n")
+    repeated = _built_from("H2+H2+O2=>H2O+H2O  1.0E+10 0.0 0.0\n")
+    (payload,) = coefficient.kinetics
+    assert _reaction_key(payload) == "[H][H]+[H][H]+[O][O]>O+O:arrhenius"
+    keys = [r.key for r in upload_payloads(coefficient, client=None, mechanism_id="m", dry_run=True).results]
+    again = [r.key for r in upload_payloads(repeated, client=None, mechanism_id="m", dry_run=True).results]
+    assert keys == again
+
+
+def test_reactions_that_differ_only_in_a_coefficient_get_their_own_keys():
+    from tckdb_client import make_idempotency_key
+
+    from tckdb_chemkin.uploader import _reaction_key, _slug
+
+    built = _built_from("2A=>B  1.0 0.0 0.0\nA=>B  5.0 0.0 0.0\n", species="A B")
+    first, second = built.kinetics
+    assert _reaction_key(first) != _reaction_key(second)
+    results = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
+    # Each reaction is the first of its own key: ordinal 0.
+    assert [r.key for r in results] == [
+        make_idempotency_key("m", "kinetics", _slug(_reaction_key(p)), "0") for p in (first, second)
+    ]
+
+
 def test_dry_run_builds_keys_without_client(built):
     report = upload_payloads(built, client=None, mechanism_id="mech-1", dry_run=True)
     assert report.summary()["errored_total"] == 0

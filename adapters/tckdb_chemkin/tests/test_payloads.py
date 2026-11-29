@@ -262,3 +262,174 @@ def test_unknown_phase_letter_stays_undeclared():
     for p in thermo:
         assert p["phase"] is None
         assert "thermodynamic_target" not in p
+
+
+# --- stoichiometric coefficients: one participant per occurrence ---------------------------------
+
+_STRUCTURES = """name,smiles,charge,multiplicity
+H,[H],0,2
+H2,[H][H],0,1
+O,[O],0,3
+O2,[O][O],0,3
+OH,[OH],0,2
+H2O,O,0,1
+H2O2,OO,0,1
+CH3,[CH3],0,2
+C2H6,CC,0,1
+HO2,O[O],0,2
+"""
+
+_LOW = "    LOW / 1.0E+30 -3.0 0.0 /\n"
+_TROE = "    TROE / 0.6 100.0 1000.0 5000.0 /\n"
+
+
+def _kinetics(body, species="H H2 O O2 OH H2O H2O2 CH3 C2H6 HO2 AR"):
+    text = f"ELEMENTS\nH O C AR\nEND\nSPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(_STRUCTURES))
+    config = ImportConfig(scientific_origin="experimental", mechanism_name="Mech", mechanism_version="1")
+    return build_all_payloads(parse_mechanism(text), resolver, config)
+
+
+def _smiles(side):
+    return [x["species_entry"]["smiles"] for x in side]
+
+
+def _pseudo_kinetics(body):
+    text = f"SPECIES\nA B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    return build_all_payloads(
+        parse_mechanism(text), IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental")
+    )
+
+
+def test_a_coefficient_and_a_repeated_name_build_the_same_payload():
+    with_coefficient = _kinetics("2H2+O2=>2H2O  1.0E+10 0.0 0.0\n").kinetics
+    repeated = _kinetics("H2+H2+O2=>H2O+H2O  1.0E+10 0.0 0.0\n").kinetics
+    assert with_coefficient == repeated
+    (p,) = with_coefficient
+    assert _smiles(p["reaction"]["reactants"]) == [canon("[H][H]"), canon("[H][H]"), canon("[O][O]")]
+    assert _smiles(p["reaction"]["products"]) == [canon("O"), canon("O")]
+    assert p["a_units"] == "cm6_mol2_s"
+
+
+def test_participants_keep_the_written_order():
+    h2, o2 = canon("[H][H]"), canon("[O][O]")
+    (p,) = _kinetics("H2+O2+H2=>H2O2+O  1.0E+10 0.0 0.0\n").kinetics
+    assert _smiles(p["reaction"]["reactants"]) == [h2, o2, h2]
+    (p,) = _kinetics("2H2+O2=>H2O2+O  1.0E+10 0.0 0.0\n").kinetics
+    assert _smiles(p["reaction"]["reactants"]) == [h2, h2, o2]
+
+
+def test_two_reactions_that_differ_only_in_a_coefficient_stay_two():
+    built = _kinetics("2CH3=>C2H6  1.0E+13 0.0 0.0\nCH3=>C2H6  5.0 0.0 0.0\n")
+    first, second = built.kinetics
+    ch3, c2h6 = canon("[CH3]"), canon("CC")
+    assert first["a"] == pytest.approx(1.0e13) and first["a_units"] == "cm3_mol_s"
+    assert _smiles(first["reaction"]["reactants"]) == [ch3, ch3]
+    assert _smiles(first["reaction"]["products"]) == [c2h6]
+    assert second["a"] == pytest.approx(5.0) and second["a_units"] == "per_s"
+    assert _smiles(second["reaction"]["reactants"]) == [ch3]
+
+
+def test_a_duplicate_pair_written_two_ways_is_one_multi_arrhenius():
+    body = "OH+OH<=>H2O2  1.0E+10 0.0 100.0\nDUP\n2OH<=>H2O2  3.0E+10 0.0 200.0\nDUP\n"
+    (p,) = _kinetics(body).kinetics
+    assert p["model_kind"] == "multi_arrhenius"
+    assert _smiles(p["reaction"]["reactants"]) == [canon("[OH]")] * 2
+    assert [e["entry_index"] for e in p["arrhenius_entries"]] == [1, 2]
+    assert all(e["a_units"] == "cm3_mol_s" for e in p["arrhenius_entries"])
+
+
+def test_third_body_and_falloff_reactions_with_a_coefficient():
+    o, o2, ch3, oh = canon("[O]"), canon("[O][O]"), canon("[CH3]"), canon("[OH]")
+    body = (
+        "2O+M<=>O2+M  1.0E+17 -1.0 0.0\n    AR/0.83/\n"
+        "2CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n" + _LOW + _TROE
+        + "H2O2(+M)<=>2OH(+M)  1.0E+13 0.0 0.0\n" + _LOW
+        + "2CH3(+AR)<=>C2H6(+AR)  1.0E+13 0.0 0.0\n" + _LOW
+    )
+    third, troe, fall, collider = _kinetics(body).kinetics
+    assert _smiles(third["reaction"]["reactants"]) == [o, o]
+    assert third["is_third_body"] is True and third["a_units"] == "cm6_mol2_s"
+    assert [e["collider"]["smiles"] for e in third["third_body_efficiencies"]] == [canon("[Ar]")]
+    assert canon("[Ar]") not in _smiles(third["reaction"]["reactants"] + third["reaction"]["products"])
+    assert _smiles(troe["reaction"]["reactants"]) == [ch3, ch3]
+    assert "is_third_body" not in troe
+    assert troe["falloff"]["low_a_units"] == "cm6_mol2_s"
+    assert _smiles(fall["reaction"]["products"]) == [oh, oh]
+    assert _smiles(collider["reaction"]["reactants"]) == [ch3, ch3]
+    assert canon("[Ar]") not in _smiles(collider["reaction"]["reactants"] + collider["reaction"]["products"])
+    assert "AR" in collider["note"]
+
+
+_COEFFICIENT_MECHANISM = (
+    "2H2+O2=>2H2O  1.0E+10 0.0 0.0\n"
+    "2OH<=>H2O+O  1.5E+09 1.14 100.0\n"
+    "2O+M<=>O2+M  1.0E+17 -1.0 0.0\n    AR/0.83/\n"
+    "2CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n" + _LOW + _TROE
+    + "H2O2(+M)<=>2OH(+M)  1.0E+13 0.0 0.0\n" + _LOW
+    + "2CH3(+AR)<=>C2H6(+AR)  1.0E+13 0.0 0.0\n" + _LOW
+    + "2OH=>H2O2  1.0E+12 0.0 0.0\n"
+    "    PLOG / 0.1 1.0E+11 0.0 0.0 /\n    PLOG / 1.0 1.0E+12 0.0 0.0 /\n"
+    "2HO2<=>H2O2+O2  1.0E+11 0.0 0.0\nDUP\n"
+    "HO2+HO2<=>H2O2+O2  2.0E+11 0.0 100.0\nDUP\n"
+    "H2O+2O2=>H2O2+O2+O  1.0E+08 0.0 0.0\n"
+)
+
+
+def _order(a_units):
+    return {"per_s": 1, "cm3_mol_s": 2, "cm3_molecule_s": 2, "cm6_mol2_s": 3, "cm6_molecule2_s": 3}[a_units]
+
+
+def _every_payload():
+    return list(_kinetics(_COEFFICIENT_MECHANISM).kinetics)
+
+
+def test_every_a_units_order_matches_the_participant_count(built):
+    """The order of every A-units value equals the number of participant slots TCKDB counts.
+
+    TCKDB checks the A-units of a kinetics upload against the number of entries in the reactant list
+    (and the product list), plus one for a simple third body; the order of a fall-off low-pressure
+    limit is one more than that.
+    """
+    payloads = list(built.kinetics) + _every_payload()
+    checked = 0
+    for p in payloads:
+        slots = len(p["reaction"]["reactants"])
+        main = slots + (1 if p.get("is_third_body") else 0)
+        if "a_units" in p:
+            assert _order(p["a_units"]) == main, p
+            checked += 1
+        for entry in p.get("plog_entries", []) + p.get("arrhenius_entries", []):
+            assert _order(entry["a_units"]) == main, p
+            checked += 1
+        if "falloff" in p:
+            assert _order(p["falloff"]["low_a_units"]) == slots + 1, p
+            checked += 1
+    assert checked > 15
+
+
+def test_kinetics_payloads_validate_against_the_shipped_schema(built):
+    jsonschema = pytest.importorskip("jsonschema")
+    from tckdb_schemas.contract import json_schema
+
+    validator = jsonschema.Draft202012Validator(json_schema("KineticsUploadRequest"))
+    payloads = list(built.kinetics) + _every_payload()
+    assert len(payloads) > 15
+    for p in payloads:
+        validator.validate(p)
+
+
+def test_a_mechanism_without_coefficients_sends_one_participant_per_term(built):
+    mech = parse_mechanism(read("mini.inp"))
+    assert all(coeff == 1 for rxn in mech.reactions for coeff, _ in rxn.reactants + rxn.products)
+    expected = [
+        (["[H]", "[O][O]"], ["[O]", "[OH]"]),
+        (["[CH3]", "[H]"], ["C"]),
+        (["[OH]", "[H][H]"], ["[H]", "O"]),
+        (["[H][H]", "[O][O]"], ["[OH]", "[OH]"]),
+        (["[O]", "[O]"], ["[O][O]"]),
+        (["[O]", "[OH]"], ["[O][O]", "[H]"]),
+        (["[H]", "[OH]"], ["[O]", "[H][H]"]),
+    ]
+    got = [(_smiles(p["reaction"]["reactants"]), _smiles(p["reaction"]["products"])) for p in built.kinetics]
+    assert got == [([canon(s) for s in r], [canon(s) for s in q]) for r, q in expected]

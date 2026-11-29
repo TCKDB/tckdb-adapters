@@ -195,3 +195,105 @@ def test_ea_conversion_uses_exact_si_constants(token, kj_mol):
     from tckdb_chemkin.normalizer import _ea_to_kj
 
     assert _ea_to_kj(1.0, token) == pytest.approx(kj_mol, rel=1e-12)
+
+
+# --- stoichiometric coefficients ---------------------------------------------------------------
+
+
+def _norm_rxns(species, body):
+    text = f"SPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    return normalize_mechanism(parse_mechanism(text)).reactions
+
+
+def test_a_normalized_reaction_lists_one_name_per_occurrence():
+    (r,) = _norm_rxns("H2 O2 H2O", "2H2+O2=>2H2O  1.0E+10 0.0 0.0\n")
+    assert r.reactant_occurrences == ["H2", "H2", "O2"]
+    assert r.product_occurrences == ["H2O", "H2O"]
+    assert r.a_units == "cm6_mol2_s"
+
+
+def test_a_coefficient_and_a_repeat_are_one_duplicate_group():
+    body = (
+        "OH+OH<=>H2O2  1.0E+10 0.0 100.0\nDUP\n"
+        "2OH<=>H2O2  3.0E+10 0.0 200.0\nDUP\n"
+    )
+    (r,) = _norm_rxns("OH H2O2", body)
+    assert r.model_kind == "multi_arrhenius"
+    assert [e.entry_index for e in r.arrhenius_entries] == [1, 2]
+    assert all(e.a_units == "cm3_mol_s" for e in r.arrhenius_entries)
+    assert r.reactant_occurrences == ["OH", "OH"]
+
+
+def test_reactions_that_differ_only_in_a_coefficient_are_not_one_duplicate_group():
+    body = "2A=>2B  1.0E+10 0.0 0.0\nDUP\nA=>B  5.0 0.0 0.0\nDUP\n"
+    reactions = _norm_rxns("A B", body)
+    assert len(reactions) == 2
+    assert all(r.model_kind != "multi_arrhenius" for r in reactions)
+    assert [r.a_units for r in reactions] == ["cm3_mol_s", "per_s"]
+
+
+def test_a_duplicate_group_keeps_the_first_members_written_order():
+    body = (
+        "H+O2+H=>HO2+H  1.0E+10 0.0 0.0\nDUP\n"
+        "2H+O2=>HO2+H  2.0E+10 0.0 0.0\nDUP\n"
+    )
+    (r,) = _norm_rxns("H O2 HO2", body)
+    assert r.model_kind == "multi_arrhenius"
+    assert r.reactant_occurrences == ["H", "O2", "H"]
+    assert r.product_occurrences == ["HO2", "H"]
+
+
+def test_terms_written_in_another_order_are_one_duplicate_group():
+    body = (
+        "H+O2<=>O+OH  1.0E+10 0.0 0.0\nDUP\n"
+        "O2+H<=>O+OH  2.0E+10 0.0 0.0\nDUP\n"
+    )
+    (r,) = _norm_rxns("H O2 O OH", body)
+    assert r.model_kind == "multi_arrhenius"
+    assert [e.entry_index for e in r.arrhenius_entries] == [1, 2]
+
+
+def test_swapped_sides_are_not_one_duplicate_group():
+    body = "A<=>B  1.0 0.0 0.0\nDUP\nB<=>A  2.0 0.0 0.0\nDUP\n"
+    reactions = _norm_rxns("A B", body)
+    assert len(reactions) == 2
+    assert all(r.model_kind != "multi_arrhenius" for r in reactions)
+
+
+@pytest.mark.parametrize(
+    "coefficient_body, repeated_body",
+    [
+        ("2O+M<=>O2+M  1.0E+17 0.0 0.0\n", "O+O+M<=>O2+M  1.0E+17 0.0 0.0\n"),
+        (
+            "2CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n    LOW / 1.0E+30 0.0 0.0 /\n",
+            "CH3+CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n    LOW / 1.0E+30 0.0 0.0 /\n",
+        ),
+        (
+            "H2O2(+M)<=>2OH(+M)  1.0E+13 0.0 0.0\n    LOW / 1.0E+30 0.0 0.0 /\n",
+            "H2O2(+M)<=>OH+OH(+M)  1.0E+13 0.0 0.0\n    LOW / 1.0E+30 0.0 0.0 /\n",
+        ),
+    ],
+)
+def test_a_coefficient_does_not_change_any_a_units(coefficient_body, repeated_body):
+    species = "O O2 CH3 C2H6 H2O2 OH"
+    (with_coefficient,) = _norm_rxns(species, coefficient_body)
+    (repeated,) = _norm_rxns(species, repeated_body)
+    assert with_coefficient.a_units == repeated.a_units
+    if with_coefficient.falloff is not None:
+        assert with_coefficient.falloff.low_a_units == repeated.falloff.low_a_units
+
+
+def test_a_coefficient_gives_the_expected_a_units_in_each_third_body_form():
+    (o,) = _norm_rxns("O O2", "2O+M<=>O2+M  1.0E+17 0.0 0.0\n")
+    assert o.a_units == "cm6_mol2_s"
+    low = "    LOW / 1.0E+30 0.0 0.0 /\n"
+    (ch3,) = _norm_rxns("CH3 C2H6", "2CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n" + low)
+    assert ch3.a_units == "cm3_mol_s" and ch3.falloff.low_a_units == "cm6_mol2_s"
+    (h2o2,) = _norm_rxns("H2O2 OH", "H2O2(+M)<=>2OH(+M)  1.0E+13 0.0 0.0\n" + low)
+    assert h2o2.a_units == "per_s" and h2o2.falloff.low_a_units == "cm3_mol_s"
+
+
+def test_a_huge_reactant_coefficient_is_refused_before_it_is_expanded():
+    # Expanding a name a trillion times first would hang or run out of memory instead.
+    with pytest.raises(ValueError, match="Unsupported rate order 1000000000000"):
+        _norm_rxns("A B", "1000000000000A=>B  1.0 0.0 0.0\n")

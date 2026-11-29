@@ -157,6 +157,16 @@ def test_reversed_repeat_of_irreversible_reactions_is_not_a_repeat():
     assert _cantera_accepts(body) is True
 
 
+def test_a_coefficient_and_a_repeated_name_are_one_declared_pair():
+    _, w = _warn("OH+OH<=>H2O2   1.0 0.0 0.0\nDUPLICATE\n2OH<=>H2O2   2.0 0.0 0.0\nDUPLICATE\n")
+    assert w == []
+
+
+def test_a_coefficient_and_a_repeated_name_unmarked_are_one_undeclared_repeat():
+    _, w = _warn("OH+OH<=>H2O2   1.0 0.0 0.0\n2OH<=>H2O2   2.0 0.0 0.0\n")
+    assert len(w) == 1 and "undeclared" in w[0]
+
+
 def test_a_three_row_cluster_is_one_warning():
     _, w = _abc("A <=> B   1.0 0.0 0.0\nA <=> B   2.0 0.0 0.0\nA <=> B   3.0 0.0 0.0\n")
     assert len(w) == 1 and "3 times" in w[0]
