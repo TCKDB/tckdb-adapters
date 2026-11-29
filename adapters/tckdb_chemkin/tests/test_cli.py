@@ -592,12 +592,12 @@ _THERMO_HEAD = "THERMO ALL\n   300.000  1000.000  5000.000\n"
 
 def test_a_thermo_card_that_cannot_be_read_is_one_input_error_line_naming_the_line(tmp_path, capsys, upload_calls):
     mech = tmp_path / "chem.inp"
-    # The stray line is line 10; the first line of the card after it is taken as its line 2.
+    # The stray line is line 10: it is refused as a first line, not taken for a card.
     mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + _NE_CARD + "############################\n" + _HE_CARD + "END\n")
     rc = cli.main([str(mech), "--dry-run"])
     err = capsys.readouterr().err
     _assert_one_input_error(
-        rc, err, upload_calls, ascii(str(mech)), "Thermo section line 11", "card that starts on line 10"
+        rc, err, upload_calls, ascii(str(mech)), "Thermo section line 10", "is not the first line of a NASA-7 card"
     )
     assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
     assert "list index out of range" not in err and "could not convert" not in err
@@ -611,6 +611,32 @@ def test_a_card_with_unreadable_temperatures_is_one_input_error_line_naming_the_
     err = capsys.readouterr().err
     _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "Thermo section line 6", "'He'", "temperatures")
     assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
+
+
+def test_a_card_with_a_blank_high_temperature_is_refused_in_a_dry_run(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    # T_high is blank: before, the common temperature moved into its place and the run went on.
+    bad = _HE_CARD.replace("  6000.000 1000.00", "           1000.00", 1)
+    assert bad != _HE_CARD
+    mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + bad + "END\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(
+        rc, err, upload_calls, ascii(str(mech)), "Thermo section line 6", "'He'", "no high temperature in columns 56-65"
+    )
+
+
+def test_a_card_with_a_blank_coefficient_field_is_refused_in_a_dry_run(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    # The third field of line 2 is blank: before, the later numbers moved left and the index was read.
+    bad = _HE_CARD.replace("0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2", "0.00000000E+00 0.00000000E+00                0.00000000E+00    2", 1)
+    assert bad != _HE_CARD
+    mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + bad + "END\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(
+        rc, err, upload_calls, ascii(str(mech)), "Thermo section line 7", "'He'", "coefficient field 4", "is blank"
+    )
 
 
 def test_a_thermo_file_with_a_card_that_cannot_be_read_names_the_line(tmp_path, capsys, upload_calls):
