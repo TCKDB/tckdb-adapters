@@ -73,22 +73,30 @@ reports every problem it finds in them and uploads nothing.
   included, and skipped when it does not (in 0.7.10 the last block won silently). The one problem
   names the label and every block's starting line, and none of the blocks is used.
 - A block with no label line (its first line is an atom line or a `multiplicity` line) is always a
-  problem, because it cannot be tied to a name. 0.7.10 took the first atom line as the label and
-  lost that atom.
+  problem, because it cannot be tied to a name. 0.7.10 took the first line as the label whatever it
+  was. An atom line became the label and that atom was lost (a bond to it raised `KeyError`, two
+  unbonded atoms gave one, and a block of one atom gave no species). A `multiplicity 3` line became
+  the label `'multiplicity 3'`; no atom was lost, and the species was stored under that name.
 - A block with a label and no atom line (`AR` with a `multiplicity 3` line, a label alone, a title
   line, a stray `END`) was dropped in 0.7.10, so its name fell through to the bath-gas table (`AR`
   became a singlet) or, under `--allow-pseudo`, to a pseudo species. When the mechanism uses it,
   it is now a problem. In a whole-file parse (`parse_species_dictionary` without `names`) such a
   block is refused whether or not anything uses it, so the library refuses a title line or a stray
   `END`, where the command skips it as an unused block. A label-only block beside a real block
-  with the same label is refused as a repeated label (in 0.7.10 the real block was used).
+  with the same label is reported as two problems, its own "no atom lines" and the repeated label
+  (which names both blocks' lines); in 0.7.10 the real block was used.
 - A line after the label that is not an atom line, a `multiplicity N` line or a `metal`/`facet`
   line is refused. 0.7.10 ignored it, so a mistyped `mult 1` fell back to unpaired electrons + 1.
 - The values of an atom line must fit an atom: unpaired electrons and lone pairs 0 to 8, formal
-  charge -128 to 127, isotope 0 to 65535, and no number of more than six digits, leading zeros
-  included. In 0.7.10 RDKit raised `OverflowError` for `u-1` or a 23-digit number, and wrapped or
+  charge -128 to 127, isotope 0 to 65535, and none of those four with more than six digits, leading
+  zeros included. The atom index and the bond partner numbers are not range-checked (RDKit never
+  sees them). In 0.7.10 RDKit raised `OverflowError` for `u-1` or a 23-digit number, and wrapped or
   took the rest: `u9` gave multiplicity 10, `c+300` charge 44, `i70000` isotope 4464, `i65536`
   isotope 0, `i0000002` isotope 2, and lone pairs were not read at all.
+- An atom line is read with ASCII digits only. A digit of another script (an Arabic-Indic digit, for
+  example) in the index, an atom label, `u`, `p`, `c`, `i` or a bond partner makes it a malformed
+  atom line. 0.7.10 read such digits as their values (`u` and an Arabic-Indic four gave four
+  unpaired electrons) and raised `KeyError` for a bond partner.
 - An element that is not in the periodic table (`R`, `L`) is refused with that message (0.7.10
   raised `RuntimeError` with a C++ stack trace). A surface site (element `X`) is refused with
   "surface species are not supported", naming the species and the line the block starts on,
@@ -107,7 +115,8 @@ reports every problem it finds in them and uploads nothing.
 - A block RDKit cannot build is a problem for that block: an impossible valence, a kekulisation
   failure, and any `OverflowError`, `RuntimeError`, `TypeError`, `ValueError` or Boost
   `ArgumentError` RDKit raises while the block is built (0.7.10 ended in a traceback). Only the
-  calls into RDKit are guarded, so a bug in the adapter's own code is not reported as RDKit's.
+  calls into RDKit are guarded (including the ones inside the formula and electron-count helpers),
+  so a bug in the adapter's own code, its counting included, is not reported as RDKit's.
   RDKit's own stderr output (parse errors, warnings, a C++ stack trace) is blocked while a
   structure is parsed.
 - A problem in a block names the line the block starts on. A leading byte-order mark is ignored (in
@@ -135,7 +144,8 @@ reports every problem it finds in them and uploads nothing.
   the species map, the dictionary blocks the mechanism uses and the structure comments of the
   species resolved through a comment, prints one `IDENTITY ERROR:` report on stderr, exits with
   code 2 and uploads nothing. 0.7.10 stopped at the first invalid row or block, usually with a
-  traceback, and joined the unmapped species and the formula mismatches with ` | `. The report
+  traceback, and never reported the unmapped species and the formula mismatches together: it
+  raised for the unmapped species alone and checked formulas only when none was unmapped. The report
   gives the number of problems and groups them under headings in a fixed order (species map,
   dictionary, structure comments, multiplicity not stated, unmapped species, formula mismatches of
   the species that did resolve), in ASCII, and suggests no multiplicity or charge.
@@ -161,14 +171,15 @@ reports every problem it finds in them and uploads nothing.
 
 - `species_from_smiles(name, smiles, charge=None, *, multiplicity, source="csv", where=None)`
   takes `multiplicity` as a required keyword argument (0.7.10: optional, derived from the SMILES)
-  and validates it as above. `multiplicity` and `charge` must be integers (not a `bool`, a float or
-  a string); anything else raises `StructureValueError` naming the species and the value. A charge
+  and validates it as above. `multiplicity` and `charge` must be Python `int` (not a `bool`, a float, a string or a numpy
+  integer; 0.7.10 accepted `numpy.int64(2)`); anything else raises `StructureValueError` naming the
+  species and the value (`multiplicity 2.0 is not an int`). A charge
   that differs from the SMILES' formal charge is refused (0.7.10 overrode it). The bath-gas table
   states its multiplicities.
 - `parse_species_map_csv(text, problems=None)` and
   `parse_species_dictionary(text, problems=None, *, names=None)`. With no list, a file with any
   invalid row or block raises one `IdentityResolutionError` (a `ValueError`) that lists every one of
-  them (0.7.10 raised at the first, as a `ValueError`, `KeyError` or `RuntimeError`). With a list,
+  them (0.7.10 raised at the first, as a `ValueError`, `KeyError`, `OverflowError` or `RuntimeError`). With a list,
   each invalid row or block is appended to it as a `StructureProblem` and stored in the returned
   map under its species name, and nothing is raised. The values of the species map can be
   `ResolvedSpecies`, `MissingMultiplicity` (a row with no multiplicity) or `StructureProblem`; the
@@ -196,8 +207,13 @@ reports every problem it finds in them and uploads nothing.
 
 ### Payloads
 
-- A species whose RMG `multiplicity` line differs from unpaired electrons + 1 builds a different
-  identity payload, and so a different idempotency key for its thermo record, than 0.7.10 did.
+- A species whose RMG `multiplicity` line differs from unpaired electrons + 1 is now sent with the
+  stated multiplicity (0.7.10 ignored the line). The thermo and transport idempotency keys, which
+  carry the multiplicity, change with it (`thermo:-O--O-:m3` becomes `m1`, and the transport key
+  likewise), so TCKDB records a re-upload of those two records as new deposits. The kinetics keys do
+  not change, because they are built from the SMILES alone, but the body of each reaction the
+  species takes part in does (measured with O2 as a singlet: 4 of the 7 reactions of the mechanism),
+  so a re-upload sends a different body under the same key.
 
 ## 0.7.10
 
