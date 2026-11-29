@@ -54,7 +54,9 @@ def _parsed(what: str, path: str, parse, text: str):
     """``parse(text)``; an error the parser raises for malformed input becomes an :class:`_InputError`.
 
     The parsers raise :class:`ChemkinParseError` and ``ValueError`` (a number that is not one,
-    a transport row that is short) and, for a keyword line with too few values, ``IndexError``.
+    a transport row that is short). The ``IndexError`` handler remains for the thermo parser, which
+    raises it for a card whose first line states fewer than two temperatures; a reaction-section
+    keyword line with too few values is a :class:`ChemkinParseError`.
     """
     try:
         return parse(text)

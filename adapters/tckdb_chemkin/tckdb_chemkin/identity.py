@@ -45,7 +45,8 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from rdkit import Chem, rdBase
@@ -106,6 +107,26 @@ def _quiet_rdkit(func):
             del blocker
 
     return wrapper
+
+
+@contextmanager
+def _rdkit_call(name: str) -> Iterator[None]:
+    """Report an exception RDKit raises inside the block as a problem with the species ``name``.
+
+    RDKit raises ``OverflowError``, ``RuntimeError``, ``TypeError``, ``ValueError`` and Boost's
+    ``ArgumentError`` (a ``TypeError`` subclass) for values it cannot store. Only calls into
+    RDKit go inside it, so a bug in the adapter's own code still surfaces as itself.
+    """
+    try:
+        yield
+    except StructureValueError:
+        raise
+    except (OverflowError, RuntimeError, TypeError, ValueError) as exc:
+        detail = " ".join(str(exc).split())[:120]
+        raise StructureValueError(
+            f"Species {ascii(name)} (species dictionary): RDKit could not build the structure "
+            f"({type(exc).__name__}: {_plain(detail)})."
+        ) from None
 
 
 _BOND_TYPES = {
@@ -274,7 +295,7 @@ class ResolvedSpecies:
     charge: int
     multiplicity: int
     formula: dict[str, int]
-    source: str  # "csv" | "rmg_dict" | "comment" | "bath_gas"
+    source: str  # "csv" | "rmg_dict" | "comment" | "bath_gas" | "pseudo"
     molecule_kind: str = "molecule"
 
     def identity_payload(self) -> dict:
@@ -321,24 +342,24 @@ def _formula_from_mol(mol: Chem.Mol) -> dict[str, int]:
 _SMILES_ALPHABET_GROUPS = (
     # Element symbols, aromatic atoms (c, n, o, s), the H of a hydrogen count and the
     # chirality classes (@TH, @SP, @OH are letters after '@').
-    (frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"), "letters"),
+    frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"),
     # Ring-closure numbers, isotope mass numbers, hydrogen counts, charge magnitudes and
     # atom-map numbers.
-    (frozenset("0123456789"), "digits"),
+    frozenset("0123456789"),
     # '[' ']' bracket an atom; '(' ')' bracket a branch.
-    (frozenset("[]()"), "brackets"),
+    frozenset("[]()"),
     # '=' '#' '$' ':' are the double, triple, quadruple and aromatic bonds (':' also
     # prefixes an atom-map number); '-' is the single bond and the negative charge;
     # '/' '\' are the directional bonds of double-bond stereo; '.' separates components.
-    (frozenset("=#$:-/\\."), "bonds"),
+    frozenset("=#$:-/\\."),
     # '@' is tetrahedral chirality; '+' is the positive charge; '%' opens a two-digit
     # ring closure. '*' (the unspecified atom) is not here: a wildcard atom is not a species.
-    (frozenset("@+%"), "atom and ring markers"),
+    frozenset("@+%"),
     # '<' and '>' appear only in the dative bond, '->' or '<-', which RDKit reads and
     # also writes in its canonical SMILES for a donor-acceptor complex.
-    (frozenset("<>"), "dative bond"),
+    frozenset("<>"),
 )
-_SMILES_ALPHABET = frozenset().union(*(chars for chars, _ in _SMILES_ALPHABET_GROUPS))
+_SMILES_ALPHABET = frozenset().union(*_SMILES_ALPHABET_GROUPS)
 
 
 def _check_smiles_text(smiles: str, where: str) -> None:
@@ -439,11 +460,17 @@ def species_from_smiles(
     it, because a different charge would describe a different species than the
     SMILES writes. The multiplicity is checked against the electron count at the
     charge that is sent. The SMILES may contain only characters of the SMILES
-    alphabet. ``where`` names the place the values came from in an error message.
+    alphabet. ``multiplicity`` and ``charge`` must be integers (a ``bool``, a float or a string is
+    refused). ``where`` names the place the values came from in an error message.
 
     :raises StructureValueError: (a :class:`ValueError`) for any of the above.
     """
     where = where or f"Species {ascii(name)}"
+    for what, value in (("multiplicity", multiplicity), ("charge", charge)):
+        if what == "charge" and value is None:
+            continue
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise StructureValueError(f"{where}: {what} {ascii(value)} is not a whole number.")
     mol, canonical, formal_charge, formula = _read_smiles(smiles, where)
     _check_charge(charge, formal_charge, smiles, where)
     sent_charge = formal_charge
@@ -491,7 +518,8 @@ _SURFACE_ATOM_RE = re.compile(r"^\s*\d+\s+(?:\*\d*\s+)?X(?:\s|$)")
 _BOND_ORDER_TOKEN_RE = re.compile(r"\{\s*\d+\s*,\s*([^{}\s]*)\s*\}")
 
 
-def _adjlist_to_species_checked(
+@_quiet_rdkit
+def _adjlist_to_species(
     name: str, atom_lines: list[str], stated_multiplicity: int | None = None
 ) -> ResolvedSpecies:
     """Convert one RMG adjacency-list block into a :class:`ResolvedSpecies`.
@@ -499,11 +527,14 @@ def _adjlist_to_species_checked(
     The block's ``multiplicity`` line is used when present. Without it the
     multiplicity is unpaired electrons + 1, the rule the RMG format defines for an
     absent line. Either way it is checked against the electron count.
+
+    RDKit's logging is blocked, and an exception RDKit raises while it builds the structure
+    (:func:`_rdkit_call`) is a :class:`StructureValueError` for the block.
     """
     label = f"Species {ascii(name)} (species dictionary)"
     rw = Chem.RWMol()
     idx_map: dict[int, int] = {}
-    parsed: list[tuple[int, int, list[tuple[int, str]]]] = []
+    parsed: list[tuple[int, list[tuple[int, str]]]] = []
     total_u = 0
 
     for line in atom_lines:
@@ -531,22 +562,23 @@ def _adjlist_to_species_checked(
         c = int(m.group(5))
         bonds = [(int(a), b) for a, b in _BOND_RE.findall(m.group(7))]
         total_u += u
-        atom = Chem.Atom(element)
-        if m.group(6) is not None:
-            # An isotope tag is chemistry (13CH4 is not CH4): keep it in the SMILES.
-            atom.SetIsotope(int(m.group(6)))
-        atom.SetFormalCharge(c)
-        atom.SetNumRadicalElectrons(u)
-        atom.SetNoImplicit(True)
         if idx in idx_map:
             raise StructureValueError(f"{label}: atom index {idx} is used by more than one atom line.")
-        idx_map[idx] = rw.AddAtom(atom)
-        parsed.append((idx, u, bonds))
+        with _rdkit_call(name):
+            atom = Chem.Atom(element)
+            if m.group(6) is not None:
+                # An isotope tag is chemistry (13CH4 is not CH4): keep it in the SMILES.
+                atom.SetIsotope(int(m.group(6)))
+            atom.SetFormalCharge(c)
+            atom.SetNumRadicalElectrons(u)
+            atom.SetNoImplicit(True)
+            idx_map[idx] = rw.AddAtom(atom)
+        parsed.append((idx, bonds))
 
     # The bond lists must agree, as RMG's own reader requires: every bond is stated by both
     # atoms, with one order, and once per atom. Nothing is resolved by position.
     listed: dict[int, dict[int, str]] = {}
-    for idx, _u, bonds in parsed:
+    for idx, bonds in parsed:
         mine: dict[int, str] = {}
         for other, btype in bonds:
             if other not in idx_map or other == idx:
@@ -572,22 +604,26 @@ def _adjlist_to_species_checked(
                     f"atom {idx} lists {{{other},{btype}}}, atom {other} lists {{{idx},{back}}}."
                 )
             if idx < other:
-                rw.AddBond(idx_map[idx], idx_map[other], _BOND_TYPES[btype])
+                bond_type = _BOND_TYPES[btype]
+                with _rdkit_call(name):
+                    rw.AddBond(idx_map[idx], idx_map[other], bond_type)
 
-    mol = rw.GetMol()
-    try:
-        Chem.SanitizeMol(mol)
-    except ValueError as exc:  # RDKit's sanitisation errors (valence, kekulisation)
-        raise StructureValueError(
-            f"{label}: RDKit could not sanitise the structure ({_plain(str(exc))})."
-        ) from None
-    formula = _formula_from_mol(mol)  # explicit H already present
-    # Drop explicit H to the implicit-count canonical form (matches TCKDB
-    # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
-    # atom) — RDKit would only warn and leave it unchanged anyway.
-    has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
-    canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
-    charge = Chem.GetFormalCharge(mol)
+    with _rdkit_call(name):
+        mol = rw.GetMol()
+        try:
+            Chem.SanitizeMol(mol)
+        except ValueError as exc:  # RDKit's sanitisation errors (valence, kekulisation)
+            raise StructureValueError(
+                f"{label}: RDKit could not sanitise the structure ({_plain(str(exc))})."
+            ) from None
+        formula = _formula_from_mol(mol)  # explicit H already present
+        # Drop explicit H to the implicit-count canonical form (matches TCKDB
+        # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
+        # atom) -- RDKit would only warn and leave it unchanged anyway.
+        has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
+        canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
+        charge = Chem.GetFormalCharge(mol)
+        electrons = _electron_count(mol, charge)
     if stated_multiplicity is None:
         multiplicity = total_u + 1
         where = f"Species {ascii(name)} (species dictionary)"
@@ -601,7 +637,7 @@ def _adjlist_to_species_checked(
             )
     _check_multiplicity(
         multiplicity,
-        electrons=_electron_count(mol, charge),
+        electrons=electrons,
         structure=canonical,
         charge=charge,
         where=where,
@@ -614,26 +650,6 @@ def _adjlist_to_species_checked(
         formula=formula,
         source="rmg_dict",
     )
-
-
-@_quiet_rdkit
-def _adjlist_to_species(
-    name: str, atom_lines: list[str], stated_multiplicity: int | None = None
-) -> ResolvedSpecies:
-    """:func:`_adjlist_to_species_checked`, with any exception RDKit raises while the
-    block is built (``OverflowError``, ``RuntimeError``, ``TypeError``, Boost's
-    ``ArgumentError``, a ``ValueError`` of its own) reported as a block problem, and
-    RDKit's logging blocked."""
-    try:
-        return _adjlist_to_species_checked(name, atom_lines, stated_multiplicity)
-    except StructureValueError:
-        raise
-    except (OverflowError, RuntimeError, TypeError, ValueError) as exc:
-        detail = " ".join(str(exc).split())[:120]
-        raise StructureValueError(
-            f"Species {ascii(name)} (species dictionary): RDKit could not build the structure "
-            f"({type(exc).__name__}: {_plain(detail)})."
-        ) from None
 
 
 def _block_species(label: str, lines: list[str]) -> ResolvedSpecies:
@@ -709,9 +725,23 @@ class SpeciesDictionary(dict):
         label was not in the ``names`` the parser was given. Always 0 for a parse
         without ``names``. A skipped block is neither a species nor a problem, and
         its label is not in the map.
+    :ivar unchecked_labels: The labels of those blocks (a label repeated among them is
+        listed once). :class:`IdentityResolver` reports a name in this set as a problem
+        instead of resolving it from a lower-priority source, because the dictionary
+        has a block for it that nobody checked.
     """
 
     unchecked_blocks: int = 0
+    unchecked_labels: frozenset[str] = frozenset()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._unchecked_lines: dict[str, int] = {}  # label -> the line its first skipped block starts on
+
+    def _skip(self, label: str, line: int) -> None:
+        self.unchecked_blocks += 1
+        self.unchecked_labels = self.unchecked_labels | {label}
+        self._unchecked_lines.setdefault(label, line)
 
 
 @dataclass(frozen=True)
@@ -771,8 +801,9 @@ def parse_species_dictionary(
     mistyped multiplicity line cannot be dropped. A block with no label line is
     refused, and so is a block with a label and no atom line (a name the mechanism
     uses never falls through to a lower source). A surface site (RMG's element
-    ``X``) is refused wherever it sits in the block: surface species are not supported. The bond lists of a block must agree: each bond is listed by
-    both atoms, with one order, once per atom, and each atom index is used once.
+    ``X``) is refused wherever it sits in the block: surface species are not supported.
+    The bond lists of a block must agree: each bond is listed by both atoms, with one
+    order, once per atom, and each atom index is used once.
 
     One invalid block does not stop the others from being checked (the first invalid
     line or value in a block is the one reported for it).
@@ -788,7 +819,8 @@ def parse_species_dictionary(
         are checked and can produce problems (a label repeated among them is a
         problem); every other block is skipped unread, is counted in
         :attr:`SpeciesDictionary.unchecked_blocks` (once per block) and does not
-        appear in the map, so resolve only the names that were passed. A block with no
+        appear in the map (its label is in :attr:`SpeciesDictionary.unchecked_labels`, and a
+        resolver reports that name as a problem rather than resolve it elsewhere). A block with no
         label line cannot be tied to a name, so it is a problem whatever ``names`` is.
         :func:`dictionary_labels_in_use` gives the labels a mechanism can use.
     """
@@ -811,7 +843,7 @@ def parse_species_dictionary(
             )
             continue
         if names is not None and label not in names:
-            resolved.unchecked_blocks += 1
+            resolved._skip(label, block.position)
             continue
         try:
             species = _block_species(label, list(block.lines))
@@ -1096,6 +1128,10 @@ class IdentityResolver:
     for every row and every block the parsers checked, used or not. Without it, a
     map entry that is a :class:`StructureProblem` still stops the resolution of the
     species that uses it, but an invalid entry the mechanism never uses is not reported.
+
+    A name the dictionary has a skipped block for (``rmg_dict.unchecked_labels``, see
+    :class:`SpeciesDictionary`) and the species map has no row for is a problem, not a name
+    to resolve from a comment, the bath-gas table or a pseudo species.
     """
 
     csv_map: dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem] = field(
@@ -1124,6 +1160,18 @@ class IdentityResolver:
             return self.csv_map[name]
         if name in self.rmg_dict:
             return self.rmg_dict[name]
+        if name in getattr(self.rmg_dict, "unchecked_labels", ()):
+            # The dictionary has a block for this name that parse_species_dictionary skipped
+            # (the name was not in its ``names``): that block is unchecked, so the name must not
+            # fall through to a comment, the bath-gas table or a pseudo species.
+            line = self.rmg_dict._unchecked_lines.get(name)
+            return StructureProblem(
+                name,
+                "rmg_dict",
+                f"Species dictionary line {line}: Species {ascii(name)} has a block in the species "
+                "dictionary that was not checked; parse the dictionary with this name in names.",
+                line,
+            )
         from_comment = _from_inline_comment(decl)
         if from_comment is not None:
             return from_comment
