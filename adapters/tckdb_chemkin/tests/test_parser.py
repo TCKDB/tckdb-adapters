@@ -2279,7 +2279,7 @@ def test_a_complete_card_with_one_unindexed_line_followed_by_a_card_that_lost_it
         _thermo_text(*aaa, *_HE_CARD[1:]), "Thermo section line 7", "card index 2", "'AAA'", "starts on line 3"
     )
     assert "AAA' has an extra line" not in message
-    assert "may have an extra line" in message and "card line 3 (line 5)" in message
+    assert "may have an extra line" in message and "its card line 3, line 5," in message
     assert "the first line of the next card is missing" in message
 
 
