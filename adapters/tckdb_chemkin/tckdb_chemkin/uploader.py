@@ -8,11 +8,12 @@ result rows.
 A key is built from the mechanism id, the record kind and a sha256 digest (the
 first 32 hex characters) of what names the record. A species is named by TCKDB's
 identity key (:mod:`tckdb_chemkin.identity_key`), so two drawings of one species
-share a base key, together with its multiplicity and charge. A reaction is named
-by the identity key, charge and multiplicity of each participant in the order
-sent, and by ``reversible`` and ``model_kind``; reactions with one name are told
-apart by an ordinal. Species records that still share a base key are told apart
-by their CHEMKIN label.
+share the identity part of a key, together with its multiplicity and charge, and
+the key always ends in a digest of the record's own CHEMKIN label, so a species'
+key depends only on the mechanism id, the record kind, its own identity and its
+own label. A reaction is named by the identity key, charge and multiplicity of
+each participant in the order sent, and by ``reversible`` and ``model_kind``;
+reactions with one name are told apart by an ordinal.
 
 Every key is computed before the first request. A key that two records share, or
 one longer than the client's limit, stops the run with a ``ValueError`` that names
@@ -23,26 +24,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
-from collections import Counter
 from dataclasses import dataclass, field
 
-from .identity_key import key_basis
+from .identity_key import _plain, key_basis
 from .payloads import BuiltPayloads
-
-
-def _slug(text: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._:-]", "-", text)
 
 
 def _digest(text: str) -> str:
     """The first 32 hex characters of the sha256 of ``text``."""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32]
-
-
-def _plain(text: str) -> str:
-    """``text`` with any non-ASCII character escaped, and no quotes."""
-    return ascii(text)[1:-1]
 
 
 def _reaction_identity(payload: dict) -> str:
@@ -71,20 +61,23 @@ def _reaction_identity(payload: dict) -> str:
     )
 
 
-def _species_key_parts(kind: str, entry: dict) -> tuple:
-    """Key parts naming a species by its TCKDB identity key and spin: a digest, the multiplicity, and the charge when not zero."""
+def _species_key_parts(kind: str, entry: dict, label: str) -> list[str]:
+    """Key parts of a species record: a digest of its TCKDB identity key, the multiplicity, the charge when not
+    zero, and a digest of its own CHEMKIN label."""
     parts = [kind, _digest(key_basis(entry)), f"m{entry['multiplicity']}"]
     if entry.get("charge"):
         parts.append(f"q{entry['charge']}")
-    return tuple(parts)
+    parts.append(_digest(label))
+    return parts
 
 
-def _reaction_description(number: int, payload: dict) -> str:
+def _reaction_description(number: int, payload: dict, where: str | None) -> str:
     sides = [
         "+".join(p["species_entry"]["smiles"] for p in payload["reaction"][side])
         for side in ("reactants", "products")
     ]
-    return f"kinetics record {number} ({_plain(sides[0])} -> {_plain(sides[1])})"
+    text = f"kinetics record {number} ({_plain(sides[0])} -> {_plain(sides[1])})"
+    return f"{text}, {where}" if where else text
 
 
 @dataclass
@@ -171,35 +164,21 @@ def upload_payloads(
         described[key] = description
         planned.append((kind, endpoint, payload, key))
 
-    # Species records are keyed by TCKDB's identity key, multiplicity and charge; species sharing all of them use
-    # their CHEMKIN label.
+    # A species record is keyed by TCKDB's identity key, multiplicity, charge and its own CHEMKIN label.
     for kind, endpoint, items, names in (
         ("thermo", "/uploads/thermo", payloads.thermo, getattr(payloads, "thermo_names", [])),
         ("transport", "/uploads/transport", payloads.transport, getattr(payloads, "transport_names", [])),
     ):
-        base_keys = [_species_key_parts(kind, payload["species_entry"]) for payload in items]
-        shared = {key for key, n in Counter(base_keys).items() if n > 1}
-        for index, (payload, base) in enumerate(zip(items, base_keys)):
-            entry = payload["species_entry"]
-            parts = list(base)
-            description = f"{kind} record {index + 1}"
-            if index < len(names):
-                description += f" ({_plain(names[index])})"
-            if base in shared:
-                if index >= len(names):
-                    raise ValueError(
-                        f"two {kind} records share a TCKDB identity key and spin {base[2:]} and the CHEMKIN labels "
-                        "needed to tell them apart were not supplied"
-                    )
-                parts.append(_slug(names[index]))
-                report.warnings.append(
-                    f"Species TCKDB stores as one species ({_plain(key_basis(entry))}, "
-                    f"multiplicity {entry['multiplicity']}, charge {entry['charge']}) are keyed by their "
-                    f"CHEMKIN label ({_plain(names[index])}) for {kind}."
+        for index, payload in enumerate(items):
+            if index >= len(names):
+                raise ValueError(
+                    f"{kind} record {index + 1} has no CHEMKIN label, which its idempotency key needs"
                 )
-            _plan(kind, endpoint, payload, parts, description)
+            description = f"{kind} record {index + 1} ({ascii(names[index])})"
+            _plan(kind, endpoint, payload, _species_key_parts(kind, payload["species_entry"], names[index]), description)
 
     seen: dict[str, int] = {}
+    where = getattr(payloads, "kinetics_where", [])
     for number, payload in enumerate(payloads.kinetics, start=1):
         identity = _digest(_reaction_identity(payload))
         n = seen.get(identity, 0)
@@ -207,7 +186,7 @@ def upload_payloads(
         # Distinguish DUP result rows with a stable ordinal suffix.
         _plan(
             "kinetics", "/uploads/kinetics", payload, ["kinetics", identity, str(n)],
-            _reaction_description(number, payload),
+            _reaction_description(number, payload, where[number - 1] if number <= len(where) else None),
         )
 
     # Phase 2: send.

@@ -113,6 +113,18 @@ def main(argv: list[str] | None = None) -> int:
     return rc
 
 
+def _print_summary(args: argparse.Namespace, mech, payloads, summary: dict) -> None:
+    if args.json:
+        print(json.dumps(summary, indent=2))
+    else:
+        print(f"Parsed {len(mech.species)} species, {len(mech.reactions)} reactions.")
+        print(f"Payloads: {payloads.counts()}")
+        for w in payloads.warnings:
+            print(f"  WARN: {w}")
+        if "upload" in summary:
+            print(f"Upload: {summary['upload']}")
+
+
 def _run(args: argparse.Namespace, notes: list[str]) -> int:
     # Every file is read first: one that cannot be read stops the run at once.
     mechanism_text = _read(args.mechanism, "mechanism")
@@ -174,26 +186,24 @@ def _run(args: argparse.Namespace, notes: list[str]) -> int:
         mech_id = args.mechanism_id or args.mechanism_name or Path(args.mechanism).stem
         from .uploader import upload_payloads
 
-        if args.dry_run:
-            report = upload_payloads(payloads, client=None, mechanism_id=mech_id, dry_run=True)
-        else:
-            import os
+        try:
+            if args.dry_run:
+                report = upload_payloads(payloads, client=None, mechanism_id=mech_id, dry_run=True)
+            else:
+                import os
 
-            base_url = args.base_url or os.environ.get("TCKDB_BASE_URL")
-            api_key = os.environ.get("TCKDB_API_KEY")
-            with TCKDBClient(base_url, api_key=api_key) as client:
-                report = upload_payloads(payloads, client=client, mechanism_id=mech_id)
+                base_url = args.base_url or os.environ.get("TCKDB_BASE_URL")
+                api_key = os.environ.get("TCKDB_API_KEY")
+                with TCKDBClient(base_url, api_key=api_key) as client:
+                    report = upload_payloads(payloads, client=client, mechanism_id=mech_id)
+        except ValueError as exc:
+            # A shared or over-long idempotency key stops the run before any request. The warnings found so
+            # far are still shown, then the one input error.
+            _print_summary(args, mech, payloads, summary)
+            raise _InputError(str(exc)) from None
         summary["upload"] = report.summary()
 
-    if args.json:
-        print(json.dumps(summary, indent=2))
-    else:
-        print(f"Parsed {len(mech.species)} species, {len(mech.reactions)} reactions.")
-        print(f"Payloads: {payloads.counts()}")
-        for w in payloads.warnings:
-            print(f"  WARN: {w}")
-        if "upload" in summary:
-            print(f"Upload: {summary['upload']}")
+    _print_summary(args, mech, payloads, summary)
     return 0
 
 

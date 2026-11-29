@@ -68,13 +68,31 @@ def _dative_n_oxides_as_charges(mol: Chem.Mol) -> Chem.Mol:
     return out
 
 
+def _validate_isotope(atom: Chem.Atom) -> None:
+    """Refuse an isotope mass number that does not exist for the atom's element.
+
+    Mirrors ``validate_isotope`` of the backend's isotopes module, which ``drawn_identity_mol_from_smiles`` calls
+    for every labelled atom: the element must be known to RDKit and RDKit must have a mass for that isotope.
+    """
+    table = Chem.GetPeriodicTable()
+    symbol, mass_number = atom.GetSymbol(), atom.GetIsotope()
+    try:
+        table.GetMostCommonIsotope(symbol)
+        mass = table.GetMassForIsotope(symbol, mass_number)
+    except (RuntimeError, ValueError):
+        raise ValueError(f"unknown element or isotope {symbol}{mass_number}") from None
+    if mass_number < 1 or mass == 0.0:
+        raise ValueError(f"{mass_number} is not a known isotope of {symbol}")
+
+
 def _constitution(smiles: str) -> Chem.Mol:
     """The isotope-free, stereo-free molecule of a drawing, built in the order the backend builds it.
 
     Mirrors ``identity_key_of_smiles``: ``drawn_identity_mol_from_smiles`` (the dative step, atom maps cleared,
     hydrogens removed, sanitised), ``strip_isotopes`` (every isotope cleared, hydrogens removed, sanitised) and
     ``stereo.constitution_mol`` (stereo removed, hydrogens removed again with ``removeDefiningBondStereo``,
-    sanitised). The backend also refuses an impossible isotope here; this replica does not, and clears it.
+    sanitised). Like the backend, it refuses an isotope that does not exist for its element
+    (:func:`_validate_isotope`).
     """
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
@@ -82,6 +100,8 @@ def _constitution(smiles: str) -> Chem.Mol:
     drawn = _dative_n_oxides_as_charges(Chem.Mol(mol))
     for atom in drawn.GetAtoms():
         atom.SetAtomMapNum(0)
+        if atom.GetIsotope():
+            _validate_isotope(atom)
     drawn = Chem.RemoveHs(drawn)
     Chem.SanitizeMol(drawn)
 
@@ -171,15 +191,106 @@ def key_basis(entry: Mapping) -> str:
 
 
 def _plain(text: str) -> str:
-    """``text`` with any non-ASCII character escaped, and no quotes."""
-    return ascii(text)[1:-1]
+    """``text`` with any non-ASCII character escaped and a backslash left alone, in no quotes."""
+    return text.encode("ascii", "backslashreplace").decode("ascii")
+
+
+class _Drawing:
+    """What a sent SMILES shows about the species entry it falls on.
+
+    TCKDB keeps one entry per species for each stereo descriptor and each isotope pattern (and each electronic
+    state, which this adapter never sends). The adapter does not replicate that rule; it reads only what the drawing
+    states: which atoms carry a non-standard isotope, whether any stereo mark is written, and the drawing without
+    either.
+    """
+
+    __slots__ = ("smiles", "isotopes", "marked", "bare")
+
+    def __init__(self, smiles: str):
+        self.smiles = smiles
+        self.isotopes: tuple = ()
+        self.marked = False
+        self.bare = smiles
+        try:
+            mol = Chem.MolFromSmiles(smiles)
+            table = Chem.GetPeriodicTable()
+            self.isotopes = tuple(
+                sorted(
+                    (a.GetSymbol(), a.GetIsotope())
+                    for a in mol.GetAtoms()
+                    if a.GetIsotope() and a.GetIsotope() != int(table.GetMostCommonIsotope(a.GetSymbol()))
+                )
+            )
+            self.marked = any(a.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED for a in mol.GetAtoms()) or any(
+                b.GetStereo() != Chem.BondStereo.STEREONONE for b in mol.GetBonds()
+            )
+            bare = Chem.Mol(mol)
+            Chem.RemoveStereochemistry(bare)
+            for atom in bare.GetAtoms():
+                atom.SetIsotope(0)
+            self.bare = Chem.MolToSmiles(Chem.RemoveHs(bare))
+        except Exception:  # noqa: BLE001 - a drawing RDKit cannot read here is treated as its own entry
+            self.isotopes, self.marked, self.bare = (), True, smiles
+
+    @property
+    def plain(self) -> bool:
+        """True when the drawing states neither an isotope nor a stereo mark."""
+        return not self.isotopes and not self.marked
+
+
+def _differ_for_sure(one: _Drawing, other: _Drawing) -> bool:
+    """True when two drawings certainly fall on different entries of one species.
+
+    That is so when they carry different isotopes, or when both state stereo for the same drawing and the marks differ.
+    Anything else is left open: a drawing that states stereo beside one that does not, or two different drawings
+    (resonance forms) that carry marks, may or may not be one entry.
+    """
+    if one.isotopes != other.isotopes:
+        return True
+    return one.bare == other.bare and one.marked and other.marked and one.smiles != other.smiles
+
+
+def _names(labels: list[str]) -> str:
+    quoted = [ascii(label) for label in labels]
+    if len(quoted) == 1:
+        return f"{quoted[0]} alone"
+    return ", ".join(quoted[:-1]) + f" and {quoted[-1]} together"
+
+
+def _filing(members: list[ResolvedSpecies]) -> str:
+    """The sentence that says where the records of a set of names are filed, by entry."""
+    drawings = [_Drawing(m.smiles) for m in members]
+    clusters: dict[object, list[int]] = {}
+    for index, drawing in enumerate(drawings):
+        clusters.setdefault("plain" if drawing.plain else drawing.smiles, []).append(index)
+    if len(clusters) == 1:
+        return (
+            "Each record is sent with its own drawing; TCKDB files the thermo and transport records of these names "
+            "on that species and reads a reaction that names any of them as a reaction of it."
+        )
+    firsts = [drawings[indexes[0]] for indexes in clusters.values()]
+    certain = all(_differ_for_sure(a, b) for i, a in enumerate(firsts) for b in firsts[i + 1:])
+    listing = "; ".join(_names([members[i].name for i in indexes]) for indexes in clusters.values())
+    if certain:
+        return (
+            f"These names differ in stereo or isotopes, and TCKDB keeps those as separate entries of one species: "
+            f"{len(clusters)} entries ({listing}). Each record is sent with its own drawing and is filed on its own "
+            "entry."
+        )
+    return (
+        "TCKDB keeps stereoisomers and isotopologues as separate entries of one species, and these drawings do not "
+        "show whether they are one entry, so TCKDB may keep them as separate entries, grouped as the drawings show "
+        f"({listing}). Each record is sent with its own drawing."
+    )
 
 
 def one_species_warnings(resolved: Mapping[str, ResolvedSpecies]) -> list[str]:
     """One warning for each set of CHEMKIN names that TCKDB stores as one species, in resolution order.
 
     A set holds two or more names with the same (identity key, charge, multiplicity). It includes names with an
-    identical SMILES. Pseudo species and drawings with no key are never grouped.
+    identical SMILES. Pseudo species and drawings with no key are never grouped. The closing sentence says where the
+    records are filed: together when the drawings state the same stereo and isotopes, on separate entries of the one
+    species when they differ in those, and that TCKDB may keep them apart when the drawings do not settle it.
     """
     groups: dict[tuple[str, int, int], list[ResolvedSpecies]] = {}
     for species in resolved.values():
@@ -193,8 +304,6 @@ def one_species_warnings(resolved: Mapping[str, ResolvedSpecies]) -> list[str]:
         drawn = ", ".join(f"{ascii(m.name)} drawn as {_plain(m.smiles)}" for m in members)
         warnings.append(
             f"TCKDB stores these CHEMKIN species as one species (charge {charge}, multiplicity {multiplicity}, "
-            f"identity key {_plain(key)}): {drawn}. Each record is sent with its own drawing; TCKDB files the "
-            "thermo and transport records of these names on that species and reads a reaction that names any of "
-            "them as a reaction of it."
+            f"identity key {_plain(key)}): {drawn}. {_filing(members)}"
         )
     return warnings

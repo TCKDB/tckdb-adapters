@@ -286,6 +286,15 @@ interpretation. Names with an identical SMILES are reported too. A species TCKDB
 drawing it stored, which is the display form of the first deposit, so an exported mechanism may name
 a species with a different SMILES than the one deposited; compare species by identity, not by text.
 
+TCKDB keeps stereoisomers and isotopologues of one species as separate entries of it, told apart by a
+stereo descriptor and an isotope key, so the records of those names are not filed together. When the
+names of a group differ in stereo or isotopes (`C/C=C/C` and `C/C=C\C`, or `C` and `[2H]C`), the
+warning says TCKDB keeps them as separate entries of that one species and lists the names by entry.
+When the drawings do not show whether two names are one entry (one states stereo and the other does
+not), it says they are one species and that TCKDB may keep them as separate entries. Only when the
+names are the same drawing, or state no stereo and no isotopes, does it say the records are filed on
+that species together.
+
 A pseudo species has no structure, so it is never compared. A drawing the InChI library cannot
 encode has no key here and is not compared either (TCKDB falls back to a display-form SMILES that this
 adapter does not compute). The key is a replica of TCKDB's backend rule in
@@ -308,14 +317,24 @@ the pin reaches that commit.
 ## Idempotency keys
 
 Every upload carries an idempotency key built from the mechanism id (`--mechanism-id`, else
-`--mechanism-name`, else the file name), the record kind and a digest of what names the record. A
-species record is named by TCKDB's identity key, its multiplicity and its charge, so two drawings of one
-species share a base key and are told apart by their CHEMKIN label. A reaction is named by the identity
-key, charge and multiplicity of each participant in the order sent, by `reversible` and by the model
-kind; reactions with one name get an ordinal. Every key is computed before the first request. If two
-records would share a key, or a key is longer than the client's 200-character limit (a long
-`--mechanism-id` can do that), the run stops with an error that names the records and nothing is sent,
-in a dry run too.
+`--mechanism-name`, else the file name), the record kind and digests (the first 32 hex characters of a
+sha256) of what names the record. A thermo or transport key is
+`<mechanism id>:<kind>:<digest of the identity key>:m<multiplicity>[:q<charge>]:<digest of the CHEMKIN label>`, so
+it depends only on the mechanism id, the kind, the species' own identity and its own label: adding a
+second drawing of a species to the mechanism does not change the key of the first, and two names for
+one species have different keys. A reaction key is `<mechanism id>:kinetics:<digest>:<ordinal>`, where the
+digest covers the identity key, charge and multiplicity of each participant in the order sent, `reversible`
+and the model kind. The ordinal counts the records with the same participants, direction and rate form in
+file order, so reordering such records changes their keys.
+
+Redrawing a species under the same label keeps its key while its body changes, which TCKDB answers as a
+conflict, not as a new deposit.
+
+Every key is computed before the first request. If two records would share a key, or a key is longer
+than the client's 200-character limit (a mechanism id of about 120 characters can do that), the run
+stops with one `INPUT ERROR:` line that names the records (a reaction by its source line and equation)
+and nothing is sent, in a dry run too; the warnings are printed first. The keys do not
+depend on Python's hash seed.
 
 ## Python API
 
