@@ -203,6 +203,16 @@ optional exponent introduced by `E`, `e`, `D` or `d` (`1.0E+13`, `1.E13`, `1.0D1
 `1_000`, non-ASCII digits and a value too large for a float are refused with the line number and
 the token.
 
+A NASA-7 thermo card is four lines. Its name is the first token of columns 1 to 24. RMG's and
+Arkane's writer moves the other fields of the first line to the right when the name is longer than
+16 characters; such a line is read when it is exactly as long as that shift implies (80 columns
+plus the name length minus 16, ending in the index `1`, with 8 blanks after the name), and any
+other first line is read in the standard columns. The index in column 80 of lines 2 to 4, where
+a line has one, must be the number of the line, so a line that is not part of a card is refused with
+the line number. Every number of a thermo card is read by the same number grammar as the reaction
+lines. A card cut short, a first line that ends in `&` (extended composition) and a number that is
+not one are refused with the line, the species and the token.
+
 ## Python API
 
 The stages are importable on their own: `parse_mechanism`,

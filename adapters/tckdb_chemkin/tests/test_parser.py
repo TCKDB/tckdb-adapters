@@ -880,11 +880,11 @@ def test_a_stray_line_before_the_first_card_is_refused():
 
 def test_a_card_that_lacks_a_line_is_refused_at_the_line_that_does_not_fit():
     card = list(_ne_card(_NE_SHIFTED_6))
-    del card[2]  # line 3 of the card is missing: the next card's first line is taken as line 4
+    del card[2]  # line 3 of the card is missing: its line 4 is taken as line 3
     _unreadable(
         _thermo_text(*card, *_HE_CARD),
-        "Thermo section line 6",
-        "expected line 4 of the NASA-7 card that starts on line 3",
+        "Thermo section line 5",
+        "expected line 3 of the NASA-7 card that starts on line 3, found card index 4",
     )
 
 

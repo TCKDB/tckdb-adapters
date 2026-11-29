@@ -3,6 +3,81 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.14
+
+NASA-7 thermo cards are read by their layout and their numbers are read by the same number
+grammar as the reaction lines. Before (0.7.13) the parser took any 4 consecutive non-blank lines
+of a THERMO section as a card, read the first line in fixed columns, cut the species name to
+its first 18 characters, and read every number with Python's own `float`.
+
+What 0.7.13 did, each checked by running it:
+
+- RMG's and Arkane's writer puts a species name of more than 16 characters in front of the other
+  fields of a card's first line, which moves every field to the right by the length of the name
+  minus 16 columns (a 20-character name shifts the line by 4). Such a card stopped the run with
+  Python's `could not convert string to float: '2G'` (the text varies with the card: `'G'`,
+  `'9N'`, ...), which names no line and no species. A mechanism written by RMG with long species
+  names could not be read.
+- A species name of 19 to 24 characters in the standard columns was cut to its first 18:
+  `PS_scission_tail_2_mu0` was read as `PS_scission_tail_2` and `PS_scission_tail_mu1` as
+  `PS_scission_tail_m`. Those names matched no declared species, so no thermo was sent for the
+  species, with no warning.
+- A line that is not part of a card (a row of `#`) was taken as the first line of a card and
+  moved every later card by one line; it stopped the run with `a line is malformed (list index
+  out of range)`. The card index in column 80 was never read. A first line that continues its
+  composition with `&` failed the same way.
+- A card cut short by the end of the section (fewer than 4 lines) was dropped with no message.
+- `nan`, `inf`, `1_000` and digits of other scripts (Arabic-Indic or fullwidth digits) were read
+  as coefficients and temperatures, the global default-temperature line included, and a count of
+  another script in the composition columns was read as that number. A first line whose columns
+  46 to 73 held fewer than two temperatures was scanned for numbers in the rest of the line, and
+  a digit of another script in it was read as its value (an Arabic-Indic 5 in `5000.000` read as
+  5000).
+
+What 0.7.14 does:
+
+- The name of a card is the first token of columns 1 to 24 (the name field Cantera reads), so a
+  name of 19 to 24 characters in the standard columns is read whole and its thermo is sent. An
+  18-character name written directly against a date in columns 19 to 24 is now one token.
+- A first line shifted by a long name is read. It is taken as shifted only when all of these
+  hold: its name begins in column 1 and is longer than 16 characters (`n` of them); the line,
+  without trailing blanks, is `80 + (n - 16)` characters long and ends in the card index `1`;
+  and exactly 8 blanks follow the name. The shift is then `n - 16`, fixed by the name alone, and
+  the line from column `25 + (n - 16)` on is read as columns 25 onward of a standard line. Any
+  other first line is read in the standard columns, so a first line that is shifted by some
+  other amount, has no index or has text after the name is refused by its numbers, not guessed.
+- A card index in column 80 of lines 2 to 4 (a `1`-`4` after a blank in column 79) must be the
+  number of that line. A line that is not part of a card, or a card with a line missing, is
+  refused at the line that does not fit: `Thermo section line N: expected line 2 of the NASA-7
+  card that starts on line M, found card index 1 in column 80: ...`. A card written without
+  indices is read as before. A comment that was wrapped onto further lines which do not start
+  with `!` is such a line: the file is refused at the line where the next card does not fit, and
+  the message names the card it took the first of those lines for. (Cantera's `ck2yaml` also
+  refuses the same lines, unless it is run with `--permissive`.)
+- A card cut short by the end of the section is refused (`Thermo section line N: the NASA-7 card
+  for 'X' has 3 of its 4 lines before the end of the section`), and so is a first line that ends
+  in `&` (extended composition, which is not read).
+- Every number of a thermo section (the temperatures, the 14 coefficients, the default
+  temperatures after `THERMO`) is read by the number grammar of the reaction lines: an optional
+  sign, ASCII digits with an optional point, an optional `E`, `e`, `D` or `d` exponent, and a
+  finite value. Fixed-width fields keep their forms (a field with leading blanks, `0.`, `-.5E+00`,
+  `1.0D+01`, `-1.23456789E+01`, and fields with no blank between them). `nan`, `inf`, `1_000`,
+  digits of other scripts and a value beyond the float range are refused with the line, the
+  species and the token. A digit that is not `0`-`9` in the composition columns, or in the
+  temperatures the scan of the rest of the line reads, refuses the card (`holds a digit that is
+  not 0-9`); it is no longer read as a count or dropped. A line of three words after `THERMO`
+  that are not all numbers is no longer taken as the default temperatures.
+- Every thermo error is a `ChemkinParseError` that names the thermo-section line (the line of the
+  file) and, where it is known, the species, and echoes input through `ascii`. The bare
+  `ValueError` and `IndexError` from the thermo reader are gone, so the command line prints
+  `INPUT ERROR: cannot parse the mechanism file '...': Thermo section line N: ...` where it
+  printed `could not convert string to float: '2G'` or `a line is malformed (list index out of
+  range)`. The error for a card with fewer than 14 coefficients is unchanged.
+- Thermo payloads now appear for species whose cards could not be read before: the species
+  whose long names the standard columns cut short, and every species of a mechanism whose
+  shifted cards stopped the run. The payload of a species whose card was read before is
+  unchanged.
+
 ## 0.7.13
 
 A stoichiometric coefficient above 1 is sent as repeated participants. Before, a reaction was

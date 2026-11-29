@@ -8,6 +8,8 @@ a separate ``therm.dat`` thermo file. A companion ``tran.dat`` parser lives in
 The parser is deliberately forgiving about column alignment for reaction lines
 (free format) while parsing NASA-7 thermo cards by the fixed-column layout with
 a whitespace fallback, so it handles both canonical and loosely-formatted files.
+The first line of a card that RMG's or Arkane's writer shifted to the right for a species name
+of more than 16 characters is read too (see ``_card_first_line``).
 """
 
 from __future__ import annotations
@@ -60,6 +62,31 @@ def _strip_comment(line: str) -> tuple[str, str | None]:
     return line[:idx], line[idx + 1 :].strip() or None
 
 
+class _BadNumber(ChemkinParseError):
+    """A token that is not a number, of a reaction line or a thermo card; the caller adds the line."""
+
+
+# A plain decimal number in ASCII: an optional sign, digits with an optional point (or a
+# point and digits), and an optional exponent whose letter is E or D in either case.
+_NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?")
+
+
+def _number(tok: str) -> float:
+    """Read a number of a reaction line or a thermo card, or raise a :class:`_BadNumber` naming the token.
+
+    Only a plain decimal number is read (``1``, ``1.``, ``.5``, ``+1.5``, ``1.0E+13``,
+    ``1.0D13``). Python's own ``float`` also takes ``inf``, ``nan``, ``1_000`` and
+    non-ASCII digits, none of which is a CHEMKIN number. A value too large for a
+    float is refused rather than read as infinity.
+    """
+    if not _NUMBER_RE.fullmatch(tok):
+        raise _BadNumber(f"{ascii(tok)} is not a number")
+    value = float(tok.replace("D", "E").replace("d", "e"))
+    if not math.isfinite(value):
+        raise _BadNumber(f"{ascii(tok)} is too large to read as a number")
+    return value
+
+
 def _fortran_floats(
     line: str, width: int = 15, max_count: int | None = None
 ) -> list[float]:
@@ -70,28 +97,28 @@ def _fortran_floats(
     chunking is required to split those. Loosely-formatted files that *do* use
     spaces are handled by the whitespace fallback.
 
+    Every value is read by :func:`_number`: a field that is not a plain decimal number
+    (``nan``, ``inf``, ``1_000``, a digit of another script, a value beyond the float
+    range) raises a :class:`_BadNumber` naming the token.
+
     :param max_count: Stop after this many values. Used to ignore the trailing
         card-index digit in column 80 of NASA coefficient lines.
     """
     body = line.rstrip("\n")
 
-    def _norm(tok: str) -> str:
-        return tok.strip().replace("D", "E").replace("d", "e")
-
     def _cap(values: list[float]) -> list[float]:
         return values[:max_count] if max_count is not None else values
 
     # Try fixed-width chunks first.
-    chunks = [body[i : i + width] for i in range(0, len(body), width)]
     fixed: list[float] = []
     ok = True
-    for chunk in chunks:
-        tok = _norm(chunk)
+    for i in range(0, len(body), width):
+        tok = body[i : i + width].strip()
         if not tok:
             continue
         try:
-            fixed.append(float(tok))
-        except ValueError:
+            fixed.append(_number(tok))
+        except _BadNumber:
             ok = False
             break
         if max_count is not None and len(fixed) >= max_count:
@@ -99,10 +126,10 @@ def _fortran_floats(
     if ok and fixed:
         return _cap(fixed)
 
-    # Fallback: whitespace split.
+    # Fallback: whitespace split. A token that is not a number raises a _BadNumber.
     out: list[float] = []
     for tok in body.split():
-        out.append(float(_norm(tok)))
+        out.append(_number(tok))
         if max_count is not None and len(out) >= max_count:
             break
     return _cap(out)
@@ -197,7 +224,18 @@ def _parse_species(lines: list[str]) -> list[SpeciesDecl]:
 # THERMO (NASA-7)
 # ---------------------------------------------------------------------------
 
-_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?\d+)")
+_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?[0-9]+)")
+# The temperatures of a first line whose columns 46-73 hold fewer than two of them.
+_LOOSE_TEMPERATURE_RE = re.compile(r"[-+]?[0-9]*\.?[0-9]+(?:[EeDd][-+]?[0-9]+)?")
+
+
+def _has_non_ascii_digit(text: str) -> bool:
+    """True when ``text`` holds a decimal digit that is not ``0``-``9`` (Arabic-Indic, fullwidth, ...)."""
+    return any(ch.isdecimal() and not ch.isascii() for ch in text)
+
+
+def _thermo_error(line_no: int, message: str) -> ChemkinParseError:
+    return ChemkinParseError(f"Thermo section line {line_no}: {message}")
 
 
 def _parse_composition(card1: str) -> dict[str, int]:
@@ -205,7 +243,9 @@ def _parse_composition(card1: str) -> dict[str, int]:
 
     Standard layout: four 5-char (element[2] + count[3]) fields in columns
     25-44, plus an optional fifth field in columns 74-78. Zero counts are
-    dropped. Element symbols are normalised to CHEMKIN's upper-case form.
+    dropped. Element symbols are normalised to CHEMKIN's upper-case form. A count
+    written with a digit that is not ``0``-``9`` raises a :class:`_BadNumber`: it
+    is neither read nor dropped.
     """
     comp: dict[str, int] = {}
     fields = [card1[24:29], card1[29:34], card1[34:39], card1[39:44]]
@@ -215,6 +255,8 @@ def _parse_composition(card1: str) -> dict[str, int]:
         chunk = field.strip()
         if not chunk:
             continue
+        if _has_non_ascii_digit(chunk):
+            raise _BadNumber(f"{ascii(chunk)} holds a digit that is not 0-9")
         m = _COMP_RE.fullmatch(chunk.replace(" ", ""))
         if not m:
             # Loose fallback: try scanning the raw chunk.
@@ -228,14 +270,64 @@ def _parse_composition(card1: str) -> dict[str, int]:
     return comp
 
 
+def _card_first_line(line1: str) -> tuple[str, str]:
+    """The species name of a NASA-7 card and its first line laid out in the standard columns.
+
+    Returns ``(name, fields)``; ``fields`` is a line whose columns 25 onward hold the
+    composition, the phase, the temperatures, the fifth composition field and the card
+    index at their standard positions, so the caller reads one layout.
+
+    RMG's and Arkane's writer puts a species name of more than 16 characters in front of the
+    other fields and so moves every one of them to the right by the length of the name
+    minus 16 columns. Such a first line is read as a shifted one only when all of these
+    hold, and the shift is then fixed by the name alone:
+
+    * the name, the first blank-separated token, begins in column 1 and is longer than 16
+      characters, ``n`` of them;
+    * the line, without trailing blanks, is ``80 + (n - 16)`` characters long, so the shift
+      ``k`` is ``n - 16`` and the card index sits in column ``80 + k``;
+    * that last character is the card index ``1``;
+    * exactly 8 blanks follow the name (the 8 columns of the standard name field that the
+      name does not fill, plus the 16 that it would).
+
+    Then the line from column ``25 + k`` on is the standard line from column 25 on. Any
+    other first line is read in the standard columns, and its name is the first token of
+    columns 1 to 24 (the name field Cantera reads).
+    """
+    body = line1.rstrip()
+    tokens = body.split()
+    name = tokens[0]
+    n = len(name)
+    shift = len(body) - 80
+    if (
+        n > 16
+        and shift == n - 16
+        and body.startswith(name)
+        and body.endswith("1")
+        and body[n : n + 8] == " " * 8
+    ):
+        return name, " " * 24 + body[24 + shift :]
+    head = line1[:24]
+    return (head.split()[0] if head.strip() else name), line1
+
+
 def _parse_thermo_block(
     body: list[tuple[int, str]],
 ) -> dict[str, ThermoEntry]:
     """Parse a THERMO section body into name -> ThermoEntry.
 
-    The optional global temperature-defaults line (three floats right after
+    The optional global temperature-defaults line (three numbers right after
     ``THERMO``/``THERMO ALL``) is consumed and used only when a card omits its
     common temperature.
+
+    A card is four non-blank lines. The first line is read by :func:`_card_first_line`
+    (standard columns, or shifted for a long name). Where lines 2 to 4 carry a card
+    index in column 80 it must be the number of the line; a line that is not part of a
+    card, or a card with a line missing, is refused at the first line that does not fit.
+    Every number goes through :func:`_number`. A card cut short by the end of the section
+    and a first line that continues its composition with ``&`` are refused. Each error is a
+    :class:`ChemkinParseError` that names the line (``Thermo section line N``) and, where
+    it is known, the species.
     """
     # Drop leading "ALL" token / temperature-default line.
     rows = [(no, text) for no, text in body if text.strip()]
@@ -243,14 +335,14 @@ def _parse_thermo_block(
     start = 0
     if rows and rows[0][1].strip().upper() in {"ALL", ""}:
         start = 1
-    # A line of exactly three floats is the global default temp line.
+    # A line of exactly three numbers is the global default temp line.
     if len(rows) > start:
         toks = rows[start][1].split()
         if len(toks) == 3:
             try:
-                _tlo, default_common, _thi = (float(t) for t in toks)
+                _tlo, default_common, _thi = (_number(t) for t in toks)
                 start += 1
-            except ValueError:
+            except _BadNumber:
                 pass
 
     cards = rows[start:]
@@ -258,34 +350,77 @@ def _parse_thermo_block(
     i = 0
     while i < len(cards):
         no, line1 = cards[i]
-        # A valid NASA card line 1 ends with a '1' index in column 80 region.
-        if i + 3 >= len(cards):
-            break
+        name, fields = _card_first_line(line1)
+        if line1.rstrip().endswith("&"):
+            raise _thermo_error(
+                no,
+                f"the NASA-7 card for {ascii(name)} continues its elemental composition on the next "
+                "line ('&'), which tckdb-chemkin does not read",
+            )
+        present = len(cards) - i
+        if present < 4:
+            raise _thermo_error(
+                no, f"the NASA-7 card for {ascii(name)} has {present} of its 4 lines before the end of the section"
+            )
+        # The card index in column 80, where a line states one, is the number of the line.
+        # A digit in column 80 that follows a number with no blank between is part of
+        # a loosely formatted line, not an index.
+        for j in (1, 2, 3):
+            nj, lj = cards[i + j]
+            if len(lj) >= 80 and lj[79] in "1234" and lj[78] == " " and lj[79] != str(j + 1):
+                raise _thermo_error(
+                    nj,
+                    f"expected line {j + 1} of the NASA-7 card that starts on line {no}, "
+                    f"found card index {lj[79]} in column 80: {ascii(lj.strip())}",
+                )
         _n2, line2 = cards[i + 1]
         _n3, line3 = cards[i + 2]
         _n4, line4 = cards[i + 3]
 
-        name = line1[:18].split()[0] if line1[:18].strip() else line1.split()[0]
-        comp = _parse_composition(line1)
+        try:
+            comp = _parse_composition(fields)
+        except _BadNumber as exc:
+            raise _thermo_error(
+                no,
+                f"cannot read the elemental composition of the NASA-7 card for {ascii(name)}: "
+                f"{exc} -- {ascii(line1.strip())}",
+            ) from None
         # Column 45 is the phase letter; blank stays blank.
-        phase = line1[44:45].strip()
-        # Temperatures in columns 46-73 (three E10 fields), fallback to split.
-        temp_region = line1[45:73]
-        temps = _fortran_floats(temp_region, width=10)
+        phase = fields[44:45].strip()
+        # Temperatures in columns 46-73 (three E10 fields), fallback to the rest of the line.
+        try:
+            temps = _fortran_floats(fields[45:73], width=10)
+            if len(temps) < 2:
+                rest = fields[45:]
+                if _has_non_ascii_digit(rest):
+                    raise _BadNumber(f"{ascii(rest.strip())} holds a digit that is not 0-9")
+                temps = [_number(x) for x in _LOOSE_TEMPERATURE_RE.findall(rest)[:3]]
+        except _BadNumber as exc:
+            raise _thermo_error(
+                no,
+                f"cannot read the temperatures of the NASA-7 card for {ascii(name)}: "
+                f"{exc} -- {ascii(line1.strip())}",
+            ) from None
         if len(temps) < 2:
-            # Loose fallback: pull trailing floats from the whole line.
-            nums = re.findall(r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?", line1[45:])
-            temps = [float(x.replace("D", "E").replace("d", "e")) for x in nums[:3]]
+            raise _thermo_error(
+                no,
+                f"{ascii(line1.strip())} is not the first line of a NASA-7 card "
+                "(no low and high temperature in columns 46-65)",
+            )
         t_low = temps[0]
         t_high = temps[1]
         t_common = temps[2] if len(temps) >= 3 and temps[2] else (default_common or 1000.0)
 
         # Cap each coefficient line to its field count so the column-80 card
         # index ("2"/"3"/"4") is never read as a coefficient.
-        c2 = _fortran_floats(line2, max_count=5)
-        c3 = _fortran_floats(line3, max_count=5)
-        c4 = _fortran_floats(line4, max_count=4)
-        coeffs = c2 + c3 + c4
+        coeffs: list[float] = []
+        for n_line, text, cap in ((_n2, line2, 5), (_n3, line3, 5), (_n4, line4, 4)):
+            try:
+                coeffs += _fortran_floats(text, max_count=cap)
+            except _BadNumber as exc:
+                raise _thermo_error(
+                    n_line, f"{exc} in the NASA-7 card for {ascii(name)} -- {ascii(text.strip())}"
+                ) from None
         if len(coeffs) < 14:
             raise ChemkinParseError(
                 f"NASA thermo card for {ascii(name)} (line {no}) has "
@@ -493,31 +628,6 @@ def _parse_equation(
     products = _strip_m(products)
 
     return reactants, products, reversible, is_third_body, is_falloff, falloff_collider
-
-
-class _BadNumber(ChemkinParseError):
-    """A token of a reaction line that is not a number; the caller adds the line."""
-
-
-# A plain decimal number in ASCII: an optional sign, digits with an optional point (or a
-# point and digits), and an optional exponent whose letter is E or D in either case.
-_NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?")
-
-
-def _number(tok: str) -> float:
-    """Read a number of a reaction line, or raise a :class:`_BadNumber` naming the token.
-
-    Only a plain decimal number is read (``1``, ``1.``, ``.5``, ``+1.5``, ``1.0E+13``,
-    ``1.0D13``). Python's own ``float`` also takes ``inf``, ``nan``, ``1_000`` and
-    non-ASCII digits, none of which is a CHEMKIN number. A value too large for a
-    float is refused rather than read as infinity.
-    """
-    if not _NUMBER_RE.fullmatch(tok):
-        raise _BadNumber(f"{ascii(tok)} is not a number")
-    value = float(tok.replace("D", "E").replace("d", "e"))
-    if not math.isfinite(value):
-        raise _BadNumber(f"{ascii(tok)} is too large to read as a number")
-    return value
 
 
 def _slash_floats(text: str) -> list[float]:
