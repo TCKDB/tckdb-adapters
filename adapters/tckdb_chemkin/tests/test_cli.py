@@ -753,3 +753,71 @@ def test_the_json_summary_carries_the_one_species_warning(tmp_path, capsys, uplo
     assert cli.main([str(mech), "--species-map", str(csv_path), "--json"]) == 0
     warnings = json.loads(capsys.readouterr().out)["warnings"]
     assert len([w for w in warnings if "as one species" in w]) == 1
+
+
+# --- a key problem is one input error, after the warnings ---------------------------------------------------
+
+
+_KEY_MECH = "SPECIES\nA\nB\nH\nEND\nREACTIONS  CAL/MOLE  MOLES\nA+H=>B  1.0E+10 0.0 0.0\nEND\n"
+_KEY_CSV = "name,smiles,charge,multiplicity\nA,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\nH,[H],0,2\n"
+
+
+def _key_run(tmp_path, extra):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(_KEY_MECH)
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text(_KEY_CSV)
+    return [str(mech), "--species-map", str(csv_path), *extra]
+
+
+def _assert_one_key_error(capsys, rc):
+    out, err = capsys.readouterr()
+    assert rc == 2
+    assert "Traceback" not in err
+    lines = [ln for ln in err.splitlines() if ln.strip()]
+    assert len(lines) == 1 and lines[0].startswith("INPUT ERROR:")
+    assert lines[0].isascii()
+    assert "Parsed 3 species" in out
+    assert any(ln.startswith("  WARN:") and "as one species" in ln for ln in out.splitlines())
+    return lines[0]
+
+
+def test_an_over_long_key_is_one_input_error_after_the_warnings_on_a_dry_run(tmp_path, capsys):
+    rc = cli.main(_key_run(tmp_path, ["--dry-run", "--mechanism-id", "m" * 190]))
+    line = _assert_one_key_error(capsys, rc)
+    assert "exceeds 200 characters" in line
+
+
+def test_an_over_long_key_is_one_input_error_on_an_upload_and_nothing_is_sent(tmp_path, capsys, monkeypatch):
+    monkeypatch.setenv("TCKDB_API_KEY", "not-used")
+    sent = []
+    from tckdb_client import TCKDBClient
+
+    real = TCKDBClient.request_json
+    monkeypatch.setattr(TCKDBClient, "request_json", lambda self, *a, **k: sent.append((a, k)) or real(self, *a, **k))
+    argv = _key_run(tmp_path, ["--upload", "--base-url", "http://127.0.0.1:9", "--mechanism-id", "m" * 190])
+    rc = cli.main(argv)
+    _assert_one_key_error(capsys, rc)
+    assert sent == []
+
+
+def test_a_shared_key_is_one_input_error_after_the_warnings(tmp_path, capsys, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise ValueError(
+            "thermo record 1 ('A') and thermo record 2 ('A') would share the idempotency key m:thermo:x:m2:y; "
+            "TCKDB would refuse the second. Nothing was sent."
+        )
+
+    monkeypatch.setattr(uploader, "upload_payloads", refuse)
+    rc = cli.main(_key_run(tmp_path, ["--dry-run"]))
+    line = _assert_one_key_error(capsys, rc)
+    assert "would share the idempotency key" in line
+
+
+def test_a_key_error_keeps_the_json_output_and_the_one_error_line(tmp_path, capsys):
+    rc = cli.main(_key_run(tmp_path, ["--dry-run", "--json", "--mechanism-id", "m" * 190]))
+    out, err = capsys.readouterr()
+    assert rc == 2 and "Traceback" not in err
+    assert [ln for ln in err.splitlines() if ln.strip()][0].startswith("INPUT ERROR:")
+    assert len(err.splitlines()) == 1
+    assert any("as one species" in w for w in json.loads(out)["warnings"])

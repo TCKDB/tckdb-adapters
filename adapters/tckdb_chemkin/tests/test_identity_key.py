@@ -26,7 +26,8 @@ from tckdb_chemkin.identity import IdentityResolver, parse_species_map_csv
 from tckdb_chemkin.parser import parse_mechanism
 
 #: SMILES -> the key TCKDB's ``identity_key_of_smiles`` returned at the commit named in the module docstring.
-#: A value that is empty or starts with ``smiles:`` is a structure InChI cannot encode; the replica has no key there.
+#: A value that is empty (the backend refuses the SMILES, e.g. an impossible isotope) or starts with ``smiles:`` (a structure
+#: InChI cannot encode) is recorded as "no key": the replica has none there.
 GOLDEN_KEYS = {
     '[CH2]C=C': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
     'C=C[CH2]': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
@@ -123,6 +124,18 @@ GOLDEN_KEYS = {
     '[Na+]': 'InChI=1/Na',
     '[Cl-]': 'InChI=1/Cl',
     '*C': 'smiles:*C',
+    '[5C]': '',
+    '[100C]': '',
+    '[1C]': '',
+    '[5C]C': '',
+    '[13C]': 'InChI=1/C',
+    '[13C]C': 'InChI=1/C2H3/c1-2/h1H3',
+    '[3H]C': 'InChI=1/CH4/h1H4',
+    '[2H][2H]': 'InChI=1/H2/h1H',
+    '[35Cl]': 'InChI=1/Cl',
+    '[37ClH]': 'InChI=1/ClH/h1H',
+    '[200Hg]': 'InChI=1/Hg',
+    '[2H]C([2H])([2H])[2H]': 'InChI=1/CH4/h1H4',
     'O=C=O': 'InChI=1/CO2/c2-1-3',
     '[H]C([H])([H])[H]': 'InChI=1/CH4/h1H4',
     '[2H]C': 'InChI=1/CH4/h1H4',
@@ -280,6 +293,20 @@ def test_no_identity_for_pseudo_or_unencodable(ik):
     assert ik.key_basis(_entry("*C")) == "smiles:*C"
     assert ik.species_identity_key("C(") is None
     assert ik.key_basis(_entry("[CH2]C=C", 0, 2)) == "InChI=1/C3H5/c1-3-2/h3H,1-2H2"
+
+
+@pytest.mark.parametrize("smiles", ["[5C]", "[100C]", "[1C]", "[5C]C"])
+def test_an_impossible_isotope_has_no_key(ik, smiles):
+    """The backend validates isotopes and returns an empty key; the replica has none either."""
+    assert GOLDEN_KEYS[smiles] == ""
+    assert ik.species_identity_key(smiles) is None
+    assert ik.tckdb_identity(_entry(smiles)) is None
+    assert ik.key_basis(_entry(smiles)) == f"smiles:{smiles}"
+
+
+def test_a_real_isotope_still_has_a_key(ik):
+    assert ik.species_identity_key("[13C]") == "InChI=1/C"
+    assert ik.species_identity_key("[37ClH]") == "InChI=1/ClH/h1H"
 
 
 def test_the_replica_names_the_commit_it_mirrors(ik):
