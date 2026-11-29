@@ -7,6 +7,7 @@ touch a database another agent may be using.
 
 import os
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -69,8 +70,6 @@ def test_idempotency_keys_are_deterministic_and_unique(built):
 
 
 def _thermo_run(thermo, names):
-    from types import SimpleNamespace
-
     payloads = SimpleNamespace(
         thermo=thermo, transport=[], kinetics=[], warnings=[], thermo_names=names, transport_names=[]
     )
@@ -113,30 +112,154 @@ def _built_from(body, species="H2 O2 H2O"):
 
 
 def test_the_reaction_key_counts_each_occurrence():
-    from tckdb_chemkin.uploader import _reaction_key
-
     coefficient = _built_from("2H2+O2=>2H2O  1.0E+10 0.0 0.0\n")
     repeated = _built_from("H2+H2+O2=>H2O+H2O  1.0E+10 0.0 0.0\n")
-    (payload,) = coefficient.kinetics
-    assert _reaction_key(payload) == "[H][H]+[H][H]+[O][O]>O+O:arrhenius"
     keys = [r.key for r in upload_payloads(coefficient, client=None, mechanism_id="m", dry_run=True).results]
     again = [r.key for r in upload_payloads(repeated, client=None, mechanism_id="m", dry_run=True).results]
+    assert len(keys) == 1
     assert keys == again
 
 
 def test_reactions_that_differ_only_in_a_coefficient_get_their_own_keys():
     from tckdb_client import make_idempotency_key
 
-    from tckdb_chemkin.uploader import _reaction_key, _slug
+    from tckdb_chemkin.uploader import _digest, _reaction_identity
 
     built = _built_from("2A=>B  1.0 0.0 0.0\nA=>B  5.0 0.0 0.0\n", species="A B")
     first, second = built.kinetics
-    assert _reaction_key(first) != _reaction_key(second)
+    assert _reaction_identity(first) != _reaction_identity(second)
     results = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
-    # Each reaction is the first of its own key: ordinal 0.
+    # Each reaction is the first of its own identity: ordinal 0.
     assert [r.key for r in results] == [
-        make_idempotency_key("m", "kinetics", _slug(_reaction_key(p)), "0") for p in (first, second)
+        make_idempotency_key("m", "kinetics", _digest(_reaction_identity(p)), "0") for p in (first, second)
     ]
+
+
+# --- two drawings of one species, and keys that must not collide ------------------------------------------------
+
+
+def _species_payload(built, smiles, multiplicity=2, charge=0):
+    import copy
+
+    payload = copy.deepcopy(built.thermo[0])
+    payload["species_entry"] = {
+        "molecule_kind": "molecule",
+        "smiles": smiles,
+        "charge": charge,
+        "multiplicity": multiplicity,
+    }
+    return payload
+
+
+def test_two_drawings_of_one_species_get_one_base_key(built):
+    one, _ = _thermo_run([_species_payload(built, "C=C(C)[O]")], ["A"])
+    other, _ = _thermo_run([_species_payload(built, "[CH2]C(C)=O")], ["B"])
+    assert one == other
+
+
+def test_two_drawings_in_one_run_are_keyed_by_label_and_say_so(built):
+    payloads = [_species_payload(built, "C=C(C)[O]"), _species_payload(built, "[CH2]C(C)=O")]
+    keys, report = _thermo_run(payloads, ["A", "B"])
+    assert len(set(keys)) == 2
+    labelled = [w for w in report.warnings if "keyed by their CHEMKIN label" in w]
+    assert any("stores as one species" in w and "(A)" in w for w in labelled)
+    assert any("(B)" in w for w in labelled)
+
+
+_REACTION_STRUCTURES = (
+    "name,smiles,charge,multiplicity\n"
+    "H,[H],0,2\nCH3,[CH3],0,2\nC3H4,C#CC,0,1\nC2H2,C#C,0,1\nC3H6,C=CC,0,1\nC2H4,C=C,0,1\n"
+    "O2,[O][O],0,3\nCH2,[CH2],0,3\nCH2O,C=O,0,1\nO,[O],0,3\n"
+    "CH2S,[CH2],0,1\nCH2T,[CH2],0,3\nH2,[H][H],0,1\nCH4,C,0,1\n"
+)
+
+
+def _reactions(body, species):
+    from tckdb_chemkin.identity import parse_species_map_csv
+
+    text = f"SPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(_REACTION_STRUCTURES))
+    return build_all_payloads(parse_mechanism(text), resolver, ImportConfig())
+
+
+def _dry_keys(built, mechanism_id="m"):
+    return [r.key for r in upload_payloads(built, client=None, mechanism_id=mechanism_id, dry_run=True).results]
+
+
+def test_reaction_keys_do_not_collide_when_slugs_would():
+    built = _reactions(
+        "H+C3H4=CH3+C2H2  1.0E+10 0.0 0.0\nH+C3H6=CH3+C2H4  1.0E+10 0.0 0.0\n", "H C3H4 CH3 C2H2 C3H6 C2H4"
+    )
+    keys = _dry_keys(built)
+    assert len(keys) == 2 and len(set(keys)) == 2
+
+
+def test_reversible_and_irreversible_get_different_keys():
+    built = _reactions("O2+CH2=CH2O+O  1.0E+10 0.0 0.0\nO2+CH2=>CH2O+O  1.0E+10 0.0 0.0\n", "O2 CH2 CH2O O")
+    keys = _dry_keys(built)
+    assert len(set(keys)) == 2
+
+
+def test_a_shared_key_stops_the_run_before_any_request(built):
+    one = _species_payload(built, "[CH2]C=C")
+    two = _species_payload(built, "[CH2]C=C")
+    payloads = SimpleNamespace(
+        thermo=[one, two], transport=[], kinetics=[], warnings=[], thermo_names=["X(1)", "X[1]"], transport_names=[]
+    )
+    client = _StubClient()
+    with pytest.raises(ValueError) as caught:
+        upload_payloads(payloads, client=client, mechanism_id="m")
+    assert "X(1)" in str(caught.value) and "X[1]" in str(caught.value)
+    assert client.calls == []
+    with pytest.raises(ValueError):
+        upload_payloads(payloads, client=None, mechanism_id="m", dry_run=True)
+
+
+def test_a_key_over_the_limit_stops_the_run_before_any_request(built):
+    from tckdb_chemkin.identity import parse_species_map_csv
+
+    species = "H C3H4 CH3 C2H2"
+    reaction = "H+C3H4=CH3+C2H2  1.0E+10 0.0 0.0\n"
+    text = f"SPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{reaction}END\n"
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(_REACTION_STRUCTURES))
+    mech = parse_mechanism(text)
+    # A thermo record first, so that a run which sends as it goes has sent one when the reaction key fails.
+    probe = build_all_payloads(mech, resolver, ImportConfig())
+    probe.thermo.append(_species_payload(built, "[CH2]C=C"))
+    probe.thermo_names.append("ALLYL")
+    short = [r for r in upload_payloads(probe, client=None, mechanism_id="m", dry_run=True).results]
+    thermo_len = len(short[0].key)
+    kinetics_len = len(short[-1].key)
+    assert short[0].kind == "thermo" and short[-1].kind == "kinetics" and kinetics_len > thermo_len
+    mechanism_id = "m" * (200 - (thermo_len - 1))  # the thermo key then fits exactly; the reaction key is longer
+    client = _StubClient()
+    with pytest.raises(ValueError) as caught:
+        upload_payloads(probe, client=client, mechanism_id=mechanism_id)
+    assert "kinetics" in str(caught.value)
+    assert client.calls == []
+
+
+def test_long_reaction_keys_fit_the_limit():
+    from tckdb_chemkin.identity import parse_species_map_csv
+
+    chains = {name: "C" * n for name, n in (("P", 60), ("Q", 61), ("R", 62), ("S", 63))}
+    csv = "name,smiles,charge,multiplicity\n" + "".join(f"{k},{v},0,1\n" for k, v in chains.items())
+    text = "SPECIES\nP Q R S\nEND\nREACTIONS  CAL/MOLE  MOLES\nP+Q=R+S  1.0E+10 0.0 0.0\nP+R=Q+S  1.0E+10 0.0 0.0\n"
+    text += "P+S=Q+R  1.0E+10 0.0 0.0\nQ+S=P+R  1.0E+10 0.0 0.0\nEND\n"
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(csv))
+    built = build_all_payloads(parse_mechanism(text), resolver, ImportConfig())
+    keys = _dry_keys(built, "a-mechanism-id")
+    assert len(keys) == 4 and len(set(keys)) == 4
+    assert max(len(k) for k in keys) <= 200
+
+
+def test_reaction_key_includes_multiplicity():
+    forward = _reactions("CH2S+H2=>CH4  1.0E+10 0.0 0.0\nCH2T+H2=>CH4  1.0E+10 0.0 0.0\n", "CH2S CH2T H2 CH4")
+    backward = _reactions("CH2T+H2=>CH4  1.0E+10 0.0 0.0\nCH2S+H2=>CH4  1.0E+10 0.0 0.0\n", "CH2S CH2T H2 CH4")
+    singlet, triplet = _dry_keys(forward)
+    triplet_again, singlet_again = _dry_keys(backward)
+    assert singlet != triplet
+    assert (singlet, triplet) == (singlet_again, triplet_again)
 
 
 def test_dry_run_builds_keys_without_client(built):

@@ -726,3 +726,30 @@ def test_a_surface_keyword_with_no_site_section_is_one_input_error_line_naming_t
         "gas-phase mechanisms only",
     )
     assert "is not a number" not in err
+
+
+# --- two CHEMKIN names that TCKDB stores as one species ---------------------------------------------------
+
+
+def test_cli_prints_the_one_species_warning(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nA\nB\nEND\nREACTIONS  CAL/MOLE  MOLES\nEND\n")
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text("name,smiles,charge,multiplicity\nA,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\n")
+    rc = cli.main([str(mech), "--species-map", str(csv_path)])
+    out = capsys.readouterr().out
+    assert rc == 0
+    assert upload_calls == []
+    (line,) = [ln for ln in out.splitlines() if ln.startswith("  WARN:") and "as one species" in ln]
+    assert "'A'" in line and "'B'" in line
+    assert "DUPLICATE" not in line
+
+
+def test_the_json_summary_carries_the_one_species_warning(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nA\nB\nEND\nREACTIONS  CAL/MOLE  MOLES\nEND\n")
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text("name,smiles,charge,multiplicity\nA,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\n")
+    assert cli.main([str(mech), "--species-map", str(csv_path), "--json"]) == 0
+    warnings = json.loads(capsys.readouterr().out)["warnings"]
+    assert len([w for w in warnings if "as one species" in w]) == 1
