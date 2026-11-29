@@ -1,5 +1,6 @@
 """M1: parser + transport AST correctness (no DB, no network, no RDKit)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -164,3 +165,124 @@ def test_other_parse_messages_echoing_input_are_ascii(text, fragment):
     with pytest.raises(ChemkinParseError, match=fragment) as exc:
         parse_mechanism(text)
     assert str(exc.value).isascii()
+
+
+# --- reaction terms that start with a digit ---------------------------------------------------
+
+_ISSUE_SPECIES = "SPECIES\n1-C11H23(151)\nC11H22(7)\nH(3)\nEND\n"
+_ISSUE_REACTIONS = "REACTIONS\n1-C11H23(151) <=> C11H22(7) + H(3)  1.0E10 0.0 0.0\nEND\n"
+
+
+def _terms(species, equation):
+    """The (reactants, products) pairs of the one reaction ``equation``, over the SPECIES list ``species``."""
+    text = f"SPECIES\n{species}\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    rxn = parse_mechanism(text).reactions[0]
+    return rxn.reactants, rxn.products
+
+
+def test_a_declared_name_that_starts_with_a_digit_is_one_species():
+    rxn = parse_mechanism(_ISSUE_SPECIES + _ISSUE_REACTIONS).reactions[0]
+    assert rxn.reactants == [(1, "1-C11H23(151)")]
+    assert rxn.products == [(1, "C11H22(7)"), (1, "H(3)")]
+    assert rxn.molecularity == 1
+
+
+def test_a_digit_prefix_before_a_declared_name_is_a_coefficient():
+    for equation in ("2C2H4(9)+H(3)<=>X", "2 C2H4(9)+H(3)<=>X"):
+        reactants, _ = _terms("C2H4(9) H(3) X", equation)
+        assert reactants == [(2, "C2H4(9)"), (1, "H(3)")]
+
+
+def test_a_whole_declared_name_wins_over_a_coefficient_reading():
+    reactants, _ = _terms("2C2H4(9) C2H4(9) H(3) X", "2C2H4(9)+H(3)<=>X")
+    assert reactants == [(1, "2C2H4(9)"), (1, "H(3)")]
+
+
+def test_a_coefficient_directly_before_a_digit_leading_name():
+    text = "SPECIES\n1-C4H9 X\nEND\nREACTIONS\n21-C4H9<=>X  1.0 0.0 0.0\nEND\n"
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.reactants == [(2, "1-C4H9")]
+    assert rxn.molecularity == 2
+
+
+def test_a_spaced_coefficient_before_a_digit_leading_name():
+    reactants, _ = _terms("1-C4H9 X", "2 1-C4H9<=>X")
+    assert reactants == [(2, "1-C4H9")]
+
+
+def test_the_shortest_coefficient_whose_remainder_is_declared_is_taken():
+    reactants, _ = _terms("21-C4H9 1-C4H9 X", "121-C4H9<=>X")
+    assert reactants == [(1, "21-C4H9")]
+
+
+def test_a_longer_coefficient_is_taken_when_only_the_longer_split_is_declared():
+    reactants, _ = _terms("C2H4 X", "12C2H4<=>X")
+    assert reactants == [(12, "C2H4")]
+
+
+def test_a_spaced_coefficient_that_also_spells_a_declared_species_is_refused():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\n21-C4H9 1-C4H9 X\nEND\nREACTIONS\n2 1-C4H9<=>X  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 5.*'2 1-C4H9'.*'21-C4H9'") as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize(
+    "equation, term",
+    [("H2+0.5 O2<=>H2O", "0.5 O2"), ("1.5H2+O2<=>H2O", "1.5H2")],
+)
+def test_a_non_integer_coefficient_is_refused(equation, term):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = f"SPECIES\nH2 O2 H2O\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=rf"line 5.*'{re.escape(term)}'") as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+
+
+def test_an_undeclared_digit_leading_term_splits_as_before():
+    reactants, _ = _terms("X", "2Y<=>X")
+    assert reactants == [(2, "Y")]
+    text = "REACTIONS\n2H2+O2<=>2H2O  1.0 0.0 0.0\nEND\n"
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.reactants == [(2, "H2"), (1, "O2")]
+    assert rxn.products == [(2, "H2O")]
+
+
+def test_species_declared_after_the_reactions_block_are_used():
+    rxn = parse_mechanism(_ISSUE_REACTIONS + _ISSUE_SPECIES).reactions[0]
+    assert rxn.reactants == [(1, "1-C11H23(151)")]
+    assert rxn.products == [(1, "C11H22(7)"), (1, "H(3)")]
+    assert rxn.molecularity == 1
+
+
+def test_digit_leading_names_in_a_falloff_collider_and_an_efficiency_list():
+    text = (
+        "SPECIES\nA B 1-C4H8(5)\nEND\nREACTIONS\n"
+        "A(+1-C4H8(5)) <=> B(+1-C4H8(5))  1.0 0.0 0.0\n    LOW / 1.0 0.0 0.0 /\n"
+        "A + M <=> B + M  1.0 0.0 0.0\n    1-C4H8(5)/1.5/ A/2.0/\n"
+        "END\n"
+    )
+    falloff, third = parse_mechanism(text).reactions
+    assert falloff.is_falloff and falloff.falloff_collider == "1-C4H8(5)"
+    assert falloff.reactant_names == ["A"] and falloff.product_names == ["B"]
+    assert third.is_third_body
+    assert third.efficiencies == {"1-C4H8(5)": 1.5, "A": 2.0}
+
+
+def test_declared_names_match_with_case():
+    reactants, _ = _terms("C2H4 X", "2c2h4<=>X")
+    assert reactants == [(2, "c2h4")]
+
+
+def test_a_coefficient_on_a_third_body_reaction_and_a_ford_line():
+    text = (
+        "SPECIES\nO O2 1-C4H9\nEND\nREACTIONS\n"
+        "2O+M<=>O2+M  1.0 0.0 0.0\n    FORD /1-C4H9 1.0/\nEND\n"
+    )
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.reactants == [(2, "O")]
+    assert rxn.is_third_body
+    assert rxn.unsupported_aux == ["FORD /1-C4H9 1.0/"]

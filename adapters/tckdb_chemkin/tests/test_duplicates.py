@@ -167,3 +167,28 @@ def test_stoichiometric_multiples_are_the_same_reaction():
     assert len(w) == 1 and "undeclared" in w[0]
     _, w = _warn("H+HO2=H2+O2   1.0 0.0 0.0\n2H+HO2=2H2+O2   1.0 0.0 0.0\n")
     assert w == []
+
+
+# --- digit-leading species names --------------------------------------------------------------
+
+
+def _declared(species, body):
+    text = f"SPECIES\n{species}\nEND\nREACTIONS\n{body}END\n"
+    return duplicate_flag_warnings(parse_mechanism(text).reactions)
+
+
+def test_a_digit_leading_declared_name_is_not_a_multiple_of_another_species():
+    body = "2C2H4(9)<=>X   1.0 0.0 0.0\nC2H4(9)+C2H4(9)<=>X   1.0 0.0 0.0\n"
+    assert _declared("2C2H4(9) C2H4(9) X", body) == []
+
+
+def test_the_same_rows_with_only_the_plain_name_declared_are_a_repeat():
+    body = "2C2H4(9)<=>X   1.0 0.0 0.0\nC2H4(9)+C2H4(9)<=>X   1.0 0.0 0.0\n"
+    w = _declared("C2H4(9) X", body)
+    assert len(w) == 1 and "undeclared" in w[0]
+
+
+def test_a_coefficient_before_a_digit_leading_name_is_written_with_a_space():
+    w = _declared("1-C4H9 X", "21-C4H9<=>X   1.0 0.0 0.0\nDUPLICATE\n")
+    assert len(w) == 1 and "no partner" in w[0]
+    assert "'2 1-C4H9 <=> X'" in w[0]
