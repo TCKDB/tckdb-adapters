@@ -609,7 +609,7 @@ def test_a_card_with_unreadable_temperatures_is_one_input_error_line_naming_the_
     mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + bad + "END\n")
     rc = cli.main([str(mech), "--dry-run"])
     err = capsys.readouterr().err
-    _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "Thermo section line 6", "'He'", "temperatures")
+    _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "Thermo section line 6", "'He'", "high temperature field")
     assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
 
 

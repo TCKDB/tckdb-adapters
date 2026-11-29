@@ -205,19 +205,45 @@ the token.
 
 A NASA-7 thermo card is four lines, read field by field. Its name is the first token of columns 1 to
 24. RMG's and Arkane's writer moves the other fields of the first line to the right when the name is
-longer than 16 characters; such a line is read when it is exactly as long as that shift implies
-(80 columns plus the name length minus 16, ending in the index `1`, with exactly 8 blanks after
-the name), and any other first line is read in the standard columns. A first line must hold a
-composition, a phase column that holds a letter (`G`, `L`, `S`) or is blank, and a low and a high temperature in their
-own fields; the common temperature is in columns 66-73 (66-75 when no element symbol follows), or the
-default line after `THERMO` supplies it, and a card with neither is refused. A coefficient line holds
-a number in each of its five fields (four on line 4); a blank field is refused, not closed up, and
-the card index in column 80 is never a number. The index in column 80 of lines 2 to 4, where a line has
-one, must be the number of the line, so a line that is not part of a card is refused at its own line.
-The line after `THERMO` that starts with a number must be the three default temperatures (low,
-common, high). Two cards for one species must agree. Every number is read by the same number grammar
-as the reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a
-number that is not one are refused with the line, the species and the token.
+longer than 16 characters; such a line is read as shifted when it is exactly as long as that shift
+implies (80 columns plus the name length minus 16, ending in the index `1`, with exactly 8 blanks
+after the name), and is also read in the standard columns; if only one of the two readings is a
+first line, that one is taken, and if both are and they differ, the line is refused as ambiguous.
+
+A first line must hold a composition, a phase column that is blank or holds an ASCII letter (`G`,
+`L` and `S`, in either case, become gas, liquid and solid in the payload; any other letter is read
+and leaves the phase undeclared), and a low and a high temperature in their own fields. The
+composition is four fields of five columns (columns 25-44), and a fifth in columns 74-78 when a
+letter starts there. A field is blank, or an element symbol of one or two letters in its first two
+columns and a whole-number count in its last three, in any position there (`3`, `3.`, `3.0`); a count
+of 0 means the element is absent, with or without a symbol. A symbol with no count, a count with no
+symbol, a count that is not a whole number or is negative, a symbol that is not letters (a count too
+wide for its columns runs into the next field) and any other character are refused with the line
+and the field number. The common temperature is in columns 66-73 (66-75 when no element symbol
+follows), or the default temperatures supply it, and a card with neither is refused. The default
+temperatures (low, common, high) are exactly three numbers, either after `THERMO` or `THERMO ALL`
+on the header line itself or alone on the first line after the header; a line of only numbers or
+numeric-looking tokens that is not three numbers (`300 1000`, `nan nan nan`, `300,1000,5000`) is
+refused, any other line is read as a card line, and nothing is looked for after the first card.
+
+A coefficient line is fixed-width or free-format, decided once from the line, and the two are never
+mixed. It is fixed-width when its numbers sit in the five 15-column fields of columns 1-75 (a
+negative number may fill its field and touch the next one): then every field must hold exactly one
+number, a blank field is refused and not closed up, whatever else the line holds, and columns 76-79
+must be blank (on line 4, columns 61-75 may hold a fifth number, which is ignored). Any other line is
+free-format: whitespace-separated numbers, exactly five (four on line 4), where a last token that is
+the single digit equal to the line's own number (2, 3 or 4) is the card index, wherever it sits, and
+is never a number. The index in column 80 of lines 2 to 4, where a line has one, must be the number
+of the line, so a card with a line missing is refused at the line found in its place. A line that
+is not part of a card is refused at its own line, naming the card it interrupts, when it stands where a
+first line belongs, when it stands where a coefficient line belongs and holds text that is not
+numbers, or when a later line of the card carries the index of the position it holds. A stray line that
+looks like a coefficient line, in a card whose lines carry no indices, is read as the coefficient
+line it stands in for. Two cards for one species must agree, and the message names the first value
+that differs and its line in each card. Every number is read by the same number grammar as the
+reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a number
+that is not one are refused with the line, the species and the token. An input line or field echoed
+in a thermo error is cut at 80 characters.
 
 ## Python API
 

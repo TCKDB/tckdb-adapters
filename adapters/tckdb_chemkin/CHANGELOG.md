@@ -51,6 +51,17 @@ What 0.7.13 did:
   three numbers, in any order, `nan` included; with two or four values, or commas, it was read as
   a card and stopped the run with an unrelated `list index out of range`.
 - Two cards for one species: the last one won with no message.
+- A composition field was read loosely, so a malformed one gave a wrong composition with no
+  message: `C    H   4` was read as `{H: 4}`, `C 1000H   4` as `{C: 100}`, `C  1.5H   4` as
+  `{C: 1}`, `C  ?1H   4` as `{H: 4}`, `H 4 7` as `{H: 47}`, `O E 1` as `{OE: 1}`, and `H  -4` as a
+  count of -4.
+- Default temperatures written on the header line (`THERMO ALL 300 1000 5000`) stopped the run with
+  `list index out of range`, and so did a line of three numbers between two cards.
+- A coefficient line was read by its fields, and when that failed in any way (a blank field
+  included) by its whitespace-separated numbers: a free-format line 4 of three numbers and the
+  index `4` read the `4` as the fourth coefficient, and a line 4 with a blank second field and a
+  number in columns 61-75 read that number as the fourth coefficient.
+- A stray line inside a card stopped the run with `could not convert string to float`.
 
 What 0.7.14 does:
 
@@ -68,16 +79,37 @@ What 0.7.14 does:
   `25 + (n - 16)` on is read as columns 25 onward of a standard line. Any other first line is read
   in the standard columns.
 - Every first line, shifted or not, is checked before the card is read, and a line that fails is
-  refused as `... is not the first line of a NASA-7 card` with what is missing: the composition
-  (columns 25-44 and 74-78) must not be empty; column 45 must hold a letter (`G`, `L`, `S`;
-  any other letter is read, and the payload then declares no phase) or a blank, which some writers use; and the low and high temperature must each be a number
-  in their own field (columns 46-55 and 56-65). A row of `#`, a first line moved 4 columns to
+  refused as `... is not the first line of a NASA-7 card` with what is wrong, each problem
+  naming its field and columns: the composition (columns 25-44 and 74-78) must not be empty and
+  each of its fields must be well formed (next item); column 45 must hold an ASCII letter (`G`,
+  `L` and `S` in either case become gas, liquid and solid in the payload; any other letter is
+  read, and the payload then declares no phase) or a blank, which some writers use; and the low
+  and high temperature must each be a number in their own field (columns 46-55 and 56-65). A row of `#`, a first line moved 4 columns to
   the left, a tab after a short name, a first line with 7 or 9 blanks after the name, one with
   text after the name, and one that does not end in the card index are all refused this way or by
   their numbers; a first line that has a composition, a phase column and two temperatures in the
   standard columns is read as written. A comment that was wrapped onto further lines which do not
   start with `!` is such a line, and the message names that line. (Cantera's `ck2yaml` also
   refuses the same lines, unless it is run with `--permissive`.)
+- The composition is read from its own fields: four of five columns in columns 25-44, and a fifth
+  in columns 74-78 when a letter starts there (without one those columns hold the end of a
+  common temperature). A field is blank, or an element symbol of one or two ASCII letters in its
+  first two columns (either column, either case) and a whole-number count in its last three
+  columns (`3`, `3.`, `3.0`, left- or right-justified). A count of 0, with or without a symbol,
+  means the element is absent (writers pad a card with `0` fields). Refused, with the
+  thermo-section line, the field number and its columns: a symbol with no count, a count with no
+  symbol, a count that is not a whole number, a negative count, a symbol that is not letters (which
+  is also how a count too wide for its three columns shows: `C 1250H 812` reads `0H` as the next
+  symbol), and any other character, including digits of other scripts. Cantera's `ck2yaml` reads
+  the same fields but drops what it cannot read: a symbol with no count or a count that is not a
+  number is skipped, `1.5` becomes 1, a negative count is kept and a count with no symbol is
+  skipped; it reads a fifth field only beyond column 80.
+- A first line that meets the rule for a shifted line is also read in the standard columns. If
+  only one reading is a first line, it is taken (a 17-character name followed by blanks and a
+  composition that starts in column 26 is read in the standard columns: the shifted reading cuts
+  `C  2H` into a symbol and a count). If both are and they give different results, the line is
+  refused as ambiguous, naming both readings. (With a phase letter in column 45 at most one
+  reading can be a first line, so the ambiguous lines are the ones that leave the phase blank.)
 - The temperatures are read from their own fields and from nothing else: the low temperature
   from columns 46-55, the high one from columns 56-65 and the common one from columns 66-73, or
   from columns 66-75 when columns 74-78 hold no element symbol (so `1391.57` written across
@@ -85,33 +117,54 @@ What 0.7.14 does:
   may be blank when a default temperature line follows THERMO; with neither the card is refused
   (`no common temperature on the card and no default temperature line after THERMO`) where
   0.7.13 used 1000.0 K. The temperatures must satisfy low < high and low <= common <= high.
-- A coefficient line is read from its fields only: columns 1-75 hold five 15-column fields on
-  lines 2 and 3, columns 1-60 hold four on line 4, and every field must hold a number. A blank
-  or unreadable field is refused with its number (`coefficient field 3 (columns 31-45) is
-  blank`), and no number moves into its place. Columns 76-79 must be blank (the index is in column
+- A coefficient line is either fixed-width or free-format, decided once from the line, and the two
+  are never mixed. It is fixed-width when its numbers sit in the five 15-column fields of columns
+  1-75 (every field is blank or one number, and no number runs across the edge of its field; a
+  negative number may fill its field and touch the next one). Then each expected field must hold
+  exactly one number: a blank field is refused with its number (`coefficient field 3 (columns
+  31-45) is blank`), nothing is closed up into its place and there is no fallback to another
+  reading, whatever else the line holds. Columns 76-79 must be blank (the index is in column
   80). On line 4, columns 61-75 may hold a fifth number, as some writers put one there (a number
-  such as `+0.00000000E+00`); it is not a coefficient and is ignored, and any other text there
-  is refused. A line that is not fixed-width is read as whitespace-separated numbers, and is
-  accepted only when it yields exactly 5 numbers (4 on line 4) once a card index is removed, which
-  is a single digit 2-4 in column 80 after a blank in column 79; the index is never a number.
+  such as `+0.00000000E+00`); it is not a coefficient and is ignored. Any other line is
+  free-format: whitespace-separated numbers, exactly 5 (4 on line 4); a last token that is the
+  single digit equal to the line's own number (2, 3 or 4) is the card index, wherever it sits, and
+  is never a number. A line with another count is refused, including a free-format line 4 with a
+  fifth number (a fifth token cannot be told from an index written in the wrong place). A
+  line that is neither (glued numbers that do not split at field edges) is refused with the token
+  that is not a number.
 - The card index in column 80 of lines 2 to 4 (a `1`-`4` after a blank in column 79) must be the
   number of that line. A card with a line missing is refused at the line that does not fit:
   `Thermo section line N: expected line 3 of the NASA-7 card that starts on line M, found card
   index 4 in column 80: ...`. A card written without indices is read as before. The first line
-  is read first, so a stray line is reported as not being the first line of a card, not as a
-  card.
+  is read first, so a stray line between cards is reported as not being the first line of a card,
+  not as a card. A line that is not part of a card, found inside a card, is refused at its own
+  line, naming the card it interrupts (`... is not a coefficient line (...); it interrupts the
+  NASA-7 card for 'X' that starts on line M`), when it holds text that is not numbers, or when
+  a later line of the card carries the index of the position the stray line holds. A stray line
+  that looks like a coefficient line, in a card whose lines carry no indices, is still read as the
+  line it stands in for.
 - A card cut short by the end of the section is refused (`Thermo section line N: the NASA-7 card
   for 'X' has 3 of its 4 lines before the end of the section`), and so is a first line that ends
   in `&` (extended composition, which is not read).
-- The line after `THERMO` (or `THERMO ALL`) that starts with a number is the default
-  temperatures and must hold exactly three numbers, low, common and high, with low <= common <=
-  high; anything else (`300 1000`, `300,1000,5000`, `300 1000 5000 0`, ` 300. 1000. nan`, three
-  numbers out of order) is refused at that line with the offending text.
+- The default temperatures give the common temperature of a card that states none. They are
+  looked for in two places only: after `THERMO` or `THERMO ALL` on the header line itself
+  (`THERMO ALL 300 1000 5000`), or the first line after the header. They are exactly three
+  numbers, low, common and high, with low <= common <= high. A line there made only of numbers
+  or of numeric-looking tokens that is not three numbers (`300 1000`, `300 1000 5000 0`,
+  `nan nan nan`, `300 1000 1_000`, `300,1000,5000`) is refused at that line with the offending
+  text. Any other line (a card's first line, including one whose species is called `2`) is not a
+  default line and is read as a card line. Nothing is looked for after the first card, so three
+  numbers between two cards are refused as not being a first line.
 - Two cards for one species must state the same thing (composition, phase, temperatures and the
   14 coefficients): identical duplicates, which real mechanisms contain, are accepted, and a
-  second card that differs is refused with both lines and the species (`Thermo section line 13:
-  the NASA-7 card for 'He' differs from the card for 'He' on line 6`). The same holds for two
-  THERMO sections of one mechanism. A separate thermo file still replaces a card of the
+  second card that differs is refused with both lines, the species and the first value that
+  differs in the order of the card (composition, phase, the three temperatures, the 7
+  coefficients of the high-temperature range, the 7 of the low), with the relative size of a
+  numeric difference and the number of other values that differ too (`Thermo section line 13: the
+  NASA-7 card for 'He' differs from the card for 'He' on line 6: coefficient 3 of the
+  low-temperature range: 1.0 on line 6, 1.1 on line 13 (relative difference 1.0E-01)`), so a
+  rounding difference can be told from another fit. The same holds for two THERMO sections of one
+  mechanism. A separate thermo file still replaces a card of the
   mechanism, as before.
 - Every number of a thermo section is read by the number grammar of the reaction lines: an
   optional sign, ASCII digits with an optional point, an optional `E`, `e`, `D` or `d` exponent,
@@ -125,8 +178,10 @@ What 0.7.14 does:
   `ValueError` and `IndexError` from the thermo reader are gone, so the command line prints
   `INPUT ERROR: cannot parse the mechanism file '...': Thermo section line N: ...` where it
   printed `could not convert string to float: '2G'` or `a line is malformed (list index out of
-  range)`. The error for a card with fewer than 14 coefficients, now unreachable for a missing
-  field, has the same `Thermo section line N:` form.
+  range)`. An echoed input line, field or token is cut at 80 characters followed by `...`; an
+  error in a coefficient line says `card line 2` (the line of the card) beside `Thermo section
+  line N` (the line of the file); and a line that is not a card is never called a card for its
+  first word.
 - Thermo payloads now appear for species whose cards could not be read before: the species
   whose long names the standard columns cut short, and every species of a mechanism whose
   shifted cards stopped the run.

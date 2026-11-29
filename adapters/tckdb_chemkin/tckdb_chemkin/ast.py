@@ -36,7 +36,9 @@ class ThermoEntry:
 
     :param name: Species name: the first token of card columns 1-24, or the first token of a first line that a long name shifted to the right.
     :param composition: Element symbol -> atom count, from the card columns.
-    :param phase: Phase character from column 45 (``G``, ``L`` or ``S``); empty when the card leaves it blank.
+    :param phase: Phase character from column 45: an ASCII letter, as written (``G``, ``L`` and ``S``, in either
+        case, are the ones the payload maps to gas, liquid and solid; any other letter is kept, and the
+        payload then declares no phase), or empty when the card leaves the column blank.
     :param t_low: Lower temperature bound (K).
     :param t_high: Upper temperature bound (K).
     :param t_common: Common / mid switch temperature (K): the card's own, or the default temperature line's.
