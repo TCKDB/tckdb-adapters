@@ -45,7 +45,8 @@ from __future__ import annotations
 
 import functools
 import re
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from rdkit import Chem, rdBase
@@ -106,6 +107,26 @@ def _quiet_rdkit(func):
             del blocker
 
     return wrapper
+
+
+@contextmanager
+def _rdkit_call(name: str) -> Iterator[None]:
+    """Report an exception RDKit raises inside the block as a problem with the species ``name``.
+
+    RDKit raises ``OverflowError``, ``RuntimeError``, ``TypeError``, ``ValueError`` and Boost's
+    ``ArgumentError`` (a ``TypeError`` subclass) for values it cannot store. Only calls into
+    RDKit go inside it, so a bug in the adapter's own code still surfaces as itself.
+    """
+    try:
+        yield
+    except StructureValueError:
+        raise
+    except (OverflowError, RuntimeError, TypeError, ValueError) as exc:
+        detail = " ".join(str(exc).split())[:120]
+        raise StructureValueError(
+            f"Species {ascii(name)} (species dictionary): RDKit could not build the structure "
+            f"({type(exc).__name__}: {_plain(detail)})."
+        ) from None
 
 
 _BOND_TYPES = {
@@ -497,7 +518,8 @@ _SURFACE_ATOM_RE = re.compile(r"^\s*\d+\s+(?:\*\d*\s+)?X(?:\s|$)")
 _BOND_ORDER_TOKEN_RE = re.compile(r"\{\s*\d+\s*,\s*([^{}\s]*)\s*\}")
 
 
-def _adjlist_to_species_checked(
+@_quiet_rdkit
+def _adjlist_to_species(
     name: str, atom_lines: list[str], stated_multiplicity: int | None = None
 ) -> ResolvedSpecies:
     """Convert one RMG adjacency-list block into a :class:`ResolvedSpecies`.
@@ -505,6 +527,9 @@ def _adjlist_to_species_checked(
     The block's ``multiplicity`` line is used when present. Without it the
     multiplicity is unpaired electrons + 1, the rule the RMG format defines for an
     absent line. Either way it is checked against the electron count.
+
+    RDKit's logging is blocked, and an exception RDKit raises while it builds the structure
+    (:func:`_rdkit_call`) is a :class:`StructureValueError` for the block.
     """
     label = f"Species {ascii(name)} (species dictionary)"
     rw = Chem.RWMol()
@@ -537,16 +562,17 @@ def _adjlist_to_species_checked(
         c = int(m.group(5))
         bonds = [(int(a), b) for a, b in _BOND_RE.findall(m.group(7))]
         total_u += u
-        atom = Chem.Atom(element)
-        if m.group(6) is not None:
-            # An isotope tag is chemistry (13CH4 is not CH4): keep it in the SMILES.
-            atom.SetIsotope(int(m.group(6)))
-        atom.SetFormalCharge(c)
-        atom.SetNumRadicalElectrons(u)
-        atom.SetNoImplicit(True)
         if idx in idx_map:
             raise StructureValueError(f"{label}: atom index {idx} is used by more than one atom line.")
-        idx_map[idx] = rw.AddAtom(atom)
+        with _rdkit_call(name):
+            atom = Chem.Atom(element)
+            if m.group(6) is not None:
+                # An isotope tag is chemistry (13CH4 is not CH4): keep it in the SMILES.
+                atom.SetIsotope(int(m.group(6)))
+            atom.SetFormalCharge(c)
+            atom.SetNumRadicalElectrons(u)
+            atom.SetNoImplicit(True)
+            idx_map[idx] = rw.AddAtom(atom)
         parsed.append((idx, u, bonds))
 
     # The bond lists must agree, as RMG's own reader requires: every bond is stated by both
@@ -578,22 +604,26 @@ def _adjlist_to_species_checked(
                     f"atom {idx} lists {{{other},{btype}}}, atom {other} lists {{{idx},{back}}}."
                 )
             if idx < other:
-                rw.AddBond(idx_map[idx], idx_map[other], _BOND_TYPES[btype])
+                bond_type = _BOND_TYPES[btype]
+                with _rdkit_call(name):
+                    rw.AddBond(idx_map[idx], idx_map[other], bond_type)
 
-    mol = rw.GetMol()
-    try:
-        Chem.SanitizeMol(mol)
-    except ValueError as exc:  # RDKit's sanitisation errors (valence, kekulisation)
-        raise StructureValueError(
-            f"{label}: RDKit could not sanitise the structure ({_plain(str(exc))})."
-        ) from None
-    formula = _formula_from_mol(mol)  # explicit H already present
-    # Drop explicit H to the implicit-count canonical form (matches TCKDB
-    # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
-    # atom) — RDKit would only warn and leave it unchanged anyway.
-    has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
-    canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
-    charge = Chem.GetFormalCharge(mol)
+    with _rdkit_call(name):
+        mol = rw.GetMol()
+        try:
+            Chem.SanitizeMol(mol)
+        except ValueError as exc:  # RDKit's sanitisation errors (valence, kekulisation)
+            raise StructureValueError(
+                f"{label}: RDKit could not sanitise the structure ({_plain(str(exc))})."
+            ) from None
+        formula = _formula_from_mol(mol)  # explicit H already present
+        # Drop explicit H to the implicit-count canonical form (matches TCKDB
+        # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
+        # atom) — RDKit would only warn and leave it unchanged anyway.
+        has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
+        canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
+        charge = Chem.GetFormalCharge(mol)
+        electrons = _electron_count(mol, charge)
     if stated_multiplicity is None:
         multiplicity = total_u + 1
         where = f"Species {ascii(name)} (species dictionary)"
@@ -607,7 +637,7 @@ def _adjlist_to_species_checked(
             )
     _check_multiplicity(
         multiplicity,
-        electrons=_electron_count(mol, charge),
+        electrons=electrons,
         structure=canonical,
         charge=charge,
         where=where,
@@ -620,26 +650,6 @@ def _adjlist_to_species_checked(
         formula=formula,
         source="rmg_dict",
     )
-
-
-@_quiet_rdkit
-def _adjlist_to_species(
-    name: str, atom_lines: list[str], stated_multiplicity: int | None = None
-) -> ResolvedSpecies:
-    """:func:`_adjlist_to_species_checked`, with any exception RDKit raises while the
-    block is built (``OverflowError``, ``RuntimeError``, ``TypeError``, Boost's
-    ``ArgumentError``, a ``ValueError`` of its own) reported as a block problem, and
-    RDKit's logging blocked."""
-    try:
-        return _adjlist_to_species_checked(name, atom_lines, stated_multiplicity)
-    except StructureValueError:
-        raise
-    except (OverflowError, RuntimeError, TypeError, ValueError) as exc:
-        detail = " ".join(str(exc).split())[:120]
-        raise StructureValueError(
-            f"Species {ascii(name)} (species dictionary): RDKit could not build the structure "
-            f"({type(exc).__name__}: {_plain(detail)})."
-        ) from None
 
 
 def _block_species(label: str, lines: list[str]) -> ResolvedSpecies:

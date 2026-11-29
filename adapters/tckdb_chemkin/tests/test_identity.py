@@ -1163,15 +1163,26 @@ def test_an_atom_value_outside_the_range_is_a_block_problem(line, what):
 
 
 @pytest.mark.parametrize("exc_type", [OverflowError, RuntimeError, TypeError, ValueError])
-def test_any_exception_rdkit_raises_while_building_a_block_is_a_block_problem(monkeypatch, exc_type):
+@pytest.mark.parametrize("rdkit_call", ["Atom", "SanitizeMol", "AddHs", "RemoveHs", "MolToSmiles", "GetFormalCharge"])
+def test_any_exception_rdkit_raises_while_building_a_block_is_a_block_problem(monkeypatch, exc_type, rdkit_call):
     def boom(*_args, **_kwargs):
         raise exc_type("synthetic failure")
 
-    monkeypatch.setattr("tckdb_chemkin.identity.Chem.Atom", boom)
+    monkeypatch.setattr(f"tckdb_chemkin.identity.Chem.{rdkit_call}", boom)
     _csv, rmg, problems = _collect(rmg_text=_adjlist("CH4(1)", _CH4))
     assert [p.name for p in problems] == ["CH4(1)"]
     assert "RDKit" in problems[0].message and problems[0].message.isascii()
     assert isinstance(rmg["CH4(1)"], StructureProblem)
+
+
+@pytest.mark.parametrize("own_function", ["_check_multiplicity", "_number_in_range"])
+def test_an_error_in_the_adapters_own_block_code_is_not_blamed_on_rdkit(monkeypatch, own_function):
+    def boom(*_args, **_kwargs):
+        raise TypeError("a bug in the adapter")
+
+    monkeypatch.setattr(f"tckdb_chemkin.identity.{own_function}", boom)
+    with pytest.raises(TypeError, match="a bug in the adapter"):
+        parse_species_dictionary(_adjlist("CH4(1)", _CH4), problems=[])
 
 
 @pytest.mark.parametrize("smiles", ["[70000C]", "[C+300]", "[C+128]", "[65536C]", "[C+99999999999]"])
