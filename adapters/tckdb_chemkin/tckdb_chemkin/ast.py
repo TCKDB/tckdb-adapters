@@ -34,12 +34,12 @@ class ThermoEntry:
     temperature interval ``[t_common, t_high]``; coefficients 8-14
     (``coeffs_low``) apply to the *lower* interval ``[t_low, t_common]``.
 
-    :param name: Species name (card columns 1-18).
+    :param name: Species name: the first token of card columns 1-24, or the first token of a first line that a long name shifted to the right.
     :param composition: Element symbol -> atom count, from the card columns.
     :param phase: Phase character from column 45 (``G``, ``L`` or ``S``); empty when the card leaves it blank.
     :param t_low: Lower temperature bound (K).
     :param t_high: Upper temperature bound (K).
-    :param t_common: Common / mid switch temperature (K).
+    :param t_common: Common / mid switch temperature (K): the card's own, or the default temperature line's.
     :param coeffs_high: 7 coefficients for the upper interval.
     :param coeffs_low: 7 coefficients for the lower interval.
     :param line_no: 1-based source line number of the first card line.

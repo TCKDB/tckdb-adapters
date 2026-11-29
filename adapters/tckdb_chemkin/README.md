@@ -203,15 +203,21 @@ optional exponent introduced by `E`, `e`, `D` or `d` (`1.0E+13`, `1.E13`, `1.0D1
 `1_000`, non-ASCII digits and a value too large for a float are refused with the line number and
 the token.
 
-A NASA-7 thermo card is four lines. Its name is the first token of columns 1 to 24. RMG's and
-Arkane's writer moves the other fields of the first line to the right when the name is longer than
-16 characters; such a line is read when it is exactly as long as that shift implies (80 columns
-plus the name length minus 16, ending in the index `1`, with 8 blanks after the name), and any
-other first line is read in the standard columns. The index in column 80 of lines 2 to 4, where
-a line has one, must be the number of the line, so a line that is not part of a card is refused with
-the line number. Every number of a thermo card is read by the same number grammar as the reaction
-lines. A card cut short, a first line that ends in `&` (extended composition) and a number that is
-not one are refused with the line, the species and the token.
+A NASA-7 thermo card is four lines, read field by field. Its name is the first token of columns 1 to
+24. RMG's and Arkane's writer moves the other fields of the first line to the right when the name is
+longer than 16 characters; such a line is read when it is exactly as long as that shift implies
+(80 columns plus the name length minus 16, ending in the index `1`, with exactly 8 blanks after
+the name), and any other first line is read in the standard columns. A first line must hold a
+composition, a phase column that holds a letter (`G`, `L`, `S`) or is blank, and a low and a high temperature in their
+own fields; the common temperature is in columns 66-73 (66-75 when no element symbol follows), or the
+default line after `THERMO` supplies it, and a card with neither is refused. A coefficient line holds
+a number in each of its five fields (four on line 4); a blank field is refused, not closed up, and
+the card index in column 80 is never a number. The index in column 80 of lines 2 to 4, where a line has
+one, must be the number of the line, so a line that is not part of a card is refused at its own line.
+The line after `THERMO` that starts with a number must be the three default temperatures (low,
+common, high). Two cards for one species must agree. Every number is read by the same number grammar
+as the reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a
+number that is not one are refused with the line, the species and the token.
 
 ## Python API
 

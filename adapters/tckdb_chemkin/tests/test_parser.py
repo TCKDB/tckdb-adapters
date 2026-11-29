@@ -855,7 +855,7 @@ def test_a_line_that_is_not_part_of_a_card_is_refused():
     message = _unreadable(
         text, "Thermo section line 7", "is not the first line of a NASA-7 card", "'############################'"
     )
-    assert "no element composition" in message and "column 45 holds '#'" in message
+    assert "no element composition" in message and "no low temperature in columns 46-55" in message
     assert "expected line" not in message
 
 
@@ -1310,19 +1310,42 @@ def _shifted_by_two():
     return card
 
 
+_NAME18 = "abcdefghijklmnopqr"
+
+
+def _shifted_line_for(comp, gap=8):
+    """An 18-character name, `gap` blanks, then a standard line from column 25 on (80 + 2 columns in all)."""
+    std = ("X".ljust(24) + comp.ljust(20) + "G" + "   300.000  3000.000 1000.00").ljust(79) + "1"
+    return _NAME18 + " " * gap + std[24:], std
+
+
+def test_a_shifted_first_line_with_exactly_eight_blanks_is_read_as_shifted():
+    line, _ = _shifted_line_for("Ne  1")
+    assert len(line) == 82 and line[18:26] == " " * 8 and line[26] != " "
+    entry = parse_thermo_file(_thermo_text(line, *_coefficient_lines()))[_NAME18]
+    assert entry.composition == {"NE": 1} and entry.t_common == 1000.0
+
+
+def test_a_shifted_first_line_with_seven_blanks_after_the_name_is_not_read_as_shifted():
+    # The 7 blanks and the next two characters (N, e) are what a check of 7 blanks would accept.
+    line, std = _shifted_line_for("Ne  1", gap=7)
+    line = line[:-1] + " 1"  # one blank more before the index: the length is still 82
+    assert len(line) == 82 and line[18:25] == " " * 7 and line[25] != " " and line[26] != " "
+    _unreadable(_thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "is not the first line of a NASA-7 card")
+
+
 def test_a_shifted_first_line_with_nine_blanks_after_the_name_is_not_read_as_shifted():
+    # The composition starts with a blank (" C  2"), so reading the 9 blanks as 8 would give a card.
+    line, _ = _shifted_line_for(" C  2")
+    assert len(line) == 82 and line[18:27] == " " * 9 and line[27] != " "
+    _unreadable(_thermo_text(line, *_coefficient_lines()), "Thermo section line 3", "is not the first line of a NASA-7 card")
+
+
+def test_a_real_shifted_card_with_a_blank_after_the_nine_blanks_is_not_read_as_shifted():
     card = _shifted_by_two()
     line = card[0][:18] + " " + card[0][18:]  # 9 blanks after the name
     line = line[:-2] + "1"  # one blank less before the index: the length is still 82
     assert len(line) == 82 and line[18:27] == " " * 9 and line[27] != " "
-    _unreadable(_thermo_text(line, *card[1:]), "Thermo section line 3", "is not the first line of a NASA-7 card")
-
-
-def test_a_shifted_first_line_with_seven_blanks_after_the_name_is_not_read_as_shifted():
-    card = _shifted_by_two()
-    line = card[0][:18] + card[0][19:]  # 7 blanks after the name
-    line = line[:-1] + " 1"  # one blank more before the index: the length is still 82
-    assert len(line) == 82 and line[18:25] == " " * 7 and line[25] != " "
     _unreadable(_thermo_text(line, *card[1:]), "Thermo section line 3", "is not the first line of a NASA-7 card")
 
 
@@ -1359,13 +1382,13 @@ def test_a_first_line_with_no_composition_is_refused():
     assert "no element composition in columns 25-44" in message
 
 
-@pytest.mark.parametrize("phase", ["G", "L", "S", "g", " "])
+@pytest.mark.parametrize("phase", ["G", "L", "S", "g", "X", " "])
 def test_a_phase_letter_or_a_blank_is_accepted(phase):
     entry = parse_thermo_file(_thermo_text(_first_line("X", phase=phase), *_coefficient_lines()))["X"]
     assert entry.phase == phase.strip()
 
 
-@pytest.mark.parametrize("phase", ["3", "X", "#", "-"])
+@pytest.mark.parametrize("phase", ["3", "#", "-", "1"])
 def test_any_other_phase_character_is_refused(phase):
     message = _unreadable(
         _thermo_text(_first_line("X", phase=phase), *_coefficient_lines()),
