@@ -1162,6 +1162,37 @@ def test_an_atom_value_outside_the_range_is_a_block_problem(line, what):
     assert [p.name for p in exc.value.problems] == ["BAD(1)"]
 
 
+# The digits below are Arabic-Indic (U+0660 to U+0669), written as escapes: str.isdigit() and
+# the regex class \d accept them, int() reads them, and the adapter must not.
+_NON_ASCII_DIGIT_ATOM_LINES = [
+    "1 C u\u0664 p0 c0",  # unpaired electrons
+    "1 C u0 p\u0661 c0",  # lone pairs
+    "1 C u0 p0 c\u0661",  # formal charge
+    "1 C u0 p0 c+\u0661",  # signed formal charge
+    "1 C u0 p0 c0 i\u0661\u0663",  # isotope
+    "\u0661 C u0 p0 c0",  # atom index
+    "1 *\u0661 C u0 p0 c0",  # atom label
+    "1 C u0 p0 c0 {\u0662,S}",  # bond partner
+]
+
+
+@pytest.mark.parametrize("line", _NON_ASCII_DIGIT_ATOM_LINES)
+def test_an_atom_line_with_digits_of_another_script_is_a_malformed_atom_line(line):
+    text = f"BAD(1)\n{line}\n\n" + _adjlist("CH4(1)", _CH4)
+    _csv, rmg, problems = _collect(rmg_text=text)
+    assert [p.name for p in problems] == ["BAD(1)"]
+    assert "Malformed adjacency-list atom line" in problems[0].message
+    assert problems[0].message.isascii()
+    assert rmg["CH4(1)"].multiplicity == 1
+
+
+def test_a_bond_partner_in_another_script_is_not_read_as_a_bond():
+    atoms = _CH4.replace("{2,S}", "{\u0662,S}", 1)
+    _csv, rmg, problems = _collect(rmg_text=_adjlist("CH4(1)", atoms))
+    assert [p.name for p in problems] == ["CH4(1)"]
+    assert "Malformed adjacency-list atom line" in problems[0].message
+
+
 @pytest.mark.parametrize("exc_type", [OverflowError, RuntimeError, TypeError, ValueError])
 @pytest.mark.parametrize("rdkit_call", ["Atom", "SanitizeMol", "AddHs", "RemoveHs", "MolToSmiles", "GetFormalCharge"])
 def test_any_exception_rdkit_raises_while_building_a_block_is_a_block_problem(monkeypatch, exc_type, rdkit_call):
@@ -1175,7 +1206,9 @@ def test_any_exception_rdkit_raises_while_building_a_block_is_a_block_problem(mo
     assert isinstance(rmg["CH4(1)"], StructureProblem)
 
 
-@pytest.mark.parametrize("own_function", ["_check_multiplicity", "_number_in_range"])
+@pytest.mark.parametrize(
+    "own_function", ["_check_multiplicity", "_number_in_range", "_formula_from_mol", "_electron_count"]
+)
 def test_an_error_in_the_adapters_own_block_code_is_not_blamed_on_rdkit(monkeypatch, own_function):
     def boom(*_args, **_kwargs):
         raise TypeError("a bug in the adapter")
@@ -1823,16 +1856,26 @@ def test_an_invalid_lone_mult_beside_a_dictionary_block_is_a_problem(token):
 
 @pytest.mark.parametrize("value", [2.0, True, "2", None, 2.5])
 def test_species_from_smiles_refuses_a_multiplicity_that_is_not_an_integer(value):
-    with pytest.raises(identity.StructureValueError, match=r"'X'.*multiplicity.*whole number") as exc:
+    with pytest.raises(identity.StructureValueError, match=r"'X'.*multiplicity .* is not an int\.") as exc:
         species_from_smiles("X", "[CH3]", multiplicity=value)
     assert ascii(value) in str(exc.value) and str(exc.value).isascii()
 
 
 @pytest.mark.parametrize("value", [0.0, False, "0", 0.5])
 def test_species_from_smiles_refuses_a_charge_that_is_not_an_integer(value):
-    with pytest.raises(identity.StructureValueError, match=r"'X'.*charge.*whole number") as exc:
+    with pytest.raises(identity.StructureValueError, match=r"'X'.*charge .* is not an int\.") as exc:
         species_from_smiles("X", "[CH3]", value, multiplicity=2)
     assert ascii(value) in str(exc.value) and str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("what", ["multiplicity", "charge"])
+def test_species_from_smiles_refuses_a_numpy_integer(what):
+    numpy = pytest.importorskip("numpy")
+    kwargs = {"multiplicity": 2, "charge": None}
+    kwargs[what] = numpy.int64(kwargs[what] if kwargs[what] is not None else 0)
+    with pytest.raises(identity.StructureValueError, match=rf"'X'.*{what} .* is not an int\.") as exc:
+        species_from_smiles("X", "[CH3]", kwargs["charge"], multiplicity=kwargs["multiplicity"])
+    assert str(exc.value).isascii()
 
 
 def test_species_from_smiles_accepts_integers_and_no_charge():

@@ -299,6 +299,15 @@ def test_a_declared_name_that_starts_with_a_point_makes_a_decimal_term_a_coeffic
 
 
 @pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
+def test_a_non_ascii_digit_before_a_point_is_an_ordinary_name_not_a_decimal_refusal(digit):
+    # Only ASCII digits make a decimal term, so this is one name with coefficient 1.
+    reactants, _ = _terms("X", f"{digit}.5H2<=>X")
+    assert reactants == [(1, f"{digit}.5H2")]
+    reactants, _ = _terms("X", f"{digit}.<=>X")
+    assert reactants == [(1, f"{digit}.")]
+
+
+@pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
 def test_a_term_that_starts_with_a_non_ascii_digit_is_an_ordinary_name(digit):
     # Not split as a coefficient, even when the remainder is a declared name.
     reactants, _ = _terms("H2 X", f"{digit}H2<=>X")
@@ -506,6 +515,26 @@ def test_a_token_outside_the_number_grammar_is_refused_on_every_reaction_line(to
             parse_mechanism(_HEAD + line + "END\n")
         assert str(exc.value).isascii()
         assert "could not convert" not in str(exc.value)
+
+
+@pytest.mark.parametrize("token", ["nan", "NaN", "inf", "-inf", "Infinity", "-Infinity"])
+def test_a_non_finite_word_is_not_a_number(token):
+    from tckdb_chemkin.parser import _BadNumber, _number
+
+    with pytest.raises(_BadNumber, match=r"is not a number") as exc:
+        _number(token)
+    assert "too large" not in str(exc.value)
+    assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("token", ["1e999", "-1e999", "1.0D999"])
+def test_a_finite_looking_number_beyond_float_range_is_too_large(token):
+    from tckdb_chemkin.parser import _BadNumber, _number
+
+    with pytest.raises(_BadNumber, match=r"is too large") as exc:
+        _number(token)
+    assert "not a number" not in str(exc.value)
+    assert str(exc.value).isascii()
 
 
 def test_a_fortran_exponent_is_read_in_an_efficiency():

@@ -174,19 +174,22 @@ beside a declared `21-C4H9`) is refused, and `2 1.2-C4H6` is 2 x `1.2-C4H6`. Whe
 decides the reading it matches Cantera's `ck2yaml` and RMG-Py, with these differences: a term whose
 remainder is not declared keeps its split-off leading number (both readers refuse an undeclared
 species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
-not removed (`2 H2 O` is not `2 H2O`); a term where a zero-valued prefix and a longer prefix both
-leave a declared name is read differently (Cantera matches the longest declared name first, so with
-both `1A` and `A` declared it reads `01A` as 0 x `1A`, where the zero-valued prefix is not taken
-here and `01A` is 1 x `A`); and a coefficient of 0 (`0H2`) is refused, where Cantera reads it as
-0 x `H2`. A term such as `02H2` with only `H2` declared is 2 x `H2` in both.
+not removed (`2 H2 O` is not `2 H2O`); and where a zero-valued prefix and a longer prefix both
+leave a declared name, the zero-valued prefix is skipped here (`01A` is 1 x `A` when `A` and `1A`
+are both declared, `02H2` is 2 x `H2` when `H2` and `2H2` are) and taken by Cantera 3.2, which
+reads 0 x `1A` and 0 x `2H2` (RMG-Py was not run for this case). Where only one reading leaves a
+declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2`). A coefficient of 0 (`0H2`) is refused here,
+where Cantera 3.2 reads it as 0 x `H2`.
 
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
 coefficient field and states a species that takes part n times by listing it n times. Each side of
 a reaction lists one participant per occurrence, in the order written: `2H2 + O2` is sent as
 `H2 + H2 + O2`, and `H + O2 + H` is sent as `H + O2 + H`, never sorted or regrouped. The third body
 (`M`, `(+M)`, a `(+X)` collider) is never a participant. A coefficient of 0, or above 32767 (the
-largest count TCKDB stores for one participant), is refused with the line number. A DUPLICATE group is the reactions that have the same species the same number of times
-on each side and the same reversibility, whatever the order of the terms: `2OH <=> H2O2` and
+largest count TCKDB stores for one participant), is refused with the line number.
+
+A DUPLICATE group is the reactions that have the same species the same number of times on each
+side and the same reversibility, whatever the order of the terms: `2OH <=> H2O2` and
 `OH + OH <=> H2O2` are one group, as are `A + B <=> C` and `B + A <=> C`, while `2A => 2B` and
 `A => B`, or `A <=> B` and `B <=> A`, are not. The members of a group that are plain or modified
 Arrhenius rates, with or without a simple `+M` third body, are sent as one multi-Arrhenius
