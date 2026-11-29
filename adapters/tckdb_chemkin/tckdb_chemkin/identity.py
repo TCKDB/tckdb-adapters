@@ -35,15 +35,57 @@ RDKit is confined to this module (the parser stays dependency-light).
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, field
 
-from rdkit import Chem
+from rdkit import Chem, rdBase
 from rdkit.Chem import rdMolDescriptors
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
 
 _BOM = "\ufeff"  # a UTF-8 byte-order mark left at the top of a decoded file
+
+# Ranges for the numbers an RMG atom line or a SMILES bracket atom states. RDKit stores
+# these in fixed-width fields and wraps a value that does not fit ("[70000C]" reads as
+# isotope 4464, "[C+300]" as charge 44), or raises OverflowError, so a value is checked
+# against the range before RDKit sees it. The limits of RDKit's own storage were probed:
+# the formal charge is a signed byte (-128..127), the isotope mass number an unsigned
+# 16-bit value (0..65535), the radical-electron count an unsigned byte (0..255).
+_CHARGE_RANGE = (-128, 127)
+_ISOTOPE_RANGE = (0, 65535)
+# An atom has at most 8 unpaired electrons (the most any ground-state atom has: Gd and Cm,
+# seven f electrons and one d electron). Lone pairs are never passed to RDKit; the same
+# bound is used because a shell does not hold more pairs than that.
+_UNPAIRED_RANGE = (0, 8)
+_LONE_PAIR_RANGE = (0, 8)
+# Element symbols RDKit knows (1..118); checked before RDKit sees a symbol, because an
+# unknown one makes RDKit print a C++ stack trace.
+_ELEMENT_SYMBOLS = frozenset(Chem.GetPeriodicTable().GetElementSymbol(n) for n in range(1, 119))
+
+
+def _number_in_range(text: str, bounds: tuple[int, int]) -> bool:
+    """Whether the integer written in ``text`` lies within ``bounds`` (a very long run of digits is out)."""
+    return len(text.lstrip("+-")) <= 6 and bounds[0] <= int(text) <= bounds[1]
+
+
+def _quiet_rdkit(func):
+    """Run ``func`` with RDKit's own logging blocked, then restore it.
+
+    A bad structure makes RDKit print parse errors and, for some inputs, a C++ stack
+    trace to stderr. The adapter reports every problem itself, so that output is dropped.
+    """
+
+    @functools.wraps(func)
+    def wrapper(*args, **kwargs):
+        blocker = rdBase.BlockLogs()
+        try:
+            return func(*args, **kwargs)
+        finally:
+            del blocker
+
+    return wrapper
+
 
 _BOND_TYPES = {
     "S": Chem.BondType.SINGLE,
@@ -286,8 +328,31 @@ def _check_smiles_text(smiles: str, where: str) -> None:
         raise StructureValueError(
             f"{where}: SMILES {ascii(smiles)} contains a character that is not part of SMILES."
         )
+    # The isotope and the charge a bracket atom states are read from the text, because
+    # RDKit wraps a value that does not fit its storage and the wrapped value cannot be
+    # told from a stated one afterwards. The charge is the first sign in the brackets:
+    # digits after it (``+2``) or a run of signs (``++``).
+    for content in re.findall(r"\[([^\]]*)\]", smiles):
+        isotope = re.match(r"[0-9]+", content)
+        if isotope and not _number_in_range(isotope.group(), _ISOTOPE_RANGE):
+            raise StructureValueError(
+                f"{where}: SMILES {ascii(smiles)} states isotope {isotope.group()[:12]} "
+                f"outside the range {_ISOTOPE_RANGE[0]} to {_ISOTOPE_RANGE[1]}."
+            )
+        charge = re.search(r"([+-])([0-9]+)|([+-])\3*", content)
+        if charge:
+            if charge.group(2) is not None:
+                text = charge.group(1) + charge.group(2)
+            else:
+                text = charge.group(3) + str(len(charge.group(0)))
+            if not _number_in_range(text, _CHARGE_RANGE):
+                raise StructureValueError(
+                    f"{where}: SMILES {ascii(smiles)} states a charge outside the range "
+                    f"{_CHARGE_RANGE[0]} to {_CHARGE_RANGE[1]}."
+                )
 
 
+@_quiet_rdkit
 def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
     """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula."""
     _check_smiles_text(smiles, where)
@@ -329,7 +394,7 @@ def _check_charge(charge: int | None, formal_charge: int, smiles: str, where: st
     if charge is not None and charge != formal_charge:
         raise StructureValueError(
             f"{where}: charge {charge} disagrees with the formal charge {formal_charge} of the SMILES "
-            f"{ascii(smiles)}; the charge must be written in the SMILES (or the charge cell left empty)."
+            f"{ascii(smiles)}; correct whichever is wrong: the charge written in the SMILES or the charge cell."
         )
 
 
@@ -397,7 +462,7 @@ _KEYWORD_LINE_RE = re.compile(r"^\s*(?:metal|facet)\s+[A-Za-z0-9_]+\s*$")
 _BOND_RE = re.compile(r"\{(\d+),\s*([SDTQB])\}")
 
 
-def _adjlist_to_species(
+def _adjlist_to_species_checked(
     name: str, atom_lines: list[str], stated_multiplicity: int | None = None
 ) -> ResolvedSpecies:
     """Convert one RMG adjacency-list block into a :class:`ResolvedSpecies`.
@@ -416,18 +481,28 @@ def _adjlist_to_species(
         m = _ATOM_RE.match(line)
         if not m:
             raise StructureValueError(f"{label}: malformed adjacency-list atom line {ascii(line)}.")
-        idx = int(m.group(1))
         element = m.group(2)
+        if element not in _ELEMENT_SYMBOLS:
+            raise StructureValueError(
+                f"{label}: atom line {ascii(line.strip())} names an element that is not in the periodic table."
+            )
+        for what, text, bounds in (
+            ("number of unpaired electrons", m.group(3), _UNPAIRED_RANGE),
+            ("number of lone pairs", m.group(4), _LONE_PAIR_RANGE),
+            ("formal charge", m.group(5), _CHARGE_RANGE),
+            ("isotope mass number", m.group(6), _ISOTOPE_RANGE),
+        ):
+            if text is not None and not _number_in_range(text, bounds):
+                raise StructureValueError(
+                    f"{label}: atom line {ascii(line.strip())}: {what} {ascii(text[:12])} "
+                    f"is outside the range {bounds[0]} to {bounds[1]}."
+                )
+        idx = int(m.group(1))
         u = int(m.group(3))
         c = int(m.group(5))
         bonds = [(int(a), b) for a, b in _BOND_RE.findall(m.group(7))]
         total_u += u
-        try:
-            atom = Chem.Atom(element)
-        except RuntimeError:
-            raise StructureValueError(
-                f"{label}: atom line {ascii(line.strip())} names an element RDKit does not know."
-            ) from None
+        atom = Chem.Atom(element)
         if m.group(6) is not None:
             # An isotope tag is chemistry (13CH4 is not CH4): keep it in the SMILES.
             atom.SetIsotope(int(m.group(6)))
@@ -491,6 +566,26 @@ def _adjlist_to_species(
         formula=formula,
         source="rmg_dict",
     )
+
+
+@_quiet_rdkit
+def _adjlist_to_species(
+    name: str, atom_lines: list[str], stated_multiplicity: int | None = None
+) -> ResolvedSpecies:
+    """:func:`_adjlist_to_species_checked`, with any exception RDKit raises while the
+    block is built (``OverflowError``, ``RuntimeError``, ``TypeError``, Boost's
+    ``ArgumentError``, a ``ValueError`` of its own) reported as a block problem, and
+    RDKit's logging blocked."""
+    try:
+        return _adjlist_to_species_checked(name, atom_lines, stated_multiplicity)
+    except StructureValueError:
+        raise
+    except (OverflowError, RuntimeError, TypeError, ValueError) as exc:
+        detail = " ".join(str(exc).split())[:120]
+        raise StructureValueError(
+            f"Species {ascii(name)} (species dictionary): RDKit could not build the structure "
+            f"({type(exc).__name__}: {_plain(detail)})."
+        ) from None
 
 
 def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
@@ -566,6 +661,8 @@ def parse_species_dictionary(
     resolved: dict[str, ResolvedSpecies | StructureProblem] = {}
     found: list[StructureProblem] = []
 
+    starts: dict[str, list[int]] = {}  # label -> the lines its blocks start on
+
     def flush(block_lines: list[str], position: int) -> None:
         lines = [ln for ln in block_lines if ln.strip()]
         if not lines:
@@ -575,18 +672,22 @@ def parse_species_dictionary(
         try:
             if no_label:
                 raise StructureValueError(
-                    f"Species dictionary block has no label line (its first line is {ascii(label)}); "
+                    f"the block has no label line (its first line is {ascii(label)}); "
                     "the first line of a block is the species label."
                 )
             species = _block_species(label, lines[1:])
         except StructureValueError as exc:
-            problem = StructureProblem(None if no_label else label, "rmg_dict", str(exc), position)
+            problem = StructureProblem(
+                None if no_label else label, "rmg_dict", f"Species dictionary line {position}: {exc}", position
+            )
             found.append(problem)
             if problem.name is not None:
                 resolved[label] = problem
+                starts.setdefault(label, []).append(position)
             return
         if species is not None:
             resolved[label] = species
+            starts.setdefault(label, []).append(position)
 
     block: list[str] = []
     start = 0
@@ -602,6 +703,20 @@ def parse_species_dictionary(
                 start = line_no
             block.append(raw)
     flush(block, start)
+    # A label that names more than one block is ambiguous, whichever block would win and
+    # whether or not the blocks are identical: none of them is usable, and it is one problem.
+    for label, lines_of in starts.items():
+        if len(lines_of) > 1:
+            listing = ", ".join(str(n) for n in lines_of[:-1]) + f" and {lines_of[-1]}"
+            problem = StructureProblem(
+                label,
+                "rmg_dict",
+                f"Species dictionary line {lines_of[0]}: Species {ascii(label)} is the label of "
+                f"{len(lines_of)} blocks in the species dictionary (blocks at lines {listing}); keep one block.",
+                lines_of[0],
+            )
+            found.append(problem)
+            resolved[label] = problem
     _hand_over(found, problems)
     return resolved
 

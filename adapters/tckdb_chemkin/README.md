@@ -44,9 +44,11 @@ species.
 
 The adapter never derives a multiplicity from a SMILES, because one structure
 can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
-comment without a multiplicity stops the run before anything is uploaded; the
-error lists every affected species with its CSV row or species name and says
-where to add the value. A stated multiplicity must be a whole number of at
+comment without a multiplicity stops the run before anything is uploaded when
+the mechanism uses that species through the map or the comment (a row for a
+species the mechanism does not use blocks nothing); the error lists every
+affected species with its CSV row or species name and says where to add the
+value. A stated multiplicity must be a whole number of at
 least 1 whose parity fits the electron count at the charge that is sent. An RMG
 dictionary states the multiplicity by its `multiplicity N` line, which is used
 and checked; for a block with no line, the format's own rule applies
@@ -56,21 +58,28 @@ for that name does not state it.
 
 A charge in the CSV must agree with the SMILES. When the charge cell is filled
 and differs from the formal charge of the row's SMILES, the row is refused,
-because the two would describe different species; write the charge in the SMILES
-(`[CH3+]`) or leave the cell empty. An empty cell takes the formal charge of the
-SMILES. A SMILES may contain only SMILES characters: ASCII letters and digits
+because the two would describe different species, and the message does not say
+which of the two is wrong. An empty cell takes the formal charge of the SMILES.
+A SMILES may contain only SMILES characters: ASCII letters and digits
 and `[ ] ( ) = # $ : / \ @ + - . % * < >` (the last two only for a dative bond,
 `->`). RDKit reads the start of a string and drops the rest, so `CC` followed by
 stray characters would otherwise upload as ethane; an empty SMILES, a space and
-any other character are refused.
+any other character are refused. A bracket atom's isotope (0 to 65535) and charge
+(-128 to 127) must fit what RDKit stores; RDKit would otherwise wrap `[70000C]`
+to a different isotope and `[C+300]` to a different charge.
 
 Conflicting or unreadable input is refused, not resolved by position or
-skipped. A species named by two CSV rows, a comment with two `SMILES=` or two
-`MULT=` tokens, and a multiplicity above the electron count + 1 are errors. A
-line in an RMG dictionary block that is not an atom line, a `multiplicity N`
-line or a `metal`/`facet` line (the keyword lines RMG's reader accepts; the
-adapter does not use them) is an error, as is a block with no label line. A
-byte-order mark at the top of the CSV or the dictionary is ignored.
+skipped. A species named by two CSV rows, a label that names two dictionary
+blocks (even identical ones), a comment with two `SMILES=` or two `MULT=`
+tokens, and a multiplicity above the electron count + 1 are errors. A line in an
+RMG dictionary block that is not an atom line, a `multiplicity N` line or a
+`metal`/`facet` line (the keyword lines RMG's reader accepts; the adapter does
+not use them) is an error, as is a block with no label line. So is an atom line
+whose element is not in the periodic table (a surface site `X`, `R` or `L`) or
+whose values do not fit an atom: unpaired electrons and lone pairs from 0 to 8,
+a formal charge from -128 to 127, an isotope from 0 to 65535. A problem in a
+dictionary block names the line the block starts on. A byte-order mark at the
+top of the CSV or the dictionary is ignored.
 
 One run reports every problem in the structure inputs, not the first. It checks
 every row of the species map and every block of the dictionary (whether or not

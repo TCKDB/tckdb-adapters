@@ -13,21 +13,25 @@ either spin state.
 - A species-map row with no fourth column, or a `SMILES=` comment with no `MULT=`, stops the run
   before any upload. The error lists every affected species in one message, names the CSV row or
   the SPECIES entry, and says where to add the value; it names no value. A map row without a
-  multiplicity that the mechanism does not use does not block the run. A row without a multiplicity is refused even when the RMG
-  dictionary, a comment or the bath-gas table also knows the name.
+  multiplicity that the mechanism does not use does not block the run. A row without a
+  multiplicity is refused even when the RMG dictionary, a comment or the bath-gas table also
+  knows the name.
 - The multiplicity in a map row is validated like `MULT=`: a whole number of at least 1 whose
   parity fits the electron count at the charge that is sent.
 - A charge in a map row must equal the formal charge of the row's SMILES. A filled charge cell
   that differs (`X,[CH3],1,1`) is refused, where it used to override the SMILES and describe a
-  different species; the charge is written in the SMILES (`[CH3+]`) or the cell is left empty,
-  and an empty cell still takes the formal charge. `species_from_smiles` applies the same rule to
+  different species. The message does not say which of the two is wrong. A row with no
+  multiplicity is checked too. An empty cell still takes the formal charge. `species_from_smiles` applies the same rule to
   its `charge` argument. The charge cell takes ASCII digits with an optional sign.
 - A SMILES (a map row, a `SMILES=` comment, `species_from_smiles`) is refused when it is empty or
   contains a character outside the SMILES alphabet: ASCII letters and digits and
   `[ ] ( ) = # $ : / \ @ + - . % * < >`. RDKit reads the start of a string and drops the rest, so
   `CC` followed by stray characters, a space or a tab used to upload as ethane. The check is by
   character only; RDKit still does the parsing. `<` and `>` are in the alphabet because RDKit
-  writes and reads a dative bond (`->`, `<-`).
+  writes and reads a dative bond (`->`, `<-`). `~` (a SMARTS any-bond RDKit also reads) is refused.
+  The isotope and charge a bracket atom states must fit what RDKit stores (isotope 0 to 65535,
+  charge -128 to 127): RDKit wraps `[70000C]` to isotope 4464 and `[C+300]` to charge 44, so the
+  text is checked, not the parsed value.
 - An RMG dictionary's `multiplicity N` line is now used. It was ignored. It must be one whole
   number, fit the electron count and not exceed the unpaired electrons + 1. A block with no
   line still takes unpaired electrons + 1, the rule the RMG format defines. A species whose line
@@ -54,8 +58,18 @@ either spin state.
   found while the mechanism is normalised (for example an unknown units token) still prints one
   `INPUT ERROR:` line; the CLI resolves structure identity first, so that line cannot hide the
   structure report. Both used to end in a traceback or stop at the first problem.
-- An RMG dictionary block with an impossible valence, an unknown element or a bond to an atom
-  that no line defines is a reported problem for that block, not a traceback.
+- An RMG dictionary block that RDKit cannot build is a reported problem for that block and not a
+  traceback: an impossible valence, an element that is not in the periodic table (a surface site
+  `X`, `R` or `L`), a bond to an atom that no line defines or to itself, an unpaired-electron or
+  lone-pair count outside 0 to 8, a formal charge outside -128 to 127, an isotope outside 0 to
+  65535 (RDKit raised `OverflowError` or wrapped the value for these), and any `OverflowError`,
+  `RuntimeError`, `TypeError`, `ValueError` or Boost `ArgumentError` RDKit raises while the block
+  is built. RDKit's own stderr output (parse errors, a C++ stack trace for an unknown element) is
+  blocked while the adapter parses a structure and restored afterwards. A problem in a block
+  names the line the block starts on.
+- A label that names more than one dictionary block is refused, identical blocks included
+  (the last block used to win silently). The one problem names the label and every block's
+  starting line, and none of the blocks is used.
 - Public API. `parse_species_map_csv(text, problems=None)` and
   `parse_species_dictionary(text, problems=None)` take an optional list. With none, a file with
   any invalid row or block raises one `IdentityResolutionError` (a `ValueError`, as before) that
@@ -64,11 +78,14 @@ either spin state.
   (the map's value type widens to include `StructureProblem`), and nothing is raised.
   `IdentityResolver` has a `problems` field for that list and `resolve_mechanism` raises one
   `IdentityResolutionError` with everything; the resolver also raises for a used species whose
-  entry is a `StructureProblem` when it was not given the list. `IdentityResolutionError` has a
-  `problems` argument and attribute, and its message is the grouped report (it used to join the
-  groups with ` | `). `StructureProblem` is importable from `tckdb_chemkin.identity`. A
-  structure comment with an invalid value no longer raises from `resolve_one` as a bare
-  `ValueError`; it raises `IdentityResolutionError`.
+  entry is a `StructureProblem` when it was not given the list. The CSV map's values can also be
+  `MissingMultiplicity` (a row with no multiplicity). `IdentityResolutionError` has
+  `missing_multiplicity` and `problems` arguments and attributes beside `unmapped` and
+  `mismatches`, and its message is the grouped report (it used to join the groups with ` | `).
+  `StructureProblem` and `MissingMultiplicity` are importable from `tckdb_chemkin.identity`.
+  `resolve_one` raises `IdentityResolutionError` for a CSV row or a comment with no
+  multiplicity and for an invalid entry; a structure comment with an invalid value no longer
+  raises a bare `ValueError` from it.
 - `species_from_smiles` takes `multiplicity` as a required keyword argument and checks it. The
   bath-gas table states its multiplicities.
 - `--allow-pseudo` help states that a pseudo species is sent with charge 0 and multiplicity 1 and

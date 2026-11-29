@@ -1251,5 +1251,5 @@ def test_a_block_problem_names_the_line_the_block_starts_on():
     text = "\n\n" + _adjlist("LINE(2)", _CH4, "mult 1") + _O2_ATOMS + "\n"
     _csv, _rmg, problems = _collect(rmg_text=text)
     lines = [p.message.split(":", 1)[0] for p in problems]
-    assert lines == ["Species dictionary line 3", "Species dictionary line 10"]
-    assert [p.position for p in problems] == [3, 10]
+    assert lines == ["Species dictionary line 3", "Species dictionary line 11"]
+    assert [p.position for p in problems] == [3, 11]
