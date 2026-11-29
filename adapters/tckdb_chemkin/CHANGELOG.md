@@ -75,9 +75,19 @@ either spin state.
   "surface species are not supported", naming the species and the line the block starts on. Other
   symbols that are not elements (`R`, `L`) keep the "not in the periodic table" message. An atom
   line whose element is `X` gets this message whatever its bond list looks like, including bond
-  orders RMG writes on a surface site that the adapter does not read (`vdW`, `H`, numbers). On any
-  other atom a bond order outside `S`, `D`, `T`, `Q`, `B` is still refused, and the message now
-  says the order is not supported.
+  orders RMG writes on a surface site that the adapter does not read (`vdW`, `H`, numbers), and
+  wherever the line sits in the block: RMG writes the adsorbate first and `X` last, and a
+  malformed line before it does not hide the message. An atom label written `*` with no digits is
+  accepted on that line. On any other atom a bond order outside `S`, `D`, `T`, `Q`, `B` is still
+  refused, and the message now says the order is not supported (or that it is empty, for `{2,}`).
+- A block the mechanism uses that has a label and no atom line (`AR` and a `multiplicity 3` line,
+  or a label alone) is a problem naming the species and the line the block starts on. It used to
+  be dropped, so the name fell through to a lower source: `AR` went to the bath-gas table as a
+  singlet and an unknown name to a pseudo species under `--allow-pseudo`. A block of that shape the
+  mechanism does not use is still skipped and counted.
+- Messages the mechanism parser raises that quote the input (a reaction or auxiliary line, an
+  equation, a species name on a thermo card) are ASCII: a non-ASCII character is written as an
+  escape.
 - A number with more than six digits in an RMG atom line or a bracket atom is refused, as before. A
   zero-padded one (`i0000002`, `[0000013C]`) is now reported as having too many digits and not as
   outside a range it is inside.

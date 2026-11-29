@@ -287,7 +287,7 @@ def _parse_thermo_block(
         coeffs = c2 + c3 + c4
         if len(coeffs) < 14:
             raise ChemkinParseError(
-                f"NASA thermo card for '{name}' (line {no}) has "
+                f"NASA thermo card for {ascii(name)} (line {no}) has "
                 f"{len(coeffs)} coefficients; expected 14."
             )
         coeffs_high = coeffs[0:7]
@@ -358,7 +358,7 @@ def _parse_equation(
 
     arrow = _ARROW_RE.search(equation)
     if not arrow:
-        raise ChemkinParseError(f"No reaction arrow in equation: {equation!r}")
+        raise ChemkinParseError(f"No reaction arrow in equation: {ascii(equation)}")
     token = arrow.group(0)
     reversible = token in ("<=>", "=")
     lhs = equation[: arrow.start()]
@@ -453,7 +453,7 @@ def _parse_reactions_block(
                 tokens = text.split()
                 if len(tokens) < 3:
                     raise ChemkinParseError(
-                        f"Reaction line {no} has too few tokens: {text!r}"
+                        f"Reaction line {no} has too few tokens: {ascii(text)}"
                     )
                 a, n, ea = (float(t) for t in tokens[-3:])
                 equation = " ".join(tokens[:-3])
@@ -482,7 +482,7 @@ def _parse_reactions_block(
 
             if current is None:
                 raise ChemkinParseError(
-                    f"Auxiliary line {no} before any reaction: {text!r}"
+                    f"Auxiliary line {no} before any reaction: {ascii(text)}"
                 )
 
             kw = _aux_keyword(text)
@@ -527,11 +527,11 @@ def _parse_reactions_block(
                 current.efficiencies.update(_parse_efficiency_line(text))
                 continue
 
-            raise ChemkinParseError(f"Unrecognised reaction aux line {no}: {text!r}")
+            raise ChemkinParseError(f"Unrecognised reaction aux line {no}: {ascii(text)}")
         except IndexError:
             # A keyword line with fewer values than it needs (LOW, TROE, PLOG, CHEB, ...).
             raise ChemkinParseError(
-                f"Reaction section line {no} has too few values: {text.strip()!r}"
+                f"Reaction section line {no} has too few values: {ascii(text.strip())}"
             ) from None
 
     _finalize_cheb(current, cheb_state)

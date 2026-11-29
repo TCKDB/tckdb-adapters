@@ -95,14 +95,16 @@ blocks (even identical ones), a comment with two `SMILES=` or two `MULT=`
 tokens, and a multiplicity above the electron count + 1 are errors. A line in an
 RMG dictionary block that is not an atom line, a `multiplicity N` line or a
 `metal`/`facet` line (the keyword lines RMG's reader accepts; the adapter does
-not use them) is an error, as is a block with no label line. So is an atom line
+not use them) is an error, as is a block with no label line and a block with a label
+and no atom line (the name does not fall through to a lower source). So is an atom line
 whose element is not in the periodic table (`R` or `L`) or whose values do not
 fit an atom: unpaired electrons and lone pairs from 0 to 8, a formal charge from
 -128 to 127, an isotope from 0 to 65535. A number written with more than six
 digits is refused, and a zero-padded one (`i0000002`) is reported for its digits
 and not for a range. A surface site (RMG's element `X`) is refused with the
 message "surface species are not supported", whatever its bond list looks like
-(RMG writes orders such as `vdW` there). On any other atom a bond order that is
+(RMG writes orders such as `vdW` there) and wherever the line sits in the block
+(RMG writes the adsorbate first and `X` last). On any other atom a bond order that is
 not `S`, `D`, `T`, `Q` or `B` is refused with a message that says the order is not
 supported. The bond lists of a
 block must agree, as RMG's own reader requires: a bond listed by one atom and not

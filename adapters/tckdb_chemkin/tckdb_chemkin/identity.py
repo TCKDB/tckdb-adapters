@@ -486,7 +486,7 @@ _ATOM_LIKE_RE = re.compile(r"^\s*\d+\s+\S")
 _KEYWORD_LINE_RE = re.compile(r"^\s*(?:metal|facet)\s+[A-Za-z0-9_]+\s*$")
 _BOND_RE = re.compile(r"\{(\d+),\s*([SDTQB])\}")
 # An atom line whose element field is RMG's surface site, whatever follows.
-_SURFACE_ATOM_RE = re.compile(r"^\s*\d+\s+(?:\*\d+\s+)?X(?:\s|$)")
+_SURFACE_ATOM_RE = re.compile(r"^\s*\d+\s+(?:\*\d*\s+)?X(?:\s|$)")
 # The order token of each ``{n,order}`` in a bond list, read loosely to name an unread order.
 _BOND_ORDER_TOKEN_RE = re.compile(r"\{\s*\d+\s*,\s*([^{}\s]*)\s*\}")
 
@@ -636,21 +636,25 @@ def _adjlist_to_species(
         ) from None
 
 
-def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
-    """One dictionary block (the lines after its label); ``None`` when it has no atom line.
+def _block_species(label: str, lines: list[str]) -> ResolvedSpecies:
+    """One dictionary block (the lines after its label).
 
-    Raises :class:`StructureValueError` for the first invalid line or value.
+    Raises :class:`StructureValueError` for the first invalid line or value, and for a
+    block with no atom line.
     """
-    atom_lines = []
-    stated: int | None = None
+    # A surface site is decided on its element field alone, whatever the bond list looks like
+    # (RMG writes bond orders this adapter does not read, vdW, H, numbers, on a surface site)
+    # and wherever it sits in the block (RMG writes the adsorbate first and X last), so every
+    # line is checked before any line is read for anything else.
     for ln in lines:
         if _SURFACE_ATOM_RE.match(ln):
-            # Decided on the element field alone, whatever the bond list looks like: RMG writes
-            # bond orders this adapter does not read (vdW, H, numbers) on a surface site.
             raise StructureValueError(
                 f"Species {ascii(label)} (species dictionary): atom line {ascii(ln.strip())} is a surface "
                 "site (element X); surface species are not supported."
             )
+    atom_lines = []
+    stated: int | None = None
+    for ln in lines:
         if _ATOM_RE.match(ln):
             atom_lines.append(ln)
         elif ln.split(None, 1)[0].lower() == "multiplicity":
@@ -671,9 +675,10 @@ def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
         elif _ATOM_LIKE_RE.match(ln):
             unread = [t for t in _BOND_ORDER_TOKEN_RE.findall(ln) if t not in _BOND_TYPES]
             if unread:
+                order = "is empty" if unread[0] == "" else f"{ascii(unread[0])} is not supported"
                 raise StructureValueError(
                     f"Malformed adjacency-list atom line in species {ascii(label)}: {ascii(ln.strip())} "
-                    f"(the bond order {ascii(unread[0])} is not supported; the adapter reads S, D, T, Q and B; "
+                    f"(the bond order {order}; the adapter reads S, D, T, Q and B; "
                     "the line is not skipped, because dropping an atom would change the species)."
                 )
             raise StructureValueError(
@@ -690,7 +695,10 @@ def _block_species(label: str, lines: list[str]) -> ResolvedSpecies | None:
                 "mistyped multiplicity)."
             )
     if not atom_lines:
-        return None
+        raise StructureValueError(
+            f"Species {ascii(label)} (species dictionary): the block has no atom lines "
+            "(the lines after the label are the atoms, with an optional 'multiplicity <n>')."
+        )
     return _adjlist_to_species(label, atom_lines, stated)
 
 
@@ -761,8 +769,9 @@ def parse_species_dictionary(
     (unpaired electrons + 1). Every other line after the label must be an atom
     line or a ``metal``/``facet`` keyword line; anything else is refused, so a
     mistyped multiplicity line cannot be dropped. A block with no label line is
-    refused. A surface site (RMG's element ``X``) is refused: surface species are
-    not supported. The bond lists of a block must agree: each bond is listed by
+    refused, and so is a block with a label and no atom line (a name the mechanism
+    uses never falls through to a lower source). A surface site (RMG's element
+    ``X``) is refused wherever it sits in the block: surface species are not supported. The bond lists of a block must agree: each bond is listed by
     both atoms, with one order, once per atom, and each atom index is used once.
 
     One invalid block does not stop the others from being checked (the first invalid
@@ -780,8 +789,8 @@ def parse_species_dictionary(
         problem); every other block is skipped unread, is counted in
         :attr:`SpeciesDictionary.unchecked_blocks` (once per block) and does not
         appear in the map, so resolve only the names that were passed. A block with no
-        label line cannot be tied to a name, so it is a problem whatever ``names`` is. :func:`dictionary_labels_in_use` gives
-        the labels a mechanism can use.
+        label line cannot be tied to a name, so it is a problem whatever ``names`` is.
+        :func:`dictionary_labels_in_use` gives the labels a mechanism can use.
     """
     resolved = SpeciesDictionary()
     found: list[StructureProblem] = []
@@ -814,9 +823,8 @@ def parse_species_dictionary(
             resolved[label] = problem
             starts.setdefault(label, []).append(block.position)
             continue
-        if species is not None:
-            resolved[label] = species
-            starts.setdefault(label, []).append(block.position)
+        resolved[label] = species
+        starts.setdefault(label, []).append(block.position)
     # A label that names more than one block is ambiguous, whichever block would win and
     # whether or not the blocks are identical: none of them is usable, and it is one problem.
     for label, lines_of in starts.items():
