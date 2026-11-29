@@ -2125,8 +2125,8 @@ def test_a_surface_keyword_after_other_auxiliary_lines_is_refused_at_its_own_lin
 def test_a_surface_keyword_line_is_ascii_and_cut_at_80_characters():
     message = _surface_refused(_SURFACE_REACTIONS + "COV / O\u00e9*(11) 0 0 -57.500 /\nEND\n", "Reaction section line 10", "O\\xe9")
     assert "..." not in message
-    message = _surface_refused(_SURFACE_REACTIONS + "COV / " + "x" * 120 + " /\nEND\n", "Reaction section line 10")
-    assert message.count("x") == 80 - len("COV / ") and "..." in message
+    message = _surface_refused(_SURFACE_REACTIONS + "COV / " + "x " * 60 + "/\nEND\n", "Reaction section line 10")
+    assert message.count("x") == (80 - len("COV / ")) // 2 and "..." in message
 
 
 def test_species_and_efficiencies_that_share_letters_with_surface_keywords_still_parse():

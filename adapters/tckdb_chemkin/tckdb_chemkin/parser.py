@@ -30,6 +30,7 @@ from .forms import (
     DEFAULT_A_CONC_BASIS,
     DEFAULT_EA_TOKEN,
     KNOWN_AUX_KEYWORDS,
+    SURFACE_AUX_KEYWORDS,
     UNSUPPORTED_AUX_KEYWORDS,
 )
 
@@ -53,6 +54,12 @@ _BLOCK_STARTS = {
 }
 
 _A_CONC_TOKENS = {"MOLES", "MOLECULES"}
+
+# The sections of a surface mechanism (CHEMKIN's surface input): the sites and the bulk phases.
+# A gas-phase mechanism has neither.
+_SURFACE_SECTIONS = frozenset({"SITE", "BULK"})
+# The site density a SITE header states (``SDEN/2.4830E-09/``); no gas species is named so.
+_SITE_DENSITY_RE = re.compile(r"(?:^|\s)SDEN\s*/", re.IGNORECASE)
 
 
 def _strip_comment(line: str) -> tuple[str, str | None]:
@@ -112,13 +119,23 @@ def _number(tok: str) -> float:
 # ---------------------------------------------------------------------------
 
 
-def _split_blocks(lines: list[str]) -> list[tuple[str, int, list[tuple[int, str]]]]:
+def _split_blocks(
+    lines: list[str], surface_headers: bool = True
+) -> list[tuple[str, int, list[tuple[int, str]]]]:
     """Split raw lines into ``(block_name, header_line_no, body_lines)`` groups.
 
     ``body_lines`` are ``(line_no, code_text)`` pairs with comments stripped,
     excluding the block-start keyword line and the terminating ``END``.
     The block-start keyword line's *remainder* (e.g. header units after
     ``REACTIONS``) is retained as the first body entry.
+
+    A ``SITE`` or ``BULK`` section header (the keyword at the start of a line, alone or
+    followed by ``/name/`` or ``SDEN/.../``, in any case) raises :class:`ChemkinParseError` when
+    ``surface_headers`` is true: the file is a surface mechanism. The keyword counts as a header
+    where no section is open, and inside an open section only when the line states a site
+    density (``SDEN/``), so a gas species named ``SITE`` in a SPECIES, THERMO or REACTIONS
+    section is still read as a species. A thermo file has no sections of its own to open, so
+    :func:`parse_thermo_file` turns the check off.
     """
     blocks: list[tuple[str, int, list[tuple[int, str]]]] = []
     current: str | None = None
@@ -140,6 +157,13 @@ def _split_blocks(lines: list[str]) -> list[tuple[str, int, list[tuple[int, str]
             continue
 
         first = stripped.split()[0].upper()
+        if surface_headers:
+            surface = re.split(r"[\s/]", stripped, maxsplit=1)[0].upper()
+            if surface in _SURFACE_SECTIONS and (current is None or _SITE_DENSITY_RE.search(stripped)):
+                raise ChemkinParseError(
+                    f"Line {i}: {_show(stripped)} starts a {surface} section of a surface mechanism; "
+                    "tckdb-chemkin reads gas-phase mechanisms only"
+                )
         if first in _BLOCK_STARTS:
             flush()
             current = _BLOCK_STARTS[first]
@@ -975,6 +999,11 @@ def _parse_efficiency_line(text: str) -> dict[str, float]:
     return effs
 
 
+# A collider efficiency list: ``NAME/number/`` entries and nothing else. A line that starts
+# with a surface keyword and has this shape is the list of a species of that name.
+_EFFICIENCY_LIST_RE = re.compile(r"(?:[^\s/]+\s*/\s*[^\s/]+\s*/\s*)+")
+
+
 def _looks_like_reaction(line: str) -> bool:
     return bool(_ARROW_RE.search(line))
 
@@ -985,7 +1014,7 @@ def _aux_keyword(line: str) -> str | None:
     if not stripped:
         return None
     first = re.split(r"[\s/]", stripped, maxsplit=1)[0].upper()
-    if first in KNOWN_AUX_KEYWORDS or first in UNSUPPORTED_AUX_KEYWORDS:
+    if first in KNOWN_AUX_KEYWORDS or first in UNSUPPORTED_AUX_KEYWORDS or first in SURFACE_AUX_KEYWORDS:
         return first
     return None
 
@@ -1068,6 +1097,11 @@ def _parse_reactions_block(
                 )
 
             kw = _aux_keyword(text)
+            if kw in SURFACE_AUX_KEYWORDS and not _EFFICIENCY_LIST_RE.fullmatch(text.strip()):
+                raise ChemkinParseError(
+                    f"Reaction section line {no}: {kw} is a surface-reaction keyword; "
+                    f"tckdb-chemkin reads gas-phase mechanisms only -- {_show(text.strip())}"
+                )
             if kw in UNSUPPORTED_AUX_KEYWORDS:
                 current.unsupported_aux.append(text.strip())
                 continue
@@ -1208,7 +1242,7 @@ def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
     """Parse a standalone ``therm.dat`` NASA-7 file into name -> ThermoEntry."""
     lines = text.splitlines()
     # A therm.dat may or may not have a THERMO header; normalise by wrapping.
-    blocks = _split_blocks(lines)
+    blocks = _split_blocks(lines, surface_headers=False)
     for name, header_no, body in blocks:
         if name == "THERMO":
             return _parse_thermo_block(body, header_no)

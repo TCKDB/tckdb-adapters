@@ -151,3 +151,9 @@ KNOWN_AUX_KEYWORDS = frozenset(
 UNSUPPORTED_AUX_KEYWORDS = frozenset(
     {"LT", "RLT", "FORD", "RORD", "JAN", "FIT1", "XSMI", "MOME", "TDEP", "EXCI"}
 )
+
+# Surface-reaction aux keywords: they follow a reaction line of a surface mechanism (``STICK``
+# turns the rate into a sticking coefficient, ``COV`` adds a coverage dependence, ``MWON`` and
+# ``MWOFF`` switch the Motz-Wise correction). A gas-phase mechanism has none of them, and the
+# parser refuses the line instead of reading it as something else.
+SURFACE_AUX_KEYWORDS = frozenset({"STICK", "COV", "MWON", "MWOFF"})
