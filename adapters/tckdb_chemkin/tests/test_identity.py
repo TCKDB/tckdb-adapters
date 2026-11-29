@@ -1805,3 +1805,121 @@ def test_an_invalid_lone_mult_beside_a_dictionary_block_is_a_problem(token):
         resolver.resolve_mechanism(mech)
     assert [p.name for p in exc.value.problems] == ["O2(1)"] and exc.value.unmapped == []
     assert "MULT" in exc.value.problems[0].message
+
+
+# === species_from_smiles takes real integers ================================================
+
+
+@pytest.mark.parametrize("value", [2.0, True, "2", None, 2.5])
+def test_species_from_smiles_refuses_a_multiplicity_that_is_not_an_integer(value):
+    with pytest.raises(identity.StructureValueError, match=r"'X'.*multiplicity.*whole number") as exc:
+        species_from_smiles("X", "[CH3]", multiplicity=value)
+    assert ascii(value) in str(exc.value) and str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("value", [0.0, False, "0", 0.5])
+def test_species_from_smiles_refuses_a_charge_that_is_not_an_integer(value):
+    with pytest.raises(identity.StructureValueError, match=r"'X'.*charge.*whole number") as exc:
+        species_from_smiles("X", "[CH3]", value, multiplicity=2)
+    assert ascii(value) in str(exc.value) and str(exc.value).isascii()
+
+
+def test_species_from_smiles_accepts_integers_and_no_charge():
+    assert species_from_smiles("X", "[CH3]", multiplicity=2).multiplicity == 2
+    assert species_from_smiles("X", "[CH3]", 0, multiplicity=2).charge == 0
+
+
+def test_the_non_integer_message_echoes_a_non_ascii_value_as_ascii():
+    with pytest.raises(identity.StructureValueError) as exc:
+        species_from_smiles("X", "[CH3]", multiplicity="é")
+    assert str(exc.value).isascii() and "\\xe9" in str(exc.value)
+
+
+# === a block skipped by names= never falls through when the name is resolved later ==========
+
+_AR_TRIPLET = _adjlist("AR", "1 Ar u2 p2 c0\n", "multiplicity 3")
+
+
+def _skipped_ar_dictionary(*, mech_text="SPECIES\nCH4(1)\nEND\n"):
+    """A dictionary with a triplet AR block, parsed for a mechanism that does not use AR."""
+    names = identity.dictionary_labels_in_use(parse_mechanism(mech_text), {})
+    problems = []
+    rmg = parse_species_dictionary(_AR_TRIPLET + _adjlist("CH4(1)", _CH4), problems=problems, names=names)
+    assert problems == [] and "AR" not in rmg
+    return rmg
+
+
+def test_a_skipped_block_is_recorded_by_label():
+    rmg = _skipped_ar_dictionary()
+    assert rmg.unchecked_labels == frozenset({"AR"}) and rmg.unchecked_blocks == 1
+    assert parse_species_dictionary(_AR_TRIPLET, problems=[]).unchecked_labels == frozenset()
+
+
+def test_a_skipped_block_does_not_fall_through_to_the_bath_gas_table_in_a_later_resolution():
+    rmg = _skipped_ar_dictionary()
+    resolver = IdentityResolver(rmg_dict=rmg)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4(1) AR\nEND\n"))
+    assert [(p.name, p.source) for p in exc.value.problems] == [("AR", "rmg_dict")]
+    assert exc.value.unmapped == []
+    msg = exc.value.problems[0].message
+    assert "'AR'" in msg and "not checked" in msg and "names" in msg
+    assert "Species dictionary line 1" in msg and msg.isascii()
+    with pytest.raises(IdentityResolutionError):
+        resolver.resolve_one(SpeciesDecl(name="AR"))
+
+
+def test_a_skipped_block_does_not_fall_through_to_a_pseudo_species_in_a_later_resolution():
+    rmg = _skipped_ar_dictionary()
+    resolver = IdentityResolver(rmg_dict=rmg, allow_pseudo=True)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4(1) AR\nEND\n"))
+    assert [p.name for p in exc.value.problems] == ["AR"]
+
+
+def test_a_skipped_block_does_not_fall_through_to_a_pseudo_species_for_an_unknown_name():
+    names = {"CH4(1)"}
+    rmg = parse_species_dictionary(
+        _adjlist("LUMP*A", _CH4) + _adjlist("CH4(1)", _CH4), problems=[], names=names
+    )
+    resolver = IdentityResolver(rmg_dict=rmg, allow_pseudo=True)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4(1) LUMP*A\nEND\n"))
+    assert [p.name for p in exc.value.problems] == ["LUMP*A"] and exc.value.unmapped == []
+
+
+def test_a_skipped_block_does_not_fall_through_to_a_structure_comment():
+    rmg = _skipped_ar_dictionary()
+    mech = parse_mechanism("SPECIES\nAR  ! SMILES=[Ar] MULT=1\nEND\n")
+    with pytest.raises(IdentityResolutionError) as exc:
+        IdentityResolver(rmg_dict=rmg).resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["AR"]
+
+
+def test_a_species_map_row_still_wins_a_name_whose_dictionary_block_was_skipped():
+    rmg = _skipped_ar_dictionary()
+    csv_map = parse_species_map_csv("AR,[Ar],0,1\n")
+    resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg)
+    resolved = resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4(1) AR\nEND\n"))
+    assert resolved["AR"].source == "csv" and resolved["AR"].multiplicity == 1
+
+
+def test_a_name_in_the_names_given_still_resolves_from_its_block():
+    mech = parse_mechanism("SPECIES\nCH4(1) AR\nEND\n")
+    rmg = parse_species_dictionary(
+        _AR_TRIPLET + _adjlist("CH4(1)", _CH4), problems=[], names=identity.dictionary_labels_in_use(mech, {})
+    )
+    assert rmg.unchecked_labels == frozenset()
+    assert IdentityResolver(rmg_dict=rmg).resolve_mechanism(mech)["AR"].multiplicity == 3
+
+
+def test_duplicates_of_a_skipped_label_count_per_block_and_the_label_once():
+    text = _AR_TRIPLET + _AR_TRIPLET + _adjlist("CH4(1)", _CH4)
+    rmg = parse_species_dictionary(text, problems=[], names={"CH4(1)"})
+    assert rmg.unchecked_blocks == 2 and rmg.unchecked_labels == frozenset({"AR"})
+
+
+def test_a_plain_dict_is_still_accepted_as_the_dictionary():
+    plain = dict(parse_species_dictionary(_adjlist("CH4(1)", _CH4)))
+    resolved = IdentityResolver(rmg_dict=plain).resolve_mechanism(parse_mechanism("SPECIES\nCH4(1) AR\nEND\n"))
+    assert resolved["CH4(1)"].source == "rmg_dict" and resolved["AR"].source == "bath_gas"

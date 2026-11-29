@@ -439,11 +439,17 @@ def species_from_smiles(
     it, because a different charge would describe a different species than the
     SMILES writes. The multiplicity is checked against the electron count at the
     charge that is sent. The SMILES may contain only characters of the SMILES
-    alphabet. ``where`` names the place the values came from in an error message.
+    alphabet. ``multiplicity`` and ``charge`` must be integers (a ``bool``, a float or a string is
+    refused). ``where`` names the place the values came from in an error message.
 
     :raises StructureValueError: (a :class:`ValueError`) for any of the above.
     """
     where = where or f"Species {ascii(name)}"
+    for what, value in (("multiplicity", multiplicity), ("charge", charge)):
+        if what == "charge" and value is None:
+            continue
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise StructureValueError(f"{where}: {what} {ascii(value)} is not a whole number.")
     mol, canonical, formal_charge, formula = _read_smiles(smiles, where)
     _check_charge(charge, formal_charge, smiles, where)
     sent_charge = formal_charge
@@ -709,9 +715,23 @@ class SpeciesDictionary(dict):
         label was not in the ``names`` the parser was given. Always 0 for a parse
         without ``names``. A skipped block is neither a species nor a problem, and
         its label is not in the map.
+    :ivar unchecked_labels: The labels of those blocks (a label repeated among them is
+        listed once). :class:`IdentityResolver` reports a name in this set as a problem
+        instead of resolving it from a lower-priority source, because the dictionary
+        has a block for it that nobody checked.
     """
 
     unchecked_blocks: int = 0
+    unchecked_labels: frozenset[str] = frozenset()
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._unchecked_lines: dict[str, int] = {}  # label -> the line its first skipped block starts on
+
+    def _skip(self, label: str, line: int) -> None:
+        self.unchecked_blocks += 1
+        self.unchecked_labels = self.unchecked_labels | {label}
+        self._unchecked_lines.setdefault(label, line)
 
 
 @dataclass(frozen=True)
@@ -788,7 +808,8 @@ def parse_species_dictionary(
         are checked and can produce problems (a label repeated among them is a
         problem); every other block is skipped unread, is counted in
         :attr:`SpeciesDictionary.unchecked_blocks` (once per block) and does not
-        appear in the map, so resolve only the names that were passed. A block with no
+        appear in the map (its label is in :attr:`SpeciesDictionary.unchecked_labels`, and a
+        resolver reports that name as a problem rather than resolve it elsewhere). A block with no
         label line cannot be tied to a name, so it is a problem whatever ``names`` is.
         :func:`dictionary_labels_in_use` gives the labels a mechanism can use.
     """
@@ -811,7 +832,7 @@ def parse_species_dictionary(
             )
             continue
         if names is not None and label not in names:
-            resolved.unchecked_blocks += 1
+            resolved._skip(label, block.position)
             continue
         try:
             species = _block_species(label, list(block.lines))
@@ -1096,6 +1117,10 @@ class IdentityResolver:
     for every row and every block the parsers checked, used or not. Without it, a
     map entry that is a :class:`StructureProblem` still stops the resolution of the
     species that uses it, but an invalid entry the mechanism never uses is not reported.
+
+    A name the dictionary has a skipped block for (``rmg_dict.unchecked_labels``, see
+    :class:`SpeciesDictionary`) and the species map has no row for is a problem, not a name
+    to resolve from a comment, the bath-gas table or a pseudo species.
     """
 
     csv_map: dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem] = field(
@@ -1124,6 +1149,18 @@ class IdentityResolver:
             return self.csv_map[name]
         if name in self.rmg_dict:
             return self.rmg_dict[name]
+        if name in getattr(self.rmg_dict, "unchecked_labels", ()):
+            # The dictionary has a block for this name that parse_species_dictionary skipped
+            # (the name was not in its ``names``): that block is unchecked, so the name must not
+            # fall through to a comment, the bath-gas table or a pseudo species.
+            line = self.rmg_dict._unchecked_lines.get(name)
+            return StructureProblem(
+                name,
+                "rmg_dict",
+                f"Species dictionary line {line}: Species {ascii(name)} has a block in the species "
+                "dictionary that was not checked; parse the dictionary with this name in names.",
+                line,
+            )
         from_comment = _from_inline_comment(decl)
         if from_comment is not None:
             return from_comment
