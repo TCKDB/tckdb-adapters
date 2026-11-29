@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 
 import pytest
@@ -250,7 +251,252 @@ def test_a_surface_element_is_a_reported_problem_and_rdkit_prints_no_stack(tmp_p
     err = capfd.readouterr().err
     assert rc == 2
     assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:")
-    assert "not in the periodic table" in err
+    assert "surface species are not supported" in err
     assert "Violation" not in err and "Stacktrace" not in err and "Traceback" not in err
     assert len(err.splitlines()) == 3  # the header, one heading and one entry: nothing else on stderr
     assert upload_calls == []
+
+
+# --- only the dictionary blocks the mechanism uses are checked ------------------------------
+
+
+def _ch4(label):
+    return f"{label}\n1 C u0 p0 c0 {{2,S}} {{3,S}} {{4,S}} {{5,S}}\n" + "".join(
+        f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4, 5)
+    ) + "\n"
+
+
+def _ch3(label):
+    return f"{label}\n1 C u1 p0 c0 {{2,S}} {{3,S}} {{4,S}}\n" + "".join(
+        f"{i} H u0 p0 c0 {{1,S}}\n" for i in (2, 3, 4)
+    ) + "\n"
+
+
+_SURFACE = "SURF(3)\n1 X u0 p0 c0\n\n"
+_MALFORMED = _ch4("BAD(4)").replace("BAD(4)\n", "BAD(4)\nmult 1\n")
+_O2_BLOCK = "O2(5)\n1 O u1 p2 c0 {2,S}\n2 O u1 p2 c0 {1,S}\n\n"
+_FIVE = _ch4("CH4(1)") + _ch3("CH3(2)") + _SURFACE + _MALFORMED + _O2_BLOCK
+_TWO_USED = "SPECIES\nCH4(1)\nCH3(2)\nEND\n"
+
+
+def _note(count):
+    return f"Species dictionary: {count} blocks the mechanism does not use were not checked.\n"
+
+
+def _go(tmp_path, capsys, mech_text, *, csv_text=None, dict_text=None, extra=()):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(mech_text)
+    argv = [str(mech), "--dry-run", *extra]
+    if csv_text is not None:
+        (tmp_path / "map.csv").write_text(csv_text)
+        argv += ["--species-map", str(tmp_path / "map.csv")]
+    if dict_text is not None:
+        (tmp_path / "dict.txt").write_text(dict_text)
+        argv += ["--species-dict", str(tmp_path / "dict.txt")]
+    rc = cli.main(argv)
+    captured = capsys.readouterr()
+    return rc, captured.out, captured.err
+
+
+def test_a_gas_mechanism_runs_with_a_dictionary_that_holds_surface_and_malformed_blocks(
+    tmp_path, capsys, upload_calls
+):
+    rc, out, err = _go(tmp_path, capsys, _TWO_USED, dict_text=_FIVE)
+    assert rc == 0
+    assert err == _note(3)  # exactly one line, on stderr
+    assert "Parsed 2 species" in out and len(upload_calls) == 1
+
+
+def test_the_skipped_block_line_says_one_block_in_the_singular(tmp_path, capsys, upload_calls):
+    rc, _out, err = _go(tmp_path, capsys, "SPECIES\nCH4(1)\nEND\n", dict_text=_ch4("CH4(1)") + _SURFACE)
+    assert rc == 0
+    assert err == "Species dictionary: 1 block the mechanism does not use was not checked.\n"
+
+
+def test_no_skipped_block_line_when_every_block_is_used(tmp_path, capsys, upload_calls):
+    rc, _out, err = _go(tmp_path, capsys, _TWO_USED, dict_text=_ch4("CH4(1)") + _ch3("CH3(2)"))
+    assert rc == 0 and err == ""
+    rc, _out, err = _go(tmp_path, capsys, _TWO_USED, csv_text="CH4(1),C,0,1\nCH3(2),[CH3],0,2\n")
+    assert rc == 0 and err == ""
+
+
+def test_a_surface_species_the_mechanism_uses_is_refused(tmp_path, capsys, upload_calls):
+    rc, _out, err = _go(tmp_path, capsys, "SPECIES\nCH4(1)\nSURF(3)\nEND\n", dict_text=_FIVE)
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\n")
+    assert "surface species are not supported" in err
+    assert "'SURF(3)'" in err and "Species dictionary line 14" in err
+    assert "periodic table" not in err and "Traceback" not in err
+    assert err.count("Species dictionary: ") == 1 and err.endswith(_note(3))
+    assert upload_calls == []
+
+
+def test_the_skipped_block_line_also_appears_with_a_report_and_is_not_a_problem(tmp_path, capsys, upload_calls):
+    rc, _out, err = _go(
+        tmp_path, capsys, "SPECIES\nCH4(1)\nZZ\nEND\n", csv_text="ZZ,O=O,0,2\n", dict_text=_FIVE
+    )
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\n")
+    assert err.count(_note(3)) == 1 and err.endswith(_note(3))
+    assert "SURF" not in err and "BAD(4)" not in err
+    assert upload_calls == []
+
+
+def test_the_skipped_block_line_also_appears_with_an_input_error(tmp_path, capsys, upload_calls):
+    rc, _out, err = _go(
+        tmp_path, capsys, _BAD_UNITS_MECH.replace("H2  O", "CH4(1)  CH3(2)").replace("H2 + O <=> H2 + O", "CH4(1) <=> CH3(2)"),
+        dict_text=_FIVE,
+    )
+    assert rc == 2
+    assert err.startswith("INPUT ERROR:") and err.count(_note(3)) == 1
+
+
+def test_a_malformed_block_for_a_name_the_species_map_maps_is_not_a_problem(tmp_path, capsys, upload_calls):
+    mech = "SPECIES\nO2(1)\nEND\n"
+    dict_text = "O2(1)\nmult 1\n1 O u1 p2 c0 {2,S}\n2 O u1 p2 c0 {1,S}\n\n"
+    rc, _out, err = _go(tmp_path, capsys, mech, csv_text="O2(1),O=O,0,3\n", dict_text=dict_text)
+    assert rc == 0
+    assert err == "Species dictionary: 1 block the mechanism does not use was not checked.\n"
+
+
+def test_an_unused_repeated_label_is_skipped_and_a_used_one_is_refused(tmp_path, capsys, upload_calls):
+    dict_text = _ch4("CH4(1)") + _O2_BLOCK + _O2_BLOCK
+    rc, _out, err = _go(tmp_path, capsys, "SPECIES\nCH4(1)\nEND\n", dict_text=dict_text)
+    assert rc == 0 and err == _note(2)
+    rc, _out, err = _go(tmp_path, capsys, "SPECIES\nCH4(1)\nO2(5)\nEND\n", dict_text=dict_text)
+    assert rc == 2 and "is the label of 2 blocks" in err and "'O2(5)'" in err
+
+
+def test_the_json_output_stays_pure_when_blocks_are_skipped(tmp_path, capsys, upload_calls):
+    rc, out, err = _go(tmp_path, capsys, _TWO_USED, dict_text=_FIVE, extra=("--json",))
+    assert rc == 0
+    assert "counts" in json.loads(out)
+    assert err == _note(3)
+
+
+# --- a stated multiplicity that contradicts the source that resolves the species ------------
+
+
+def test_a_lone_mult_that_contradicts_the_bath_gas_table_stops_the_run(tmp_path, capsys, upload_calls):
+    rc, out, err = _go(tmp_path, capsys, "SPECIES\nAR  ! MULT=3\nEND\n")
+    assert rc == 2 and out == ""
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\n")
+    assert "'AR'" in err and "MULT=3" in err and "bath-gas table" in err and "multiplicity 1" in err
+    assert "Unmapped" not in err and upload_calls == []
+
+
+# --- an unreadable file or a mechanism parse error is one INPUT ERROR line --------------------
+
+
+def _assert_one_input_error(rc, err, upload_calls, *fragments):
+    assert rc == 2
+    assert err.endswith("\n") and len(err.splitlines()) == 1, err
+    assert err.startswith("INPUT ERROR: ")
+    assert err.isascii() and "Traceback" not in err
+    for fragment in fragments:
+        assert fragment in err, (fragment, err)
+    assert upload_calls == []
+
+
+def _argv(tmp_path, **paths):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nCH4\nEND\n")
+    argv = [str(mech), "--dry-run"]
+    for flag, path in paths.items():
+        argv += [f"--{flag.replace('_', '-')}", str(path)]
+    return argv
+
+
+_FILE_OPTIONS = ["thermo", "transport", "species_map", "species_dict"]
+
+
+def test_a_missing_mechanism_file_is_one_input_error_line(tmp_path, capsys, upload_calls):
+    path = tmp_path / "nope.inp"
+    rc = cli.main([str(path), "--dry-run"])
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(path)), "No such file")
+
+
+@pytest.mark.parametrize("option", _FILE_OPTIONS)
+def test_a_missing_option_file_is_one_input_error_line(tmp_path, capsys, upload_calls, option):
+    path = tmp_path / "nope.txt"
+    rc = cli.main(_argv(tmp_path, **{option: path}))
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(path)), "No such file")
+
+
+def test_an_input_that_is_a_directory_is_one_input_error_line(tmp_path, capsys, upload_calls):
+    rc = cli.main([str(tmp_path), "--dry-run"])
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(tmp_path)), "directory")
+
+
+def test_a_file_that_is_not_utf8_is_one_input_error_line(tmp_path, capsys, upload_calls):
+    bad = tmp_path / "bad.inp"
+    bad.write_bytes(b"SPECIES\n\xff\xfe\nEND\n")
+    rc = cli.main([str(bad), "--dry-run"])
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(bad)), "not valid UTF-8")
+
+
+@pytest.mark.parametrize("option", _FILE_OPTIONS)
+def test_an_option_file_that_is_not_utf8_is_one_input_error_line(tmp_path, capsys, upload_calls, option):
+    bad = tmp_path / "bad.txt"
+    bad.write_bytes(b"\xc3\x28 not utf-8\n")
+    rc = cli.main(_argv(tmp_path, **{option: bad}))
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(bad)), "not valid UTF-8")
+
+
+def test_a_path_with_a_non_ascii_character_is_echoed_in_ascii(tmp_path, capsys, upload_calls):
+    path = tmp_path / "caf\u00e9.inp"
+    rc = cli.main([str(path), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(rc, err, upload_calls, ascii(str(path)))
+    assert "caf\\xe9" in err
+
+
+_PARSE_CASES = {
+    "chemkin_parse_error": "SPECIES\nH\nEND\nREACTIONS\nH<=>H2\nEND\n",
+    "float_value": "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  a b c\nEND\n",
+    "short_aux_line": "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  1 0 0\n    LOW / 1 2 /\nEND\n",
+}
+
+
+@pytest.mark.parametrize("case", sorted(_PARSE_CASES))
+def test_a_mechanism_parse_error_is_one_input_error_line(tmp_path, capsys, upload_calls, case):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(_PARSE_CASES[case])
+    rc = cli.main([str(mech), "--dry-run"])
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(mech)), "mechanism")
+
+
+def test_a_mechanism_parse_error_that_echoes_non_ascii_input_is_ascii(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nH\nEND\nREACTIONS\nH<=>caf\u00e9\nEND\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(rc, err, upload_calls, "too few tokens")
+    assert "caf\\xe9" in err
+
+
+def test_a_thermo_file_parse_error_is_one_input_error_line(tmp_path, capsys, upload_calls):
+    thermo = tmp_path / "therm.dat"
+    thermo.write_text(
+        "THERMO ALL\n   300.000  1000.000  5000.000\n"
+        "H                 TCKGENH   1               G   300.000  5000.0001000.000      1\n"
+        " 1.00000000E+00 1.01000000E+00                                              2\n"
+        " 1.05000000E+00                                                             3\n"
+        " 2.03000000E+00                                                             4\n"
+    )
+    rc = cli.main(_argv(tmp_path, thermo=thermo))
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(thermo)), "thermo")
+
+
+def test_a_transport_file_parse_error_is_one_input_error_line(tmp_path, capsys, upload_calls):
+    transport = tmp_path / "tran.dat"
+    transport.write_text("H 1 2\n")
+    rc = cli.main(_argv(tmp_path, transport=transport))
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, ascii(str(transport)), "transport", "row 1")
+
+
+def test_an_unreadable_file_stops_the_run_before_a_structure_report(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nOXY\nEND\n")  # unmapped: there would be a structure report
+    rc = cli.main([str(mech), "--dry-run", "--species-map", str(tmp_path / "nope.csv")])
+    _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, "nope.csv")

@@ -1022,7 +1022,6 @@ _VALID_SMILES = [
     "C%10CCCCCCCCC%10",
     "[H][H]",
     "[O-][N+]#N",
-    "*",
     "[CH3:1]",  # an atom-map number
     "C$C",  # a quadruple bond
     "C=C",
@@ -1196,7 +1195,7 @@ def test_the_smiles_number_check_accepts_the_edge_of_what_rdkit_stores(smiles):
 # --- an unknown element and RDKit's own logging ------------------------------------------
 
 
-@pytest.mark.parametrize("element", ["X", "R", "L", "Xx"])
+@pytest.mark.parametrize("element", ["R", "L", "Xx"])
 def test_an_unknown_element_is_a_block_problem_and_rdkit_prints_nothing(capfd, element):
     text = f"SURF(1)\n1 {element} u0 p0 c0\n\n" + _adjlist("CH4(1)", _CH4)
     _csv, rmg, problems = _collect(rmg_text=text)
@@ -1253,3 +1252,345 @@ def test_a_block_problem_names_the_line_the_block_starts_on():
     lines = [p.message.split(":", 1)[0] for p in problems]
     assert lines == ["Species dictionary line 3", "Species dictionary line 11"]
     assert [p.position for p in problems] == [3, 11]
+
+
+# === only the dictionary blocks the mechanism uses are checked ===============================
+
+_SURFACE_BLOCK = "SURF(3)\n1 X u0 p0 c0\n\n"
+# Five blocks. Line numbers: CH4(1) starts on 1, CH3(2) on 8, SURF(3) on 14, BAD(4) on 17, O2(5) on 24.
+_FIVE_BLOCKS = (
+    _adjlist("CH4(1)", _CH4)
+    + _adjlist("CH3(2)", _CH3)
+    + _SURFACE_BLOCK
+    + _adjlist("BAD(4)", _CH4, "mult 1")
+    + _adjlist("O2(5)", _O2_ATOMS)
+)
+_USED_TWO = {"CH4(1)", "CH3(2)"}
+
+
+def test_only_the_named_blocks_are_validated_and_the_rest_are_counted():
+    problems = []
+    rmg = parse_species_dictionary(_FIVE_BLOCKS, problems=problems, names=_USED_TWO)
+    assert problems == []
+    assert set(rmg) == _USED_TWO
+    assert rmg["CH3(2)"].multiplicity == 2
+    assert rmg.unchecked_blocks == 3
+
+
+def test_a_whole_dictionary_parse_checks_every_block_and_counts_none_as_unchecked():
+    problems = []
+    rmg = parse_species_dictionary(_FIVE_BLOCKS, problems=problems)
+    assert [p.name for p in problems] == ["SURF(3)", "BAD(4)"]
+    assert rmg.unchecked_blocks == 0
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(_FIVE_BLOCKS)
+    assert [p.name for p in exc.value.problems] == ["SURF(3)", "BAD(4)"]
+
+
+def test_a_named_block_is_validated_as_before():
+    problems = []
+    rmg = parse_species_dictionary(_FIVE_BLOCKS, problems=problems, names={"CH4(1)", "BAD(4)"})
+    assert [p.name for p in problems] == ["BAD(4)"]
+    assert isinstance(rmg["BAD(4)"], StructureProblem)
+    assert rmg.unchecked_blocks == 3
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(_FIVE_BLOCKS, names={"BAD(4)"})
+    assert [p.name for p in exc.value.problems] == ["BAD(4)"]
+
+
+def test_a_named_surface_block_is_refused_as_a_surface_species():
+    problems = []
+    rmg = parse_species_dictionary(_FIVE_BLOCKS, problems=problems, names={"SURF(3)"})
+    assert [p.name for p in problems] == ["SURF(3)"]
+    msg = problems[0].message
+    assert "surface species are not supported" in msg
+    assert "'SURF(3)'" in msg and "Species dictionary line 14" in msg
+    assert "periodic table" not in msg and msg.isascii()
+    assert isinstance(rmg["SURF(3)"], StructureProblem)
+
+
+def test_a_surface_site_is_refused_whatever_the_rest_of_the_block_is():
+    text = _adjlist("CO*(1)", "1 C u0 p0 c0 {2,D}\n2 O u0 p2 c0 {1,D} {3,S}\n3 X u0 p0 c0 {2,S}\n")
+    _csv, _rmg, problems = _collect(rmg_text=text)
+    assert len(problems) == 1 and "surface species are not supported" in problems[0].message
+
+
+def test_a_label_the_mechanism_does_not_use_is_skipped_even_when_it_repeats():
+    text = _O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK + _adjlist("CH4(1)", _CH4)
+    problems = []
+    rmg = parse_species_dictionary(text, problems=problems, names={"CH4(1)"})
+    assert problems == []
+    assert set(rmg) == {"CH4(1)"}
+    assert rmg.unchecked_blocks == 2  # counted once per block
+
+
+def test_a_label_the_mechanism_uses_is_refused_when_it_repeats():
+    text = _O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK + _adjlist("CH4(1)", _CH4)
+    problems = []
+    rmg = parse_species_dictionary(text, problems=problems, names={"O2(1)", "CH4(1)"})
+    assert [p.name for p in problems] == ["O2(1)"]
+    assert "lines 1 and 5" in problems[0].message
+    assert isinstance(rmg["O2(1)"], StructureProblem)
+    assert rmg.unchecked_blocks == 0
+
+
+def test_a_block_with_no_label_is_a_problem_even_when_only_some_blocks_are_named():
+    text = _adjlist("CH4(1)", _CH4) + _O2_ATOMS + "\n" + _SURFACE_BLOCK
+    problems = []
+    rmg = parse_species_dictionary(text, problems=problems, names={"CH4(1)"})
+    assert [(p.name, p.position) for p in problems] == [(None, 8)]
+    assert "no label line" in problems[0].message
+    assert rmg.unchecked_blocks == 1  # SURF(3); the label-less block is a problem, not a skip
+
+
+def test_no_names_means_nothing_is_skipped_and_an_empty_set_skips_every_block():
+    rmg = parse_species_dictionary(_adjlist("CH4(1)", _CH4) + _adjlist("CH3(2)", _CH3), names=set())
+    assert dict(rmg) == {} and rmg.unchecked_blocks == 2
+
+
+def test_the_labels_in_use_are_the_mechanism_names_the_species_map_does_not_map():
+    mech = parse_mechanism(
+        "SPECIES\nA B C\nEND\n"
+        "REACTIONS\nA + D <=> E + B  1.0 0.0 0.0\n"
+        "    F/2.0/  G/3.0/\n"
+        "H (+ I) <=> J (+ I)  1.0 0.0 0.0\n"
+        "    LOW / 1.0 0.0 0.0 /\n"
+        "END\n"
+    )
+    names = identity.dictionary_labels_in_use(mech)
+    assert {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"} <= names
+    assert "M" not in names
+    mapped = parse_species_map_csv("A,C,0,1\nB,C,0,x\nZ,C,0,1\n", problems=[])
+    assert identity.dictionary_labels_in_use(mech, mapped) == names - {"A", "B"}
+
+
+def test_a_malformed_block_for_a_name_the_species_map_maps_is_no_problem():
+    mech = parse_mechanism("SPECIES\nO2(1)\nEND\n")
+    csv_map = parse_species_map_csv("O2(1),O=O,0,3\n")
+    text = _adjlist("O2(1)", _O2_ATOMS, "mult 1")  # malformed, and the CSV row wins the name
+    problems = []
+    rmg = parse_species_dictionary(text, problems=problems, names=identity.dictionary_labels_in_use(mech, csv_map))
+    assert problems == [] and dict(rmg) == {} and rmg.unchecked_blocks == 1
+    resolved = IdentityResolver(csv_map=csv_map, rmg_dict=rmg, problems=problems).resolve_mechanism(mech)
+    assert resolved["O2(1)"].source == "csv"
+
+
+# === a lone MULT= must agree with the source that resolves the species =======================
+
+
+def _lone_mult(name, mult_text, *, csv_text=None, rmg_text=None):
+    comment = f"  ! {mult_text}" if mult_text else ""
+    mech = parse_mechanism(f"SPECIES\n{name}{comment}\nEND\n")
+    resolver = IdentityResolver(
+        csv_map=parse_species_map_csv(csv_text) if csv_text is not None else {},
+        rmg_dict=parse_species_dictionary(rmg_text) if rmg_text is not None else {},
+    )
+    return resolver, mech
+
+
+_BATH_SOURCE = "built-in bath-gas table"
+
+
+def test_a_lone_mult_that_contradicts_the_bath_gas_table_is_a_problem():
+    resolver, mech = _lone_mult("AR", "MULT=3")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [(p.name, p.source) for p in exc.value.problems] == [("AR", "comment")]
+    assert exc.value.unmapped == []
+    msg = exc.value.problems[0].message
+    assert "'AR'" in msg and "MULT=3" in msg and "structure comment" in msg and _BATH_SOURCE in msg
+    assert "multiplicity 1" in msg and msg.isascii()
+    for advice in ("should", "correct", "instead", "wrong", "try", "use "):
+        assert advice not in msg
+    with pytest.raises(IdentityResolutionError):
+        resolver.resolve_one(mech.species[0])
+
+
+def test_a_lone_mult_that_equals_the_bath_gas_multiplicity_is_accepted():
+    resolver, mech = _lone_mult("AR", "MULT=1")
+    resolved = resolver.resolve_mechanism(mech)["AR"]
+    assert (resolved.multiplicity, resolved.source) == (1, "bath_gas")
+
+
+def test_a_lone_mult_is_compared_with_a_species_map_row():
+    resolver, mech = _lone_mult("O2", "MULT=1", csv_text="O2,O=O,0,3\n")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    msg = exc.value.problems[0].message
+    assert "'O2'" in msg and "MULT=1" in msg and "species map" in msg and "multiplicity 3" in msg
+    resolver, mech = _lone_mult("O2", "MULT=3", csv_text="O2,O=O,0,3\n")
+    assert resolver.resolve_mechanism(mech)["O2"].multiplicity == 3
+
+
+def test_a_lone_mult_is_compared_with_a_dictionary_block():
+    rmg_text = _adjlist("O2(1)", _O2_ATOMS)
+    resolver, mech = _lone_mult("O2(1)", "MULT=1", rmg_text=rmg_text)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    msg = exc.value.problems[0].message
+    assert "'O2(1)'" in msg and "MULT=1" in msg and "species dictionary" in msg and "multiplicity 3" in msg
+    resolver, mech = _lone_mult("O2(1)", "MULT=3", rmg_text=rmg_text)
+    assert resolver.resolve_mechanism(mech)["O2(1)"].multiplicity == 3
+
+
+def test_a_species_map_row_is_not_a_contradiction_of_the_bath_gas_table():
+    # The row is a full statement and wins by priority: an excited argon on purpose.
+    resolver, mech = _lone_mult("AR", None, csv_text="AR,[Ar],0,3\n")
+    assert resolver.resolve_mechanism(mech)["AR"].multiplicity == 3
+    resolver, mech = _lone_mult("AR", "MULT=3", csv_text="AR,[Ar],0,3\n")
+    assert resolver.resolve_mechanism(mech)["AR"].multiplicity == 3
+
+
+@pytest.mark.parametrize("token", ["x", "0", "1.0", "-1", "3x"])
+def test_a_lone_mult_that_is_not_a_whole_number_is_a_problem(token):
+    for name in ("AR", "UNKNOWN"):
+        resolver, mech = _lone_mult(name, f"MULT={token}")
+        with pytest.raises(IdentityResolutionError) as exc:
+            resolver.resolve_mechanism(mech)
+        assert [p.name for p in exc.value.problems] == [name]
+        assert "MULT" in exc.value.problems[0].message and exc.value.unmapped == []
+
+
+def test_two_lone_mult_tokens_are_a_problem():
+    resolver, mech = _lone_mult("AR", "MULT=1 MULT=1")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert "more than one MULT= token" in exc.value.problems[0].message
+
+
+def test_a_lone_mult_does_not_resolve_an_unmapped_species_and_is_reported_once():
+    resolver, mech = _lone_mult("XYZ", "MULT=3")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert exc.value.unmapped == ["XYZ"] and exc.value.problems == []
+    assert str(exc.value).count("XYZ") == 1
+
+
+def test_a_lone_mult_is_not_compared_with_a_csv_row_that_states_none():
+    resolver, mech = _lone_mult("O2", "MULT=3", csv_text="O2,O=O\n")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [m.name for m in exc.value.missing_multiplicity] == ["O2"] and exc.value.problems == []
+
+
+# === conflicting bonds in an RMG block =======================================================
+
+_ETHENE_HEAD = "1 C u0 p0 c0 {2,%s} {3,S} {4,S}\n"
+_ETHENE_TAIL = "2 C u0 p0 c0 {1,%s} {5,S} {6,S}\n" + "".join(
+    f"{i} H u0 p0 c0 {{{c},S}}\n" for i, c in ((3, 1), (4, 1), (5, 2), (6, 2))
+)
+
+
+def _ethene(first, second):
+    return (_ETHENE_HEAD % first) + (_ETHENE_TAIL % second)
+
+
+def _bond_problem(atoms):
+    problems = []
+    parse_species_dictionary(_adjlist("BOND(1)", atoms), problems=problems)
+    assert len(problems) == 1, problems
+    msg = problems[0].message
+    assert "'BOND(1)'" in msg and "Species dictionary line 1" in msg and msg.isascii()
+    return msg
+
+
+def test_a_bond_stated_with_two_orders_is_refused():
+    msg = _bond_problem(_ethene("D", "S"))
+    assert "atoms 1 and 2" in msg and "{2,D}" in msg and "{1,S}" in msg
+    assert "atoms 1 and 2" in _bond_problem(_ethene("S", "D"))
+
+
+def test_a_bond_stated_by_one_atom_only_is_refused():
+    one_sided = _CH4_ATOMS.replace("5 H u0 p0 c0 {1,S}", "5 H u0 p0 c0")
+    msg = _bond_problem(one_sided)
+    assert "atom 1" in msg and "atom 5" in msg and "does not list" in msg
+    # The other way round: the hydrogen lists the bond, the carbon does not.
+    reverse = _CH4_ATOMS.replace("1 C u0 p0 c0 {2,S} {3,S} {4,S} {5,S}", "1 C u0 p0 c0 {2,S} {3,S} {4,S}")
+    msg = _bond_problem(reverse)
+    assert "atom 5" in msg and "atom 1" in msg and "does not list" in msg
+
+
+def test_an_atom_index_used_twice_is_refused():
+    twice = _CH4_ATOMS + "5 H u0 p0 c0 {1,S}\n" * 2  # three lines numbered 5; the extra hydrogens keep the parity
+    msg = _bond_problem(twice)
+    assert "atom index 5" in msg and "more than one atom line" in msg
+
+
+def test_the_same_partner_listed_twice_on_one_atom_is_refused():
+    twice = _CH4_ATOMS.replace("{2,S} {3,S}", "{2,S} {2,S} {3,S}")
+    msg = _bond_problem(twice)
+    assert "atom 1" in msg and "atom 2" in msg and "more than once" in msg
+
+
+def test_a_bond_conflict_is_a_problem_in_strict_mode_and_for_a_used_block():
+    text = _adjlist("BOND(1)", _ethene("D", "S")) + _adjlist("CH4(1)", _CH4)
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(text)
+    assert [p.name for p in exc.value.problems] == ["BOND(1)"]
+    problems = []
+    parse_species_dictionary(text, problems=problems, names={"BOND(1)"})
+    assert len(problems) == 1
+
+
+def test_bonds_listed_the_way_rmg_writes_them_are_accepted():
+    benzene = "".join(
+        f"{i} C u0 p0 c0 {{{(i % 6) + 1},B}} {{{(i - 2) % 6 + 1},B}} {{{i + 6},S}}\n" for i in range(1, 7)
+    ) + "".join(f"{i + 6} H u0 p0 c0 {{{i},S}}\n" for i in range(1, 7))
+    for atoms, smiles in ((benzene, "c1ccccc1"), (_ethene("D", "D"), "C=C"), (_CH4_ATOMS, "C")):
+        resolved = parse_species_dictionary(_adjlist("OK(1)", atoms))["OK(1)"]
+        assert resolved.smiles == canon(smiles)
+
+
+# === a wildcard atom is not a species ========================================================
+
+
+@pytest.mark.parametrize("smiles", ["*", "[*]", "C*", "[*:1]", "*C", "C[*]C"])
+def test_a_wildcard_atom_is_not_a_species(smiles):
+    with pytest.raises(ValueError, match=r"'X'.*wildcard atom is not a species") as exc:
+        species_from_smiles("X", smiles, multiplicity=1)
+    assert str(exc.value).isascii()
+    with pytest.raises(ValueError, match="wildcard atom is not a species"):
+        parse_species_map_csv(f"X,{smiles},0,1\n")
+    with pytest.raises(ValueError, match="wildcard atom is not a species"):
+        parse_species_map_csv(f"X,{smiles}\n")
+    with pytest.raises(ValueError, match="wildcard atom is not a species"):
+        _comment_species(f"SMILES={smiles}  MULT=1")
+
+
+def test_an_atom_map_number_is_not_a_wildcard():
+    assert species_from_smiles("X", "[CH3:1]", multiplicity=2).smiles == canon("[CH3:1]")
+
+
+def test_allow_pseudo_does_not_go_through_the_smiles_check():
+    mech = parse_mechanism("SPECIES\nLUMP*A\nEND\n")
+    resolved = IdentityResolver(allow_pseudo=True).resolve_mechanism(mech)["LUMP*A"]
+    assert (resolved.smiles, resolved.molecule_kind) == ("LUMP*A", "pseudo")
+
+
+# === a cell after the fourth in a species-map row ============================================
+
+
+@pytest.mark.parametrize(
+    "row, cell",
+    [("O2,O=O,0,3,extra", 5), ("O2,O=O,0,3,,x", 6), ("O2,O=O,0,3,x,y", 5), ("O2,O=O,0,,x", 5), ("O2,O=O,,,,,z", 7)],
+)
+def test_a_non_empty_cell_after_the_fourth_is_a_row_problem(row, cell):
+    problems = []
+    csv_map = parse_species_map_csv(row + "\n", problems=problems)
+    assert [(p.name, p.position) for p in problems] == [("O2", 1)]
+    assert isinstance(csv_map["O2"], StructureProblem)
+    msg = problems[0].message
+    assert "'O2'" in msg and "row 1" in msg and f"cell {cell}" in msg and msg.isascii()
+    with pytest.raises(IdentityResolutionError):
+        parse_species_map_csv(row + "\n")
+
+
+@pytest.mark.parametrize("row", ["O2,O=O,0,3,", "O2,O=O,0,3,,", "O2,O=O,,3,,,", "O2,O=O,0,3, ,\t,"])
+def test_trailing_empty_cells_are_accepted(row):
+    assert parse_species_map_csv(row + "\n")["O2"].multiplicity == 3
+
+
+def test_a_header_is_recognised_by_its_first_two_cells_whatever_follows():
+    for header in ("name,smiles,charge,multiplicity,notes", "Name,SMILES", "NAME, SMILES ,a,b,c,d,e"):
+        csv_map = parse_species_map_csv(header + "\nO2,O=O,0,3\n")
+        assert set(csv_map) == {"O2"}
