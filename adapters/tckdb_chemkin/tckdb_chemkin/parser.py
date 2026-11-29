@@ -362,7 +362,9 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
        value is not 0 and whose remainder is a declared name is the coefficient
        (``21-C4H9`` is 2 x ``1-C4H9``, ``01A`` is 1 x ``A``, ``222`` is 2 x ``22``
        when ``22`` is declared, and ``21.2-C4H6`` is 2 x ``1.2-C4H6`` when that is
-       declared). A run whose value is 0 is not taken. This runs before the decimal
+       declared). A run whose value is 0 is not taken (Cantera matches the longest
+       declared name first, so with both ``1A`` and ``A`` declared it reads ``01A`` as
+       0 x ``1A``, where this reads 1 x ``A``). This runs before the decimal
        refusal, so a species named ``.5H2`` makes ``1.5H2`` 1 x ``.5H2``; that is the
        rule, and no other declared name lets a decimal coefficient through, because
        a remainder such as ``.5H2`` or ``0.`` is not a declared name.

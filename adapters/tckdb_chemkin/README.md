@@ -174,11 +174,11 @@ beside a declared `21-C4H9`) is refused, and `2 1.2-C4H6` is 2 x `1.2-C4H6`. Whe
 decides the reading it matches Cantera's `ck2yaml` and RMG-Py, with these differences: a term whose
 remainder is not declared keeps its split-off leading number (both readers refuse an undeclared
 species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
-not removed (`2 H2 O` is not `2 H2O`); a term with a leading zero (`02H2`) is 2 x `H2` here and
-in Cantera when only `H2` is declared, but Cantera fails (`list index out of range`) when a
-declared name could also match part of the term, for example `02H2` with both `H2` and `2H2`
-declared, where the rules above decide here; and a coefficient of 0 (`0H2`) is refused, where
-Cantera reads it as 0 x `H2`.
+not removed (`2 H2 O` is not `2 H2O`); a term where a zero-valued prefix and a longer prefix both
+leave a declared name is read differently (Cantera matches the longest declared name first, so with
+both `1A` and `A` declared it reads `01A` as 0 x `1A`, where the zero-valued prefix is not taken
+here and `01A` is 1 x `A`); and a coefficient of 0 (`0H2`) is refused, where Cantera reads it as
+0 x `H2`. A term such as `02H2` with only `H2` declared is 2 x `H2` in both.
 
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
 coefficient field and states a species that takes part n times by listing it n times. Each side of
