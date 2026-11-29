@@ -33,15 +33,20 @@ What 0.7.15 does:
   depends on whether a section is open. The first word of the line, up to a blank or a slash and
   in any case, must be the keyword. Where no section is open (after an `END`, or before the first
   section) the line is a header when the keyword stands alone (`SITE`), or is followed directly
-  by `/` (`SITE/PT_SURFACE/`, `SITE/PT/SDEN/2.7E-9/`), or by blanks and then `SDEN` or a
-  `/name/` group (`SITE   SDEN/2.4830E-09/`, `BULK /PT_BULK/`). Any other line there that starts
-  with the word, such as a title line `Site mechanism for H2` or `Bulk gas mechanism`, is ignored
-  as any line outside a section is. Inside an open section (a surface file whose previous section
+  by a name between slashes (`SITE/PT_SURFACE/`, `SITE/PT/SDEN/2.7E-9/`; the closing slash is
+  required), or by blanks and then `SDEN` or a `/name/` group (`SITE   SDEN/2.4830E-09/`,
+  `BULK /PT_BULK/`). Any other line there that starts with the word, such as a title line `Site
+  mechanism for H2`, `Bulk gas mechanism` or `Bulk/gas mechanism`, is ignored as any line outside
+  a section is. Inside an open section (a surface file whose previous section
   has no `END`) the keyword alone is not a header: it stays a species name in a SPECIES section, a
   card in a THERMO section and a species in a reaction, as before; a line is a header there when
-  the keyword is followed directly by `/` or by blanks and a `/name/` group, or when the line has
-  the word `SDEN` after its start, a blank or a slash, in any case. In a REACTIONS section a line
-  that is a list of collider efficiencies (`SITE/2.0/`, `BULK/3.5/ H2O/6.0/`) is not a header. A
+  the keyword is followed directly by a `/name/` group or by blanks and a `/name/` group, or when
+  the line has the word `SDEN` after its start, a blank or a slash (not after `-`, `(` or `.`), in
+  any case. In a REACTIONS section a line that is a list of collider efficiencies (`SITE/2.0/`,
+  `BULK/3.5/ H2O/6.0/`) is not a header, and neither is a line of the same shape (every group
+  `name/value/` with a value written like a number) that has a value that is not a number:
+  `SITE/1.0/ AR/0.7e/` is reported as `'0.7e' is not a number`, while `SITE/PT/SDEN/2.7E-9/` and
+  `SITE/PT_SURFACE/` stay headers. A
   gas species named `SITE`, `SITEX` or `BULKY` elsewhere in a mechanism, and the word in a
   comment, are read as before. A thermo file read on its own (`therm.dat`) is not checked for the
   headers.

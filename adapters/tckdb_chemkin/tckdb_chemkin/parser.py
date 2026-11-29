@@ -59,10 +59,16 @@ _A_CONC_TOKENS = {"MOLES", "MOLECULES"}
 # A gas-phase mechanism has neither.
 _SURFACE_SECTIONS = frozenset({"SITE", "BULK"})
 # The word ``SDEN`` of a site density (``SDEN/2.4830E-09/``), as a word of its own: at the start of the
-# line or after a blank or a slash, and not the start of a longer word.
-_SITE_DENSITY_RE = re.compile(r"(?<![A-Za-z0-9_])SDEN(?![A-Za-z0-9_])", re.IGNORECASE)
+# line or after a blank or a slash (not after ``-``, ``(`` or ``.``), and not the start of a longer word.
+_SITE_DENSITY_RE = re.compile(r"(?<![^\s/])SDEN(?![A-Za-z0-9_])", re.IGNORECASE)
+# A ``/name/`` group: a name between two slashes, as the section name of ``SITE/PT_SURFACE/``.
+_SURFACE_NAME_RE = re.compile(r"/[^/]*/")
 # What may follow the keyword after blanks in a header: a ``/name/`` group or the site density.
 _SURFACE_HEADER_TAIL_RE = re.compile(r"\s+(?:/[^/]*/|SDEN(?![A-Za-z0-9_]))", re.IGNORECASE)
+# A whole line of ``name/value/`` groups whose values are written like numbers (the digits, a point, an
+# exponent letter and signs), whether or not the reader takes them for numbers: the shape of a list of
+# collider efficiencies. A value such as ``PT`` (``SITE/PT/SDEN/2.7E-9/``) is not written like a number.
+_EFFICIENCY_SHAPE_RE = re.compile(r"(?:\s*[^\s/]+\s*/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/)+\s*")
 
 
 def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
@@ -70,16 +76,19 @@ def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
 
     The first word, up to a blank or a slash and in any case, must be the keyword. Where no
     section is open the line is a header when the keyword stands alone, or is followed directly
-    by ``/`` (a name between slashes: ``SITE/PT_SURFACE/``), or by blanks and then ``SDEN`` or a
-    ``/name/`` group. Anything else that starts with the word (a title line such as ``Site
-    mechanism for H2``) is not a header and is ignored, as any line outside a section is.
+    by a name between slashes (``SITE/PT_SURFACE/``: a closing slash is required, so ``Bulk/gas
+    mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. Anything else
+    that starts with the word (a title line such as ``Site mechanism for H2``) is not a header and
+    is ignored, as any line outside a section is.
 
     Inside an open section the keyword alone stays what it was: a species named ``SITE`` in a
     SPECIES section, or a card, reaction or efficiency list that starts with the name. There a
-    line is a header when the keyword is followed directly by ``/`` or by blanks and a ``/name/``
-    group, or when the line states ``SDEN`` (so a header after a section that has no ``END`` is
-    found whatever its form). In a REACTIONS section a line that is a list of efficiencies of
-    species (``SITE/2.0/``, see :func:`_as_efficiency_list`) is not a header.
+    line is a header when the keyword is followed directly by a ``/name/`` group or by blanks and a
+    ``/name/`` group, or when the line states ``SDEN`` (so a header after a section that has no
+    ``END`` is found whatever its form). In a REACTIONS section a line that is a list of
+    efficiencies of species (``SITE/2.0/``, see :func:`_as_efficiency_list`), or has the shape of
+    one (every group ``name/value/`` with a value written like a number, so ``SITE/1.0/ AR/0.7e/``
+    is reported by the efficiency reader as a value that is not a number), is not a header.
     """
     word = re.split(r"[\s/]", stripped, maxsplit=1)[0].upper()
     if word not in _SURFACE_SECTIONS:
@@ -87,12 +96,14 @@ def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
     rest = stripped[len(word) :]
     if not rest.strip():
         return word if current is None else None
-    named = rest.startswith("/") or _SURFACE_HEADER_TAIL_RE.match(rest) is not None
+    named = _SURFACE_NAME_RE.match(rest) is not None or _SURFACE_HEADER_TAIL_RE.match(rest) is not None
     if current is None:
         return word if named else None
     if not (named or _SITE_DENSITY_RE.search(stripped)):
         return None
-    if current == "REACTIONS" and _as_efficiency_list(stripped) is not None:
+    if current == "REACTIONS" and (
+        _as_efficiency_list(stripped) is not None or _EFFICIENCY_SHAPE_RE.fullmatch(stripped)
+    ):
         return None
     return word
 
