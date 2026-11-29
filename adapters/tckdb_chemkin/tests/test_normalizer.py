@@ -293,7 +293,26 @@ def test_a_coefficient_gives_the_expected_a_units_in_each_third_body_form():
     assert h2o2.a_units == "per_s" and h2o2.falloff.low_a_units == "cm3_mol_s"
 
 
-def test_a_huge_reactant_coefficient_is_refused_before_it_is_expanded():
-    # Expanding a name a trillion times first would hang or run out of memory instead.
-    with pytest.raises(ValueError, match="Unsupported rate order 1000000000000"):
-        _norm_rxns("A B", "1000000000000A=>B  1.0 0.0 0.0\n")
+def test_a_large_reactant_coefficient_is_refused_before_it_is_expanded(monkeypatch):
+    # The order check must come first: a name repeated 20000 times is never built.
+    from tckdb_chemkin.ast import Reaction
+
+    def expanded(self):
+        raise AssertionError("the reactants were expanded before the rate order was checked")
+
+    monkeypatch.setattr(Reaction, "reactant_occurrences", property(expanded))
+    with pytest.raises(ValueError, match="Unsupported rate order 20000"):
+        _norm_rxns("A B", "20000A=>B  1.0 0.0 0.0\n")
+
+
+def test_a_reactant_coefficient_of_five_is_an_unsupported_rate_order():
+    with pytest.raises(ValueError, match="Unsupported rate order 5"):
+        _norm_rxns("A B", "5A=>B  1.0 0.0 0.0\n")
+
+
+def test_duplicate_lines_that_differ_only_in_reversibility_are_not_one_group():
+    body = "A+B<=>C  1.0 0.0 0.0\nDUP\nA+B=>C  2.0 0.0 0.0\nDUP\n"
+    reactions = _norm_rxns("A B C", body)
+    assert len(reactions) == 2
+    assert all(r.model_kind != "multi_arrhenius" for r in reactions)
+    assert [r.reversible for r in reactions] == [True, False]

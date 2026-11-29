@@ -476,6 +476,18 @@ def test_a_zero_coefficient_is_one_input_error_line_naming_the_line(tmp_path, ca
     )
 
 
+@pytest.mark.parametrize("coefficient", ["1000000000000", "32768", "9" * 5000])
+def test_a_coefficient_above_the_largest_one_tckdb_stores_is_one_input_error_line(
+    tmp_path, capsys, upload_calls, coefficient
+):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(f"SPECIES\nH2 H2O\nEND\nREACTIONS\nH2=>{coefficient}H2O  1 0 0\nEND\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    _assert_one_input_error(
+        rc, capsys.readouterr().err, upload_calls, ascii(str(mech)), "line 5", "coefficient above 32767"
+    )
+
+
 def test_a_mechanism_parse_error_that_echoes_non_ascii_input_is_ascii(tmp_path, capsys, upload_calls):
     mech = tmp_path / "chem.inp"
     mech.write_text("SPECIES\nH\nEND\nREACTIONS\nH<=>caf\u00e9\nEND\n")

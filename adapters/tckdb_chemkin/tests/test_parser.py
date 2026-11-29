@@ -561,3 +561,53 @@ def test_occurrences_repeat_each_name_by_its_coefficient():
 def test_occurrences_keep_the_written_order_and_do_not_regroup():
     rxn = parse_mechanism("SPECIES\nH O2 HO2\nEND\nREACTIONS\nH+O2+H<=>HO2  1.0 0.0 0.0\nEND\n").reactions[0]
     assert rxn.reactant_occurrences == ["H", "O2", "H"]
+
+
+# --- the largest coefficient and a declared name that starts with 0 ------------------------------
+
+
+def _one_reaction(species, equation):
+    text = f"SPECIES\n{species}\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    return parse_mechanism(text).reactions[0]
+
+
+@pytest.mark.parametrize("equation", ["A=>1000000000000B", "A=>32768B", "32768A=>B", "A=>32768 B"])
+def test_a_coefficient_above_the_largest_one_tckdb_stores_is_refused_with_the_line(equation):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError, match=r"line 5.*coefficient above 32767, the largest TCKDB stores") as exc:
+        _one_reaction("A B", equation)
+    assert str(exc.value).isascii()
+
+
+def test_the_largest_coefficient_is_read_and_not_expanded_by_the_parser():
+    rxn = _one_reaction("A B", "A=>32767B")
+    assert rxn.products == [(32767, "B")]
+
+
+@pytest.mark.parametrize("separator", ["", " "])
+@pytest.mark.parametrize("declared", ["A B", "A"])
+def test_a_coefficient_of_thousands_of_digits_is_refused_cleanly(declared, separator):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError, match=r"line 5.*coefficient above 32767") as exc:
+        _one_reaction(declared, "A=>" + "9" * 5000 + separator + "B")
+    assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("declared", ["A B", "A"])
+def test_a_coefficient_of_thousands_of_zeros_is_a_coefficient_of_zero(declared):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError, match=r"line 5.*coefficient of 0"):
+        _one_reaction(declared, "A=>" + "0" * 5000 + "B")
+
+
+def test_a_declared_name_that_starts_with_zero_wins_over_the_zero_refusal():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    assert _one_reaction("0H2 H2 X", "0H2<=>X").reactants == [(1, "0H2")]
+    assert _one_reaction("0 X", "0<=>X").reactants == [(1, "0")]
+    # With the name undeclared the term is split, and the zero is refused.
+    with pytest.raises(ChemkinParseError, match=r"coefficient of 0"):
+        _one_reaction("H2 X", "0H2<=>X")
