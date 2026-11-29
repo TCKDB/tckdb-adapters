@@ -218,3 +218,39 @@ def test_allow_pseudo_help_says_charge_and_multiplicity_are_placeholders():
     text = " ".join(cli.build_parser().format_help().split())
     assert "charge 0 and multiplicity 1" in text
     assert "placeholders" in text and "not properties of the lumped species" in text
+
+
+# --- a malformed RMG atom value or element is a reported problem, not a traceback -----------
+
+
+def test_a_negative_unpaired_count_is_an_identity_error_not_a_traceback(tmp_path, capsys, upload_calls):
+    dict_text = "BAD(1)\n1 C u-1 p0 c0\n\n"
+    rc, err = _run(tmp_path, capsys, "SPECIES\nBAD(1)\nEND\n", dict_text=dict_text)
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:")
+    assert "Traceback" not in err and "OverflowError" not in err
+    assert "BAD(1)" in err and "unpaired" in err
+    assert upload_calls == []
+
+
+def test_the_report_survives_a_bad_atom_value_beside_other_problems(tmp_path, capsys, upload_calls):
+    dict_text = "BAD(1)\n1 C u0 p0 c0 i70000\n\n"
+    rc, err = _run(tmp_path, capsys, "SPECIES\nBAD(1)\nQQQ\nEND\n", "ZZ,O=O,0,2\n", dict_text)
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 3 problems in the structure inputs:")
+    assert "Traceback" not in err and upload_calls == []
+
+
+def test_a_surface_element_is_a_reported_problem_and_rdkit_prints_no_stack(tmp_path, capfd, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nSURF(1)\nEND\n")
+    dict_path = tmp_path / "dict.txt"
+    dict_path.write_text("SURF(1)\n1 X u0 p0 c0\n\n")
+    rc = cli.main([str(mech), "--species-dict", str(dict_path), "--dry-run"])
+    err = capfd.readouterr().err
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:")
+    assert "not in the periodic table" in err
+    assert "Violation" not in err and "Stacktrace" not in err and "Traceback" not in err
+    assert len(err.splitlines()) == 3  # the header, one heading and one entry: nothing else on stderr
+    assert upload_calls == []

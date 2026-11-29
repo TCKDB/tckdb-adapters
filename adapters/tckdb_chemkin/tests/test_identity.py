@@ -5,8 +5,9 @@ import re
 from pathlib import Path
 
 import pytest
-from rdkit import Chem
+from rdkit import Chem, rdBase
 
+from tckdb_chemkin import identity
 from tckdb_chemkin.ast import SpeciesDecl
 from tckdb_chemkin.identity import (
     IdentityResolutionError,
@@ -664,7 +665,9 @@ def test_csv_charge_that_disagrees_with_the_smiles_is_refused():
     msg = str(exc.value)
     assert "'X'" in msg and "row 1" in msg
     assert "charge 1" in msg and "formal charge 0" in msg
-    assert "written in the SMILES" in msg and "left empty" in msg
+    # The message points at neither value as the one to change.
+    assert "correct whichever is wrong" in msg
+    assert "left empty" not in msg and "must be written" not in msg
     assert msg.isascii()
 
 
@@ -1057,3 +1060,196 @@ def test_every_smiles_in_the_fixtures_and_their_canonical_forms_is_accepted(rmg_
 def test_a_smiles_rdkit_cannot_read_is_still_refused_by_rdkit(smiles):
     with pytest.raises(ValueError, match="RDKit could not parse"):
         species_from_smiles("X", smiles, multiplicity=1)
+
+
+# --- a repeated label in the RMG dictionary ----------------------------------------------
+
+_O2_SINGLET_ATOMS = "1 O u0 p2 c0 {2,D}\n2 O u0 p2 c0 {1,D}\n"
+# Each block is the label, two atom lines and a blank line: block 1 starts on line 1,
+# block 2 on line 5, block 3 on line 9.
+_O2_TRIPLET_BLOCK = _adjlist("O2(1)", _O2_ATOMS)
+_O2_SINGLET_BLOCK = _adjlist("O2(1)", _O2_SINGLET_ATOMS)
+
+
+def test_a_repeated_dictionary_label_is_a_problem_not_a_silent_override():
+    _csv, rmg, problems = _collect(rmg_text=_O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK)
+    assert [(p.name, p.source) for p in problems] == [("O2(1)", "rmg_dict")]
+    msg = problems[0].message
+    assert "'O2(1)'" in msg and "lines 1 and 5" in msg and msg.isascii()
+    # Neither block is usable.
+    assert isinstance(rmg["O2(1)"], StructureProblem)
+
+
+def test_identical_repeated_blocks_are_refused_too():
+    _csv, rmg, problems = _collect(rmg_text=_O2_TRIPLET_BLOCK + _O2_TRIPLET_BLOCK)
+    assert len(problems) == 1 and "lines 1 and 5" in problems[0].message
+    assert isinstance(rmg["O2(1)"], StructureProblem)
+
+
+def test_three_blocks_with_one_label_are_one_problem():
+    text = _O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK + _O2_TRIPLET_BLOCK
+    _csv, rmg, problems = _collect(rmg_text=text)
+    assert len(problems) == 1
+    assert "lines 1, 5 and 9" in problems[0].message
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(text)
+    assert len(exc.value.problems) == 1
+
+
+def test_a_repeated_label_in_strict_mode_raises_one_error():
+    with pytest.raises(IdentityResolutionError, match=r"'O2\(1\)'.*lines 1 and 5") as exc:
+        parse_species_dictionary(_O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK)
+    assert str(exc.value).startswith("1 problem in the structure inputs:\n")
+
+
+def test_a_used_repeated_label_is_reported_once_and_not_as_unmapped_or_resolved():
+    _csv, rmg, problems = _collect(rmg_text=_O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK)
+    mech = parse_mechanism("SPECIES\nO2(1)\nEND\n")
+    for kwargs in ({"problems": problems}, {}):
+        resolver = IdentityResolver(rmg_dict=rmg, **kwargs)
+        with pytest.raises(IdentityResolutionError) as exc:
+            resolver.resolve_mechanism(mech)
+        assert exc.value.unmapped == []
+        assert len(exc.value.problems) == 1
+        assert str(exc.value).count("'O2(1)'") == 1
+        with pytest.raises(IdentityResolutionError):
+            resolver.resolve_one(mech.species[0])
+
+
+def test_an_unused_repeated_label_is_reported_when_the_resolver_has_the_problems():
+    text = _O2_TRIPLET_BLOCK + _O2_SINGLET_BLOCK + _adjlist("CH4(1)", _CH4)
+    problems = []
+    rmg_map = parse_species_dictionary(text, problems=problems)
+    resolver = IdentityResolver(rmg_dict=rmg_map, problems=problems)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(parse_mechanism("SPECIES\nCH4(1)\nEND\n"))
+    assert [p.name for p in exc.value.problems] == ["O2(1)"]
+    # A library caller that dropped the list is not blocked by an unused repeat.
+    assert set(IdentityResolver(rmg_dict=rmg_map).resolve_mechanism(parse_mechanism("SPECIES\nCH4(1)\nEND\n"))) == {
+        "CH4(1)"
+    }
+
+
+# --- an atom value outside what an atom can hold ----------------------------------------
+
+_BAD_ATOM_VALUES = [
+    ("1 C u-1 p0 c0", "unpaired"),  # RDKit raises OverflowError for a negative count
+    ("1 C u9 p0 c0", "unpaired"),
+    ("1 C u300 p0 c0", "unpaired"),  # RDKit wraps 300 to 44
+    ("1 C u99999999999999999999999 p0 c0", "unpaired"),
+    ("1 C u0 p-1 c0", "lone pairs"),
+    ("1 C u0 p9 c0", "lone pairs"),
+    ("1 C u0 p0 c+300", "charge"),  # RDKit wraps 300 to 44
+    ("1 C u0 p0 c128", "charge"),  # wraps to -128
+    ("1 C u0 p0 c-129", "charge"),  # wraps to 127
+    ("1 C u0 p0 c99999999999999999999999", "charge"),
+    ("1 C u0 p0 c0 i70000", "isotope"),  # wraps to 4464
+    ("1 C u0 p0 c0 i65536", "isotope"),  # wraps to 0
+    ("1 C u0 p0 c0 i99999999999999999999999", "isotope"),
+]
+
+
+@pytest.mark.parametrize("line, what", _BAD_ATOM_VALUES)
+def test_an_atom_value_outside_the_range_is_a_block_problem(line, what):
+    text = f"BAD(1)\n{line}\n\n" + _adjlist("CH4(1)", _CH4)
+    csv_map, rmg, problems = _collect(rmg_text=text)  # nothing is raised
+    assert [(p.name, p.source) for p in problems] == [("BAD(1)", "rmg_dict")]
+    msg = problems[0].message
+    assert "'BAD(1)'" in msg and what in msg and "outside" in msg and msg.isascii()
+    assert isinstance(rmg["BAD(1)"], StructureProblem)
+    assert rmg["CH4(1)"].multiplicity == 1  # the other block is still read
+    with pytest.raises(IdentityResolutionError) as exc:
+        parse_species_dictionary(text)
+    assert [p.name for p in exc.value.problems] == ["BAD(1)"]
+
+
+@pytest.mark.parametrize("exc_type", [OverflowError, RuntimeError, TypeError, ValueError])
+def test_any_exception_rdkit_raises_while_building_a_block_is_a_block_problem(monkeypatch, exc_type):
+    def boom(*_args, **_kwargs):
+        raise exc_type("synthetic failure")
+
+    monkeypatch.setattr("tckdb_chemkin.identity.Chem.Atom", boom)
+    _csv, rmg, problems = _collect(rmg_text=_adjlist("CH4(1)", _CH4))
+    assert [p.name for p in problems] == ["CH4(1)"]
+    assert "RDKit" in problems[0].message and problems[0].message.isascii()
+    assert isinstance(rmg["CH4(1)"], StructureProblem)
+
+
+@pytest.mark.parametrize("smiles", ["[70000C]", "[C+300]", "[C+128]", "[65536C]", "[C+99999999999]"])
+def test_a_smiles_with_an_isotope_or_charge_rdkit_would_wrap_is_refused(smiles):
+    with pytest.raises(ValueError, match=r"'X'.*(isotope|charge) .*outside"):
+        species_from_smiles("X", smiles, multiplicity=1)
+    with pytest.raises(ValueError, match=r"row 1.*(isotope|charge) .*outside"):
+        parse_species_map_csv(f"X,{smiles},,1\n")
+
+
+@pytest.mark.parametrize("smiles", ["[65535C]", "[13CH4]", "[Fe+3]", "[O-2]", "[N+](=O)[O-]", "[CH3:12]", "[Cu++]"])
+def test_a_smiles_with_an_ordinary_isotope_or_charge_is_still_accepted(smiles):
+    species_from_smiles("X", smiles, multiplicity=_any_valid_multiplicity(smiles))
+
+
+@pytest.mark.parametrize("smiles", ["[65535C]", "[C+127]", "[C-128]", "[C+++]", "[13CH4]"])
+def test_the_smiles_number_check_accepts_the_edge_of_what_rdkit_stores(smiles):
+    identity._check_smiles_text(smiles, "where")
+
+
+# --- an unknown element and RDKit's own logging ------------------------------------------
+
+
+@pytest.mark.parametrize("element", ["X", "R", "L", "Xx"])
+def test_an_unknown_element_is_a_block_problem_and_rdkit_prints_nothing(capfd, element):
+    text = f"SURF(1)\n1 {element} u0 p0 c0\n\n" + _adjlist("CH4(1)", _CH4)
+    _csv, rmg, problems = _collect(rmg_text=text)
+    err = capfd.readouterr().err
+    assert [p.name for p in problems] == ["SURF(1)"]
+    assert "not in the periodic table" in problems[0].message
+    assert "Violation" not in err and "Stacktrace" not in err
+    assert err == ""
+
+
+def test_rdkit_logs_nothing_for_other_bad_input_and_the_logger_is_restored(capfd):
+    before = rdBase.LogStatus()
+    csv_text = "A,C(,0,1\nB,C==C,0,1\nC,CC\n"  # unparsable SMILES
+    dict_text = _adjlist("VAL(1)", _C5H)  # a valence RDKit refuses
+    _csv, _rmg, problems = _collect(csv_text, dict_text)
+    with pytest.raises(ValueError, match="RDKit could not parse"):
+        species_from_smiles("X", "C(C)(C)(C)(C)C", multiplicity=1)
+    assert len(problems) == 3
+    assert capfd.readouterr().err == ""
+    assert rdBase.LogStatus() == before
+
+
+# --- unpinned behaviour -------------------------------------------------------------------
+
+
+def test_a_charge_that_disagrees_is_refused_on_a_row_with_no_multiplicity():
+    with pytest.raises(ValueError, match=r"row 1.*charge 1 disagrees with the formal charge 0"):
+        parse_species_map_csv("X,[CH3],1\n")
+    _csv_map, _rmg, problems = _collect("X,[CH3],1\n")
+    assert [p.name for p in problems] == ["X"]
+    # A matching charge on a row with no multiplicity is a missing multiplicity, not a charge problem.
+    assert isinstance(parse_species_map_csv("X,[CH3+],1\n")["X"], MissingMultiplicity)
+
+
+def test_a_smiles_with_a_tilde_is_refused():
+    # RDKit reads CC~C (a SMARTS any-bond); it is not SMILES.
+    assert Chem.MolFromSmiles("CC~C") is not None
+    with pytest.raises(ValueError, match="not part of SMILES"):
+        species_from_smiles("X", "CC~C", multiplicity=1)
+
+
+def test_a_problem_built_with_a_non_ascii_message_has_an_ascii_message():
+    problem = StructureProblem("X", "csv", "caf" + chr(0xE9) + " " + chr(0xFF23), 1)
+    assert problem.message.isascii()
+    assert problem.message == "caf\\xe9 \\uff23"
+
+
+# --- a block problem names the block's line -----------------------------------------------
+
+
+def test_a_block_problem_names_the_line_the_block_starts_on():
+    text = "\n\n" + _adjlist("LINE(2)", _CH4, "mult 1") + _O2_ATOMS + "\n"
+    _csv, _rmg, problems = _collect(rmg_text=text)
+    lines = [p.message.split(":", 1)[0] for p in problems]
+    assert lines == ["Species dictionary line 3", "Species dictionary line 10"]
+    assert [p.position for p in problems] == [3, 10]
