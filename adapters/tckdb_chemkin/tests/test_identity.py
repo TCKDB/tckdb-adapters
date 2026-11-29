@@ -1842,7 +1842,7 @@ def test_species_from_smiles_accepts_integers_and_no_charge():
 
 def test_the_non_integer_message_echoes_a_non_ascii_value_as_ascii():
     with pytest.raises(identity.StructureValueError) as exc:
-        species_from_smiles("X", "[CH3]", multiplicity="é")
+        species_from_smiles("X", "[CH3]", multiplicity="\u00e9")
     assert str(exc.value).isascii() and "\\xe9" in str(exc.value)
 
 

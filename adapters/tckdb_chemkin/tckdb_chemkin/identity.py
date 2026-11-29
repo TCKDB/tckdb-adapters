@@ -619,7 +619,7 @@ def _adjlist_to_species(
         formula = _formula_from_mol(mol)  # explicit H already present
         # Drop explicit H to the implicit-count canonical form (matches TCKDB
         # identity), but skip RemoveHs when there is no heavy atom (e.g. the H
-        # atom) — RDKit would only warn and leave it unchanged anyway.
+        # atom) -- RDKit would only warn and leave it unchanged anyway.
         has_heavy = any(a.GetAtomicNum() > 1 for a in mol.GetAtoms())
         canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
         charge = Chem.GetFormalCharge(mol)
