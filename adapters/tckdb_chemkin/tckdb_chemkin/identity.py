@@ -478,8 +478,8 @@ def species_from_smiles(
     it, because a different charge would describe a different species than the
     SMILES writes. The multiplicity is checked against the electron count at the
     charge that is sent. The SMILES may contain only characters of the SMILES
-    alphabet. ``multiplicity`` and ``charge`` must be integers (a ``bool``, a float or a string is
-    refused). ``where`` names the place the values came from in an error message.
+    alphabet. ``multiplicity`` and ``charge`` must be Python ``int`` (a ``bool``, a float, a string
+    or a numpy integer is refused). ``where`` names the place the values came from in an error message.
 
     :raises StructureValueError: (a :class:`ValueError`) for any of the above.
     """
@@ -488,7 +488,7 @@ def species_from_smiles(
         if what == "charge" and value is None:
             continue
         if not isinstance(value, int) or isinstance(value, bool):
-            raise StructureValueError(f"{where}: {what} {ascii(value)} is not a whole number.")
+            raise StructureValueError(f"{where}: {what} {ascii(value)} is not an int.")
     mol, canonical, formal_charge, formula = _read_smiles(smiles, where)
     _check_charge(charge, formal_charge, smiles, where)
     sent_charge = formal_charge
@@ -514,22 +514,24 @@ def species_from_smiles(
 # ---------------------------------------------------------------------------
 
 _ATOM_RE = re.compile(
-    r"^\s*(\d+)\s+"  # index
-    r"(?:\*\d+\s+)?"  # optional RMG atom label (*1, *2, ...): a reaction-site mark, no chemistry
+    r"^\s*([0-9]+)\s+"  # index
+    r"(?:\*[0-9]+\s+)?"  # optional RMG atom label (*1, *2, ...): a reaction-site mark, no chemistry
     r"([A-Z][a-z]?)\s+"  # element
-    r"u(-?\d+)\s+"  # unpaired electrons
-    r"p(-?\d+)\s+"  # lone pairs
-    r"c([+-]?\d+)"  # formal charge, signed as RMG writes it (c0, c+1, c-1)
-    r"(?:\s+i(\d+))?"  # optional isotope mass number (i13): carried into the SMILES
-    r"((?:\s*\{\d+,\s*[SDTQB]\})*)\s*$"  # bond list, nothing else
+    r"u(-?[0-9]+)\s+"  # unpaired electrons
+    r"p(-?[0-9]+)\s+"  # lone pairs
+    r"c([+-]?[0-9]+)"  # formal charge, signed as RMG writes it (c0, c+1, c-1)
+    r"(?:\s+i([0-9]+))?"  # optional isotope mass number (i13): carried into the SMILES
+    r"((?:\s*\{[0-9]+,\s*[SDTQB]\})*)\s*$"  # bond list, nothing else
 )
 # Any line that opens like an atom (an index, then something). Such a line is
-# an error if the parser above does not accept it, never something to skip.
+# an error if the parser above does not accept it, never something to skip. It, the
+# surface-site test and the bond-order token read no number, so they keep ``\d``: a line
+# with a digit of another script is then a malformed atom line, not an unrecognised one.
 _ATOM_LIKE_RE = re.compile(r"^\s*\d+\s+\S")
 # The keyword lines RMG's molecule adjacency-list reader accepts besides the
 # multiplicity line: ``metal <name>`` and ``facet <name>``.
 _KEYWORD_LINE_RE = re.compile(r"^\s*(?:metal|facet)\s+[A-Za-z0-9_]+\s*$")
-_BOND_RE = re.compile(r"\{(\d+),\s*([SDTQB])\}")
+_BOND_RE = re.compile(r"\{([0-9]+),\s*([SDTQB])\}")
 # An atom line whose element field is RMG's surface site, whatever follows.
 _SURFACE_ATOM_RE = re.compile(r"^\s*\d+\s+(?:\*\d*\s+)?X(?:\s|$)")
 # The order token of each ``{n,order}`` in a bond list, read loosely to name an unread order.
