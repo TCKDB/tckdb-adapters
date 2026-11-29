@@ -3,6 +3,46 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.15
+
+A surface mechanism is refused, with a message that says so. The adapter reads gas-phase
+mechanisms only; before (0.7.14) a surface mechanism was either refused for a reason that did not
+say that or accepted. Each statement below about 0.7.14 was checked by running it.
+
+What 0.7.14 did:
+
+- A surface mechanism with reactions stopped at the first `STICK` line with
+  `Unrecognised reaction aux line N: '    STICK'`. The message gives the line but does not say that
+  surface mechanisms are unsupported. `MWON` and `MWOFF` lines stopped the same way.
+- A `COV` line was taken for a list of collider efficiencies and stopped with a message about a
+  value that is not a number (`'O*(11) 0 0 -57.500' is not a number`).
+- Two kinds of surface file were accepted as gas-phase mechanisms. A `SITE` line is not a section
+  the parser knew, so it and the species under it were skipped. A file with a `SITE` section, a
+  THERMO section and no reactions (the sites only)
+  was read as a mechanism with no species and no reactions: exit code 0 and
+  `Parsed 0 species, 0 reactions.` on the command line. A file with a `SITE` section and reactions
+  none of which carries a `STICK`, `COV`, `MWON` or `MWOFF` line was read as a mechanism whose
+  reactions name species that no section declares (the sites and the adsorbates).
+
+What 0.7.15 does:
+
+- A `SITE` or `BULK` section header stops the read at its line (`Line N: ... starts a SITE section
+  of a surface mechanism; tckdb-chemkin reads gas-phase mechanisms only`). The header is the
+  keyword at the start of a line, in any case, alone or followed by `/name/` or `SDEN/.../`, where
+  no section is open; inside an open section only a line that states a site density (`SDEN/`) is a
+  header. A gas species named `SITE`, `SITEX` or `BULKY` in a SPECIES section, a THERMO card, a
+  reaction or a collider efficiency list, and the word in a comment, are read as before. A thermo
+  file read on its own (`therm.dat`) is not checked for the headers.
+- A line that starts with `STICK`, `COV`, `MWON` or `MWOFF` after a reaction line stops the read
+  with `Reaction section line N: STICK is a surface-reaction keyword; tckdb-chemkin reads gas-phase
+  mechanisms only`, whatever its case. As with `LOW` and `TROE`, these words are reserved at the
+  start of such a line; a line that is only a list of `NAME/number/` efficiencies (`STICK/2.0/`)
+  is still read as the efficiencies of a species of that name.
+- On the command line each is one `INPUT ERROR:` line and exit code 2.
+
+No payload changes for a mechanism that is read: every gas-phase mechanism that was read in 0.7.14
+is read to the same result.
+
 ## 0.7.14
 
 NASA-7 thermo cards are read by their layout, field by field, and every number of a thermo section
