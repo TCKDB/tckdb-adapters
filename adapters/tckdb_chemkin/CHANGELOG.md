@@ -3,6 +3,57 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.16
+
+The adapter says which CHEMKIN names TCKDB stores as one species, and idempotency keys no longer
+repeat for different reactions. Payload bodies do not change; idempotency keys do, so a re-import
+after this release is a new deposit. Each statement below about 0.7.15 was checked by running it.
+
+TCKDB (commit `b4224054a96869f5e3a48dde736924aadd45307f`) keys a species on the FixedH InChI of a
+bond-free skeleton of its drawing, plus charge and multiplicity, so two drawings of one delocalised
+molecule (`C=C(C)[O]` and `[CH2]C(C)=O`) are one species.
+
+What 0.7.15 did:
+
+- Two CHEMKIN names for such a pair were sent as two species with two different base keys, and
+  nothing in the output said TCKDB would store them as one.
+- The reaction key was the SMILES of the participants with every character outside `A-Za-z0-9._:-`
+  replaced by `-`, and the ordinal counted the unreplaced text. Different reactions got one key:
+  `H+C3H4=CH3+C2H2` and `H+C3H6=CH3+C2H4` (propyne and propene, acetylene and ethylene) both got
+  `mech-1:kinetics:-H--C-CC--CH3--C-C:arrhenius:0`, and so did a reversible and an irreversible
+  reaction of the same species. A key shared by two bodies is a request TCKDB cannot accept for the
+  second.
+- The reaction key left out multiplicity and charge, so the singlet and the triplet reaction of one
+  SMILES were told apart only by an ordinal that depends on the file order.
+- On a set of 54 RMG mechanisms, 29 gave repeated reaction keys (at most 4 reactions on one key).
+  Two stopped with `Idempotency key exceeds 200 characters: got 205` (and `got 201`) in the middle
+  of a run: a request is sent before the key of a later record is built, so the thermo and
+  transport records had already gone out.
+
+What 0.7.16 does:
+
+- One warning for each set of CHEMKIN names that TCKDB stores as one species, in the warnings of
+  `build_all_payloads` (a `WARN:` line on the command line, `warnings` with `--json`), whether or not
+  anything is uploaded. It names each label with its drawing, the charge, the multiplicity and the
+  identity key, and says each record is sent with its own drawing. Names with an identical SMILES
+  are reported too, a pseudo species and a drawing InChI cannot encode never. Nothing is merged,
+  dropped or regrouped. On the 54 mechanisms, 4 contain such a set, all of identical SMILES.
+- The key TCKDB uses is replicated in `tckdb_chemkin/identity_key.py`, used for the warning and for
+  idempotency keys only. `tests/test_identity_key.py` compares it with a table of keys the backend
+  produced at that commit, and with the backend function itself when `TCKDB_BACKEND_PATH` is set.
+- A species key is `<mechanism id>:<kind>:<32 hex characters of sha256 of the identity key>:m<multiplicity>`,
+  plus `:q<charge>` when the charge is not zero. A reaction key is
+  `<mechanism id>:kinetics:<digest of each participant's identity key, charge and multiplicity in
+  the order sent, with reversible and the model kind>:<ordinal>`. On the 54 mechanisms no key repeats
+  and the longest is 80 characters; the longest of 0.7.15 that did not stop a run was 145.
+  Example: the allyl radical thermo record was `mech-1:thermo:-CH2-C-C:m2` and is
+  `mech-1:thermo:898c02829da81c9fbc53a83c48a80d29:m2`.
+- Every key is computed before the first request. Two records that would share a key, or a key
+  longer than 200 characters, stop the run with a `ValueError` that names the records, in a dry run
+  too, and nothing is sent.
+- When species records still share a base key, the warning that they are keyed by their CHEMKIN
+  label now says TCKDB stores them as one species.
+
 ## 0.7.15
 
 A surface mechanism is refused, with a message that says so. The adapter reads gas-phase

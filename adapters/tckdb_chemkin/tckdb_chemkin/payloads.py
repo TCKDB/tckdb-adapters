@@ -22,6 +22,7 @@ from .ast import Mechanism, ThermoEntry, TransportEntry
 from .duplicates import duplicate_flag_warnings
 from .forms import MODEL_CHEBYSHEV
 from .identity import IdentityResolver, ResolvedSpecies
+from .identity_key import one_species_warnings
 from .normalizer import (
     NormalizedMechanism,
     NormalizedReaction,
@@ -346,7 +347,9 @@ def build_all_payloads(
     if normalized is None:
         normalized = normalize_mechanism(mech)
 
-    warnings: list[str] = duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names))
+    # CHEMKIN names TCKDB stores as one species are reported, not merged: each is sent with its own drawing.
+    warnings: list[str] = one_species_warnings(resolved)
+    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names)))
 
     thermo_payloads: list[dict] = []
     thermo_names: list[str] = []

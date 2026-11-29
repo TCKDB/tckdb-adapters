@@ -38,7 +38,7 @@ for the labels a mechanism can use (:func:`dictionary_labels_in_use`) when the p
 given them, and every block otherwise: a dictionary that also holds surface species
 serves a gas-phase mechanism, and the blocks it does not use are counted, not read.
 
-RDKit is confined to this module (the parser stays dependency-light).
+RDKit is confined to this module and :mod:`tckdb_chemkin.identity_key` (the parser stays dependency-light).
 """
 
 from __future__ import annotations

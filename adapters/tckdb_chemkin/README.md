@@ -261,6 +261,62 @@ reaction lines. A card cut short, a first line that ends in `&` (extended compos
 that is not one are refused with the line, the species and the token. An input line or field echoed
 in a thermo error is cut at 80 characters.
 
+## Species TCKDB stores as one
+
+TCKDB does not keep a species under the drawing it receives. It keys a species on the FixedH InChI
+of a bond-free skeleton of the drawing (every bond single, the charge of every atom that can take
+part in resonance dropped, radicals filling the valence that is left), plus the charge and the
+multiplicity. Two drawings of one delocalised molecule are therefore one species: `C=C(C)[O]` and
+`[CH2]C(C)=O` (acetonyl), `[CH2]C=C=C` and `C=C[C]=C` (i-C4H5), `C[C+](C)O` and `CC(C)=[OH+]`. A
+singlet and a triplet, or two charges, stay apart, and so do tautomers (`CC=O` and `C=CO`). Isotopes
+and stereo are not part of the key.
+
+When two CHEMKIN names of one mechanism are one species by that rule, the run says so, once for each
+group, in the warnings (a `WARN:` line on the command line, an entry of `warnings` with `--json`),
+whether or not anything is uploaded:
+
+```
+TCKDB stores these CHEMKIN species as one species (charge 0, multiplicity 2, identity key InChI=1/C3H5O/c1-3(2)4/h1H2,2H3): 'A' drawn as C=C(C)[O], 'B' drawn as [CH2]C(C)=O. Each record is sent with its own drawing; TCKDB files the thermo and transport records of these names on that species and reads a reaction that names any of them as a reaction of it.
+```
+
+Nothing is merged. Each name is sent with the structure its source gave, both names' thermo and
+transport records are sent (TCKDB keeps them as two records of one species), and the reactions are
+not regrouped: CHEMKIN declares them as different reactions, and summing their rates would be an
+interpretation. Names with an identical SMILES are reported too. A species TCKDB exports prints the
+drawing it stored, which is the display form of the first deposit, so an exported mechanism may name
+a species with a different SMILES than the one deposited; compare species by identity, not by text.
+
+A pseudo species has no structure, so it is never compared. A drawing the InChI library cannot
+encode has no key here and is not compared either (TCKDB falls back to a display-form SMILES that this
+adapter does not compute). The key is a replica of TCKDB's backend rule in
+`tckdb_chemkin/identity_key.py`; it mirrors TCKDB commit `b4224054a96869f5e3a48dde736924aadd45307f`,
+and it is used for this report and for the idempotency keys only, never to change a payload.
+
+The tests compare the replica with a table of keys that the backend's own function produced at that
+commit. To compare it with the function itself, point `TCKDB_BACKEND_PATH` at the `backend/` directory
+of a TCKDB checkout of that commit (or a later one), from `adapters/tckdb_chemkin`:
+
+```
+PYTHONDONTWRITEBYTECODE=1 TCKDB_BACKEND_PATH=/path/to/TCKDB/backend TCKDB_REQUIRE_BACKEND=1 \
+    python -m pytest tests/test_identity_key.py
+```
+
+Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
+CI yet, because the TCKDB revision the repository pins has no `identity_key` module; it joins CI when
+the pin reaches that commit.
+
+## Idempotency keys
+
+Every upload carries an idempotency key built from the mechanism id (`--mechanism-id`, else
+`--mechanism-name`, else the file name), the record kind and a digest of what names the record. A
+species record is named by TCKDB's identity key, its multiplicity and its charge, so two drawings of one
+species share a base key and are told apart by their CHEMKIN label. A reaction is named by the identity
+key, charge and multiplicity of each participant in the order sent, by `reversible` and by the model
+kind; reactions with one name get an ordinal. Every key is computed before the first request. If two
+records would share a key, or a key is longer than the client's 200-character limit (a long
+`--mechanism-id` can do that), the run stops with an error that names the records and nothing is sent,
+in a dry run too.
+
 ## Python API
 
 The stages are importable on their own: `parse_mechanism`,
