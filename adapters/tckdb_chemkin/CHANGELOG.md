@@ -22,22 +22,36 @@ What 0.7.14 did:
   was read as a mechanism with no species and no reactions: exit code 0 and
   `Parsed 0 species, 0 reactions.` on the command line. A file with a `SITE` section and reactions
   none of which carries a `STICK`, `COV`, `MWON` or `MWOFF` line was read as a mechanism whose
-  reactions name species that no section declares (the sites and the adsorbates).
+  reactions name species that no section declares (the sites and the adsorbates). A `SITE` or `BULK`
+  header after a section that had no `END` was read as species names (`SITE/PT/SDEN/2.7E-9/` as
+  one species, `BULK /PT_BULK/ DENSITY/2.0/` as three).
 
 What 0.7.15 does:
 
 - A `SITE` or `BULK` section header stops the read at its line (`Line N: ... starts a SITE section
-  of a surface mechanism; tckdb-chemkin reads gas-phase mechanisms only`). The header is the
-  keyword at the start of a line, in any case, alone or followed by `/name/` or `SDEN/.../`, where
-  no section is open; inside an open section only a line that states a site density (`SDEN/`) is a
-  header. A gas species named `SITE`, `SITEX` or `BULKY` in a SPECIES section, a THERMO card, a
-  reaction or a collider efficiency list, and the word in a comment, are read as before. A thermo
-  file read on its own (`therm.dat`) is not checked for the headers.
+  of a surface mechanism; tckdb-chemkin reads gas-phase mechanisms only`). What is a header
+  depends on whether a section is open. The first word of the line, up to a blank or a slash and
+  in any case, must be the keyword. Where no section is open (after an `END`, or before the first
+  section) the line is a header when the keyword stands alone (`SITE`), or is followed directly
+  by `/` (`SITE/PT_SURFACE/`, `SITE/PT/SDEN/2.7E-9/`), or by blanks and then `SDEN` or a
+  `/name/` group (`SITE   SDEN/2.4830E-09/`, `BULK /PT_BULK/`). Any other line there that starts
+  with the word, such as a title line `Site mechanism for H2` or `Bulk gas mechanism`, is ignored
+  as any line outside a section is. Inside an open section (a surface file whose previous section
+  has no `END`) the keyword alone is not a header: it stays a species name in a SPECIES section, a
+  card in a THERMO section and a species in a reaction, as before; a line is a header there when
+  the keyword is followed directly by `/` or by blanks and a `/name/` group, or when the line has
+  the word `SDEN` after its start, a blank or a slash, in any case. In a REACTIONS section a line
+  that is a list of collider efficiencies (`SITE/2.0/`, `BULK/3.5/ H2O/6.0/`) is not a header. A
+  gas species named `SITE`, `SITEX` or `BULKY` elsewhere in a mechanism, and the word in a
+  comment, are read as before. A thermo file read on its own (`therm.dat`) is not checked for the
+  headers.
 - A line that starts with `STICK`, `COV`, `MWON` or `MWOFF` after a reaction line stops the read
   with `Reaction section line N: STICK is a surface-reaction keyword; tckdb-chemkin reads gas-phase
   mechanisms only`, whatever its case. As with `LOW` and `TROE`, these words are reserved at the
-  start of such a line; a line that is only a list of `NAME/number/` efficiencies (`STICK/2.0/`)
-  is still read as the efficiencies of a species of that name.
+  start of such a line, with one exception: a line that the reader of collider efficiencies takes
+  for a list (`STICK/2.0/`, `STICK/2.0/ O2/6.0/ OH/.7`, each value a number) is still read as the
+  efficiencies of a species of that name, so `COV/H/` and `COV/H_Pt 0.0 0.0 -6000.0/` are surface
+  lines and `COV/2.0/` is not.
 - On the command line each is one `INPUT ERROR:` line and exit code 2.
 
 No payload changes for a mechanism that is read: every gas-phase mechanism that was read in 0.7.14

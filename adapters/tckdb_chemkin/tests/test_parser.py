@@ -2420,6 +2420,17 @@ def test_a_header_inside_a_section_with_no_end_is_refused_in_every_form(section,
     assert message.startswith("Line 3:")
 
 
+@pytest.mark.parametrize("density", ["SDEN/2.7E-9/", "sden/2.7e-9/", "Sden /2.7e-9/", "(SDEN/2.7E-9/)"])
+def test_a_site_density_anywhere_on_a_line_that_starts_with_the_keyword_makes_it_a_header_in_any_case(density):
+    # Not a form with `/name/` right after the keyword: only the site density marks this line.
+    _surface_refused("SPECIES\nH2\nSITE  PT  " + density + "\nEND\n", "Line 3", "SITE section")
+
+
+def test_a_word_that_merely_starts_with_sden_is_not_a_site_density():
+    mech = parse_mechanism("SPECIES\nH2\nSITE SDENSITY SDEN2\nO2\nEND\n")
+    assert mech.species_names == ["H2", "SITE", "SDENSITY", "SDEN2", "O2"]
+
+
 @pytest.mark.parametrize("name", ["SITE", "BULK", "site", "Bulk"])
 def test_a_bare_site_or_bulk_alone_on_a_line_inside_a_species_section_is_a_species(name):
     text = f"SPECIES\nH2\n{name}\nO2\nEND\n"

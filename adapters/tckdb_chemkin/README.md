@@ -110,8 +110,11 @@ and not for a range. A surface site (RMG's element `X`) is refused with the
 message "surface species are not supported", whatever its bond list looks like
 (RMG writes orders such as `vdW` there) and wherever the line sits in the block
 (RMG writes the adsorbate first and `X` last). A surface mechanism is refused as well: a `SITE`
-or `BULK` section header, or a `STICK`, `COV`, `MWON` or `MWOFF` line after a reaction, stops the read
-with a message that names the line and says tckdb-chemkin reads gas-phase mechanisms only. On any other atom a bond order that is
+or `BULK` section header (the keyword alone on a line, followed directly by `/name/`, or followed by
+blanks and `SDEN` or a `/name/` group; a title line such as `Site mechanism for H2` is not one), or a
+`STICK`, `COV`, `MWON` or `MWOFF` line after a reaction, stops the read with a message that names
+the line and says tckdb-chemkin reads gas-phase mechanisms only. A gas species named `SITE` or
+`STICK` is still read. On any other atom a bond order that is
 not `S`, `D`, `T`, `Q` or `B` is refused with a message that says the order is not
 supported. The bond lists of a
 block must agree, as RMG's own reader requires: a bond listed by one atom and not
