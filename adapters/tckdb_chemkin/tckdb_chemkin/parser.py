@@ -197,7 +197,7 @@ def _parse_species(lines: list[str]) -> list[SpeciesDecl]:
 # THERMO (NASA-7)
 # ---------------------------------------------------------------------------
 
-_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?\d+)")
+_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?[0-9]+)")
 
 
 def _parse_composition(card1: str) -> dict[str, int]:
@@ -274,7 +274,7 @@ def _parse_thermo_block(
         temps = _fortran_floats(temp_region, width=10)
         if len(temps) < 2:
             # Loose fallback: pull trailing floats from the whole line.
-            nums = re.findall(r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?", line1[45:])
+            nums = re.findall(r"[-+]?[0-9]*\.?[0-9]+(?:[EeDd][-+]?[0-9]+)?", line1[45:])
             temps = [float(x.replace("D", "E").replace("d", "e")) for x in nums[:3]]
         t_low = temps[0]
         t_high = temps[1]
@@ -322,8 +322,8 @@ _SLASH_TOKEN_RE = re.compile(r"[^/]+")
 # it) or a point and digits. Whatever follows the number, the term is refused.
 _DECIMAL_TERM_RE = re.compile(r"(?:[0-9]+\.|\.[0-9])")
 # Digits, whitespace, then a name: a coefficient written apart from its species.
-_SPACED_COEFF_RE = re.compile(r"^(\d+)\s+(\S.*)$")
-_LEADING_DIGITS_RE = re.compile(r"\d+")
+_SPACED_COEFF_RE = re.compile(r"^([0-9]+)\s+(\S.*)$")
+_LEADING_DIGITS_RE = re.compile(r"[0-9]+")
 
 
 class _TermError(ChemkinParseError):
@@ -340,32 +340,40 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
        even when a coefficient reading is also possible (``2C2H4(9)`` is the species
        of that name when it is declared). This is how Cantera's ``ck2yaml`` and
        RMG-Py read it.
-    2. A term that starts with a decimal number (digits and a point, with or without
+    2. Digits directly before text: the shortest run of leading ASCII digits whose
+       value is not 0 and whose remainder is a declared name is the coefficient
+       (``21-C4H9`` is 2 x ``1-C4H9``, ``01A`` is 1 x ``A``, ``222`` is 2 x ``22``
+       when ``22`` is declared, and ``21.2-C4H6`` is 2 x ``1.2-C4H6`` when that is
+       declared). A run whose value is 0 is not taken. This runs before the decimal
+       refusal, so a species named ``.5H2`` makes ``1.5H2`` 1 x ``.5H2``; that is the
+       rule, and no other declared name lets a decimal coefficient through, because
+       a remainder such as ``.5H2`` or ``0.`` is not a declared name.
+    3. A term that starts with a decimal number (digits and a point, with or without
        digits after it, or a point and digits: ``1.5``, ``10.``, ``.5``, ``0.5 O2``,
-       ``1.5H2``) has a non-integer coefficient or is no species, and is refused.
-       This runs before the coefficient split of step 4, so ``21.2-C4H6`` is refused
-       even when ``1.2-C4H6`` is declared (``1.2-C4H6`` alone is step 1, and
-       ``2 1.2-C4H6`` is step 3).
-    3. Digits, whitespace and a name: the digits are the coefficient. When the
+       ``1.5H2``, ``2.5 1.2-C4H6``) has a non-integer coefficient or is no species,
+       and is refused.
+    4. Digits, whitespace and a name: the digits are the coefficient. When the
        digits joined to the name spell a declared species (``2 1-C4H9`` with
        ``21-C4H9`` declared), the file does not say which is meant and the term is
        refused, because Cantera and RMG-Py remove the space and would read the
-       joined name.
-    4. A term that starts with digits: the shortest run of leading digits whose
-       value is not 0 and whose remainder is a declared name is the coefficient
-       (``21-C4H9`` is 2 x ``1-C4H9``, ``01A`` is 1 x ``A`` and ``222`` is 2 x
-       ``22`` when ``22`` is declared). A run whose value is 0 is not taken as the
-       coefficient while another run leaves a declared name. When no run does, and
-       the digits are followed by text, the longest run is the coefficient and the
-       rest the name, as it always was (so ``0H2`` is 0 x ``H2``); a term of only
-       digits stays whole.
-    5. Anything else (including digits with nothing declared) is one species with
-       coefficient 1.
+       joined name. (``2 1.2-C4H6`` is 2 x ``1.2-C4H6``.)
+    5. A term that starts with digits and has text after them, with no declared
+       remainder: the longest run is the coefficient and the rest the name, as it
+       always was (so ``0H2`` is 0 x ``H2``).
+    6. Anything else, including a term of only digits and a term that starts with a
+       non-ASCII digit, is one species with coefficient 1.
 
     Only slicing and ``re`` are used, so nothing here can raise ``IndexError``.
     """
     if tok in declared:
         return 1, tok
+    run = _LEADING_DIGITS_RE.match(tok)
+    if run:
+        # A term of only digits can split too (222 is 2 x 22 when 22 is declared), but
+        # never leaves an empty name.
+        for k in range(1, min(run.end(), len(tok) - 1) + 1):
+            if tok[k:] in declared and int(tok[:k]) != 0:
+                return int(tok[:k]), tok[k:]
     if _DECIMAL_TERM_RE.match(tok):
         raise _TermError(
             f"the term {ascii(tok)} starts with a decimal number, a non-integer "
@@ -381,15 +389,8 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
                 f"{ascii(digits + name)}; the file does not say which is meant"
             )
         return int(digits), name
-    run = _LEADING_DIGITS_RE.match(tok)
-    if run:
-        # A term of only digits can split too (222 is 2 x 22 when 22 is declared), but
-        # never leaves an empty name.
-        for k in range(1, min(run.end(), len(tok) - 1) + 1):
-            if tok[k:] in declared and int(tok[:k]) != 0:
-                return int(tok[:k]), tok[k:]
-        if run.end() < len(tok):
-            return int(run.group()), tok[run.end() :].strip()
+    if run and run.end() < len(tok):
+        return int(run.group()), tok[run.end() :].strip()
     return 1, tok
 
 

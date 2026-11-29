@@ -265,15 +265,53 @@ def test_a_declared_name_with_a_point_wins_over_the_decimal_refusal():
     assert reactants == [(2, "1.2-C4H6")]
 
 
-def test_a_coefficient_before_a_declared_name_with_a_point_is_a_decimal_term_and_refused():
-    # 21.2-C4H6 starts with the decimal 21.2, and the decimal check runs before the
-    # coefficient split, so the term is refused although 2 x 1.2-C4H6 is also a reading.
+def test_a_coefficient_directly_before_a_declared_name_with_a_point():
+    # The declared remainder 1.2-C4H6 decides the reading before the decimal check.
+    reactants, _ = _terms("1.2-C4H6 X", "21.2-C4H6<=>X")
+    assert reactants == [(2, "1.2-C4H6")]
+
+
+def test_a_decimal_coefficient_before_a_declared_name_with_a_point_is_refused():
     from tckdb_chemkin.parser import ChemkinParseError
 
-    text = "SPECIES\n1.2-C4H6 X\nEND\nREACTIONS\n21.2-C4H6<=>X  1.0 0.0 0.0\nEND\n"
-    with pytest.raises(ChemkinParseError, match=r"line 5.*'21.2-C4H6'") as exc:
+    text = "SPECIES\n1.2-C4H6 X\nEND\nREACTIONS\n2.5 1.2-C4H6<=>X  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 5.*'2.5 1.2-C4H6'") as exc:
         parse_mechanism(text)
     assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize(
+    "term",
+    ["1.5H2", "0.5 O2", ".5H2", "2.H2", "10.O2", "1.5", ".5", "1.", "10.", "0.5H2", "21.5O2"],
+)
+def test_no_decimal_coefficient_gets_through_when_the_plain_names_are_declared(term):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = f"SPECIES\nH2 O2 X\nEND\nREACTIONS\n{term}<=>X  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 5"):
+        parse_mechanism(text)
+
+
+def test_a_declared_name_that_starts_with_a_point_makes_a_decimal_term_a_coefficient_and_name():
+    # The rule, not an accident: 1.5H2 is 1 x .5H2 when a species is literally named .5H2.
+    reactants, _ = _terms(".5H2 X", "1.5H2<=>X")
+    assert reactants == [(1, ".5H2")]
+
+
+@pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
+def test_a_term_that_starts_with_a_non_ascii_digit_is_an_ordinary_name(digit):
+    # Not split as a coefficient, even when the remainder is a declared name.
+    reactants, _ = _terms("H2 X", f"{digit}H2<=>X")
+    assert reactants == [(1, f"{digit}H2")]
+    reactants, _ = _terms("H2 X", f"{digit} H2<=>X")
+    assert reactants == [(1, f"{digit} H2")]
+    reactants, _ = _terms("X", f"{digit}H2<=>X")
+    assert reactants == [(1, f"{digit}H2")]
+
+
+def test_a_non_ascii_digit_after_ascii_digits_is_part_of_the_name():
+    reactants, _ = _terms("X", "2\u0661H2<=>X")
+    assert reactants == [(2, "\u0661H2")]
 
 
 def test_an_undeclared_digit_leading_term_splits_as_before():

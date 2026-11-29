@@ -23,13 +23,16 @@ both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H
   readers refuse an undeclared species); a non-integer coefficient is refused (Cantera reads
   it); whitespace inside a term is not removed (`2 H2 O` is not `2 H2O`); a term with a leading
   zero (`02H2`, `0H2`) is read by the rules above, where Cantera does not read it.
+- Only ASCII digits are read as a coefficient: a term that starts with an Arabic-indic or
+  fullwidth digit is an ordinary name with coefficient 1. It used to be split as a coefficient.
 - SPECIES is read before REACTIONS, whatever the order of the blocks in the file.
 - A term that starts with a decimal number (`0.5 O2`, `1.5H2`, `1.5`, `.5`, `1.`, `10.`) is
   refused with the line number and the term, unless the whole term is a declared name (a
-  species `1.2-C4H6` is read as that species). It used to be read as a species named `.5 O2`
+  species `1.2-C4H6` is read as that species, and `21.2-C4H6` is 2 x `1.2-C4H6` because the
+  remainder after the coefficient is declared). It used to be read as a species named `.5 O2`
   or `.5H2` (the digit before the point taken as the coefficient), `1.5` as 1 x `.5` and `10.`
-  as 10 x `.`. A coefficient written before such a name with no space
-  (`21.2-C4H6`) starts with a decimal number and is refused as well.
+  as 10 x `.`. The declared-remainder reading comes first, so a species literally named `.5H2`
+  makes `1.5H2` 1 x `.5H2`.
 - A declared species whose name is `M` preceded by digits (`2M`) is that species. It used to be
   read as 2 x `M` and marked a third body; it no longer does.
 - A coefficient written with a space (`2 1-C4H9`) is refused when the joined text (`21-C4H9`) is
