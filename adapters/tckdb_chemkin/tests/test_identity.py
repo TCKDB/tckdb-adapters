@@ -1442,13 +1442,17 @@ def test_a_species_map_row_is_not_a_contradiction_of_the_bath_gas_table():
 
 
 @pytest.mark.parametrize("token", ["x", "0", "1.0", "-1", "3x"])
-def test_a_lone_mult_that_is_not_a_whole_number_is_a_problem(token):
-    for name in ("AR", "UNKNOWN"):
-        resolver, mech = _lone_mult(name, f"MULT={token}")
-        with pytest.raises(IdentityResolutionError) as exc:
-            resolver.resolve_mechanism(mech)
-        assert [p.name for p in exc.value.problems] == [name]
-        assert "MULT" in exc.value.problems[0].message and exc.value.unmapped == []
+def test_a_lone_mult_that_is_not_a_whole_number_is_a_problem_when_a_source_resolves_the_species(token):
+    resolver, mech = _lone_mult("AR", f"MULT={token}")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["AR"]
+    assert "MULT" in exc.value.problems[0].message and exc.value.unmapped == []
+    # A species map row and a dictionary block are sources too.
+    resolver, mech = _lone_mult("O2", f"MULT={token}", csv_text="O2,O=O,0,3\n")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["O2"]
 
 
 def test_two_lone_mult_tokens_are_a_problem():
@@ -1594,3 +1598,107 @@ def test_a_header_is_recognised_by_its_first_two_cells_whatever_follows():
     for header in ("name,smiles,charge,multiplicity,notes", "Name,SMILES", "NAME, SMILES ,a,b,c,d,e"):
         csv_map = parse_species_map_csv(header + "\nO2,O=O,0,3\n")
         assert set(csv_map) == {"O2"}
+
+
+# === a lone MULT= resolves nothing, so it matters only beside a source that resolves the species ===
+
+_PSEUDO_IDENTITY = {"molecule_kind": "pseudo", "smiles": "QQ", "charge": 0, "multiplicity": 1}
+
+
+@pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2", "MULT=0", "mult=-1"])
+def test_a_lone_mult_in_any_form_leaves_an_unmapped_species_unmapped(comment):
+    resolver, mech = _lone_mult("QQ", comment)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert exc.value.unmapped == ["QQ"]
+    assert exc.value.problems == [] and exc.value.missing_multiplicity == []
+    text = str(exc.value)
+    assert text.count("QQ") == 1 and "Unmapped species" in text
+    assert "Structure comments" not in text and text.startswith("1 problem in the structure inputs:")
+
+
+@pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2", "MULT=3"])
+def test_a_lone_mult_in_any_form_is_ignored_for_a_pseudo_species(comment):
+    resolver, mech = _lone_mult("QQ", comment)
+    resolver.allow_pseudo = True
+    resolved = resolver.resolve_mechanism(mech)["QQ"]
+    assert resolved.source == "pseudo" and resolved.identity_payload() == _PSEUDO_IDENTITY
+    assert resolver.resolve_one(mech.species[0]).identity_payload() == _PSEUDO_IDENTITY
+
+
+# === a surface site is a surface species whatever its bond list looks like ====================
+
+
+@pytest.mark.parametrize("order", ["vdW", "0", "H", "R", "1.5", "S", "D"])
+def test_an_x_atom_gets_the_surface_message_whatever_its_bond_order(order):
+    text = f"SURF(1)\n1 X u0 p0 c0 {{2,{order}}}\n2 C u0 p0 c0 {{1,{order}}}\n\n" + _adjlist("CH4(1)", _CH4)
+    problems = []
+    parse_species_dictionary(text, problems=problems)
+    assert [p.name for p in problems] == ["SURF(1)"]
+    msg = problems[0].message
+    assert "surface species are not supported" in msg and "'SURF(1)'" in msg
+    assert "Species dictionary line 1" in msg and "Malformed" not in msg and msg.isascii()
+    # Only a block the mechanism uses is read.
+    skipped = []
+    rmg = parse_species_dictionary(text, problems=skipped, names={"CH4(1)"})
+    assert skipped == [] and rmg.unchecked_blocks == 1
+
+
+def test_a_labelled_x_atom_and_one_after_other_atoms_get_the_surface_message():
+    for atoms in ("1 *1 X u0 p0 c0 {2,vdW}\n", "1 C u0 p0 c0 {2,S}\n2 X u0 p0 c0 {1,vdW}\n"):
+        problems = []
+        parse_species_dictionary(_adjlist("SURF(1)", atoms), problems=problems)
+        assert len(problems) == 1 and "surface species are not supported" in problems[0].message
+
+
+def test_an_element_that_only_starts_with_x_is_not_a_surface_site():
+    # Xe is xenon: an ordinary element.
+    resolved = parse_species_dictionary(_adjlist("Xe(1)", "1 Xe u0 p4 c0\n"))["Xe(1)"]
+    assert resolved.smiles == canon("[Xe]")
+
+
+@pytest.mark.parametrize("order", ["vdW", "0", "H", "1.5"])
+def test_a_bond_order_the_adapter_does_not_read_is_a_clear_problem_on_any_other_atom(order):
+    text = _adjlist("BOND(1)", f"1 C u0 p0 c0 {{2,{order}}}\n2 C u0 p0 c0 {{1,{order}}}\n")
+    problems = []
+    parse_species_dictionary(text, problems=problems)
+    assert [p.name for p in problems] == ["BOND(1)"]
+    msg = problems[0].message
+    assert "Malformed adjacency-list atom line" in msg and f"'{order}'" in msg
+    assert "bond order" in msg and "not supported" in msg and msg.isascii()
+    assert "surface" not in msg
+
+
+def test_an_atom_bonded_to_itself_is_a_block_problem_with_its_own_message():
+    problems = []
+    rmg = parse_species_dictionary(_adjlist("SELF(1)", "1 H u0 p0 c0 {1,S}\n"), problems=problems)
+    assert [p.name for p in problems] == ["SELF(1)"]
+    assert "atom 1 has a bond to atom 1, which is itself" in problems[0].message
+    assert isinstance(rmg["SELF(1)"], StructureProblem)
+
+
+# === a zero-padded number is not outside a range ================================================
+
+
+@pytest.mark.parametrize("line, what", [("1 C u0 p0 c0 i0000002", "isotope"), ("1 C u0 p0 c+0000002", "charge"),
+                                       ("1 C u00000001 p0 c0", "unpaired")])
+def test_a_zero_padded_atom_value_is_refused_for_its_digits_and_not_for_a_range(line, what):
+    problems = []
+    parse_species_dictionary(f"PAD(1)\n{line}\n\n", problems=problems)
+    msg = problems[0].message
+    assert what in msg and "too many digits" in msg and "outside" not in msg and msg.isascii()
+
+
+@pytest.mark.parametrize("smiles, what", [("[0000013C]", "isotope"), ("[C+0000002]", "charge")])
+def test_a_zero_padded_smiles_number_is_refused_for_its_digits_and_not_for_a_range(smiles, what):
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=1)
+    msg = str(exc.value)
+    assert what in msg and "too many digits" in msg and "outside" not in msg
+
+
+def test_a_number_beyond_the_range_still_says_outside_the_range():
+    with pytest.raises(ValueError, match=r"isotope .*outside the range 0 to 65535"):
+        species_from_smiles("X", "[70000C]", multiplicity=1)
+    with pytest.raises(ValueError, match=r"isotope .*outside the range 0 to 65535"):
+        species_from_smiles("X", "[00070000C]", multiplicity=1)

@@ -131,3 +131,11 @@ def test_units_header_kcal_molecules():
     mech = parse_mechanism(read("units_kcal.inp"))
     assert mech.ea_units == "KCAL/MOLE"
     assert mech.a_conc_basis == "MOLECULES"
+
+
+def test_a_keyword_line_with_too_few_values_is_a_parse_error_naming_the_line():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  1 0 0\n    LOW / 1 2 /\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 6.*'LOW / 1 2 /'"):
+        parse_mechanism(text)

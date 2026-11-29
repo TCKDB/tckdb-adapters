@@ -500,3 +500,52 @@ def test_an_unreadable_file_stops_the_run_before_a_structure_report(tmp_path, ca
     mech.write_text("SPECIES\nOXY\nEND\n")  # unmapped: there would be a structure report
     rc = cli.main([str(mech), "--dry-run", "--species-map", str(tmp_path / "nope.csv")])
     _assert_one_input_error(rc, capsys.readouterr().err, upload_calls, "nope.csv")
+
+
+# --- a lone MULT= on a species no source resolves, with and without --allow-pseudo -----------
+
+
+@pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2"])
+def test_a_lone_mult_on_an_unmapped_species_is_reported_as_unmapped_once(tmp_path, capsys, upload_calls, comment):
+    rc, out, err = _go(tmp_path, capsys, f"SPECIES\nQQ  ! {comment}\nEND\n")
+    assert rc == 2 and out == ""
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\nUnmapped species")
+    assert err.count("QQ") == 1 and "Structure comments" not in err
+    assert upload_calls == []
+
+
+@pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2"])
+def test_a_lone_mult_on_an_unmapped_species_is_ignored_with_allow_pseudo(tmp_path, capsys, upload_calls, comment):
+    rc, out, err = _go(tmp_path, capsys, f"SPECIES\nQQ  ! {comment}\nEND\n", extra=("--allow-pseudo",))
+    assert rc == 0 and err == ""
+    assert "Parsed 1 species" in out and len(upload_calls) == 1
+
+
+def test_an_invalid_lone_mult_on_a_resolved_species_is_still_a_problem(tmp_path, capsys, upload_calls):
+    rc, _out, err = _go(tmp_path, capsys, "SPECIES\nAR  ! MULT=abc\nEND\n", extra=("--allow-pseudo",))
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\nStructure comments:")
+    assert "'AR'" in err and "MULT" in err
+
+
+# --- a surface site with a bond order the adapter does not read -----------------------------
+
+
+def test_a_surface_site_with_a_vdw_bond_gets_the_surface_message(tmp_path, capsys, upload_calls):
+    dict_text = "SURF(1)\n1 X u0 p0 c0 {2,vdW}\n2 C u0 p0 c0 {1,vdW}\n\n"
+    rc, _out, err = _go(tmp_path, capsys, "SPECIES\nSURF(1)\nEND\n", dict_text=dict_text)
+    assert rc == 2
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\n")
+    assert "surface species are not supported" in err and "Malformed" not in err
+
+
+# --- an IndexError from the parser names the line --------------------------------------------
+
+
+def test_a_keyword_line_with_too_few_values_names_the_line_and_its_text(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(_PARSE_CASES["short_aux_line"])
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "line 6", "'LOW / 1 2 /'")
+    assert "list index out of range" not in err
