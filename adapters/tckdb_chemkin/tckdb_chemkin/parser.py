@@ -344,10 +344,13 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
        value is not 0 and whose remainder is a declared name is the coefficient
        (``21-C4H9`` is 2 x ``1-C4H9``, ``01A`` is 1 x ``A``, ``222`` is 2 x ``22``
        when ``22`` is declared, and ``21.2-C4H6`` is 2 x ``1.2-C4H6`` when that is
-       declared). A run whose value is 0 is not taken. This runs before the decimal
-       refusal, so a species named ``.5H2`` makes ``1.5H2`` 1 x ``.5H2``; that is the
-       rule, and no other declared name lets a decimal coefficient through, because
-       a remainder such as ``.5H2`` or ``0.`` is not a declared name.
+       declared). A run whose value is 0 is not taken, so when a zero-valued prefix and
+       a longer prefix both leave a declared name the longer is used (``01A`` is 1 x
+       ``A`` when ``A`` and ``1A`` are declared); Cantera 3.2 takes the zero-valued
+       prefix there and reads 0 x ``1A``. This runs before the decimal refusal, so
+       any declared name that starts with a point lets a decimal term through: a
+       species named ``.5H2`` makes ``1.5H2`` 1 x ``.5H2``, and ``.A`` makes ``1.A``
+       1 x ``.A``. That is the rule.
     3. A term that starts with a decimal number (digits and a point, with or without
        digits after it, or a point and digits: ``1.5``, ``10.``, ``.5``, ``0.5 O2``,
        ``1.5H2``, ``2.5 1.2-C4H6``) has a non-integer coefficient or is no species,

@@ -21,8 +21,12 @@ both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H
 - Where a declared name decides the reading, it matches Cantera's `ck2yaml` and RMG-Py. The
   differences: a term whose remainder is not declared keeps its split-off leading number (both
   readers refuse an undeclared species); a non-integer coefficient is refused (Cantera reads
-  it); whitespace inside a term is not removed (`2 H2 O` is not `2 H2O`); a term with a leading
-  zero (`02H2`, `0H2`) is read by the rules above, where Cantera does not read it.
+  it); whitespace inside a term is not removed (`2 H2 O` is not `2 H2O`); where a zero-valued
+  prefix and a longer prefix both leave a declared name, the zero-valued prefix is skipped here
+  (`01A` is 1 x `A` when `A` and `1A` are both declared, `02H2` is 2 x `H2` when `H2` and `2H2`
+  are) and taken by Cantera 3.2, which reads 0 x `1A` and 0 x `2H2` (RMG-Py was not run for this
+  case). Where only one reading leaves a declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2`
+  and `0H2` is 0 x `H2`).
 - Only ASCII digits are read as a coefficient: a term that starts with an Arabic-indic or
   fullwidth digit is an ordinary name with coefficient 1. It used to be split as a coefficient.
 - SPECIES is read before REACTIONS, whatever the order of the blocks in the file.
@@ -53,8 +57,8 @@ both `2C2H4(9)` and `C2H4(9)` declared, `2C2H4(9)` was silently read as two `C2H
   efficiency (`AR/1.0D0/`), as it already was in the slash lists of `LOW`, `TROE`, `SRI`,
   `REV`, `PLOG` and `CHEB`. Those inputs used to be refused, so a mechanism written with `D`
   exponents now parses.
-- The payloads of a reaction with such a term change, so a re-upload of such a mechanism is
-  recorded by TCKDB as a new deposit.
+- The payload of a reaction with a species whose name starts with a digit changes, and so does
+  its idempotency key, so a re-upload of such a mechanism is recorded by TCKDB as a new deposit.
 
 ## 0.7.11
 

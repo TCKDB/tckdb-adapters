@@ -173,8 +173,11 @@ beside a declared `21-C4H9`) is refused, and `2 1.2-C4H6` is 2 x `1.2-C4H6`. Whe
 decides the reading it matches Cantera's `ck2yaml` and RMG-Py, with these differences: a term whose
 remainder is not declared keeps its split-off leading number (both readers refuse an undeclared
 species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
-not removed (`2 H2 O` is not `2 H2O`); and a term with a leading zero (`02H2`, `0H2`) is read by the
-rules above, where Cantera does not read it.
+not removed (`2 H2 O` is not `2 H2O`); and where a zero-valued prefix and a longer prefix both
+leave a declared name, the zero-valued prefix is skipped here (`01A` is 1 x `A` when `A` and `1A`
+are both declared, `02H2` is 2 x `H2` when `H2` and `2H2` are) and taken by Cantera 3.2, which
+reads 0 x `1A` and 0 x `2H2` (RMG-Py was not run for this case). Where only one reading leaves a
+declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2` and `0H2` is 0 x `H2`).
 
 A number on a reaction line (a rate parameter, a value between slashes, a collider efficiency) is
 a plain decimal number in ASCII: an optional sign, digits with an optional decimal point, and an
