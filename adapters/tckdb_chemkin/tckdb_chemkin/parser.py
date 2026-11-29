@@ -197,7 +197,7 @@ def _parse_species(lines: list[str]) -> list[SpeciesDecl]:
 # THERMO (NASA-7)
 # ---------------------------------------------------------------------------
 
-_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?[0-9]+)")
+_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?\d+)")
 
 
 def _parse_composition(card1: str) -> dict[str, int]:
@@ -274,7 +274,7 @@ def _parse_thermo_block(
         temps = _fortran_floats(temp_region, width=10)
         if len(temps) < 2:
             # Loose fallback: pull trailing floats from the whole line.
-            nums = re.findall(r"[-+]?[0-9]*\.?[0-9]+(?:[EeDd][-+]?[0-9]+)?", line1[45:])
+            nums = re.findall(r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?", line1[45:])
             temps = [float(x.replace("D", "E").replace("d", "e")) for x in nums[:3]]
         t_low = temps[0]
         t_high = temps[1]
