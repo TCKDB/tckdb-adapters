@@ -931,7 +931,7 @@ def test_a_first_line_with_fewer_than_two_temperatures_is_refused_with_the_line(
 
 def test_a_non_number_in_a_coefficient_line_names_the_line_and_species():
     lines = _coefficient_lines()
-    lines[1] = lines[1][:15] + "   1.0x00000E+00" + lines[1][30:]
+    lines[1] = lines[1][:15] + " 1.0x00000E+00" + lines[1][30:]
     message = _unreadable(
         _thermo_text(_first_line(name="BAD"), *lines), "Thermo section line 5", "'BAD'", "NASA-7 card"
     )
