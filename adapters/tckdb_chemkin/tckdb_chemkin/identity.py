@@ -295,7 +295,7 @@ class ResolvedSpecies:
     charge: int
     multiplicity: int
     formula: dict[str, int]
-    source: str  # "csv" | "rmg_dict" | "comment" | "bath_gas"
+    source: str  # "csv" | "rmg_dict" | "comment" | "bath_gas" | "pseudo"
     molecule_kind: str = "molecule"
 
     def identity_payload(self) -> dict:
@@ -342,24 +342,24 @@ def _formula_from_mol(mol: Chem.Mol) -> dict[str, int]:
 _SMILES_ALPHABET_GROUPS = (
     # Element symbols, aromatic atoms (c, n, o, s), the H of a hydrogen count and the
     # chirality classes (@TH, @SP, @OH are letters after '@').
-    (frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"), "letters"),
+    frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"),
     # Ring-closure numbers, isotope mass numbers, hydrogen counts, charge magnitudes and
     # atom-map numbers.
-    (frozenset("0123456789"), "digits"),
+    frozenset("0123456789"),
     # '[' ']' bracket an atom; '(' ')' bracket a branch.
-    (frozenset("[]()"), "brackets"),
+    frozenset("[]()"),
     # '=' '#' '$' ':' are the double, triple, quadruple and aromatic bonds (':' also
     # prefixes an atom-map number); '-' is the single bond and the negative charge;
     # '/' '\' are the directional bonds of double-bond stereo; '.' separates components.
-    (frozenset("=#$:-/\\."), "bonds"),
+    frozenset("=#$:-/\\."),
     # '@' is tetrahedral chirality; '+' is the positive charge; '%' opens a two-digit
     # ring closure. '*' (the unspecified atom) is not here: a wildcard atom is not a species.
-    (frozenset("@+%"), "atom and ring markers"),
+    frozenset("@+%"),
     # '<' and '>' appear only in the dative bond, '->' or '<-', which RDKit reads and
     # also writes in its canonical SMILES for a donor-acceptor complex.
-    (frozenset("<>"), "dative bond"),
+    frozenset("<>"),
 )
-_SMILES_ALPHABET = frozenset().union(*(chars for chars, _ in _SMILES_ALPHABET_GROUPS))
+_SMILES_ALPHABET = frozenset().union(*_SMILES_ALPHABET_GROUPS)
 
 
 def _check_smiles_text(smiles: str, where: str) -> None:
@@ -534,7 +534,7 @@ def _adjlist_to_species(
     label = f"Species {ascii(name)} (species dictionary)"
     rw = Chem.RWMol()
     idx_map: dict[int, int] = {}
-    parsed: list[tuple[int, int, list[tuple[int, str]]]] = []
+    parsed: list[tuple[int, list[tuple[int, str]]]] = []
     total_u = 0
 
     for line in atom_lines:
@@ -573,12 +573,12 @@ def _adjlist_to_species(
             atom.SetNumRadicalElectrons(u)
             atom.SetNoImplicit(True)
             idx_map[idx] = rw.AddAtom(atom)
-        parsed.append((idx, u, bonds))
+        parsed.append((idx, bonds))
 
     # The bond lists must agree, as RMG's own reader requires: every bond is stated by both
     # atoms, with one order, and once per atom. Nothing is resolved by position.
     listed: dict[int, dict[int, str]] = {}
-    for idx, _u, bonds in parsed:
+    for idx, bonds in parsed:
         mine: dict[int, str] = {}
         for other, btype in bonds:
             if other not in idx_map or other == idx:
@@ -801,8 +801,9 @@ def parse_species_dictionary(
     mistyped multiplicity line cannot be dropped. A block with no label line is
     refused, and so is a block with a label and no atom line (a name the mechanism
     uses never falls through to a lower source). A surface site (RMG's element
-    ``X``) is refused wherever it sits in the block: surface species are not supported. The bond lists of a block must agree: each bond is listed by
-    both atoms, with one order, once per atom, and each atom index is used once.
+    ``X``) is refused wherever it sits in the block: surface species are not supported.
+    The bond lists of a block must agree: each bond is listed by both atoms, with one
+    order, once per atom, and each atom index is used once.
 
     One invalid block does not stop the others from being checked (the first invalid
     line or value in a block is the one reported for it).
