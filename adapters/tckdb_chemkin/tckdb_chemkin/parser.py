@@ -30,6 +30,7 @@ from .ast import (
 from .forms import (
     DEFAULT_A_CONC_BASIS,
     DEFAULT_EA_TOKEN,
+    EA_TOKEN_TO_KJ_MOL,
     KNOWN_AUX_KEYWORDS,
     SURFACE_AUX_KEYWORDS,
     UNSUPPORTED_AUX_KEYWORDS,
@@ -53,8 +54,6 @@ _BLOCK_STARTS = {
     "TRANSPORT": "TRANSPORT",
     "TRAN": "TRANSPORT",
 }
-
-_A_CONC_TOKENS = {"MOLES", "MOLECULES"}
 
 # The sections of a surface mechanism (CHEMKIN's surface input): the sites and the bulk phases.
 # A gas-phase mechanism has neither.
@@ -1626,31 +1625,94 @@ def _aux_keyword(line: str) -> str | None:
     return None
 
 
+# The quantity words of the REACTIONS line (the unit of the concentration in an A-factor).
+_QUANTITY_WORDS = {
+    "MOL": "MOLES",
+    "MOLE": "MOLES",
+    "MOLES": "MOLES",
+    "MOLEC": "MOLECULES",
+    "MOLECULE": "MOLECULES",
+    "MOLECULES": "MOLECULES",
+}
+# CHEMKIN reads the first four characters of an energy word. A word that is not a key of
+# ``EA_TOKEN_TO_KJ_MOL`` but starts with one of these is stored as the key it stands for, because
+# the normalizer knows only those keys.
+_ENERGY_PREFIXES = {
+    "CAL/": "CAL/MOLE",
+    "KCAL": "KCAL/MOLE",
+    "JOUL": "JOULES/MOLE",
+    "KJOU": "KJOULES/MOLE",
+    "KELV": "KELVINS",
+    "EVOL": "EVOLTS",
+}
+
+
+def _read_unit_words(no: int, remainder: str, line: str) -> tuple[str, str]:
+    """The ``(energy units, concentration basis)`` of the words on the REACTIONS line ``no``.
+
+    ``remainder`` is what follows the keyword and ``line`` the line, echoed in an error. A word is a
+    quantity word (:data:`_QUANTITY_WORDS`) or an energy word: a key of ``EA_TOKEN_TO_KJ_MOL``,
+    stored as written in upper case, or any word that starts with one of the four-character forms of
+    :data:`_ENERGY_PREFIXES`, stored as the key that form stands for. A line may hold one word of
+    each kind; a second word of a kind and a word of neither kind are refused, naming the line. A
+    kind the line does not state keeps its default.
+    """
+    ea_units = DEFAULT_EA_TOKEN
+    a_basis = DEFAULT_A_CONC_BASIS
+    energy: str | None = None
+    quantity: str | None = None
+    where = f"Reaction section line {no}: "
+    echo = f" -- {_show(line)}"
+    for word in remainder.split():
+        up = word.upper()
+        if up in _QUANTITY_WORDS:
+            if quantity is not None:
+                raise ChemkinParseError(
+                    f"{where}the REACTIONS line states two quantity units, {ascii(quantity)} and {ascii(word)}; "
+                    f"tckdb-chemkin does not choose{echo}"
+                )
+            quantity = word
+            a_basis = _QUANTITY_WORDS[up]
+        elif up in EA_TOKEN_TO_KJ_MOL or up[:4] in _ENERGY_PREFIXES:
+            if energy is not None:
+                raise ChemkinParseError(
+                    f"{where}the REACTIONS line states two energy units, {ascii(energy)} and {ascii(word)}; "
+                    f"tckdb-chemkin does not choose{echo}"
+                )
+            energy = word
+            ea_units = up if up in EA_TOKEN_TO_KJ_MOL else _ENERGY_PREFIXES[up[:4]]
+        else:
+            raise ChemkinParseError(
+                f"{where}{ascii(word)} on the REACTIONS line is not a unit word (an energy unit such as "
+                f"CAL/MOLE or KCAL/MOLE, or MOLES or MOLECULES){echo}"
+            )
+    return ea_units, a_basis
+
+
 def _parse_reactions_block(
     body: list[tuple[int, str]],
     declared: frozenset[str] = frozenset(),
+    header_no: int | None = None,
+    header_line: str = "",
 ) -> tuple[list[Reaction], str, str]:
     """Parse a REACTIONS section into reactions + header units.
 
     ``declared`` is the set of SPECIES names; it decides how a term that starts with
-    a digit is read (see :func:`_split_term`).
+    a digit is read (see :func:`_split_term`). ``header_no`` is the line of the ``REACTIONS``
+    keyword and ``header_line`` that line without its comment: the unit words (see
+    :func:`_read_unit_words`) are read from what follows the keyword on that line and from nowhere else.
     """
     ea_units = DEFAULT_EA_TOKEN
     a_basis = DEFAULT_A_CONC_BASIS
 
     rows = [(no, text) for no, text in body if text.strip()]
     start = 0
-    if rows:
-        header_tokens = rows[0][1].split()
-        # Header line: only unit tokens, no reaction arrow.
-        if header_tokens and not _looks_like_reaction(rows[0][1]):
-            for tok in header_tokens:
-                up = tok.upper()
-                if up in _A_CONC_TOKENS:
-                    a_basis = up
-                else:
-                    ea_units = up
-            start = 1
+    # The unit words are read from the REACTIONS line itself: the first row is that line's remainder
+    # only when it sits on the line of the keyword. A line after a bare ``REACTIONS`` is an
+    # auxiliary line before any reaction, whatever it holds.
+    if rows and header_no is not None and rows[0][0] == header_no and not _looks_like_reaction(rows[0][1]):
+        ea_units, a_basis = _read_unit_words(header_no, rows[0][1], header_line.strip())
+        start = 1
 
     reactions: list[Reaction] = []
     current: Reaction | None = None
@@ -2000,7 +2062,9 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
             for entry in _parse_thermo_block(body, header_no, commented, mech.parse_warnings).values():
                 _add_thermo(mech.thermo, entry)
         elif name == "REACTIONS":
-            reactions, ea_units, a_basis = _parse_reactions_block(body, declared)
+            reactions, ea_units, a_basis = _parse_reactions_block(
+                body, declared, header_no, _strip_comment(lines[header_no - 1])[0]
+            )
             mech.reactions = reactions
             mech.ea_units = ea_units
             mech.a_conc_basis = a_basis

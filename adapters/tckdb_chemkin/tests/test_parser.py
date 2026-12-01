@@ -3736,3 +3736,101 @@ def test_a_rule_line_inside_a_card_is_still_refused():
     with pytest.raises(ChemkinParseError) as exc:
         parse_thermo_file(_thermo_text(*card))
     assert str(exc.value).startswith("Thermo section line 5: ")
+
+
+# --- the unit words of the REACTIONS line ---------------------------------------------------------
+
+
+def _header_text(header, *lines):
+    """A mechanism whose REACTIONS line is line 4: ``header`` is the whole line."""
+    return "SPECIES\nA B C\nEND\n" + header + "\n" + "".join(line + "\n" for line in lines) + "END\n"
+
+
+def _header_units(header):
+    """What the reaction ``A+B=>C`` carries under ``header``: the AST units and the normalized ones."""
+    from tckdb_chemkin.normalizer import normalize_mechanism
+
+    mech = parse_mechanism(_header_text(header, "A+B=>C  1.0E+10 0.0 1000.0"))
+    (rxn,) = normalize_mechanism(mech).reactions
+    return mech.ea_units, mech.a_conc_basis, rxn.a_units, rxn.reported_ea_units
+
+
+def _header_refused(header):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_header_text(header, "A+B=>C  1.0E+10 0.0 1000.0"))
+    message = str(exc.value)
+    assert message.isascii(), message
+    assert message.startswith("Reaction section line 4: "), message
+    assert message.endswith(f"-- {header.strip()!r}"), message
+    return message
+
+
+@pytest.mark.parametrize(
+    "header, expected",
+    [
+        ("REACTIONS CAL/MOLE MOLES", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS CAL/MOLE MOLE", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS  MOLES   CAL/MOLE", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS KCAL/MOLE MOLEC", ("KCAL/MOLE", "MOLECULES", "cm3_molecule_s", "kcal_mol")),
+        ("REACTIONS KCAL/MOLE MOLECULES", ("KCAL/MOLE", "MOLECULES", "cm3_molecule_s", "kcal_mol")),
+        ("REACTIONS KCAL/MOLE MOLECULE", ("KCAL/MOLE", "MOLECULES", "cm3_molecule_s", "kcal_mol")),
+        ("REACTIONS KCAL/MOLE MOL", ("KCAL/MOLE", "MOLES", "cm3_mol_s", "kcal_mol")),
+        ("REACTIONS KCAL/MOLE molecules", ("KCAL/MOLE", "MOLECULES", "cm3_molecule_s", "kcal_mol")),
+        ("REACTIONS MOLE", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS MOLECULES", ("CAL/MOLE", "MOLECULES", "cm3_molecule_s", "cal_mol")),
+        ("REACTIONS", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS  ! units are not stated", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS KCAL/MOLE   MOLES", ("KCAL/MOLE", "MOLES", "cm3_mol_s", "kcal_mol")),
+        ("REACTIONS kcal/mol", ("KCAL/MOL", "MOLES", "cm3_mol_s", "kcal_mol")),
+        ("REACTIONS JOULES/MOLE", ("JOULES/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
+        ("REACTIONS KJOULES/MOLE", ("KJOULES/MOLE", "MOLES", "cm3_mol_s", "kj_mol")),
+        # CHEMKIN reads the first four characters of an energy word.
+        ("REACTIONS JOULES", ("JOULES/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
+        ("REACTIONS KCAL", ("KCAL/MOLE", "MOLES", "cm3_mol_s", "kcal_mol")),
+        ("REACTIONS KCAL/GMOLE", ("KCAL/MOLE", "MOLES", "cm3_mol_s", "kcal_mol")),
+        ("REACTIONS CAL/GMOLE", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS KJOU", ("KJOULES/MOLE", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS KELVINS", ("KELVINS", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS KELV", ("KELVINS", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS EVOLTS", ("EVOLTS", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS EVOL", ("EVOLTS", "MOLES", "cm3_mol_s", "kj_mol")),
+    ],
+)
+def test_the_unit_words_of_the_reactions_line_are_read(header, expected):
+    assert _header_units(header) == expected
+
+
+@pytest.mark.parametrize(
+    "header, fragments",
+    [
+        ("REACTIONS CAL/MOLE KCAL/MOLE", ["two energy units", "'CAL/MOLE' and 'KCAL/MOLE'", "does not choose"]),
+        ("REACTIONS CAL/MOLE cal/mol", ["two energy units"]),
+        ("REACTIONS MOLES MOLECULES", ["two quantity units", "'MOLES' and 'MOLECULES'", "does not choose"]),
+        ("REACTIONS MOLE MOLEC", ["two quantity units"]),
+        ("REACTIONS MOLES MOLES", ["two quantity units"]),
+        ("REACTIONS JUNK", ["'JUNK'", "not a unit word"]),
+        ("REACTIONS CAL/MOLE JUNK", ["'JUNK'", "not a unit word"]),
+        ("REACTIONS KCAL/MOLE MOLES FOO", ["'FOO'", "not a unit word"]),
+        ("REACTIONS CAL", ["'CAL'", "not a unit word"]),
+        ("REACTIONS MOLEX", ["'MOLEX'", "not a unit word"]),
+    ],
+)
+def test_a_reactions_line_with_two_words_of_a_kind_or_an_unknown_word_is_refused_at_that_line(header, fragments):
+    message = _header_refused(header)
+    for fragment in fragments:
+        assert fragment in message, (fragment, message)
+
+
+def test_units_on_the_line_after_a_bare_reactions_line_are_not_read_as_the_header():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_header_text("REACTIONS", "KCAL/MOLE", "A+B=>C  1.0E+10 0.0 1000.0"))
+    assert str(exc.value).startswith("Auxiliary line 5 before any reaction: 'KCAL/MOLE'")
+
+
+def test_a_reaction_on_the_line_after_a_bare_reactions_line_gets_the_defaults():
+    mech = parse_mechanism(_header_text("REACTIONS", "A+B=>C  1.0E+10 0.0 1000.0"))
+    assert (mech.ea_units, mech.a_conc_basis) == ("CAL/MOLE", "MOLES")
