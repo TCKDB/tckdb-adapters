@@ -3,6 +3,47 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.17
+
+The adapter now refuses every SMILES that TCKDB (commit `bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be`)
+refuses with `species_smiles_invalid`, and its copy of TCKDB's species identity key gives such text no
+key. TCKDB refuses whitespace, a character outside the SMILES alphabet, a wildcard atom (`*` and
+`[#0]`), an isotope of more than three digits, more than 99 hydrogens in a bracket atom and a charge
+above 118 in magnitude. The rule is one copy, in `tckdb_chemkin/species_smiles.py`, used by both the
+identity resolution and the key.
+
+What 0.7.16 did with text TCKDB refuses, found by running it:
+
+- A hydrogen count RDKit wraps was sent as another molecule: `[CH256]` as `[C]`, `[CH257]` as `[CH]`,
+  `[CH260]` as `C`, `[NH256]` as `[N]` and `[OH258]` as `O`. The structure the file states and the
+  structure sent differed, with no message.
+- `[#0]` and `[#0]C` were sent as `*` and `*C`; `[1000C]`, `[9999C]` and `[65535C]` were sent as
+  written; a charge of 119 to 127 (`[C+119].[U].[U].[U]`) was sent as written, because the adapter
+  allowed charges up to 127 and TCKDB allows 118. TCKDB refuses each of these.
+- An RMG dictionary block with a charge of `c+119` or an isotope of `i1000` or more produced such a
+  SMILES, and it was sent.
+
+What changes:
+
+- Each of those is now an `IDENTITY ERROR` that names the species, the source (the species-map row,
+  the structure comment, the dictionary block) and the problem with its position (for example "a
+  hydrogen count above 99 at position 3"), and nothing is uploaded. The check runs on the SMILES the
+  structure source states and on the SMILES RDKit writes from it, so a dictionary block is checked
+  too. Whitespace and a character outside the alphabet keep their earlier message ("not part of
+  SMILES"). The adapter still refuses the empty string and applies its own range checks first, so it
+  refuses a superset of what TCKDB refuses.
+- Payload bodies and idempotency keys of every species that was accepted before and is accepted now do
+  not change. A mechanism that held refused text no longer uploads at all, so there is no new key for
+  it.
+- `one_species_warnings` reported two names drawn `[C+119].[U].[U].[U]` as one species at 0.7.16
+  (it had a key for that text); it returns nothing for them now, because the key function has none.
+  Such names cannot reach it in a run, since identity resolution refuses the text first.
+- `--allow-pseudo` is unchanged: a name with no structure source is sent as a pseudo species, and its
+  name is not read as SMILES. Text in a structure source that is refused stays refused and does not
+  fall through to a pseudo species.
+- Unchanged: `[C+118].[U].[U]`, `[999C]`, `[13CH4]` and `[CH3:1]` are accepted, and `[CH99]` is still
+  refused, by RDKit (its valence), not by the hydrogen-count rule.
+
 ## 0.7.16
 
 The adapter says which CHEMKIN names TCKDB stores as one species, idempotency keys no longer repeat

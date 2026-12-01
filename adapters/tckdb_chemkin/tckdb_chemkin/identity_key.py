@@ -4,7 +4,9 @@ TCKDB does not key a species on the drawing it receives. It keys it on the Fixed
 drawing, plus the charge and the multiplicity, so two drawings of one delocalised molecule (a radical written with the
 unpaired electron on either end, an ion written with the charge on either atom) are one species. The rule exists only
 in TCKDB's backend (``app/chemistry/identity_key.py`` and ``app/chemistry/species.py``; ``tckdb-schemas`` ships none
-of it), so this module replicates it. Each step names the backend function it mirrors, and
+of it), so this module replicates it. The SMILES text the backend refuses before RDKit reads it
+(``tckdb_schemas.species_smiles``, which the pinned ``tckdb-schemas`` does not ship yet) is copied in
+:mod:`tckdb_chemkin.species_smiles`, so a drawing TCKDB refuses has no key. Each step names the backend function it mirrors, and
 ``tests/test_identity_key.py`` checks the replica against a table of keys the backend produced and, when
 ``TCKDB_BACKEND_PATH`` is set, against the backend function itself.
 
@@ -13,9 +15,10 @@ The replica is used for two things only: the report of CHEMKIN names that land o
 each species is still sent with the SMILES the structure source gave. A disagreement between this replica and the
 server cannot corrupt a deposit; the worst it can do is make the advisory line wrong.
 
-Isotopes and stereo do not enter the key. Tautomers and proton sites stay apart. A structure InChI cannot encode has
-no key here (the backend falls back to a display-form SMILES it computes with its resonance enumerator, which this
-module does not replicate), and neither does a pseudo species.
+Isotopes and stereo do not enter the key. Tautomers and proton sites stay apart. A drawing TCKDB refuses (text outside
+its SMILES rules, a wildcard atom, an isotope that does not exist) has no key, and neither has a structure InChI
+cannot encode (the backend falls back to a display-form SMILES it computes with its resonance enumerator, which this
+module does not replicate) or a pseudo species.
 
 RDKit is confined to this module and :mod:`tckdb_chemkin.identity`.
 """
@@ -28,9 +31,10 @@ from collections.abc import Mapping
 from rdkit import Chem, rdBase
 
 from .identity import ResolvedSpecies
+from .species_smiles import check_no_wildcard_atom, check_species_smiles
 
 #: The TCKDB commit whose ``identity_key.py`` this module mirrors.
-TCKDB_COMMIT = "b4224054a96869f5e3a48dde736924aadd45307f"
+TCKDB_COMMIT = "bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be"
 
 # Mirrors ``_OPTIONS`` of the backend's identity_key: /RecMet keeps a metal bonded, so linkage isomers differ.
 _INCHI_OPTIONS = "/FixedH /SNon /RecMet"
@@ -88,15 +92,17 @@ def _validate_isotope(atom: Chem.Atom) -> None:
 def _constitution(smiles: str) -> Chem.Mol:
     """The isotope-free, stereo-free molecule of a drawing, built in the order the backend builds it.
 
-    Mirrors ``identity_key_of_smiles``: ``drawn_identity_mol_from_smiles`` (the dative step, atom maps cleared,
-    hydrogens removed, sanitised), ``strip_isotopes`` (every isotope cleared, hydrogens removed, sanitised) and
+    Mirrors ``identity_key_of_smiles``: ``drawn_identity_mol_from_smiles`` (the text check, the parse, the wildcard
+    check, the dative step, atom maps cleared, hydrogens removed, sanitised), ``strip_isotopes`` (every isotope cleared, hydrogens removed, sanitised) and
     ``stereo.constitution_mol`` (stereo removed, hydrogens removed again with ``removeDefiningBondStereo``,
     sanitised). Like the backend, it refuses an isotope that does not exist for its element
     (:func:`_validate_isotope`).
     """
+    check_species_smiles(smiles)
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise ValueError("RDKit failed to parse the SMILES")
+    check_no_wildcard_atom(mol)
     drawn = _dative_n_oxides_as_charges(Chem.Mol(mol))
     for atom in drawn.GetAtoms():
         atom.SetAtomMapNum(0)

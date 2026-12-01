@@ -154,7 +154,14 @@ PARSER_FILES = (
     "app/__init__.py", "app/parser_registry.py", "app/versioning.py", "app/services/__init__.py",
     "app/services/parameter_closed_values.py", "app/services/orca_parameter_parser.py",
     "app/services/gaussian_parameter_parser.py",
+    # What the species identity key (app/chemistry/species.py) imports at module level.
+    "app/api/__init__.py", "app/api/error_contract.py", "app/api/code_catalogue.py", "app/db/__init__.py",
+    "app/db/models/common.py", "app/scientific_checks/__init__.py", "app/schemas/__init__.py",
+    "app/schemas/fragments/__init__.py", "app/schemas/fragments/identity.py", "app/schemas/fragments/geometry.py",
 )
+
+#: A backend file the fetch script must never check out: it registers every ORM model and imports sqlalchemy.
+NEVER_FETCHED = "app/db/models/__init__.py"
 
 
 def make_tckdb(tmp: Path) -> tuple[str, str, str]:
@@ -169,7 +176,8 @@ def make_tckdb(tmp: Path) -> tuple[str, str, str]:
     (src / "backend" / "app" / "chemistry").mkdir(parents=True)
     (src / "backend" / "app" / "services").mkdir()
     (src / "schemas").mkdir()
-    for name in PARSER_FILES:
+    for name in (*PARSER_FILES, NEVER_FETCHED):
+        (src / "backend" / name).parent.mkdir(parents=True, exist_ok=True)
         (src / "backend" / name).write_text("")
     (src / "backend" / "app" / "services" / "other_service.py").write_text("# not fetched\n")
     run_git(src, "init", "-q", "-b", "main")
