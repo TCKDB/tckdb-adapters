@@ -2810,3 +2810,64 @@ def test_a_side_with_hundreds_of_plus_signs_is_read_fast(extra):
 def test_a_coefficient_of_zero_before_an_ion_is_still_refused():
     message = _ion_refused("A A+ B", "0A+ + B => A")
     assert "stoichiometric coefficient of 0" in message
+
+
+# --- a SITE or BULK header outside any section that names no section ------------------------------
+
+
+@pytest.mark.parametrize(
+    "header, tail, keyword",
+    [
+        ("BULK C(D)/3.52/", "", "BULK"),
+        ("bulk c(d)/3.52/", "", "BULK"),
+        ("BULK  C(D) /3.52/", "", "BULK"),
+        ("BULK SI(D) END", "", "BULK"),
+        ("BULK C(D) SI(D)", "END\n", "BULK"),
+        ("BULK C(D) SI(D)", "\n  \n! a comment\nEND ! done\n", "BULK"),
+        ("SITE PT(S)/1/ H(S)", "", "SITE"),
+        ("SITE PT(S) H(S)", "END\n", "SITE"),
+        ("site pt(s) h(s)", "end\n", "SITE"),
+        ("SITE PT(S) H(S) SDEN/2.7E-9/", "", "SITE"),
+        ("SITE PT(S) H(S) SDEN/2.7D-9/ BULK2/ 1e3 /", "", "SITE"),
+        ("SITE END", "", "SITE"),
+    ],
+)
+def test_a_site_or_bulk_header_that_names_no_section_is_refused_outside_any_section(header, tail, keyword):
+    text = "Surface mechanism\n" + header + "\n" + tail + _GAS_HEAD
+    message = _surface_refused(text, "Line 2", f"starts a {keyword} section of a surface mechanism")
+    assert message.startswith("Line 2:")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Site mechanism for Pt/Rh/Al2O3",
+        "Bulk gas mechanism",
+        "BULK C(D) SI(D)",
+        "SITE PT(S) H(S)",
+        "site pt(s) h(s) ! an END in a comment",
+    ],
+)
+@pytest.mark.parametrize("between", ["", "\n  \n", "! a note\n"])
+def test_a_title_that_starts_with_site_or_bulk_stays_ignored_when_no_end_comes_next(title, between):
+    text = title + "\n" + between + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+def test_a_title_with_a_number_between_slashes_is_a_header_whatever_follows():
+    _surface_refused("Site density /2.5/ mol\n" + _GAS_HEAD, "Line 1", "SITE section")
+
+
+def test_a_title_with_a_name_and_no_number_between_slashes_followed_by_elements_is_ignored():
+    text = "Site mechanism for Pt/Rh/Al2O3\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+def test_a_site_or_bulk_line_inside_a_section_keeps_the_rule_it_had():
+    # Inside a section the keyword with a name, a density or nothing else is read as before.
+    mech = parse_mechanism("SPECIES\nH2\nSITE PT-SDEN/1/\nO2\nEND\n")
+    assert "SITE" in mech.species_names and "PT-SDEN/1/" in mech.species_names
+    mech = parse_mechanism("SPECIES\nH2\nBULK C(D)\nO2\nEND\n")
+    assert mech.species_names == ["H2", "BULK", "C(D)", "O2"]

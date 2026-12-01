@@ -70,17 +70,26 @@ _SURFACE_HEADER_TAIL_RE = re.compile(r"\s+(?:/[^/]*/|SDEN(?![A-Za-z0-9_]))", re.
 # exponent letter and signs), whether or not the reader takes them for numbers: the shape of a list of
 # collider efficiencies. A value such as ``PT`` (``SITE/PT/SDEN/2.7E-9/``) is not written like a number.
 _EFFICIENCY_SHAPE_RE = re.compile(r"(?:\s*[^\s/]+\s*/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/)+\s*")
+# A slash group whose content is written like a number (``BULK C(D)/3.52/``, ``SITE PT(S)/1/``): the density
+# of a site or a bulk phase. A title such as ``Site mechanism for Pt/Rh/Al2O3`` has no such group.
+_NUMBER_GROUP_RE = re.compile(r"/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/")
 
 
-def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
+def _surface_section_keyword(stripped: str, current: str | None, end_follows: bool = False) -> str | None:
     """``SITE`` or ``BULK`` when ``stripped`` (a line without its comment) is the header of that section.
 
     The first word, up to a blank or a slash and in any case, must be the keyword. Where no
     section is open the line is a header when the keyword stands alone, or is followed directly
     by a name between slashes (``SITE/PT_SURFACE/``: a closing slash is required, so ``Bulk/gas
-    mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. Anything else
-    that starts with the word (a title line such as ``Site mechanism for H2``) is not a header and
-    is ignored, as any line outside a section is.
+    mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. A line that
+    names no section is a header too when it carries a slash group written like a number
+    (``BULK C(D)/3.52/``, ``SITE PT(S) H(S) SDEN/2.7E-9/``), or when its last word is ``END``
+    (``BULK SI(D) END``), or when ``end_follows`` is true: the first later line whose first word
+    is ``END``, a section keyword, ``SITE`` or ``BULK`` is an ``END`` (``BULK C(D) SI(D)`` and an
+    ``END`` line after it), as a list of site or bulk species ends in CHEMKIN's surface input.
+    Anything else that starts with the word (a title line such as ``Site mechanism for H2`` or
+    ``Site mechanism for Pt/Rh/Al2O3``) is not a header and is ignored, as any line outside a
+    section is.
 
     Inside an open section the keyword alone stays what it was: a species named ``SITE`` in a
     SPECIES section, or a card, reaction or efficiency list that starts with the name. There a
@@ -99,7 +108,9 @@ def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
         return word if current is None else None
     named = _SURFACE_NAME_RE.match(rest) is not None or _SURFACE_HEADER_TAIL_RE.match(rest) is not None
     if current is None:
-        return word if named else None
+        if named or end_follows or _NUMBER_GROUP_RE.search(rest) or rest.split()[-1].upper() == "END":
+            return word
+        return None
     if not (named or _SITE_DENSITY_RE.search(stripped)):
         return None
     if current == "REACTIONS" and (
@@ -188,6 +199,20 @@ def _split_blocks(
     header_no = 0
     body: list[tuple[int, str]] = []
 
+    # end_follows[i]: the first later line whose first word is END, a section keyword, SITE or BULK
+    # is an END line (one backward pass; blank lines and comments are not lines of interest).
+    end_follows = [False] * (len(lines) + 1)
+    next_is_end = False
+    for i in range(len(lines), 0, -1):
+        end_follows[i] = next_is_end
+        words = _strip_comment(lines[i - 1])[0].split()
+        if words:
+            word = words[0].upper()
+            if word == "END":
+                next_is_end = True
+            elif word in _BLOCK_STARTS or re.split(r"[\s/]", words[0], maxsplit=1)[0].upper() in _SURFACE_SECTIONS:
+                next_is_end = False
+
     def flush() -> None:
         nonlocal current, body, header_no
         if current is not None:
@@ -204,7 +229,7 @@ def _split_blocks(
 
         first = stripped.split()[0].upper()
         if surface_headers:
-            surface = _surface_section_keyword(stripped, current)
+            surface = _surface_section_keyword(stripped, current, end_follows[i])
             if surface is not None:
                 raise ChemkinParseError(
                     f"Line {i}: {_show(stripped)} starts a {surface} section of a surface mechanism; "
