@@ -3872,6 +3872,84 @@ def test_several_thermo_sections_are_still_merged():
     assert list(parse_mechanism(text).thermo) == ["He", "Ar"]
 
 
+# --- SPECIES and ELEMENTS written on one line, with END ----------------------------------------
+
+
+def _species_of(text):
+    return [(s.name, s.comment, s.line_no) for s in parse_mechanism(text).species]
+
+
+@pytest.mark.parametrize(
+    "text, names",
+    [
+        ("SPECIES H O OH END\n", ["H", "O", "OH"]),
+        ("SPECIES H2 O2 END\n", ["H2", "O2"]),
+        ("SPECIES H2 O2 end\n", ["H2", "O2"]),
+        ("SPEC H2 O2 END\n", ["H2", "O2"]),
+        ("SPECIES H2 O2\nEND\n", ["H2", "O2"]),
+        ("SPECIES\nH O\nOH END\n", ["H", "O", "OH"]),
+        ("SPECIES\nH O END\nOH\n", ["H", "O"]),
+        ("SPECIES\nH O\nEND\n", ["H", "O"]),
+        ("SPECIES\nEND1 ENDO XEND\nEND\n", ["END1", "ENDO", "XEND"]),
+        ("SPECIES END1 ENDO END\n", ["END1", "ENDO"]),
+        ("SPECIES END\n", []),
+        ("SPECIES H2\nO2\nEND\n", ["H2", "O2"]),
+    ],
+)
+def test_a_species_section_is_read_from_its_body_and_closed_by_a_whole_word_end(text, names):
+    assert [name for name, _comment, _line in _species_of(text)] == names
+
+
+def test_the_species_keyword_on_the_line_of_a_name_is_not_a_species():
+    assert "SPECIES" not in parse_mechanism("SPECIES H2 O2 END\n").species_names
+    assert "SPECIES" not in parse_mechanism("SPECIES H2\nO2\nEND\n").species_names
+
+
+def test_a_comment_after_the_one_name_on_the_species_line_is_attached_to_it():
+    species = _species_of("SPECIES H2 ! SMILES=[H][H] MULT=1\nEND\n")
+    assert species == [("H2", "SMILES=[H][H] MULT=1", 1)]
+
+
+def test_a_comment_after_several_names_is_attached_to_none():
+    assert _species_of("SPECIES H2 O2 ! two\nEND\n") == [("H2", None, 1), ("O2", None, 1)]
+
+
+def test_a_comment_after_end_on_the_species_line_is_not_text_after_end():
+    assert _species_of("SPECIES H2 END ! SMILES=[H][H]\n") == [("H2", "SMILES=[H][H]", 1)]
+
+
+@pytest.mark.parametrize(
+    "text, line",
+    [
+        ("SPECIES\nH O END N\nEND\n", 2),
+        ("SPECIES H O END N\n", 1),
+        ("SPECIES\nH\nEND N\n", 3),
+        ("ELEMENTS H O END N\n", 1),
+        ("ELEMENTS\nH END O\n", 2),
+        ("SPECIES\nA END REACTIONS\n", 2),
+    ],
+)
+def test_text_after_end_on_the_line_of_a_species_or_elements_section_is_refused(text, line):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    message = str(exc.value)
+    assert message.startswith(f"Line {line}: "), message
+    assert "after END" in message and message.isascii()
+
+
+def test_an_elements_section_on_one_line_with_end_is_read_and_the_next_section_follows():
+    mech = parse_mechanism("ELEMENTS H O END\nSPECIES\nH2\nEND\n")
+    assert mech.elements == ["H", "O"] and mech.species_names == ["H2"]
+    assert parse_mechanism("ELEM H C O N END\nSPECIES H2 END\n").elements == ["H", "C", "O", "N"]
+
+
+def test_the_elements_line_of_real_rmg_files_is_read_as_before():
+    mech = parse_mechanism("ELEMENTS H C O N Ne Ar He Si S Cl END\nSPECIES\nH2\nEND\n")
+    assert mech.elements == ["H", "C", "O", "N", "Ne", "Ar", "He", "Si", "S", "Cl"]
+
+
 def test_one_section_of_each_kind_in_any_order_is_read():
     text = "REACTIONS\nA=>B 1.0 0.0 0.0\nEND\nSPECIES\nA B\nEND\nELEMENTS\nH\nEND\n"
     mech = parse_mechanism(text)

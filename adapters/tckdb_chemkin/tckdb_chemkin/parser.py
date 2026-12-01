@@ -58,6 +58,9 @@ _BLOCK_STARTS = {
 # The sections of a surface mechanism (CHEMKIN's surface input): the sites and the bulk phases.
 # A gas-phase mechanism has neither.
 _SURFACE_SECTIONS = frozenset({"SITE", "BULK"})
+# The sections that are a list of words: a whole-word ``END`` anywhere on a line of one closes it.
+_WORD_LISTS = frozenset({"SPECIES", "ELEMENTS"})
+_END_WORD_RE = re.compile(r"(?<!\S)END(?!\S)", re.IGNORECASE)
 # The word ``SDEN`` of a site density (``SDEN/2.4830E-09/``), as a word of its own: at the start of the
 # line or after a blank or a slash (not after ``-``, ``(`` or ``.``), and not the start of a longer word.
 _SITE_DENSITY_RE = re.compile(r"(?<![^\s/])SDEN(?![A-Za-z0-9_])", re.IGNORECASE)
@@ -196,6 +199,24 @@ def _number(tok: str) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _before_end(no: int, text: str, line: str) -> tuple[str, bool]:
+    """The part of ``text`` (a line of a SPECIES or ELEMENTS section, without its comment) before a whole-word ``END``.
+
+    Returns ``(text, False)`` when the line has no ``END`` word, and ``(text before it, True)``
+    when it has one. Anything after ``END`` on the line is refused, naming line ``no`` and echoing ``line``.
+    """
+    match = _END_WORD_RE.search(text)
+    if match is None:
+        return text, False
+    after = text[match.end() :].strip()
+    if after:
+        raise ChemkinParseError(
+            f"Line {no}: text after END on the same line ({_show(after)}); tckdb-chemkin reads nothing "
+            f"after END on a line -- {_show(line)}"
+        )
+    return text[: match.start()].rstrip(), True
+
+
 def _split_blocks(
     lines: list[str], surface_headers: bool = True
 ) -> list[tuple[str, int, list[tuple[int, str]]]]:
@@ -205,6 +226,10 @@ def _split_blocks(
     excluding the block-start keyword line and the terminating ``END``.
     The block-start keyword line's *remainder* (e.g. header units after
     ``REACTIONS``) is retained as the first body entry.
+
+    In a SPECIES or ELEMENTS section a whole-word ``END`` anywhere on a line closes the section
+    (``SPECIES H2 O2 END``, ``H O OH END``): the words before it stay in the body and text after
+    it on the line is refused, naming the line (see :func:`_before_end`).
 
     A ``SITE`` or ``BULK`` section header (see :func:`_surface_section_keyword` for the forms,
     which depend on whether a section is open) raises :class:`ChemkinParseError` when
@@ -259,14 +284,29 @@ def _split_blocks(
             current = _BLOCK_STARTS[first]
             header_no = i
             remainder = stripped[len(stripped.split()[0]) :].strip()
+            if current in _WORD_LISTS:
+                remainder, closed = _before_end(i, remainder, stripped)
+                if closed:
+                    body = [(i, remainder)] if remainder else []
+                    flush()
+                    continue
             body = [(i, remainder)] if remainder else []
             continue
 
         if first == "END":
+            if current in _WORD_LISTS:
+                _before_end(i, stripped, stripped)
             flush()
             continue
 
         if current is not None:
+            if current in _WORD_LISTS:
+                text, closed = _before_end(i, code.rstrip(), stripped)
+                if text.strip():
+                    body.append((i, text))
+                if closed:
+                    flush()
+                continue
             body.append((i, code.rstrip()))
 
     flush()
@@ -288,11 +328,14 @@ def _parse_elements(body: list[tuple[int, str]]) -> list[str]:
     return out
 
 
-def _parse_species(lines: list[str]) -> list[SpeciesDecl]:
-    """Species need their trailing comments, so parse from raw lines."""
+def _parse_species(lines: list[tuple[int, str, str | None]]) -> list[SpeciesDecl]:
+    """The species of a SPECIES section, from ``(line, code, comment)`` rows.
+
+    ``code`` is the text of the section body on the line (the keyword, a comment and what follows an
+    ``END`` removed) and ``comment`` the comment of the raw line, which a structure comment needs.
+    """
     out: list[SpeciesDecl] = []
-    for _no, raw in lines:
-        code, comment = _strip_comment(raw)
+    for _no, code, comment in lines:
         tokens = code.split()
         if not tokens:
             continue
@@ -2070,8 +2113,10 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     # decide how a reaction term that starts with a digit is read.
     for name, _header_no, body in blocks:
         if name == "SPECIES":
-            species_raw = [(no, raw_line_index[no]) for no, _t in body if no in raw_line_index]
-            mech.species = _parse_species(species_raw)
+            species_rows = [
+                (no, text, _strip_comment(raw_line_index[no])[1]) for no, text in body if no in raw_line_index
+            ]
+            mech.species = _parse_species(species_rows)
     declared = frozenset(mech.species_names)
 
     for name, header_no, body in blocks:
