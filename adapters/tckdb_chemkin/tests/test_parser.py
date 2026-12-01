@@ -4242,6 +4242,56 @@ def test_matching_and_one_sided_fall_off_colliders_are_still_read(equation, coll
     assert rxn.reactants == [(1, "H"), (1, "O2")] and rxn.products == [(1, "HO2")]
 
 
+def _eff_text(*lines):
+    body = "".join(f"    {line}\n" for line in lines)
+    return f"SPECIES\nH H2 H2O AR XX\nEND\nREACTIONS\nH+H+M<=>H2+M  1.0E17 -1.0 0.0\n{body}END\n"
+
+
+@pytest.mark.parametrize(
+    "lines, line_no, dangling, echoed",
+    [
+        (["H2/2.0/ XX"], 6, "XX", "H2/2.0/ XX"),
+        (["H2/2.0/ XX/"], 6, "XX", "H2/2.0/ XX/"),
+        (["H2/2.0/ H2O/", "6.0/"], 6, "H2O", "H2/2.0/ H2O/"),
+        (["H2/2.0/", "H2O/6.0/ AR"], 7, "AR", "H2O/6.0/ AR"),
+        (["H2/2.0/", "6.0/"], 7, "6.0", "6.0/"),
+    ],
+)
+def test_an_efficiency_line_with_a_name_but_no_number_is_refused_naming_the_line(lines, line_no, dangling, echoed):
+    message = _refused(_eff_text(*lines))
+    assert message == (
+        f"Reaction section line {line_no}: the efficiency line ends with {ascii(dangling)} and no efficiency "
+        f"after it (a collider is written NAME/value/) -- {ascii(echoed)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "lines, name, values",
+    [
+        (["H2/2.0/", "H2/3.0/"], "H2", "2.0 and 3.0"),
+        (["H2/2.0/ AR/0.7/ H2/3.0/"], "H2", "2.0 and 3.0"),
+        (["H2/2.0/", "H2/2.0/"], "H2", "2.0 and 2.0"),
+    ],
+)
+def test_a_collider_given_twice_for_one_reaction_is_refused_even_with_the_same_value(lines, name, values):
+    message = _refused(_eff_text(*lines))
+    assert message.startswith(
+        f"Reaction section line {5 + len(lines) if len(lines) > 1 else 6}: the collider {ascii(name)} is "
+        f"given an efficiency twice for this reaction ({values}); tckdb-chemkin does not choose -- "
+    )
+
+
+def test_the_same_collider_in_two_reactions_and_whole_lists_are_still_read():
+    text = (
+        "SPECIES\nH H2 H2O AR\nEND\nREACTIONS\n"
+        "H+H+M<=>H2+M  1.0E17 -1.0 0.0\n    H2/2.0/ H2O/6.0/\n    AR/0.7/\n"
+        "H+H+M<=>H2+M  2.0E17 -1.0 0.0\n    H2/3.0/ H2O /5.0/ AR / 0.5 /\nEND\n"
+    )
+    first, second = parse_mechanism(text).reactions
+    assert first.efficiencies == {"H2": 2.0, "H2O": 6.0, "AR": 0.7}
+    assert second.efficiencies == {"H2": 3.0, "H2O": 5.0, "AR": 0.5}
+
+
 def test_an_undeclared_collider_on_both_sides_is_refused_as_undeclared():
     message = _refused(_falloff_text("H+O2(+XX)<=>HO2(+XX)"))
     assert message.startswith("Reaction section line 5: 'XX' is not declared in the SPECIES section; ")

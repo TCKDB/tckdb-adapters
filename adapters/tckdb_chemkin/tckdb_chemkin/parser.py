@@ -1669,6 +1669,36 @@ def _parse_efficiency_line(text: str) -> dict[str, float]:
     return effs
 
 
+def _read_efficiency_line(no: int, text: str, already: dict[str, float]) -> dict[str, float]:
+    """The efficiencies of the efficiency line ``no`` of a reaction that already has ``already``.
+
+    The line is recognised and its values are read by :func:`_parse_efficiency_line`; this refuses what
+    that reader skips or overwrites, naming the line: a last token with no efficiency after it (a name
+    with no number, or a number left over when a list is split across lines), and a collider the reaction
+    already has, on this line or an earlier one, whatever its value.
+    """
+    tokens = [t.strip() for t in _SLASH_TOKEN_RE.findall(text)]
+    tokens = [t for t in tokens if t]
+    where = f"Reaction section line {no}: "
+    echo = f" -- {_show(text.strip())}"
+    if len(tokens) % 2:
+        raise ChemkinParseError(
+            f"{where}the efficiency line ends with {ascii(tokens[-1])} and no efficiency after it "
+            f"(a collider is written NAME/value/){echo}"
+        )
+    found: dict[str, float] = {}
+    for name, value_text in zip(tokens[0::2], tokens[1::2]):
+        value = _number(value_text)
+        previous = found.get(name, already.get(name))
+        if previous is not None:
+            raise ChemkinParseError(
+                f"{where}the collider {ascii(name)} is given an efficiency twice for this reaction "
+                f"({previous!r} and {value!r}); tckdb-chemkin does not choose{echo}"
+            )
+        found[name] = value
+    return found
+
+
 def _as_efficiency_list(text: str) -> dict[str, float] | None:
     """The efficiencies of a line that is a collider efficiency list, or None when it is not one.
 
@@ -1929,7 +1959,7 @@ def _parse_reactions_block(
 
             # No recognised keyword and contains '/' -> collider efficiency list.
             if "/" in text:
-                efficiencies = _parse_efficiency_line(text)
+                efficiencies = _read_efficiency_line(no, text, current.efficiencies)
                 _refuse_undeclared(no, list(efficiencies), declared, species_section, _show(text.strip()))
                 current.efficiencies.update(efficiencies)
                 continue
