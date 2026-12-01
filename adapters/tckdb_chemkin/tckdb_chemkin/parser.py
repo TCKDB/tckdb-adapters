@@ -320,6 +320,8 @@ _NON_FINITE_WORDS = frozenset({"nan", "inf", "+inf", "-inf", "infinity", "+infin
 # ``3.0``, ``0``); the sign and a fractional part are looked at separately.
 _WHOLE_COUNT_RE = re.compile(r"([0-9]+)(?:\.0*)?|\.0+")
 _NEGATIVE_COUNT_RE = re.compile(r"-(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+# The whole-number shapes of a negative count (``-1``, ``-1.``, ``-1.0``): the electron count of a cation.
+_NEGATIVE_WHOLE_COUNT_RE = re.compile(r"-([0-9]+)(?:\.0*)?")
 _FRACTIONAL_COUNT_RE = re.compile(r"(?:[0-9]*\.[0-9]*)")
 
 
@@ -353,6 +355,10 @@ def _composition_field(field: str, previous: str) -> tuple[str, int] | str | Non
     absent when the symbol columns are blank, hold only ``0`` characters (Konnov's files pad an empty
     field as ``0   0``), or hold a letter symbol (``O   0``). A zero count beside any other
     symbol (``.   0``, ``1   0``) is refused, as is a ``0`` symbol with a count that is not zero.
+    The symbol ``E`` (the electron, in either case) alone may carry a negative whole count
+    (``E  -1``, ``E -1.``): the card of a cation writes one electron fewer, and the count is kept as
+    written (``-1``). Any other negative count is refused, and so is a negative count of ``E`` that is
+    not whole (``E -.5``).
     Everything else is returned as the text of the problem; ``previous`` is the field to the left,
     to say when a count too wide for its columns has run into this one.
     """
@@ -381,6 +387,12 @@ def _composition_field(field: str, previous: str) -> tuple[str, int] | str | Non
         return "an element symbol with no count"
     if value is None:
         if _NEGATIVE_COUNT_RE.fullmatch(count):
+            if symbol.upper() == "E":
+                # The electron count of an ion's card: ``E  -1`` is a cation, ``E   1`` an anion.
+                negative = _NEGATIVE_WHOLE_COUNT_RE.fullmatch(count)
+                if negative is None:
+                    return "a count that is not a whole number"
+                return ("E", -int(negative.group(1))) if int(negative.group(1)) else None
             return "a negative count"
         if _FRACTIONAL_COUNT_RE.fullmatch(count) and any(ch.isdigit() for ch in count):
             return "a count that is not a whole number"

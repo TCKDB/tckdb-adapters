@@ -246,6 +246,9 @@ class IdentityResolutionError(ValueError):
     :param unmapped: Species names no source could resolve.
     :param mismatches: ``name -> (resolved_formula, thermo_formula)`` for
         species whose resolved structure disagrees with the NASA composition.
+    :param charge_mismatches: ``name -> (structure_charge, card_electrons)`` for species whose
+        thermo card writes a non-zero electron count (``E``) that does not equal minus the
+        charge of the resolved structure.
     :param missing_multiplicity: Species a CSV row or comment names with a
         structure but no multiplicity. The message says where to state it and
         names no value.
@@ -259,7 +262,7 @@ class IdentityResolutionError(ValueError):
     The message is one report: a first line with the number of problems, then
     one group per kind under a short heading. The order is fixed: problems by
     source (species map, dictionary, comments) then position then name; missing
-    multiplicities, unmapped species and mismatches by name. The report suggests
+    multiplicities, unmapped species, formula mismatches and charge mismatches by name. The report suggests
     no multiplicity and no charge, and is ASCII.
     """
 
@@ -271,9 +274,11 @@ class IdentityResolutionError(ValueError):
         problems: list[StructureProblem] | None = None,
         pseudo_allowed: bool = False,
         pseudo_species: Collection[str] = (),
+        charge_mismatches: dict[str, tuple[int, int]] | None = None,
     ) -> None:
         self.unmapped = sorted(unmapped or [])
         self.mismatches = mismatches or {}
+        self.charge_mismatches = charge_mismatches or {}
         self.missing_multiplicity = sorted(missing_multiplicity or [], key=lambda m: m.name)
         self.problems = sorted(set(problems or []), key=StructureProblem.sort_key)
         sections: list[str] = []
@@ -305,8 +310,23 @@ class IdentityResolutionError(ValueError):
                     ]
                 )
             )
+        if self.charge_mismatches:
+            sections.append(
+                "\n".join(
+                    [f"Charge mismatches (structure vs thermo card electron count), {len(self.charge_mismatches)}:"]
+                    + [
+                        f"  {_plain(name)}: charge {charge} from the structure vs {-electrons} "
+                        f"from the thermo card (E {electrons})"
+                        for name, (charge, electrons) in sorted(self.charge_mismatches.items())
+                    ]
+                )
+            )
         self.count = (
-            len(self.problems) + len(self.missing_multiplicity) + len(self.unmapped) + len(self.mismatches)
+            len(self.problems)
+            + len(self.missing_multiplicity)
+            + len(self.unmapped)
+            + len(self.mismatches)
+            + len(self.charge_mismatches)
         )
         if not sections:
             super().__init__("Identity resolution failed.")
@@ -1481,10 +1501,12 @@ class IdentityResolver:
                 resolved[name] = res
 
         mismatches = _formula_cross_check(resolved, mech.thermo)
-        if unmapped or missing or problems or mismatches:
+        charge_mismatches = _charge_cross_check(resolved, mech.thermo)
+        if unmapped or missing or problems or mismatches or charge_mismatches:
             raise IdentityResolutionError(
                 unmapped=unmapped,
                 mismatches=mismatches,
+                charge_mismatches=charge_mismatches,
                 missing_multiplicity=missing,
                 problems=problems,
                 pseudo_allowed=self.allow_pseudo,
@@ -1502,7 +1524,12 @@ def _formula_cross_check(
     resolved: dict[str, ResolvedSpecies],
     thermo: dict[str, ThermoEntry],
 ) -> dict[str, tuple[str, str]]:
-    """Return name -> (resolved_formula, thermo_formula) for any mismatch."""
+    """Return name -> (resolved_formula, thermo_formula) for any mismatch.
+
+    The electron count of an ion's card (``E``, negative for a cation) is not an atom: it is set
+    aside here and compared with the charge by :func:`_charge_cross_check`. A pseudo species has no
+    structure, so its card is compared whole (its formula is empty and any composition is a mismatch).
+    """
     mismatches: dict[str, tuple[str, str]] = {}
     for name, species in resolved.items():
         entry = thermo.get(name)
@@ -1510,7 +1537,30 @@ def _formula_cross_check(
             continue
         res_norm = {k: v for k, v in species.formula.items() if v}
         thm_norm = {k.upper(): v for k, v in entry.composition.items() if v}
+        if species.molecule_kind != "pseudo":
+            thm_norm.pop("E", None)
         # Ignore elements the thermo card zero-pads (e.g. trailing E/0).
         if res_norm != thm_norm:
             mismatches[name] = (_fmt_formula(res_norm), _fmt_formula(thm_norm))
+    return mismatches
+
+
+def _charge_cross_check(
+    resolved: dict[str, ResolvedSpecies],
+    thermo: dict[str, ThermoEntry],
+) -> dict[str, tuple[int, int]]:
+    """Return name -> (structure_charge, card_electrons) where a card's electron count disagrees.
+
+    A card states a charge only when it writes a non-zero ``E``: the charge is minus that count
+    (``E  -1`` is +1, ``E   1`` is -1). A charged species whose card writes no ``E`` is not
+    compared, and neither is a pseudo species (it has no structure).
+    """
+    mismatches: dict[str, tuple[int, int]] = {}
+    for name, species in resolved.items():
+        entry = thermo.get(name)
+        if entry is None or species.molecule_kind == "pseudo":
+            continue
+        electrons = sum(v for k, v in entry.composition.items() if k.upper() == "E")
+        if electrons and species.charge != -electrons:
+            mismatches[name] = (species.charge, electrons)
     return mismatches

@@ -1707,6 +1707,43 @@ def test_a_malformed_composition_field_is_refused_with_the_line_the_species_and_
     assert "is not the first line of a NASA-7 card" in message
 
 
+@pytest.mark.parametrize(
+    "comp, expected",
+    [
+        ("H   3O   1E  -1", {"H": 3, "O": 1, "E": -1}),
+        ("H   3O   1e  -1", {"H": 3, "O": 1, "E": -1}),
+        ("H   3O   1E -1.", {"H": 3, "O": 1, "E": -1}),
+        ("C   1H   2E  -2", {"C": 1, "H": 2, "E": -2}),
+        ("O   1H   1E   1", {"O": 1, "H": 1, "E": 1}),
+        ("O   1H   1E   0", {"O": 1, "H": 1}),
+        ("O   1H   1E  -0", {"O": 1, "H": 1}),
+    ],
+)
+def test_the_electron_count_of_an_ion_card_may_be_negative(comp, expected):
+    entry = parse_thermo_file(_thermo_text(_comp_first_line(comp, name="ION"), *_coefficient_lines()))["ION"]
+    assert entry.composition == expected
+
+
+@pytest.mark.parametrize(
+    "comp, field, fragment",
+    [
+        ("H   3C  -1", 2, "a negative count"),
+        ("H   3H  -1", 2, "a negative count"),
+        ("H  -3O   1E   1", 1, "a negative count"),
+        ("H   3O   1E -.5", 3, "a count that is not a whole number"),
+    ],
+)
+def test_only_the_electron_count_may_be_negative_and_it_must_be_a_whole_number(comp, field, fragment):
+    first_column = 25 + 5 * (field - 1)
+    _unreadable(
+        _thermo_text(_comp_first_line(comp, name="BAD"), *_coefficient_lines()),
+        "Thermo section line 3",
+        "'BAD'",
+        f"composition field {field} (columns {first_column}-{first_column + 4})",
+        fragment,
+    )
+
+
 def test_a_real_line_with_a_symbol_one_column_to_the_left_and_a_four_digit_count_is_refused_not_read_as_h_812():
     first = ("BIN7AJ" + " " * 17 + "C 1250H 812").ljust(44) + "G" + "   300.000  3000.000 1000.00"
     first = first.ljust(79) + "1"
