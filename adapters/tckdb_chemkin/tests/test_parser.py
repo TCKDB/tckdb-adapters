@@ -1,5 +1,6 @@
 """M1: parser + transport AST correctness (no DB, no network, no RDKit)."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -164,3 +165,409 @@ def test_other_parse_messages_echoing_input_are_ascii(text, fragment):
     with pytest.raises(ChemkinParseError, match=fragment) as exc:
         parse_mechanism(text)
     assert str(exc.value).isascii()
+
+
+# --- reaction terms that start with a digit ---------------------------------------------------
+
+_ISSUE_SPECIES = "SPECIES\n1-C11H23(151)\nC11H22(7)\nH(3)\nEND\n"
+_ISSUE_REACTIONS = "REACTIONS\n1-C11H23(151) <=> C11H22(7) + H(3)  1.0E10 0.0 0.0\nEND\n"
+
+
+def _terms(species, equation):
+    """The (reactants, products) pairs of the one reaction ``equation``, over the SPECIES list ``species``."""
+    text = f"SPECIES\n{species}\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    rxn = parse_mechanism(text).reactions[0]
+    return rxn.reactants, rxn.products
+
+
+def test_a_declared_name_that_starts_with_a_digit_is_one_species():
+    rxn = parse_mechanism(_ISSUE_SPECIES + _ISSUE_REACTIONS).reactions[0]
+    assert rxn.reactants == [(1, "1-C11H23(151)")]
+    assert rxn.products == [(1, "C11H22(7)"), (1, "H(3)")]
+    assert rxn.molecularity == 1
+
+
+def test_a_digit_prefix_before_a_declared_name_is_a_coefficient():
+    for equation in ("2C2H4(9)+H(3)<=>X", "2 C2H4(9)+H(3)<=>X"):
+        reactants, _ = _terms("C2H4(9) H(3) X", equation)
+        assert reactants == [(2, "C2H4(9)"), (1, "H(3)")]
+
+
+def test_a_whole_declared_name_wins_over_a_coefficient_reading():
+    reactants, _ = _terms("2C2H4(9) C2H4(9) H(3) X", "2C2H4(9)+H(3)<=>X")
+    assert reactants == [(1, "2C2H4(9)"), (1, "H(3)")]
+
+
+def test_a_coefficient_directly_before_a_digit_leading_name():
+    text = "SPECIES\n1-C4H9 X\nEND\nREACTIONS\n21-C4H9<=>X  1.0 0.0 0.0\nEND\n"
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.reactants == [(2, "1-C4H9")]
+    assert rxn.molecularity == 2
+
+
+def test_a_spaced_coefficient_before_a_digit_leading_name():
+    reactants, _ = _terms("1-C4H9 X", "2 1-C4H9<=>X")
+    assert reactants == [(2, "1-C4H9")]
+
+
+def test_the_shortest_coefficient_whose_remainder_is_declared_is_taken():
+    reactants, _ = _terms("21-C4H9 1-C4H9 X", "121-C4H9<=>X")
+    assert reactants == [(1, "21-C4H9")]
+
+
+def test_a_longer_coefficient_is_taken_when_only_the_longer_split_is_declared():
+    reactants, _ = _terms("C2H4 X", "12C2H4<=>X")
+    assert reactants == [(12, "C2H4")]
+
+
+def test_the_spaced_coefficient_refusal_matches_with_case():
+    # 2 1-c4h9 joins to 21-c4h9, which is not the declared 21-C4H9, so nothing is refused.
+    reactants, _ = _terms("21-C4H9 X", "2 1-c4h9<=>X")
+    assert reactants == [(2, "1-c4h9")]
+
+
+def test_a_spaced_coefficient_that_also_spells_a_declared_species_is_refused():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\n21-C4H9 1-C4H9 X\nEND\nREACTIONS\n2 1-C4H9<=>X  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 5.*'2 1-C4H9'.*'21-C4H9'") as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize(
+    "equation, term",
+    [
+        ("H2+0.5 O2<=>H2O", "0.5 O2"),
+        ("1.5H2+O2<=>H2O", "1.5H2"),
+        ("H2+1.5<=>H2O", "1.5"),
+        (".5<=>H2O", ".5"),
+        ("1.<=>H2O", "1."),
+        ("10.<=>H2O", "10."),
+        (".5H2<=>H2O", ".5H2"),
+        ("2.H2<=>H2O", "2.H2"),
+        ("H2+10.O2<=>H2O", "10.O2"),
+    ],
+)
+def test_a_term_that_starts_with_a_decimal_number_is_refused(equation, term):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = f"SPECIES\nH2 O2 H2O\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=rf"line 5.*'{re.escape(term)}'") as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+
+
+def test_a_declared_name_with_a_point_wins_over_the_decimal_refusal():
+    reactants, products = _terms("1.2-C4H6 X", "1.2-C4H6<=>X")
+    assert reactants == [(1, "1.2-C4H6")]
+    reactants, _ = _terms("1.2-C4H6 X", "2 1.2-C4H6<=>X")
+    assert reactants == [(2, "1.2-C4H6")]
+
+
+def test_a_coefficient_directly_before_a_declared_name_with_a_point():
+    # The declared remainder 1.2-C4H6 decides the reading before the decimal check.
+    reactants, _ = _terms("1.2-C4H6 X", "21.2-C4H6<=>X")
+    assert reactants == [(2, "1.2-C4H6")]
+
+
+def test_a_decimal_coefficient_before_a_declared_name_with_a_point_is_refused():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\n1.2-C4H6 X\nEND\nREACTIONS\n2.5 1.2-C4H6<=>X  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 5.*'2.5 1.2-C4H6'") as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize(
+    "term",
+    ["1.5H2", "0.5 O2", ".5H2", "2.H2", "10.O2", "1.5", ".5", "1.", "10.", "0.5H2", "21.5O2"],
+)
+def test_no_decimal_coefficient_gets_through_when_the_plain_names_are_declared(term):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = f"SPECIES\nH2 O2 X\nEND\nREACTIONS\n{term}<=>X  1.0 0.0 0.0\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 5"):
+        parse_mechanism(text)
+
+
+def test_a_declared_name_that_starts_with_a_point_makes_a_decimal_term_a_coefficient_and_name():
+    # The rule, not an accident: 1.5H2 is 1 x .5H2 when a species is literally named .5H2.
+    reactants, _ = _terms(".5H2 X", "1.5H2<=>X")
+    assert reactants == [(1, ".5H2")]
+
+
+@pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
+def test_a_non_ascii_digit_before_a_point_is_an_ordinary_name_not_a_decimal_refusal(digit):
+    # Only ASCII digits make a decimal term, so this is one name with coefficient 1.
+    reactants, _ = _terms("X", f"{digit}.5H2<=>X")
+    assert reactants == [(1, f"{digit}.5H2")]
+    reactants, _ = _terms("X", f"{digit}.<=>X")
+    assert reactants == [(1, f"{digit}.")]
+
+
+@pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
+def test_a_term_that_starts_with_a_non_ascii_digit_is_an_ordinary_name(digit):
+    # Not split as a coefficient, even when the remainder is a declared name.
+    reactants, _ = _terms("H2 X", f"{digit}H2<=>X")
+    assert reactants == [(1, f"{digit}H2")]
+    reactants, _ = _terms("H2 X", f"{digit} H2<=>X")
+    assert reactants == [(1, f"{digit} H2")]
+    reactants, _ = _terms("X", f"{digit}H2<=>X")
+    assert reactants == [(1, f"{digit}H2")]
+
+
+def test_a_non_ascii_digit_after_ascii_digits_is_part_of_the_name():
+    reactants, _ = _terms("X", "2\u0661H2<=>X")
+    assert reactants == [(2, "\u0661H2")]
+
+
+def test_an_undeclared_digit_leading_term_splits_as_before():
+    reactants, _ = _terms("X", "2Y<=>X")
+    assert reactants == [(2, "Y")]
+    text = "REACTIONS\n2H2+O2<=>2H2O  1.0 0.0 0.0\nEND\n"
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.reactants == [(2, "H2"), (1, "O2")]
+    assert rxn.products == [(2, "H2O")]
+
+
+def test_species_declared_after_the_reactions_block_are_used():
+    rxn = parse_mechanism(_ISSUE_REACTIONS + _ISSUE_SPECIES).reactions[0]
+    assert rxn.reactants == [(1, "1-C11H23(151)")]
+    assert rxn.products == [(1, "C11H22(7)"), (1, "H(3)")]
+    assert rxn.molecularity == 1
+
+
+def test_digit_leading_names_in_a_falloff_collider_and_an_efficiency_list():
+    text = (
+        "SPECIES\nA B 1-C4H8(5)\nEND\nREACTIONS\n"
+        "A(+1-C4H8(5)) <=> B(+1-C4H8(5))  1.0 0.0 0.0\n    LOW / 1.0 0.0 0.0 /\n"
+        "A + M <=> B + M  1.0 0.0 0.0\n    1-C4H8(5)/1.5/ A/2.0/\n"
+        "END\n"
+    )
+    falloff, third = parse_mechanism(text).reactions
+    assert falloff.is_falloff and falloff.falloff_collider == "1-C4H8(5)"
+    assert falloff.reactant_names == ["A"] and falloff.product_names == ["B"]
+    assert third.is_third_body
+    assert third.efficiencies == {"1-C4H8(5)": 1.5, "A": 2.0}
+
+
+def test_declared_names_match_with_case():
+    # A case-insensitive whole-term match would read 2c2h4 as the species 2C2H4 (rule A).
+    reactants, _ = _terms("2C2H4 C2H4 X", "2c2h4<=>X")
+    assert reactants == [(2, "c2h4")]
+    # A case-insensitive remainder match would read 21-c4h9 as 2 x 1-c4h9 (rule C).
+    reactants, _ = _terms("1-C4H9 X", "21-c4h9<=>X")
+    assert reactants == [(21, "-c4h9")]
+
+
+def test_a_term_of_only_digits_is_split_when_the_remainder_is_declared():
+    reactants, _ = _terms("22 X", "222<=>X")
+    assert reactants == [(2, "22")]
+
+
+def test_a_term_of_only_digits_that_is_declared_is_that_species():
+    reactants, _ = _terms("222 22 X", "222<=>X")
+    assert reactants == [(1, "222")]
+
+
+def test_a_term_of_only_digits_takes_the_shortest_prefix():
+    reactants, _ = _terms("2 22 X", "222<=>X")
+    assert reactants == [(2, "22")]
+
+
+def test_a_term_of_only_digits_with_nothing_declared_is_one_species_as_before():
+    reactants, _ = _terms("X", "222<=>X")
+    assert reactants == [(1, "222")]
+
+
+def test_a_leading_zero_is_not_a_coefficient_of_zero():
+    reactants, _ = _terms("2H2 H2 X", "02H2<=>X")
+    assert reactants == [(2, "H2")]
+    # Every prefix that could split 001A is zero or leaves an undeclared remainder:
+    # the split is the greedy one.
+    reactants, _ = _terms("1A 01A X", "001A<=>X")
+    assert reactants == [(1, "A")]
+
+
+def test_a_zero_prefix_is_skipped_but_a_longer_prefix_of_a_non_zero_value_is_taken():
+    # 0 is not taken, 01 has the value 1 and leaves the declared A (not 0 x 1A).
+    reactants, _ = _terms("1A A X", "01A<=>X")
+    assert reactants == [(1, "A")]
+
+
+def test_a_zero_prefix_with_no_other_declared_split_is_read_as_before():
+    reactants, _ = _terms("H2 X", "0H2<=>X")
+    assert reactants == [(0, "H2")]
+    # An all-digit term stays whole when no remainder is declared.
+    reactants, _ = _terms("X", "00<=>X")
+    assert reactants == [(1, "00")]
+
+
+@pytest.mark.parametrize("term", ["0H2", "0 H2"])
+def test_a_literal_zero_coefficient_is_read_as_it_always_was(term):
+    reactants, _ = _terms("H2 X", f"{term}<=>X")
+    assert reactants == [(0, "H2")]
+
+
+@pytest.mark.parametrize(
+    "line, fragment",
+    [
+        ("H + H <=> H2  1 0 abc\n", r"line 5.*'abc'"),
+        ("H + H <=> H2  1 0 0\n    LOW / 1 x 3 /\n", r"line 6.*'x'"),
+        ("H + H <=> H2  1 0 0\n    AR/xyz/\n", r"line 6.*'xyz'"),
+        ("H + H <=> H2  1 0 \u00e9\n", r"line 5.*'\\xe9'"),
+        ("H + H <=> H2  1 0 0\n    LOW / 1 \u00e9 3 /\n", r"line 6.*'\\xe9'"),
+        ("H + H <=> H2  1 0 0\n    AR/\u00e9/\n", r"line 6.*'\\xe9'"),
+    ],
+)
+def test_a_number_that_is_not_one_is_a_parse_error_naming_the_line_and_the_token(line, fragment):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\nH H2\nEND\nREACTIONS\n" + line + "END\n"
+    with pytest.raises(ChemkinParseError, match=fragment) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
+    assert "could not convert" not in str(exc.value)
+
+
+_HEAD = "SPECIES\nH H2 AR\nEND\nREACTIONS\n"
+
+
+def _arrhenius_a(token):
+    rxn = parse_mechanism(_HEAD + f"H + H <=> H2  {token} 0.0 0.0\nEND\n").reactions[0]
+    return rxn.a
+
+
+@pytest.mark.parametrize(
+    "token, value",
+    [
+        ("1", 1.0),
+        ("1.", 1.0),
+        (".5", 0.5),
+        ("1.5", 1.5),
+        ("+1.0", 1.0),
+        ("-1.0", -1.0),
+        ("+.5", 0.5),
+        ("-.5e-2", -0.005),
+        ("1.0E+13", 1.0e13),
+        ("1.0e13", 1.0e13),
+        ("1.E13", 1.0e13),
+        ("1.0e013", 1.0e13),
+        ("1E5", 1.0e5),
+        ("1.0D13", 1.0e13),
+        ("1.0d13", 1.0e13),
+        ("1.d0", 1.0),
+        ("1.0D-3", 1.0e-3),
+        ("1.0D+03", 1.0e3),
+        ("0", 0.0),
+    ],
+)
+def test_a_plain_decimal_number_is_read_on_the_arrhenius_line(token, value):
+    assert _arrhenius_a(token) == pytest.approx(value)
+
+
+@pytest.mark.parametrize(
+    "token",
+    [
+        "inf",
+        "-inf",
+        "Infinity",
+        "nan",
+        "NaN",
+        "-nan",
+        "1_000",
+        "1_0.5",
+        "\u0661\u0662",  # Arabic-indic digits
+        "\uff11\uff12",  # fullwidth digits
+        "1.0\u0665",
+        "1e999",
+        "-1e999",
+        "1.0E",
+        "1.0E+",
+        "E5",
+        ".",
+        "+",
+        "-",
+        "--1",
+        "1.2.3",
+        "1e5.0",
+        "0x10",
+        "1.0f",
+        "1,5",
+    ],
+)
+def test_a_token_outside_the_number_grammar_is_refused_on_every_reaction_line(token):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    quoted = re.escape(ascii(token))
+    for line, lineno in (
+        (f"H + H <=> H2  {token} 0.0 0.0\n", 5),
+        (f"H + H <=> H2  1 0 0\n    LOW / {token} 0 0 /\n", 6),
+        (f"H + H <=> H2  1 0 0\n    AR/{token}/\n", 6),
+    ):
+        with pytest.raises(ChemkinParseError, match=rf"line {lineno}.*{quoted}") as exc:
+            parse_mechanism(_HEAD + line + "END\n")
+        assert str(exc.value).isascii()
+        assert "could not convert" not in str(exc.value)
+
+
+@pytest.mark.parametrize("token", ["nan", "NaN", "inf", "-inf", "Infinity", "-Infinity"])
+def test_a_non_finite_word_is_not_a_number(token):
+    from tckdb_chemkin.parser import _BadNumber, _number
+
+    with pytest.raises(_BadNumber, match=r"is not a number") as exc:
+        _number(token)
+    assert "too large" not in str(exc.value)
+    assert str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("token", ["1e999", "-1e999", "1.0D999"])
+def test_a_finite_looking_number_beyond_float_range_is_too_large(token):
+    from tckdb_chemkin.parser import _BadNumber, _number
+
+    with pytest.raises(_BadNumber, match=r"is too large") as exc:
+        _number(token)
+    assert "not a number" not in str(exc.value)
+    assert str(exc.value).isascii()
+
+
+def test_a_fortran_exponent_is_read_in_an_efficiency():
+    text = _HEAD + "H + H + M <=> H2 + M  1.0 0.0 0.0\n    AR/1.0D0/ H2/2.5d+1/\nEND\n"
+    assert parse_mechanism(text).reactions[0].efficiencies == {"AR": 1.0, "H2": 25.0}
+
+
+@pytest.mark.parametrize("exponent", ["E", "e", "D", "d"])
+def test_every_exponent_letter_is_read_in_the_slash_lists(exponent):
+    text = (
+        _HEAD
+        + "H + H (+M) <=> H2 (+M)  1.0 0.0 0.0\n"
+        + f"    LOW / 1.0{exponent}+2 2.0{exponent}1 3 /\n"
+        + f"    TROE / 0.5 1.0{exponent}3 1.0{exponent}-3 /\n"
+        + "END\n"
+    )
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.low == (pytest.approx(100.0), pytest.approx(20.0), pytest.approx(3.0))
+    assert rxn.troe == [pytest.approx(0.5), pytest.approx(1000.0), pytest.approx(0.001)]
+
+
+def test_a_thermo_card_with_too_few_coefficients_names_the_species_in_ascii():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    head = "caf\u00e9".ljust(24) + "H   2".ljust(20) + "G" + "   300.000  3000.000  1000.00"
+    card = "\n".join([head.ljust(79) + "1", "1.0 2.0".ljust(79) + "2", "1.0 2.0 3.0 4.0 5.0".ljust(79) + "3", "1.0 2.0 3.0 4.0".ljust(79) + "4"])
+    with pytest.raises(ChemkinParseError, match=r"NASA thermo card for 'caf\\xe9' \(line \d+\) has \d+ coefficients") as exc:
+        parse_thermo_file("THERMO ALL\n   300.000  1000.000  3000.000\n" + card + "\nEND\n")
+    assert str(exc.value).isascii()
+
+
+def test_a_coefficient_on_a_third_body_reaction_and_a_ford_line():
+    text = (
+        "SPECIES\nO O2 1-C4H9\nEND\nREACTIONS\n"
+        "2O+M<=>O2+M  1.0 0.0 0.0\n    FORD /1-C4H9 1.0/\nEND\n"
+    )
+    rxn = parse_mechanism(text).reactions[0]
+    assert rxn.reactants == [(2, "O")]
+    assert rxn.is_third_body
+    assert rxn.unsupported_aux == ["FORD /1-C4H9 1.0/"]

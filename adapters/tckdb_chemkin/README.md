@@ -156,6 +156,35 @@ once. An unreadable value found while the mechanism is normalised (for example a
 unknown units token) prints the same kind of line; the structure report comes
 first, so a units problem cannot hide it.
 
+Reaction terms are read against the names in the SPECIES section, which is read before REACTIONS. A
+term that is exactly a declared name is that species, so `1-C11H23(151)` is one species and not a
+coefficient 1 and `-C11H23(151)`. Otherwise leading digits are the stoichiometric coefficient,
+taking the fewest digits whose value is not 0 and that leave a declared name (`21-C4H9` is 2 x
+`1-C4H9`, `01A` is 1 x `A`, and `21.2-C4H6` is 2 x `1.2-C4H6` when that is declared). Only ASCII
+digits are coefficients: a term that starts with another digit is an ordinary name. A prefix of
+value 0 is not taken when choosing the shortest prefix; when no other prefix leaves a declared name,
+the old split applies, so `0H2` is 0 x `H2`. When no remainder is a declared name, the leading
+digits are still split off as the coefficient, as they always were (Cantera and RMG-Py refuse an
+undeclared species), and a term of only digits stays whole. A term that starts with a decimal number
+(`1.5`, `.5`, `10.`, `0.5 O2`, `1.5H2`, `2.5 1.2-C4H6`) is refused, unless the whole term is a
+declared name (`1.2-C4H6`) or the rule above reads it (a species literally named `.5H2` makes
+`1.5H2` 1 x `.5H2`). A spaced coefficient whose joined text is also a declared name (`2 1-C4H9`
+beside a declared `21-C4H9`) is refused, and `2 1.2-C4H6` is 2 x `1.2-C4H6`. Where a declared name
+decides the reading it matches Cantera's `ck2yaml` and RMG-Py, with these differences: a term whose
+remainder is not declared keeps its split-off leading number (both readers refuse an undeclared
+species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
+not removed (`2 H2 O` is not `2 H2O`); and where a zero-valued prefix and a longer prefix both
+leave a declared name, the zero-valued prefix is skipped here (`01A` is 1 x `A` when `A` and `1A`
+are both declared, `02H2` is 2 x `H2` when `H2` and `2H2` are) and taken by Cantera 3.2, which
+reads 0 x `1A` and 0 x `2H2` (RMG-Py was not run for this case). Where only one reading leaves a
+declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2` and `0H2` is 0 x `H2`).
+
+A number on a reaction line (a rate parameter, a value between slashes, a collider efficiency) is
+a plain decimal number in ASCII: an optional sign, digits with an optional decimal point, and an
+optional exponent introduced by `E`, `e`, `D` or `d` (`1.0E+13`, `1.E13`, `1.0D13`). `inf`, `nan`,
+`1_000`, non-ASCII digits and a value too large for a float are refused with the line number and
+the token.
+
 ## Python API
 
 The stages are importable on their own: `parse_mechanism`,

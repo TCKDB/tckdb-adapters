@@ -342,7 +342,7 @@ def build_all_payloads(
     if normalized is None:
         normalized = normalize_mechanism(mech)
 
-    warnings: list[str] = duplicate_flag_warnings(mech.reactions)
+    warnings: list[str] = duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names))
 
     thermo_payloads: list[dict] = []
     thermo_names: list[str] = []

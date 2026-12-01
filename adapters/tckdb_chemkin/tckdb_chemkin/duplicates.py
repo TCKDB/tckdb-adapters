@@ -75,11 +75,21 @@ def _same_reaction(a: Reaction, b: Reaction) -> bool:
     return _proportional((ar, ap), (bp, br)) and (a.reversible or b.reversible)
 
 
-def _eq(rxn: Reaction) -> str:
-    """The equation as written, third body and falloff included."""
+def _eq(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
+    """The equation as written, third body and falloff included.
+
+    A coefficient is written with a space when the text without it would start with a
+    digit or spell a declared species name, so that 2 x 1-C4H9 does not read as 21-C4H9
+    and 2 x C2H4(9) does not read as the species 2C2H4(9).
+    """
 
     def side(pairs: list[tuple[int, str]]) -> str:
-        text = " + ".join(f"{c if c != 1 else ''}{n}" for c, n in pairs)
+        text = " + ".join(
+            f"{c} {n}"
+            if c != 1 and (n[:1].isdigit() or f"{c}{n}" in declared)
+            else f"{c if c != 1 else ''}{n}"
+            for c, n in pairs
+        )
         if rxn.is_falloff:
             text += f" (+{rxn.falloff_collider or 'M'})"
         elif rxn.is_third_body:
@@ -94,17 +104,22 @@ def _lines(rxns: list[Reaction]) -> str:
     return ", ".join(str(r.line_no) for r in rxns)
 
 
-def _orphan_message(rxn: Reaction) -> str:
+def _orphan_message(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
     at = f", DUPLICATE on line {rxn.duplicate_line_no}" if rxn.duplicate_line_no is not None else ""
     return (
-        f"CHEMKIN DUPLICATE marker has no partner: reaction '{_eq(rxn)}' "
+        f"CHEMKIN DUPLICATE marker has no partner: reaction '{_eq(rxn, declared)}' "
         f"(line {rxn.line_no}{at}) has no other DUPLICATE reaction with the same "
         "participants. Imported as written."
     )
 
 
-def duplicate_flag_warnings(reactions: list[Reaction]) -> list[str]:
-    """Warnings for undeclared repeats and orphaned ``DUPLICATE`` markers."""
+def duplicate_flag_warnings(
+    reactions: list[Reaction], declared: frozenset[str] = frozenset()
+) -> list[str]:
+    """Warnings for undeclared repeats and orphaned ``DUPLICATE`` markers.
+
+    ``declared`` (the SPECIES names) only decides how an equation is written in a message.
+    """
     groups: dict[frozenset, list[Reaction]] = defaultdict(list)
     for rxn in reactions:
         groups[_participants(rxn)].append(rxn)
@@ -114,7 +129,7 @@ def duplicate_flag_warnings(reactions: list[Reaction]) -> list[str]:
         marked = [m for m in members if m.duplicate]
         if len(members) < 2:
             if len(marked) == 1:
-                warnings.append(_orphan_message(marked[0]))
+                warnings.append(_orphan_message(marked[0], declared))
             continue
         # Undeclared repeats: connected clusters of offending pairs.
         parent = list(range(len(members)))
@@ -137,7 +152,7 @@ def duplicate_flag_warnings(reactions: list[Reaction]) -> list[str]:
         # A lone marker whose own row is part of an undeclared repeat is one defect,
         # not two: adding the missing marker to the repeat fixes both.
         if len(marked) == 1 and members.index(marked[0]) not in offending:
-            warnings.append(_orphan_message(marked[0]))
+            warnings.append(_orphan_message(marked[0], declared))
         clusters: dict[int, list[int]] = defaultdict(list)
         for i in sorted(offending):
             clusters[find(i)].append(i)
@@ -145,7 +160,7 @@ def duplicate_flag_warnings(reactions: list[Reaction]) -> list[str]:
             rs = [members[i] for i in idxs]
             unmarked = [r for r in rs if not r.duplicate]
             warnings.append(
-                f"CHEMKIN reaction '{_eq(rs[0])}' is written {len(rs)} times "
+                f"CHEMKIN reaction '{_eq(rs[0], declared)}' is written {len(rs)} times "
                 f"(lines {_lines(rs)}) but line(s) {_lines(unmarked)} carry no "
                 "DUPLICATE; the repeats are undeclared (Cantera refuses such a model). "
                 "Imported as written."

@@ -455,6 +455,7 @@ _PARSE_CASES = {
     "chemkin_parse_error": "SPECIES\nH\nEND\nREACTIONS\nH<=>H2\nEND\n",
     "float_value": "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  a b c\nEND\n",
     "short_aux_line": "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  1 0 0\n    LOW / 1 2 /\nEND\n",
+    "non_integer_coefficient": "SPECIES\nH2 O2 H2O\nEND\nREACTIONS\nH2+0.5 O2<=>H2O  1 0 0\nEND\n",
 }
 
 
@@ -549,3 +550,25 @@ def test_a_keyword_line_with_too_few_values_names_the_line_and_its_text(tmp_path
     err = capsys.readouterr().err
     _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "line 6", "'LOW / 1 2 /'")
     assert "list index out of range" not in err
+
+
+# --- a species name that starts with a digit --------------------------------------------------
+
+
+def test_a_digit_leading_species_name_imports_in_a_dry_run(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(
+        "SPECIES\n1-C11H23(151)\nC11H22(7)\nH(3)\nEND\n"
+        "REACTIONS\n1-C11H23(151) <=> C11H22(7) + H(3)  1.0E10 0.0 0.0\nEND\n"
+    )
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text(
+        "1-C11H23(151),[CH2]CCCCCCCCCC,,2\nC11H22(7),C=CCCCCCCCCC,,1\nH(3),[H],,2\n"
+    )
+    rc = cli.main([str(mech), "--species-map", str(csv_path), "--dry-run"])
+    err = capsys.readouterr().err
+    assert rc == 0, err
+    assert "-C11H23" not in err
+    assert len(upload_calls) == 1
+    reaction = upload_calls[0][0][0].kinetics[0]["reaction"]
+    assert len(reaction["reactants"]) == 1
