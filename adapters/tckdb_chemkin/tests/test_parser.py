@@ -2866,20 +2866,38 @@ def test_a_side_with_no_reading_as_declared_species_and_a_stray_plus_says_so_in_
 @pytest.mark.parametrize(
     "equation, undeclared",
     [
+        # A coefficient is dropped only when a blank separates it from the name.
         ("2 X++B => B", "'X+'"),
-        ("2X++B => B", "'X+'"),
         ("02 X++B => B", "'X+'"),
         ("B+2 X++B => B", "'X+'"),
         ("2 X++2 Y++B => B", "'X+', 'Y+'"),
         ("3 Y+B+ => B", "'Y', 'B+'"),
+        # Digits written against the name are part of it, as in a species such as 13C4H6.
+        ("2X++B => B", "'2X+'"),
+        ("13C4H6+Q+ => B", "'13C4H6', 'Q+'"),
+        ("2-C4H9+Q+ => B", "'2-C4H9', 'Q+'"),
+        ("1C4H8+Q+ => B", "'1C4H8', 'Q+'"),
+        ("3-ONE+ +A => B", "'3-ONE+', 'A'"),
     ],
 )
-def test_an_undeclared_name_is_named_without_its_coefficient(equation, undeclared):
+def test_an_undeclared_name_is_named_without_a_coefficient_a_blank_separates(equation, undeclared):
     message = _ion_refused("A+ B", equation)
     head = message.split(" -- ")[0]
     assert f"(not declared: {undeclared})" in head, message
-    assert "'2 X+'" not in message.split("(not declared")[1].split(")")[0]
-    assert "'3 Y'" not in head and "'02 X+'" not in head and "'2X+'" not in head
+
+
+@pytest.mark.parametrize(
+    "equation, fragment",
+    [
+        ("2Y+++B => B", "two in a row after '2Y+'"),
+        ("2 Y+++B => B", "two in a row after 'Y+'"),
+        ("13C4H6 + + B => B", "two in a row after '13C4H6'"),
+        ("2 Z + + B => B", "two in a row after 'Z'"),
+    ],
+)
+def test_the_two_in_a_row_fragment_names_the_item_as_the_not_declared_list_does(equation, fragment):
+    message = _ion_refused("A+ B", equation)
+    assert fragment in message.split(" -- ")[0], message
 
 
 @pytest.mark.parametrize(

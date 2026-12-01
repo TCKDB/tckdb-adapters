@@ -1329,8 +1329,8 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
 
     The message says what is wrong, reading the side with the declared names that contain a ``+``
     taken whole (longest first), so that it never names a fragment of a declared ion. A name that
-    is not declared is named without its coefficient (``2 X+`` names ``X+``; a term that cannot be
-    read is named as written), with the ``+`` that touches it when that ``+`` has no name
+    is not declared is named as written, without a coefficient that a blank separates from it
+    (``2 X+`` names ``X+``; ``2X+`` and ``13C4H6`` keep their digits), with the ``+`` that touches it when that ``+`` has no name
     after it (``X++B`` has the undeclared name ``X+``); a ``+`` with nothing beside it is placed
     (at the start or the end of the side, or two in a row after a name).
     """
@@ -1343,11 +1343,12 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
         return found is not None and found[0] in (_DECLARED, _AMBIGUOUS)
 
     def written_name(term: str) -> str:
-        """The species a term names, without its coefficient (``2 X+`` names ``X+``); as written when unreadable."""
-        try:
-            return _split_term(term, declared)[1]
-        except _TermError:
-            return term
+        """A term as the message names it: a coefficient is dropped only when a blank separates it from the name.
+
+        ``2 X+`` names ``X+``; digits written against the name (``2X+``, ``13C4H6``) are part of it.
+        """
+        spaced = _SPACED_COEFF_RE.match(term)
+        return spaced.group(2).strip() if spaced else term
 
     # items: (kind, text, glued): kind is "decl", "undecl" or "empty"; glued says that no blank
     # follows the text before the next ``+``.
@@ -1389,11 +1390,11 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
             else:
                 empties.append(f"two in a row after {ascii(previous)}" if previous else "two in a row")
         else:
-            previous = text
+            previous = written_name(text)
             if glued and k + 1 < len(items) and items[k + 1][0] == "empty":
                 # `X++B`: the name is `X+`, written as it is, and it is not declared.
                 undeclared.append(written_name(text + "+"))
-                previous = text + "+"
+                previous = written_name(text + "+")
                 k += 1
             elif kind == "undecl":
                 undeclared.append(written_name(text))
