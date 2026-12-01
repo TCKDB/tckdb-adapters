@@ -134,7 +134,8 @@ def test_formula_mismatch_fails_loud(rmg_dict):
 
 
 def test_allow_pseudo_maps_lump(rmg_dict):
-    resolver = IdentityResolver(rmg_dict=rmg_dict, allow_pseudo=True)
+    csv_map = parse_species_map_csv("LUMP123,,0,2\n")
+    resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg_dict, allow_pseudo=True)
     res = resolver.resolve_one(SpeciesDecl(name="LUMP123"))
     assert res is not None
     assert res.molecule_kind == "pseudo"
@@ -1611,7 +1612,8 @@ def test_an_atom_map_number_is_not_a_wildcard():
 
 def test_allow_pseudo_does_not_go_through_the_smiles_check():
     mech = parse_mechanism("SPECIES\nLUMP*A\nEND\n")
-    resolved = IdentityResolver(allow_pseudo=True).resolve_mechanism(mech)["LUMP*A"]
+    resolver = IdentityResolver(csv_map=parse_species_map_csv("LUMP*A,,0,1\n"), allow_pseudo=True)
+    resolved = resolver.resolve_mechanism(mech)["LUMP*A"]
     assert (resolved.smiles, resolved.molecule_kind) == ("LUMP*A", "pseudo")
 
 
@@ -1646,7 +1648,7 @@ def test_a_header_is_recognised_by_its_first_two_cells_whatever_follows():
 
 # === a lone MULT= resolves nothing, so it matters only beside a source that resolves the species ===
 
-_PSEUDO_IDENTITY = {"molecule_kind": "pseudo", "smiles": "QQ", "charge": 0, "multiplicity": 1}
+_PSEUDO_IDENTITY = {"molecule_kind": "pseudo", "smiles": "QQ", "charge": 0, "multiplicity": 2}
 
 
 @pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2", "MULT=0", "mult=-1"])
@@ -1662,12 +1664,180 @@ def test_a_lone_mult_in_any_form_leaves_an_unmapped_species_unmapped(comment):
 
 
 @pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2", "MULT=3"])
-def test_a_lone_mult_in_any_form_is_ignored_for_a_pseudo_species(comment):
+def test_a_lone_mult_in_any_form_is_ignored_for_a_species_no_row_declares_with_allow_pseudo(comment):
     resolver, mech = _lone_mult("QQ", comment)
     resolver.allow_pseudo = True
-    resolved = resolver.resolve_mechanism(mech)["QQ"]
-    assert resolved.source == "pseudo" and resolved.identity_payload() == _PSEUDO_IDENTITY
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert exc.value.unmapped == ["QQ"] and exc.value.problems == []
+    assert resolver.resolve_one(mech.species[0]) is None
+
+
+def test_a_lone_mult_equal_to_a_pseudo_row_is_accepted():
+    resolver, mech = _lone_mult("QQ", "MULT=2", csv_text="QQ,,0,2\n")
+    resolver.allow_pseudo = True
+    assert resolver.resolve_mechanism(mech)["QQ"].identity_payload() == _PSEUDO_IDENTITY
     assert resolver.resolve_one(mech.species[0]).identity_payload() == _PSEUDO_IDENTITY
+
+
+def test_a_lone_mult_that_contradicts_a_pseudo_row_is_a_problem():
+    resolver, mech = _lone_mult("LUMP", "MULT=3", csv_text="LUMP,,0,2\n")
+    resolver.allow_pseudo = True
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [(p.name, p.source) for p in exc.value.problems] == [("LUMP", "comment")]
+    msg = exc.value.problems[0].message
+    assert "MULT=3" in msg and "multiplicity 2" in msg and "species map" in msg and msg.isascii()
+    assert exc.value.unmapped == []
+
+
+# === a pseudo species is declared by a species-map row with no SMILES =========================
+
+_LUMP_MECH = "SPECIES\nLUMP\nEND\n"
+_ROW_PREFIX = "Species 'LUMP' (species-map row 1)"
+_NEEDS_VALUES = (
+    "a row with no SMILES is a pseudo species and must state its charge and multiplicity "
+    "(name,,charge,multiplicity)."
+)
+
+
+def _lump(csv_text=None, *, allow_pseudo=True, mech_text=_LUMP_MECH):
+    problems = []
+    csv_map = parse_species_map_csv(csv_text, problems=problems) if csv_text is not None else {}
+    resolver = IdentityResolver(csv_map=csv_map, problems=problems, allow_pseudo=allow_pseudo)
+    return resolver, parse_mechanism(mech_text)
+
+
+def test_with_allow_pseudo_and_no_row_a_species_stays_unmapped():
+    resolver, mech = _lump()
+    assert resolver.resolve_one(mech.species[0]) is None
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert exc.value.unmapped == ["LUMP"] and exc.value.problems == []
+    text = str(exc.value)
+    assert "Unmapped species (no structure map entry), 1:" in text
+    assert "a pseudo species needs a species-map row name,,charge,multiplicity" in text
+    assert text.isascii()
+
+
+def test_without_allow_pseudo_the_unmapped_report_has_no_pseudo_line():
+    resolver, mech = _lump(allow_pseudo=False)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert exc.value.unmapped == ["LUMP"]
+    assert "pseudo" not in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "row, charge, multiplicity",
+    [("LUMP,,0,2", 0, 2), ("LUMP,,1,1", 1, 1), ("LUMP,,-1,2", -1, 2), ("LUMP,,+1,3", 1, 3), ("LUMP,,0,4", 0, 4)],
+)
+def test_a_row_with_no_smiles_declares_a_pseudo_species(row, charge, multiplicity):
+    resolver, mech = _lump(row + "\n")
+    assert resolver.problems == []
+    resolved = resolver.resolve_mechanism(mech)["LUMP"]
+    assert resolved.identity_payload() == {
+        "molecule_kind": "pseudo",
+        "smiles": "LUMP",
+        "charge": charge,
+        "multiplicity": multiplicity,
+    }
+    assert resolved.source == "csv" and resolved.formula == {} and resolved.molecule_kind == "pseudo"
+    assert resolver.resolve_one(mech.species[0]) == resolved
+
+
+def test_a_pseudo_row_without_allow_pseudo_is_a_problem_naming_the_flag():
+    resolver, mech = _lump("LUMP,,0,2\n", allow_pseudo=False)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [(p.name, p.source, p.position) for p in exc.value.problems] == [("LUMP", "csv", 1)]
+    assert exc.value.unmapped == []
+    msg = exc.value.problems[0].message
+    assert msg.startswith(_ROW_PREFIX) and "--allow-pseudo" in msg and msg.isascii()
+    with pytest.raises(IdentityResolutionError):
+        resolver.resolve_one(mech.species[0])
+
+
+@pytest.mark.parametrize("row, message", [
+    ("LUMP,,x,1", "charge 'x' is not a whole number."),
+    ("LUMP,,1.5,1", "charge '1.5' is not a whole number."),
+    ("LUMP,,0,0", "multiplicity '0' is not a whole number >= 1."),
+    ("LUMP,,0,-2", "multiplicity '-2' is not a whole number >= 1."),
+    ("LUMP,,0,1.0", "multiplicity '1.0' is not a whole number >= 1."),
+])
+def test_a_pseudo_row_with_an_invalid_value_gets_the_existing_message(row, message):
+    problems = []
+    csv_map = parse_species_map_csv(row + "\n", problems=problems)
+    assert isinstance(csv_map["LUMP"], StructureProblem)
+    assert [p.message for p in problems] == [f"{_ROW_PREFIX}: {message}"]
+    with pytest.raises(IdentityResolutionError):
+        parse_species_map_csv(row + "\n")
+
+
+@pytest.mark.parametrize("row", ["LUMP", "LUMP,", "LUMP,,", "LUMP,,,2", "LUMP,,0", "LUMP,,0,", "LUMP,, ,2", "LUMP,,,"])
+def test_a_row_with_no_smiles_and_a_missing_charge_or_multiplicity_is_a_problem(row):
+    problems = []
+    csv_map = parse_species_map_csv(row + "\n", problems=problems)
+    assert isinstance(csv_map["LUMP"], StructureProblem)
+    (problem,) = problems
+    assert (problem.name, problem.source, problem.position) == ("LUMP", "csv", 1)
+    assert problem.message == f"{_ROW_PREFIX}: {_NEEDS_VALUES}"
+    for advice in ("should", "use ", "try", "suggest", "default"):
+        assert advice not in problem.message
+    with pytest.raises(IdentityResolutionError):
+        parse_species_map_csv(row + "\n")
+
+
+def test_a_pseudo_row_with_a_non_empty_cell_after_the_fourth_is_a_row_problem():
+    problems = []
+    parse_species_map_csv("LUMP,,0,2,extra\n", problems=problems)
+    assert len(problems) == 1 and "cell 5" in problems[0].message and "'LUMP'" in problems[0].message
+
+
+def test_a_row_with_no_name_keeps_its_message():
+    problems = []
+    parse_species_map_csv(",,0,2\n", problems=problems)
+    assert [p.name for p in problems] == [None]
+    assert "needs at least name,smiles" in problems[0].message
+
+
+def test_a_structure_comment_does_not_override_a_pseudo_row():
+    mech = parse_mechanism("SPECIES\nLUMP  ! SMILES=[C]=O MULT=3\nEND\n")
+    resolver = IdentityResolver(csv_map=parse_species_map_csv("LUMP,,0,2\n"), allow_pseudo=True)
+    resolved = resolver.resolve_mechanism(mech)["LUMP"]
+    assert resolved.molecule_kind == "pseudo" and resolved.source == "csv" and resolved.multiplicity == 2
+
+
+def test_a_dictionary_entry_does_not_override_a_pseudo_row(rmg_dict):
+    resolver = IdentityResolver(
+        csv_map=parse_species_map_csv("CH4,,0,2\n"), rmg_dict=rmg_dict, allow_pseudo=True
+    )
+    resolved = resolver.resolve_one(SpeciesDecl(name="CH4"))
+    assert resolved.molecule_kind == "pseudo" and resolved.multiplicity == 2
+
+
+def test_a_pseudo_species_with_a_thermo_card_is_refused_by_the_formula_cross_check(rmg_dict):
+    mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
+    csv_map = parse_species_map_csv("CH4,,0,1\n")
+    resolver = IdentityResolver(csv_map=csv_map, rmg_dict=rmg_dict, allow_pseudo=True)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert exc.value.mismatches == {"CH4": ("", "C1H4")}
+    assert "resolved= vs thermo=C1H4" in str(exc.value)
+
+
+def test_several_bad_pseudo_rows_are_all_listed_in_one_report():
+    mech = parse_mechanism("SPECIES\nA B C D E F\nEND\n")
+    resolver, _ = _lump("A,,0\nB,,x,1\nC,,0,0\nD,,0,2\nE,\n")
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert [p.name for p in exc.value.problems] == ["A", "B", "C", "E"]
+    assert exc.value.unmapped == ["F"]
+    text = str(exc.value)
+    assert text.startswith("5 problems in the structure inputs:")
+    assert text.count(_NEEDS_VALUES) == 2
+    assert "charge 'x'" in text and "multiplicity '0'" in text
+    assert text.index("Species-map CSV:") < text.index("Unmapped species")
 
 
 # === a surface site is a surface species whatever its bond list looks like ====================

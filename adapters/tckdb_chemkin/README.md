@@ -37,10 +37,22 @@ charge and multiplicity. The sources, in order:
 4. a built-in table for the bath gases AR, HE, NE and N2, all singlets.
 
 A name no source resolves is an error, and nothing is uploaded. The adapter
-never guesses a structure. `--allow-pseudo` maps such a name to a pseudo species
-instead. A pseudo species is sent with charge 0 and multiplicity 1; these two
-values are placeholders the adapter fills in, not properties of the lumped
-species.
+never guesses a structure. A lumped or pseudo species, a name with no structure,
+is declared by a species-map row with an empty SMILES cell and its charge and
+multiplicity stated: `LUMP,,0,2`. Both values are required and the adapter never
+fills either in: `LUMP,`, `LUMP,,0` and `LUMP,,,2` are errors. The charge must be a
+whole number and the multiplicity a whole number of at least 1; no electron
+count is checked, because there is no structure. `--allow-pseudo` is the gate: a
+pseudo row without it is an error naming the flag, and with it a name that has no
+row stays unmapped, like any other, and the report says that a pseudo species
+needs a species-map row `name,,charge,multiplicity`. The pseudo species is sent
+as `{"molecule_kind": "pseudo", "smiles": "<name>", "charge": <stated>,
+"multiplicity": <stated>}` where the mechanism uses it (a kinetics participant, a
+third-body collider, a transport record), and its idempotency keys carry the
+stated values. A pseudo species has no composition, so a thermo card that
+states one for it fails the formula cross-check. Whether TCKDB accepts a pseudo species on a given
+route is TCKDB's decision, not checked here; a deposit it refuses is refused by
+the server.
 
 The adapter never derives a multiplicity from a SMILES, because one structure
 can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
@@ -62,11 +74,10 @@ the dictionary or a comment also knows the name, because the source you chose
 for that name does not state it.
 
 A `MULT=<n>` in a species comment with no `SMILES=` beside it resolves nothing
-by itself: a species no other source knows stays unmapped (or, with
-`--allow-pseudo`, is sent as a pseudo species), and the value is ignored in
-whatever form it is written there. When a source does
-resolve the species (the species map, the dictionary or the bath-gas table), the
-value must equal that source's multiplicity, and a different one is refused
+by itself: a species no other source knows stays unmapped (with or without
+`--allow-pseudo`), and the value is ignored in whatever form it is written there. When a source does
+resolve the species (the species map, including a pseudo row, the dictionary or the
+bath-gas table), the value must equal that source's multiplicity, and a different one is refused
 (`AR ! MULT=3` against the singlet in the bath-gas table). The message names the
 species, the comment and the source it contradicts, and does not say which is
 right. An equal value is accepted silently. The same rule holds for the map and
@@ -440,8 +451,7 @@ only the blocks the mechanism uses, as the command does. The returned map is a
 number of blocks that were skipped (once per block, 0 without `names`), and whose
 `unchecked_labels` attribute is the set of their labels. A skipped label is not in
 the map, and `IdentityResolver` reports such a name as a problem (unless the species
-map has a row for it) instead of resolving it from a comment, the bath-gas table or
-a pseudo species.
+map has a row for it) instead of resolving it from a comment or the bath-gas table.
 
 ## Links
 

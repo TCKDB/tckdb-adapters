@@ -34,6 +34,11 @@ isotope written as zero is refused, because RDKit reads it as none). A ``MULT=``
 resolves nothing; it must equal the multiplicity of the source that does resolve the
 species, and a different value is refused.
 
+A species-map row with an empty SMILES cell (``name,,charge,multiplicity``) declares a pseudo
+species: a name with no structure. It states its charge and its multiplicity, both required and
+never filled in; no electron count is checked, because there is no structure to count. It is used
+only with ``--allow-pseudo``. A name no source resolves stays unmapped, with or without the flag.
+
 Every problem in the structure inputs is collected, not just the first. A row, block
 or comment with a problem is recorded as a :class:`StructureProblem` (in the map under
 its species name when it has one), so it is never used and never falls through to a
@@ -236,6 +241,8 @@ class IdentityResolutionError(ValueError):
         names no value.
     :param problems: Invalid rows, blocks and comments (see
         :class:`StructureProblem`).
+    :param pseudo_allowed: ``True`` when the run permits pseudo species: the unmapped
+        section then says how a pseudo species is declared.
 
     The message is one report: a first line with the number of problems, then
     one group per kind under a short heading. The order is fixed: problems by
@@ -250,6 +257,7 @@ class IdentityResolutionError(ValueError):
         mismatches: dict[str, tuple[str, str]] | None = None,
         missing_multiplicity: list[MissingMultiplicity] | None = None,
         problems: list[StructureProblem] | None = None,
+        pseudo_allowed: bool = False,
     ) -> None:
         self.unmapped = sorted(unmapped or [])
         self.mismatches = mismatches or {}
@@ -269,12 +277,11 @@ class IdentityResolutionError(ValueError):
             lines.extend(_missing_multiplicity_line(m) for m in self.missing_multiplicity)
             sections.append("\n".join(lines))
         if self.unmapped:
-            sections.append(
-                "\n".join(
-                    [f"Unmapped species (no structure map entry), {len(self.unmapped)}:"]
-                    + [f"  {_plain(n)}" for n in self.unmapped]
-                )
-            )
+            lines = [f"Unmapped species (no structure map entry), {len(self.unmapped)}:"]
+            lines.extend(f"  {_plain(n)}" for n in self.unmapped)
+            if pseudo_allowed:
+                lines.append("a pseudo species needs a species-map row name,,charge,multiplicity")
+            sections.append("\n".join(lines))
         if self.mismatches:
             sections.append(
                 "\n".join(
@@ -304,8 +311,9 @@ class ResolvedSpecies:
     charge: int
     multiplicity: int
     formula: dict[str, int]
-    source: str  # "csv" | "rmg_dict" | "comment" | "bath_gas" | "pseudo"
+    source: str  # "csv" | "rmg_dict" | "comment" | "bath_gas"
     molecule_kind: str = "molecule"
+    row: int | None = None  # the species-map row a pseudo species was declared on
 
     def identity_payload(self) -> dict:
         """Return the SpeciesEntryIdentityPayload dict for upload."""
@@ -1062,23 +1070,44 @@ def _hand_over(found: list[StructureProblem], problems: list[StructureProblem] |
         raise IdentityResolutionError(problems=found)
 
 
-def _csv_row(name: str, cells: list[str], line_no: int, raw: str) -> ResolvedSpecies | MissingMultiplicity:
+def _pseudo_row(name: str, cells: list[str], charge: int | None, line_no: int, where: str) -> ResolvedSpecies:
+    """A species-map row with no SMILES: a pseudo species whose charge and multiplicity the row states."""
+    stated = len(cells) > 3 and cells[3]
+    multiplicity = _multiplicity_from_token(cells[3], where) if stated else None
+    if charge is None or multiplicity is None:
+        raise StructureValueError(
+            f"{where}: a row with no SMILES is a pseudo species and must state its charge and multiplicity "
+            "(name,,charge,multiplicity)."
+        )
+    return ResolvedSpecies(
+        name=name,
+        smiles=name,
+        charge=charge,
+        multiplicity=multiplicity,
+        formula={},
+        source="csv",
+        molecule_kind="pseudo",
+        row=line_no,
+    )
+
+
+def _csv_row(name: str, cells: list[str], line_no: int) -> ResolvedSpecies | MissingMultiplicity:
     """One species-map row; raises :class:`StructureValueError` for the first invalid value."""
     where = f"Species {ascii(name)} (species-map row {line_no})"
-    if len(cells) < 2 or not cells[1]:
-        raise StructureValueError(f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}")
     for position, cell in enumerate(cells[4:], start=5):
         if cell:
             raise StructureValueError(
                 f"{where}: cell {position} is not empty ({ascii(cell)}); "
                 "a row has four cells, name,smiles,charge,multiplicity, and only trailing empty cells may follow."
             )
-    smiles = cells[1]
     charge = None
     if len(cells) > 2 and cells[2]:
         if not re.fullmatch(r"[+-]?[0-9]+", cells[2]):
             raise StructureValueError(f"{where}: charge {ascii(cells[2])} is not a whole number.")
         charge = int(cells[2])
+    if len(cells) < 2 or not cells[1]:
+        return _pseudo_row(name, cells, charge, line_no, where)
+    smiles = cells[1]
     if len(cells) > 3 and cells[3]:
         return species_from_smiles(
             name,
@@ -1109,6 +1138,12 @@ def parse_species_map_csv(
     fits the electron count at the charge that is sent and does not exceed the
     electron count + 1. A charge that is given must equal the formal charge of
     the SMILES. A second row for a name is refused.
+
+    A row whose SMILES cell is empty declares a pseudo species (``name,,charge,multiplicity``):
+    it must state a whole-number charge and a whole-number multiplicity >= 1, which are checked
+    for those two properties only (there is no structure to compare them with). A row with no
+    SMILES and no charge or no multiplicity is refused. Whether the run may use a pseudo species
+    is the resolver's decision (``allow_pseudo``), not the parser's.
 
     Every row is checked, whether or not the mechanism uses it, and one invalid
     row does not stop the others from being checked (the first invalid value in
@@ -1155,7 +1190,7 @@ def parse_species_map_csv(
             continue
         rows[name] = line_no
         try:
-            resolved[name] = _csv_row(name, cells, line_no, raw)
+            resolved[name] = _csv_row(name, cells, line_no)
         except StructureValueError as exc:
             record(name, line_no, str(exc))
     _hand_over(found, problems)
@@ -1224,8 +1259,9 @@ def _lone_mult_problem(
     Such a value resolves nothing by itself, so it matters only beside a source that does
     resolve the species (the species map, the dictionary or the bath-gas table): there it must
     be a valid whole number and equal that source's multiplicity. When no source resolved the
-    species, or only a pseudo species stands for it, the value is ignored in any form: the
-    species is unmapped (or sent as a pseudo species). An entry that carries no multiplicity to
+    species, the value is ignored in any form and the species is unmapped. A pseudo species the
+    species map declares is a source like another: the value is compared with its stated
+    multiplicity. An entry that carries no multiplicity to
     compare (a species-map row with none, an invalid entry) is not compared; the species is
     reported for that already.
     """
@@ -1280,7 +1316,11 @@ class IdentityResolver:
 
     A name the dictionary has a skipped block for (``rmg_dict.unchecked_labels``, see
     :class:`SpeciesDictionary`) and the species map has no row for is a problem, not a name
-    to resolve from a comment, the bath-gas table or a pseudo species.
+    to resolve from a comment or the bath-gas table.
+
+    ``allow_pseudo`` permits the species-map rows that declare a pseudo species (a row with no
+    SMILES and a stated charge and multiplicity). It resolves no name by itself: a name with no
+    row stays unmapped.
     """
 
     csv_map: dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem] = field(
@@ -1306,13 +1346,22 @@ class IdentityResolver:
     ) -> ResolvedSpecies | MissingMultiplicity | StructureProblem | None:
         name = decl.name
         if name in self.csv_map:
-            return self.csv_map[name]
+            row = self.csv_map[name]
+            if isinstance(row, ResolvedSpecies) and row.molecule_kind == "pseudo" and not self.allow_pseudo:
+                return StructureProblem(
+                    name,
+                    "csv",
+                    f"Species {ascii(name)} (species-map row {row.row}): a row with no SMILES declares a "
+                    "pseudo species, which is used only with --allow-pseudo.",
+                    row.row,
+                )
+            return row
         if name in self.rmg_dict:
             return self.rmg_dict[name]
         if name in getattr(self.rmg_dict, "unchecked_labels", ()):
             # The dictionary has a block for this name that parse_species_dictionary skipped
             # (the name was not in its ``names``): that block is unchecked, so the name must not
-            # fall through to a comment, the bath-gas table or a pseudo species.
+            # fall through to a comment or the bath-gas table.
             line = self.rmg_dict._unchecked_lines.get(name)
             return StructureProblem(
                 name,
@@ -1327,16 +1376,6 @@ class IdentityResolver:
         bath = _bath_gas(name)
         if bath is not None:
             return bath
-        if self.allow_pseudo:
-            return ResolvedSpecies(
-                name=name,
-                smiles=name,
-                charge=0,
-                multiplicity=1,
-                formula={},
-                source="pseudo",
-                molecule_kind="pseudo",
-            )
         return None
 
     def resolve_one(self, decl: SpeciesDecl) -> ResolvedSpecies | None:
@@ -1387,6 +1426,7 @@ class IdentityResolver:
                 mismatches=mismatches,
                 missing_multiplicity=missing,
                 problems=problems,
+                pseudo_allowed=self.allow_pseudo,
             )
 
         return resolved

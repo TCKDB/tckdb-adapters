@@ -294,11 +294,42 @@ def _smiles(side):
     return [x["species_entry"]["smiles"] for x in side]
 
 
-def _pseudo_kinetics(body):
+def _pseudo_kinetics(body, rows="A,,0,2\nB,,1,1\n"):
     text = f"SPECIES\nA B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
-    return build_all_payloads(
-        parse_mechanism(text), IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental")
-    )
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(rows), allow_pseudo=True)
+    return build_all_payloads(parse_mechanism(text), resolver, ImportConfig(scientific_origin="experimental"))
+
+
+def test_a_pseudo_participant_carries_the_stated_charge_and_multiplicity():
+    (p,) = _pseudo_kinetics("A=>B  1.0E+10 0.0 0.0\n").kinetics
+    assert [x["species_entry"] for x in p["reaction"]["reactants"]] == [
+        {"molecule_kind": "pseudo", "smiles": "A", "charge": 0, "multiplicity": 2}
+    ]
+    assert [x["species_entry"] for x in p["reaction"]["products"]] == [
+        {"molecule_kind": "pseudo", "smiles": "B", "charge": 1, "multiplicity": 1}
+    ]
+
+
+def test_a_pseudo_third_body_collider_carries_the_stated_values():
+    body = "A+M=>B+M  1.0E+10 0.0 0.0\n    B/2.0/\n"
+    (p,) = _pseudo_kinetics(body).kinetics
+    assert p["third_body_efficiencies"][0]["collider"] == {
+        "molecule_kind": "pseudo",
+        "smiles": "B",
+        "charge": 1,
+        "multiplicity": 1,
+    }
+
+
+def test_a_pseudo_kinetics_payload_validates_against_the_shipped_schema():
+    jsonschema = pytest.importorskip("jsonschema")
+    from tckdb_schemas.contract import json_schema
+
+    validator = jsonschema.Draft202012Validator(json_schema("KineticsUploadRequest"))
+    built = _pseudo_kinetics("A=>B  1.0E+10 0.0 0.0\nA+M=>B+M  1.0E+10 0.0 0.0\n    B/2.0/\n")
+    assert len(built.kinetics) == 2
+    for p in built.kinetics:
+        validator.validate(p)
 
 
 def test_a_coefficient_and_a_repeated_name_build_the_same_payload():
@@ -509,13 +540,13 @@ def test_charge_keeps_species_apart():
 
 
 def test_pseudo_species_are_not_reported():
-    built = _named("", "A B", allow_pseudo=True)
+    built = _named("A,,0,1\nB,,0,1\n", "A B", allow_pseudo=True)
     assert _one_species(built) == []
 
 
 def test_a_pseudo_species_whose_label_is_a_smiles_is_not_reported_beside_that_molecule():
     """The pseudo label ``CO`` parses as methanol; TCKDB reads no structure from a pseudo species."""
-    built = _named("M,CO,0,1\n", "M CO OC", allow_pseudo=True)
+    built = _named("M,CO,0,1\nCO,,0,1\nOC,,0,1\n", "M CO OC", allow_pseudo=True)
     assert _one_species(built) == []
 
 

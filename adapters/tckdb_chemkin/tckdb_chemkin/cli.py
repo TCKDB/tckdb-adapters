@@ -89,9 +89,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["experimental", "estimated", "computed"],
     )
     p.add_argument("--allow-pseudo", action="store_true",
-                   help="Map unresolved names to pseudo species (needs a source note). "
-                        "A pseudo species is sent with charge 0 and multiplicity 1; these two values "
-                        "are placeholders the adapter fills in, not properties of the lumped species.")
+                   help="Permit pseudo species: species declared in the species map with no SMILES and a "
+                        "stated charge and multiplicity (name,,charge,multiplicity). A name with no such "
+                        "row stays unmapped.")
     p.add_argument("--upload", action="store_true", help="POST to a live TCKDB API.")
     p.add_argument("--dry-run", action="store_true",
                    help="Build payloads + idempotency keys without sending.")
