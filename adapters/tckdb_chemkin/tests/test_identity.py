@@ -2103,3 +2103,245 @@ def test_the_text_check_is_one_implementation_shared_with_the_identity_key():
 
     assert identity_key.check_species_smiles is species_smiles.check_species_smiles
     assert identity.check_species_smiles is species_smiles.check_species_smiles
+
+
+# --- the SMILES sent is the molecule the text states (bracket hydrogens, isotope 0) ------------------
+
+
+def _stated(text):
+    """The molecule ``text`` states, with every hydrogen atom kept as written (None if RDKit cannot read it)."""
+    params = Chem.SmilesParserParams()
+    params.removeHs = False
+    blocker = rdBase.BlockLogs()
+    try:
+        return Chem.MolFromSmiles(text, params)
+    finally:
+        del blocker
+
+
+def _composition_of(text):
+    """(element -> atoms plus hydrogens, total formal charge, sorted (element, isotope) pairs) of ``text``."""
+    mol = _stated(text)
+    assert mol is not None, text
+    counts = {}
+    isotopes = []
+    for atom in mol.GetAtoms():
+        symbol = atom.GetSymbol()
+        counts[symbol] = counts.get(symbol, 0) + 1
+        counts["H"] = counts.get("H", 0) + atom.GetTotalNumHs()
+        if atom.GetIsotope():
+            isotopes.append((symbol, atom.GetIsotope()))
+    return {k: v for k, v in counts.items() if v}, Chem.GetFormalCharge(mol), sorted(isotopes)
+
+
+# Text RDKit's default reading turns into a different molecule at 0.7.18; the charge of each as written.
+_DROPPED_HYDROGEN = {
+    "C[H+]": 1,
+    "C[H--]": -2,
+    "C[H-2]": -2,
+    "C[#1--]": -2,
+    "[Na+].C[H--]": -1,
+    "C[HH9]": 0,
+    "C([#1H9])O": 0,
+    "C[HH1]": 0,
+    "[H]=C": 0,
+    "C[H+:1]": 1,
+}
+
+_ADVICE = re.compile(r"\b(use|try)\b|should be")
+
+
+def _assert_refusal_message(msg, name, place):
+    assert ascii(name) in msg and place in msg
+    assert msg.isascii()
+    assert "disagrees with the formal charge" not in msg
+    assert not _ADVICE.search(msg.lower())
+    assert msg.rstrip().endswith("The species is not sent.")
+
+
+@pytest.mark.parametrize("smiles", list(_DROPPED_HYDROGEN))
+def test_species_from_smiles_refuses_a_molecule_rdkit_reads_differently(smiles):
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=1)
+    _assert_refusal_message(str(exc.value), "X", "Species")
+
+
+@pytest.mark.parametrize("cell", ["", "0", None])
+@pytest.mark.parametrize("smiles", list(_DROPPED_HYDROGEN))
+def test_csv_row_with_a_dropped_bracket_hydrogen_is_refused(smiles, cell):
+    if cell is None:
+        cell = str(_DROPPED_HYDROGEN[smiles])  # the charge the text states
+    problems = []
+    result = parse_species_map_csv(f"X,{smiles},{cell},1\n", problems)
+    assert len(problems) == 1 and isinstance(result["X"], StructureProblem)
+    _assert_refusal_message(problems[0].message, "X", "row 1")
+
+
+@pytest.mark.parametrize("smiles", list(_DROPPED_HYDROGEN))
+def test_csv_row_without_a_multiplicity_still_refuses_a_dropped_bracket_hydrogen(smiles):
+    problems = []
+    parse_species_map_csv(f"X,{smiles},,\n", problems)
+    assert len(problems) == 1
+    _assert_refusal_message(problems[0].message, "X", "row 1")
+
+
+@pytest.mark.parametrize("smiles", list(_DROPPED_HYDROGEN))
+def test_comment_with_a_dropped_bracket_hydrogen_is_refused(smiles):
+    with pytest.raises(ValueError) as exc:
+        _comment_species(f"SMILES={smiles}  MULT=1")
+    _assert_refusal_message(str(exc.value), "FOO", "FOO")
+    mech = parse_mechanism(f"SPECIES\nFOO  ! SMILES={smiles}\nEND\n")
+    assert isinstance(identity._from_inline_comment(mech.species[0]), StructureProblem)
+
+
+def test_the_refusal_states_the_two_compositions_and_not_the_canonical_smiles():
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", "[Na+].C[H--]", multiplicity=1)
+    msg = str(exc.value)
+    assert "charge -1" in msg and "charge +1" in msg
+    assert "C.[Na+]" not in msg
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", "C[H+]", multiplicity=1)
+    assert "charge +1" in str(exc.value) and "charge 0" in str(exc.value)
+
+
+# Text that states what RDKit's default reading sends: the SMILES sent is the one at 0.7.18.
+_LEGITIMATE = [
+    "[H]C([H])([H])[H]",
+    "[H]O[H]",
+    "[H][H]",
+    "[H+]",
+    "[H-]",
+    "[H]",
+    "[2H]",
+    "[2H]C",
+    "[H:1]C",
+    "[OH-]",
+    "[NH4+]",
+    "[OH3+]",
+    "[H][H+]",
+    "[BH2-]1[H+][BH2-][H+]1",
+    "C[H-]",
+    "C[2H-]",
+    "C[2H+]",
+    "[H]->[Fe]",
+    "[H][Fe+]",
+    "[FeH+]",
+    "C/C=C/C",
+    "C[C@H](N)C(=O)O",
+    "[CH3]",
+    "[O]O",
+    "[Na+].[Cl-]",
+]
+
+
+def _first_accepted(smiles):
+    for multiplicity in (1, 2, 3):
+        try:
+            return species_from_smiles("X", smiles, multiplicity=multiplicity)
+        except ValueError:
+            continue
+    return None
+
+
+@pytest.mark.parametrize("smiles", _LEGITIMATE)
+def test_text_that_states_what_rdkit_reads_is_accepted_and_sends_the_same_smiles(smiles):
+    resolved = _first_accepted(smiles)
+    assert resolved is not None
+    default = Chem.MolFromSmiles(smiles)
+    assert resolved.smiles == Chem.MolToSmiles(default)
+    assert resolved.charge == Chem.GetFormalCharge(default)
+    assert _composition_of(resolved.smiles) == _composition_of(smiles)
+
+
+def test_radical_electrons_are_not_part_of_the_comparison():
+    # The unpaired electrons of a metal depend on where its hydrogen is written; the multiplicity is stated apart.
+    assert _first_accepted("[H][Fe+]") is not None
+    assert _first_accepted("[FeH+]") is not None
+
+
+def _ch3_block(h5):
+    return (
+        "CH3(1)\n"
+        "1 C u0 p0 c0 {2,S} {3,S} {4,S} {5,S}\n"
+        "2 H u0 p0 c0 {1,S}\n"
+        "3 H u0 p0 c0 {1,S}\n"
+        "4 H u0 p0 c0 {1,S}\n"
+        f"5 H {h5} {{1,S}}\n\n"
+    )
+
+
+def test_rmg_block_with_a_charged_hydrogen_is_refused_naming_the_block():
+    with pytest.raises(ValueError) as exc:
+        parse_species_dictionary(_ch3_block("u0 p1 c-2"))
+    msg = str(exc.value)
+    assert "CH3(1)" in msg and "species dictionary" in msg
+    assert msg.isascii() and not _ADVICE.search(msg.lower())
+    assert "The species is not sent." in msg
+
+
+def test_rmg_block_with_an_isotope_hydrogen_is_accepted_as_deuterium():
+    resolved = parse_species_dictionary(_ch3_block("u0 p0 c0 i2"))["CH3(1)"]
+    assert resolved.smiles == canon("[2H]C")
+    assert resolved.charge == 0
+
+
+def test_rmg_charge_sent_is_the_formal_charge_of_the_smiles_sent():
+    checked = 0
+    for entry in parse_species_dictionary(read("species_dictionary.txt")).values():
+        assert entry.charge == Chem.GetFormalCharge(_stated(entry.smiles))
+        checked += 1
+    assert checked >= 5
+
+
+@pytest.mark.parametrize("smiles", ["[0C]", "[0CH4]", "C[0H]", "[00C]", "[000C]"])
+def test_a_bracket_isotope_of_zero_is_refused(smiles):
+    with pytest.raises(ValueError, match="isotope 0"):
+        species_from_smiles("X", smiles, multiplicity=1)
+    with pytest.raises(ValueError, match="row 1"):
+        parse_species_map_csv(f"X,{smiles},,1\n")
+
+
+def test_an_rmg_atom_with_isotope_zero_is_refused():
+    text = _ch3_block("u0 p0 c0 i0")
+    with pytest.raises(ValueError, match=r"CH3\(1\).*isotope"):
+        parse_species_dictionary(text)
+
+
+def test_the_text_check_shared_with_tckdb_still_accepts_what_the_adapter_now_refuses():
+    from tckdb_chemkin.species_smiles import check_species_smiles
+
+    check_species_smiles("C[H+]")
+    check_species_smiles("[0C]")
+
+
+def _corpus():
+    variants = []
+    for isotope in ("", "0", "2"):
+        for spelling in ("H", "#1"):
+            for hydrogens in ("", "H", "H2"):
+                for charge in ("", "+", "-", "+2", "-2"):
+                    variants.append(f"[{isotope}{spelling}{hydrogens}{charge}]")
+    contexts = ["{h}", "C{h}", "O{h}", "[Fe]{h}", "C={h}", "[Na+].C{h}", "{h}C", "[Fe+]{h}"]
+    corpus = []
+    for index, variant in enumerate(variants):
+        for offset in (0, 3):
+            corpus.append(contexts[(index + offset) % len(contexts)].format(h=variant))
+    corpus.extend(_LEGITIMATE)
+    corpus.extend(_DROPPED_HYDROGEN)
+    return list(dict.fromkeys(corpus))
+
+
+def test_whatever_is_accepted_sends_the_composition_the_text_states():
+    corpus = _corpus()
+    assert 150 <= len(corpus) <= 300
+    accepted = refused = 0
+    for text in corpus:
+        sent = _first_accepted(text)
+        if sent is None:
+            refused += 1
+            continue
+        accepted += 1
+        assert _composition_of(sent.smiles) == _composition_of(text), text
+        assert sent.charge == _composition_of(text)[1], text
+    assert accepted >= 50 and refused >= 20

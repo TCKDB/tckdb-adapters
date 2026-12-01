@@ -85,9 +85,26 @@ and `[ ] ( ) = # $ : / \ @ + - . % < >` (the last two only for a dative bond,
 stray characters would otherwise upload as ethane; an empty SMILES, a space and
 any other character are refused. A wildcard atom (`*`, `[*]`) is refused too: it
 is not a species. An atom-map number (`[CH3:1]`) is accepted. A bracket atom's
-isotope (0 to 65535) and charge (-128 to 127) must fit what RDKit stores; RDKit
+isotope (1 to 65535) and charge (-128 to 127) must fit what RDKit stores; RDKit
 would otherwise wrap `[70000C]` to a different isotope and `[C+300]` to a
-different charge.
+different charge. An isotope written as zero (`[0C]`, `C[0H]`) is refused,
+because RDKit reads it as no isotope and the atom would be sent unlabelled.
+
+The SMILES that is sent must be the molecule the text states. RDKit's default
+reading deletes some bracket hydrogens, and their charge, before it checks the
+structure, so `C[H+]`, `C[H--]`, `C[#1--]`, `C[HH9]`, `C([#1H9])O` and `[H]=C`
+would be sent as `C` or `CO`, and `[Na+].C[H--]` with the charge +1 where the
+text states -1. The adapter reads the text and the SMILES it would send with
+every hydrogen atom kept, and refuses the species when the element counts
+(hydrogens included), the total charge or the isotopes differ, or when the
+text cannot be read that way. The message names the species and the row,
+comment or block, states both compositions, and ends "The species is not
+sent."; it does not say which value to write. Unpaired electrons are not
+compared: the multiplicity is stated separately and checked against the
+electron count. An RMG dictionary block is checked the same way (the built
+molecule against the SMILES written for it), and an atom line with `i0` is
+refused like `[0C]`. Text that states what RDKit sends (`[H]O[H]`, `[H][H]`,
+`[H+]`, `C[H-]`, `C[2H+]`, `[OH-]`, `[H]->[Fe]`) is accepted and sent as before.
 
 A species-map row has four cells. A non-empty cell after the fourth is refused,
 and the message names the row and the cell position; trailing empty cells
