@@ -30,6 +30,7 @@ from .ast import (
 from .forms import (
     DEFAULT_A_CONC_BASIS,
     DEFAULT_EA_TOKEN,
+    EA_TOKEN_TO_KJ_MOL,
     KNOWN_AUX_KEYWORDS,
     SURFACE_AUX_KEYWORDS,
     UNSUPPORTED_AUX_KEYWORDS,
@@ -54,11 +55,12 @@ _BLOCK_STARTS = {
     "TRAN": "TRANSPORT",
 }
 
-_A_CONC_TOKENS = {"MOLES", "MOLECULES"}
-
 # The sections of a surface mechanism (CHEMKIN's surface input): the sites and the bulk phases.
 # A gas-phase mechanism has neither.
 _SURFACE_SECTIONS = frozenset({"SITE", "BULK"})
+# The sections that are a list of words: a whole-word ``END`` anywhere on a line of one closes it.
+_WORD_LISTS = frozenset({"SPECIES", "ELEMENTS"})
+_END_WORD_RE = re.compile(r"(?<!\S)END(?!\S)", re.IGNORECASE)
 # The word ``SDEN`` of a site density (``SDEN/2.4830E-09/``), as a word of its own: at the start of the
 # line or after a blank or a slash (not after ``-``, ``(`` or ``.``), and not the start of a longer word.
 _SITE_DENSITY_RE = re.compile(r"(?<![^\s/])SDEN(?![A-Za-z0-9_])", re.IGNORECASE)
@@ -197,6 +199,24 @@ def _number(tok: str) -> float:
 # ---------------------------------------------------------------------------
 
 
+def _before_end(no: int, text: str, line: str) -> tuple[str, bool]:
+    """The part of ``text`` (a line of a SPECIES or ELEMENTS section, without its comment) before a whole-word ``END``.
+
+    Returns ``(text, False)`` when the line has no ``END`` word, and ``(text before it, True)``
+    when it has one. Anything after ``END`` on the line is refused, naming line ``no`` and echoing ``line``.
+    """
+    match = _END_WORD_RE.search(text)
+    if match is None:
+        return text, False
+    after = text[match.end() :].strip()
+    if after:
+        raise ChemkinParseError(
+            f"Line {no}: text after END on the same line ({_show(after)}); tckdb-chemkin reads nothing "
+            f"after END on a line -- {_show(line)}"
+        )
+    return text[: match.start()].rstrip(), True
+
+
 def _split_blocks(
     lines: list[str], surface_headers: bool = True
 ) -> list[tuple[str, int, list[tuple[int, str]]]]:
@@ -206,6 +226,10 @@ def _split_blocks(
     excluding the block-start keyword line and the terminating ``END``.
     The block-start keyword line's *remainder* (e.g. header units after
     ``REACTIONS``) is retained as the first body entry.
+
+    In a SPECIES or ELEMENTS section a whole-word ``END`` anywhere on a line closes the section
+    (``SPECIES H2 O2 END``, ``H O OH END``): the words before it stay in the body and text after
+    it on the line is refused, naming the line (see :func:`_before_end`).
 
     A ``SITE`` or ``BULK`` section header (see :func:`_surface_section_keyword` for the forms,
     which depend on whether a section is open) raises :class:`ChemkinParseError` when
@@ -239,6 +263,9 @@ def _split_blocks(
             blocks.append((current, header_no, body))
         current, body = None, []
 
+    # ``(section, header line)`` of a SPECIES or ELEMENTS section closed by an END that shares its line with
+    # other words, until the next section keyword: nothing but blanks and comments may stand between.
+    inline_closed: tuple[str, int] | None = None
     for i, raw in enumerate(lines, start=1):
         code, _comment = _strip_comment(raw)
         stripped = code.strip()
@@ -255,19 +282,44 @@ def _split_blocks(
                     f"Line {i}: {_show(stripped)} starts a {surface} section of a surface mechanism; "
                     "tckdb-chemkin reads gas-phase mechanisms only"
                 )
+        if inline_closed is not None:
+            if first not in _BLOCK_STARTS:
+                raise ChemkinParseError(
+                    f"Line {i}: text after the END that closed the {inline_closed[0]} section on line "
+                    f"{inline_closed[1]}; tckdb-chemkin reads nothing between that END and the next "
+                    f"section keyword -- {_show(stripped)}"
+                )
+            inline_closed = None
         if first in _BLOCK_STARTS:
             flush()
             current = _BLOCK_STARTS[first]
             header_no = i
             remainder = stripped[len(stripped.split()[0]) :].strip()
+            if current in _WORD_LISTS:
+                remainder, closed = _before_end(i, remainder, stripped)
+                if closed:
+                    body = [(i, remainder)] if remainder else []
+                    inline_closed = (current, i)
+                    flush()
+                    continue
             body = [(i, remainder)] if remainder else []
             continue
 
         if first == "END":
+            if current in _WORD_LISTS:
+                _before_end(i, stripped, stripped)
             flush()
             continue
 
         if current is not None:
+            if current in _WORD_LISTS:
+                text, closed = _before_end(i, code.rstrip(), stripped)
+                if text.strip():
+                    body.append((i, text))
+                if closed:
+                    inline_closed = (current, header_no)
+                    flush()
+                continue
             body.append((i, code.rstrip()))
 
     flush()
@@ -289,11 +341,14 @@ def _parse_elements(body: list[tuple[int, str]]) -> list[str]:
     return out
 
 
-def _parse_species(lines: list[str]) -> list[SpeciesDecl]:
-    """Species need their trailing comments, so parse from raw lines."""
+def _parse_species(lines: list[tuple[int, str, str | None]]) -> list[SpeciesDecl]:
+    """The species of a SPECIES section, from ``(line, code, comment)`` rows.
+
+    ``code`` is the text of the section body on the line (the keyword, a comment and what follows an
+    ``END`` removed) and ``comment`` the comment of the raw line, which a structure comment needs.
+    """
     out: list[SpeciesDecl] = []
-    for _no, raw in lines:
-        code, comment = _strip_comment(raw)
+    for _no, code, comment in lines:
         tokens = code.split()
         if not tokens:
             continue
@@ -320,6 +375,8 @@ _NON_FINITE_WORDS = frozenset({"nan", "inf", "+inf", "-inf", "infinity", "+infin
 # ``3.0``, ``0``); the sign and a fractional part are looked at separately.
 _WHOLE_COUNT_RE = re.compile(r"([0-9]+)(?:\.0*)?|\.0+")
 _NEGATIVE_COUNT_RE = re.compile(r"-(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+# The whole-number shapes of a negative count (``-1``, ``-1.``, ``-1.0``): the electron count of a cation.
+_NEGATIVE_WHOLE_COUNT_RE = re.compile(r"-([0-9]+)(?:\.0*)?")
 _FRACTIONAL_COUNT_RE = re.compile(r"(?:[0-9]*\.[0-9]*)")
 
 
@@ -353,6 +410,10 @@ def _composition_field(field: str, previous: str) -> tuple[str, int] | str | Non
     absent when the symbol columns are blank, hold only ``0`` characters (Konnov's files pad an empty
     field as ``0   0``), or hold a letter symbol (``O   0``). A zero count beside any other
     symbol (``.   0``, ``1   0``) is refused, as is a ``0`` symbol with a count that is not zero.
+    The symbol ``E`` (the electron, in either case) alone may carry a negative whole count
+    (``E  -1``, ``E -1.``): the card of a cation writes one electron fewer, and the count is kept as
+    written (``-1``). Any other negative count is refused, and so is a negative count of ``E`` that is
+    not whole (``E -.5``).
     Everything else is returned as the text of the problem; ``previous`` is the field to the left,
     to say when a count too wide for its columns has run into this one.
     """
@@ -381,6 +442,12 @@ def _composition_field(field: str, previous: str) -> tuple[str, int] | str | Non
         return "an element symbol with no count"
     if value is None:
         if _NEGATIVE_COUNT_RE.fullmatch(count):
+            if symbol.upper() == "E":
+                # The electron count of an ion's card: ``E  -1`` is a cation, ``E   1`` an anion.
+                negative = _NEGATIVE_WHOLE_COUNT_RE.fullmatch(count)
+                if negative is None:
+                    return "a count that is not a whole number"
+                return ("E", -int(negative.group(1))) if int(negative.group(1)) else None
             return "a negative count"
         if _FRACTIONAL_COUNT_RE.fullmatch(count) and any(ch.isdigit() for ch in count):
             return "a count that is not a whole number"
@@ -405,8 +472,16 @@ def _read_composition(fields: str) -> tuple[dict[str, int], list[str]]:
     for number, (start, stop) in enumerate(spans, start=1):
         field = fields[start:stop].ljust(5)
         got = _composition_field(field, previous)
-        previous = field
+        previous_field, previous = previous, field
         if isinstance(got, str):
+            if (
+                number > 1
+                and got.endswith("is not an element symbol")
+                and field[:2].strip()[:1].isdigit()
+                and previous_field[2:5].strip().endswith(".")
+            ):
+                # ``E -1.0``: the count of the field before ends in a point at the edge and its digits spill over.
+                got += f" (the count of field {number - 1} may have run past its 5 columns)"
             problems.append(
                 f"composition field {number} (columns {start + 1}-{stop}) holds {_show(field)}: {got}"
             )
@@ -982,26 +1057,42 @@ def _parse_thermo_block(
     :func:`_could_be_a_card_line` is false. Anything inside a card, after a blank line or after a
     card line with no comment is read as before. The skipped lines are listed in one note appended
     to ``notes`` when it is given.
+
+    A line made only of the characters ``# - = * ~ _``, blanks and tabs (a rule drawn between the
+    cards) is skipped in the same places. One that directly follows a comment line or a skipped
+    continuation is part of that chain and is counted in the note about wrapped comments, as it
+    always was. Any other (after a card, after a blank line, before the first card) is skipped by
+    this rule, starts no chain, so the line after it is read as before, and is listed in a note of its
+    own, appended after the note about the wrapped comments. Inside a card (between its lines 1 and 4)
+    a rule line is refused as any other line.
     """
     rows = [(no, text) for no, text in body if text.strip()]
     skipped: list[int] = []
     skipped_set: set[int] = set()
+    ruled: list[int] = []
 
     def skip_continuations(position: int) -> None:
-        """Remove the rows at ``position`` that continue a comment (see the docstring above)."""
+        """Remove the rows at ``position`` that are a rule line or continue a comment (see the docstring above)."""
         while position < len(rows):
             no, text = rows[position]
             before = no - 1
-            if (
+            if not (
                 before == header_no
                 or no in commented
                 or not (before in commented or before in skipped_set)
                 or _could_be_a_card_line(text)
             ):
-                return
-            skipped.append(no)
-            skipped_set.add(no)
-            del rows[position]
+                skipped.append(no)
+                skipped_set.add(no)
+                del rows[position]
+                continue
+            if _is_rule_line(text):
+                # A rule line that does not directly follow a comment or one of its continuations (those are
+                # skipped above, as they always were). It is never added to ``skipped_set``, so it starts no chain.
+                ruled.append(no)
+                del rows[position]
+                continue
+            return
 
     default_common: float | None = None
     found_default = False
@@ -1097,7 +1188,31 @@ def _parse_thermo_block(
         i += 4
     if skipped and notes is not None:
         notes.append(_skipped_note(skipped))
+    if ruled and notes is not None:
+        notes.append(_ruled_note(ruled))
     return entries
+
+
+# A line made only of these characters, blanks and tabs is a rule drawn between the cards of a file.
+_RULE_CHARACTERS = frozenset("#-=*~_ \t")
+
+
+def _is_rule_line(text: str) -> bool:
+    """True when ``text`` is not empty after stripping and holds only ``#``, ``-``, ``=``, ``*``, ``~``, ``_``, blanks and tabs."""
+    return bool(text.strip()) and set(text) <= _RULE_CHARACTERS
+
+
+def _ruled_note(numbers: list[int]) -> str:
+    """The note about the rule lines of a THERMO section that were skipped where a card's first line belongs."""
+    many = len(numbers) > 1
+    shown = ", ".join(str(n) for n in numbers[:10])
+    if len(numbers) > 10:
+        shown += f", and {len(numbers) - 10} more"
+    return (
+        f"Thermo section: {len(numbers)} line{'s' if many else ''} made only of the characters # - = * ~ _ "
+        f"{'were' if many else 'was'} skipped where a card's first line belongs "
+        f"({'lines' if many else 'line'} {shown})"
+    )
 
 
 def _skipped_note(numbers: list[int]) -> str:
@@ -1239,7 +1354,8 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
 
     The message says what is wrong, reading the side with the declared names that contain a ``+``
     taken whole (longest first), so that it never names a fragment of a declared ion. A name that
-    is not declared is named as written, with the ``+`` that touches it when that ``+`` has no name
+    is not declared is named as written, without a coefficient that a blank separates from it
+    (``2 X+`` names ``X+``; ``2X+`` and ``13C4H6`` keep their digits), with the ``+`` that touches it when that ``+`` has no name
     after it (``X++B`` has the undeclared name ``X+``); a ``+`` with nothing beside it is placed
     (at the start or the end of the side, or two in a row after a name).
     """
@@ -1250,6 +1366,14 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
     def declared_term(term: str) -> bool:
         found = _candidate(term, declared, [])
         return found is not None and found[0] in (_DECLARED, _AMBIGUOUS)
+
+    def written_name(term: str) -> str:
+        """A term as the message names it: a coefficient is dropped only when a blank separates it from the name.
+
+        ``2 X+`` names ``X+``; digits written against the name (``2X+``, ``13C4H6``) are part of it.
+        """
+        spaced = _SPACED_COEFF_RE.match(term)
+        return spaced.group(2).strip() if spaced else term
 
     # items: (kind, text, glued): kind is "decl", "undecl" or "empty"; glued says that no blank
     # follows the text before the next ``+``.
@@ -1291,14 +1415,14 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
             else:
                 empties.append(f"two in a row after {ascii(previous)}" if previous else "two in a row")
         else:
-            previous = text
+            previous = written_name(text)
             if glued and k + 1 < len(items) and items[k + 1][0] == "empty":
                 # `X++B`: the name is `X+`, written as it is, and it is not declared.
-                undeclared.append(text + "+")
-                previous = text + "+"
+                undeclared.append(written_name(text + "+"))
+                previous = written_name(text + "+")
                 k += 1
             elif kind == "undecl":
-                undeclared.append(text)
+                undeclared.append(written_name(text))
             else:
                 recognised.append(text)
         k += 1
@@ -1570,43 +1694,112 @@ def _aux_keyword(line: str) -> str | None:
     return None
 
 
+# The quantity words of the REACTIONS line (the unit of the concentration in an A-factor).
+_QUANTITY_WORDS = {
+    "MOL": "MOLES",
+    "MOLE": "MOLES",
+    "MOLES": "MOLES",
+    "MOLEC": "MOLECULES",
+    "MOLECULE": "MOLECULES",
+    "MOLECULES": "MOLECULES",
+}
+# The four-character energy words CHEMKIN reads, each stored as the key of ``EA_TOKEN_TO_KJ_MOL`` it
+# stands for, because the normalizer knows only those keys. Only these exact words are read: a longer
+# word that starts like one (``CAL/MOLECULE``, ``KJOULES/KMOL``, ``KCALORIES``) says something else.
+_ENERGY_FORMS = {
+    "CAL/": "CAL/MOLE",
+    "KCAL": "KCAL/MOLE",
+    "JOUL": "JOULES/MOLE",
+    "KJOU": "KJOULES/MOLE",
+    "KELV": "KELVINS",
+    "EVOL": "EVOLTS",
+}
+
+
+def _read_unit_words(no: int, remainder: str, line: str) -> tuple[str, str]:
+    """The ``(energy units, concentration basis)`` of the words on the REACTIONS line ``no``.
+
+    ``remainder`` is what follows the keyword and ``line`` the line, echoed in an error. A word is a
+    quantity word (:data:`_QUANTITY_WORDS`) or an energy word: a key of ``EA_TOKEN_TO_KJ_MOL``,
+    stored as written in upper case, or one of the four-character forms of
+    :data:`_ENERGY_FORMS`, stored as the key that form stands for. A line may hold one word of
+    each kind; a second word of a kind and a word of neither kind are refused, naming the line. A
+    kind the line does not state keeps its default.
+    """
+    ea_units = DEFAULT_EA_TOKEN
+    a_basis = DEFAULT_A_CONC_BASIS
+    energy: str | None = None
+    quantity: str | None = None
+    where = f"Reaction section line {no}: "
+    echo = f" -- {_show(line)}"
+    for word in remainder.split():
+        up = word.upper()
+        if up in _QUANTITY_WORDS:
+            if quantity is not None:
+                raise ChemkinParseError(
+                    f"{where}the REACTIONS line states two quantity units, {ascii(quantity)} and {ascii(word)}; "
+                    f"tckdb-chemkin does not choose{echo}"
+                )
+            quantity = word
+            a_basis = _QUANTITY_WORDS[up]
+        elif up in EA_TOKEN_TO_KJ_MOL or up in _ENERGY_FORMS:
+            if energy is not None:
+                raise ChemkinParseError(
+                    f"{where}the REACTIONS line states two energy units, {ascii(energy)} and {ascii(word)}; "
+                    f"tckdb-chemkin does not choose{echo}"
+                )
+            energy = word
+            ea_units = up if up in EA_TOKEN_TO_KJ_MOL else _ENERGY_FORMS[up]
+        else:
+            raise ChemkinParseError(
+                f"{where}{ascii(word)} on the REACTIONS line is not a unit word (an energy unit such as "
+                f"CAL/MOLE or KCAL/MOLE, or MOLES or MOLECULES){echo}"
+            )
+    return ea_units, a_basis
+
+
 def _parse_reactions_block(
     body: list[tuple[int, str]],
     declared: frozenset[str] = frozenset(),
+    header_no: int | None = None,
+    header_line: str = "",
 ) -> tuple[list[Reaction], str, str]:
     """Parse a REACTIONS section into reactions + header units.
 
     ``declared`` is the set of SPECIES names; it decides how a term that starts with
-    a digit is read (see :func:`_split_term`).
+    a digit is read (see :func:`_split_term`). ``header_no`` is the line of the ``REACTIONS``
+    keyword and ``header_line`` that line without its comment: the unit words (see
+    :func:`_read_unit_words`) are read from what follows the keyword on that line and from nowhere else.
     """
     ea_units = DEFAULT_EA_TOKEN
     a_basis = DEFAULT_A_CONC_BASIS
 
     rows = [(no, text) for no, text in body if text.strip()]
     start = 0
-    if rows:
-        header_tokens = rows[0][1].split()
-        # Header line: only unit tokens, no reaction arrow.
-        if header_tokens and not _looks_like_reaction(rows[0][1]):
-            for tok in header_tokens:
-                up = tok.upper()
-                if up in _A_CONC_TOKENS:
-                    a_basis = up
-                else:
-                    ea_units = up
-            start = 1
+    # The unit words are read from the REACTIONS line itself: the first row is that line's remainder
+    # only when it sits on the line of the keyword. A line after a bare ``REACTIONS`` is an
+    # auxiliary line before any reaction, whatever it holds.
+    if rows and header_no is not None and rows[0][0] == header_no and not _looks_like_reaction(rows[0][1]):
+        ea_units, a_basis = _read_unit_words(header_no, rows[0][1], header_line.strip())
+        start = 1
 
     reactions: list[Reaction] = []
     current: Reaction | None = None
     # Pending Chebyshev accumulation across CHEB continuation lines.
     cheb_state: dict | None = None
+    # The lines of the rate-form keywords of the current reaction (see _check_reaction_forms) and its text.
+    forms: dict[str, list[int]] = {}
+    current_text = ""
 
     for no, text in rows[start:]:
         try:
             if _looks_like_reaction(text):
                 # New reaction main line: "<equation>  A  n  Ea"
+                _check_reaction_forms(current, current_text, forms)
                 _finalize_cheb(current, cheb_state)
                 cheb_state = None
+                forms = {}
+                current_text = text
                 tokens = text.split()
                 if len(tokens) < 3:
                     raise ChemkinParseError(
@@ -1660,14 +1853,14 @@ def _parse_reactions_block(
                 current.duplicate = True
                 current.duplicate_line_no = no
                 continue
+            if kw in _FORM_KEYWORDS:
+                forms.setdefault(kw, []).append(no)
             if kw == "LOW":
                 vals = _slash_floats(text)
                 current.low = (vals[0], vals[1], vals[2])
                 continue
             if kw == "HIGH":
-                # Chemically-activated high-pressure limit; store like LOW for now.
-                vals = _slash_floats(text)
-                current.low = (vals[0], vals[1], vals[2])
+                # A chemically activated rate: the reaction is refused when its lines are checked.
                 continue
             if kw == "TROE":
                 current.troe = _slash_floats(text)
@@ -1705,8 +1898,96 @@ def _parse_reactions_block(
                 f"Reaction section line {no} has too few values: {ascii(text.strip())}"
             ) from None
 
+    _check_reaction_forms(current, current_text, forms)
     _finalize_cheb(current, cheb_state)
     return reactions, ea_units, a_basis
+
+
+# The keywords that state a form of a reaction's rate or a falloff shape: ``LOW`` (with ``TROE`` or
+# ``SRI``) makes a falloff, ``PLOG`` a pressure-logarithmic rate, ``TCHEB``/``PCHEB``/``CHEB`` a
+# Chebyshev fit; ``HIGH`` is a chemically activated rate, which is not read.
+_FORM_KEYWORDS = frozenset({"LOW", "HIGH", "TROE", "SRI", "PLOG", "CHEB", "TCHEB", "PCHEB"})
+_CHEB_KEYWORDS = ("CHEB", "TCHEB", "PCHEB")
+
+
+def _check_reaction_forms(reaction: Reaction | None, text: str, forms: dict[str, list[int]]) -> None:
+    """Refuse a reaction that states more than one form of its rate, or a form its equation does not allow.
+
+    ``forms`` holds the lines of each keyword of :data:`_FORM_KEYWORDS` the reaction has. A reaction is
+    refused, naming its line and the lines of the keywords, when it states:
+
+    * ``HIGH`` (a chemically activated rate, which would be sent as a falloff with the wrong ``k0``);
+    * ``LOW``, ``TROE``, ``SRI`` or ``HIGH`` more than once (the last would win silently);
+    * two families among ``PLOG``, the Chebyshev group (named by its first ``TCHEB``, ``PCHEB`` or
+      ``CHEB`` line as written) and ``LOW``;
+    * ``TROE`` with ``SRI``, or either without ``LOW``;
+    * ``LOW``, ``TROE`` or ``SRI`` on a reaction that has no falloff mark (``(+M)`` or ``(+species)``);
+    * ``PLOG`` or a Chebyshev block on a reaction with a plain third body (``+M``);
+    * ``PLOG`` on a reaction with a falloff mark.
+
+    A falloff reaction with a Chebyshev block (``R(+M)<=>P(+M)`` as RMG writes it) is read.
+    """
+    if reaction is None or not forms:
+        return
+
+    def refuse(message: str) -> ChemkinParseError:
+        return ChemkinParseError(f"Reaction section line {reaction.line_no}: {message} -- {_show(text.strip())}")
+
+    def earliest(keywords: tuple[str, ...]) -> tuple[int, str] | None:
+        found = [(line, kw) for kw in keywords for line in forms.get(kw, [])]
+        return min(found) if found else None
+
+    if "HIGH" in forms:
+        raise refuse(f"a chemically activated rate (HIGH) is not supported (HIGH on line {forms['HIGH'][0]})")
+    for kw in ("LOW", "TROE", "SRI"):
+        lines = forms.get(kw, [])
+        if len(lines) > 1:
+            where = (
+                f"twice (lines {lines[0]} and {lines[1]})"
+                if len(lines) == 2
+                else f"{len(lines)} times (lines {', '.join(str(n) for n in lines)})"
+            )
+            raise refuse(f"{kw} is stated {where}; tckdb-chemkin does not choose")
+    families = sorted(f for f in (earliest(("PLOG",)), earliest(_CHEB_KEYWORDS), earliest(("LOW",))) if f)
+    if len(families) > 1:
+        (line_a, kw_a), (line_b, kw_b) = families[:2]
+        raise refuse(
+            f"the reaction states {kw_a} (line {line_a}) and {kw_b} (line {line_b}), two forms of its rate; "
+            "tckdb-chemkin does not choose"
+        )
+    if "TROE" in forms and "SRI" in forms:
+        first, second = sorted([(forms["TROE"][0], "TROE"), (forms["SRI"][0], "SRI")])
+        raise refuse(
+            f"the reaction states {first[1]} (line {first[0]}) and {second[1]} (line {second[0]}), two shapes of "
+            "its falloff; tckdb-chemkin does not choose"
+        )
+    for kw in ("TROE", "SRI"):
+        if kw in forms and "LOW" not in forms:
+            raise refuse(f"the reaction states {kw} (line {forms[kw][0]}) but no LOW line; a falloff shape needs LOW")
+    shape = earliest(("LOW", "TROE", "SRI"))
+    if shape is not None and not reaction.is_falloff:
+        line, kw = shape
+        if reaction.is_third_body:
+            raise refuse(
+                f"the reaction states {kw} (line {line}) and has a plain third body (+M) in its equation, "
+                f"not a falloff mark; {kw} belongs to a falloff reaction written with (+M)"
+            )
+        raise refuse(
+            f"the reaction states {kw} (line {line}) but is not a falloff reaction (its equation has no (+M) "
+            "or (+species))"
+        )
+    pressure = earliest(("PLOG", *_CHEB_KEYWORDS))
+    if pressure is not None and reaction.is_third_body:
+        line, kw = pressure
+        raise refuse(
+            f"the reaction states {kw} (line {line}) and has a plain third body (+M) in its equation: a "
+            "pressure-dependent form does not take a plain third body"
+        )
+    if "PLOG" in forms and reaction.is_falloff:
+        raise refuse(
+            f"the reaction states PLOG (line {forms['PLOG'][0]}) and has the falloff mark "
+            f"(+{reaction.falloff_collider}), two forms of its rate; tckdb-chemkin does not choose"
+        )
 
 
 def _cheb_error(no: int, text: str, message: str) -> ChemkinParseError:
@@ -1821,6 +2102,24 @@ def _finalize_cheb(reaction: Reaction | None, state: dict | None) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _refuse_a_repeated_section(blocks: list[tuple[str, int, list[tuple[int, str]]]]) -> None:
+    """Refuse a second ELEMENTS, SPECIES or REACTIONS section, naming its line and the first one's.
+
+    CHEMKIN concatenates repeated sections, but only the last one was kept here, so the others were
+    lost without a word. Several THERMO sections are merged, as they always were.
+    """
+    first: dict[str, int] = {}
+    for name, header_no, _body in blocks:
+        if name not in ("ELEMENTS", "SPECIES", "REACTIONS"):
+            continue
+        if name in first:
+            raise ChemkinParseError(
+                f"Line {header_no}: a second {name} section (the first starts on line {first[name]}); "
+                f"tckdb-chemkin reads one {name} section"
+            )
+        first[name] = header_no
+
+
 def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     """Parse a CHEMKIN mechanism string into a :class:`Mechanism` AST.
 
@@ -1830,6 +2129,7 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     """
     lines = text.splitlines()
     blocks = _split_blocks(lines)
+    _refuse_a_repeated_section(blocks)
     commented = frozenset(i for i, raw in enumerate(lines, start=1) if "!" in raw)
 
     mech = Mechanism()
@@ -1839,8 +2139,10 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     # decide how a reaction term that starts with a digit is read.
     for name, _header_no, body in blocks:
         if name == "SPECIES":
-            species_raw = [(no, raw_line_index[no]) for no, _t in body if no in raw_line_index]
-            mech.species = _parse_species(species_raw)
+            species_rows = [
+                (no, text, _strip_comment(raw_line_index[no])[1]) for no, text in body if no in raw_line_index
+            ]
+            mech.species = _parse_species(species_rows)
     declared = frozenset(mech.species_names)
 
     for name, header_no, body in blocks:
@@ -1850,7 +2152,9 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
             for entry in _parse_thermo_block(body, header_no, commented, mech.parse_warnings).values():
                 _add_thermo(mech.thermo, entry)
         elif name == "REACTIONS":
-            reactions, ea_units, a_basis = _parse_reactions_block(body, declared)
+            reactions, ea_units, a_basis = _parse_reactions_block(
+                body, declared, header_no, _strip_comment(lines[header_no - 1])[0]
+            )
             mech.reactions = reactions
             mech.ea_units = ea_units
             mech.a_conc_basis = a_basis

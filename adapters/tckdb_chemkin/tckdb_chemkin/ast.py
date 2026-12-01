@@ -35,7 +35,8 @@ class ThermoEntry:
     (``coeffs_low``) apply to the *lower* interval ``[t_low, t_common]``.
 
     :param name: Species name: the first token of card columns 1-24, or the first token of a first line that a long name shifted to the right.
-    :param composition: Element symbol -> atom count, from the card columns.
+    :param composition: Element symbol -> atom count, from the card columns. The electron ``E`` of an ion
+        card is kept as written (negative for a cation); it is no atom.
     :param phase: Phase character from column 45: an ASCII letter, as written (``G``, ``L`` and ``S``, in either
         case, are the ones the payload maps to gas, liquid and solid; any other letter is kept, and the
         payload then declares no phase), or empty when the card leaves the column blank.

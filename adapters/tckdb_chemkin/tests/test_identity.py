@@ -1875,6 +1875,114 @@ def test_a_structure_mismatch_of_a_real_species_keeps_its_formula_line(rmg_dict)
     assert "CH4: resolved=H2O1 vs thermo=C1H4" in str(exc.value)
 
 
+# --- the electron count of an ion's thermo card against the charge of its structure -----------------
+
+
+def _ion_card(name, comp):
+    """A real 80-column card for ``name`` whose composition columns hold ``comp``."""
+    first = (name.ljust(24) + comp.ljust(20) + "G" + "   300.000  3000.000 1000.00").ljust(79) + "1"
+    rows = []
+    for n, row in enumerate([range(0, 5), range(5, 10), range(10, 14)], start=2):
+        rows.append("".join(f"{(i + 1) * 1.5:15.8E}" for i in row).ljust(79) + str(n))
+    return [first, *rows]
+
+
+def _ion_mech(**cards):
+    """A mechanism of the species in ``cards`` (name -> composition columns) with an inline THERMO section."""
+    thermo = ["THERMO ALL", "   300.000  1000.000  5000.000"]
+    for name, comp in cards.items():
+        thermo += _ion_card(name, comp)
+    return parse_mechanism("SPECIES\n" + "\n".join(cards) + "\nEND\n" + "\n".join(thermo) + "\nEND\n")
+
+
+def _ion_resolver(csv_text, **kwargs):
+    return IdentityResolver(csv_map=parse_species_map_csv(csv_text), **kwargs)
+
+
+def test_a_cation_card_with_a_negative_electron_count_matches_its_charge():
+    mech = _ion_mech(**{"H3O+": "H   3O   1E  -1"})
+    resolved = _ion_resolver("H3O+,[OH3+],1,1\n").resolve_mechanism(mech)
+    assert resolved["H3O+"].charge == 1
+
+
+def test_an_anion_card_with_a_positive_electron_count_matches_its_charge():
+    mech = _ion_mech(**{"OH-": "O   1H   1E   1"})
+    resolved = _ion_resolver("OH-,[OH-],-1,1\n").resolve_mechanism(mech)
+    assert resolved["OH-"].charge == -1
+
+
+def test_a_charged_species_whose_card_writes_no_electron_count_is_not_compared():
+    mech = _ion_mech(**{"H3O+": "H   3O   1"})
+    assert _ion_resolver("H3O+,[OH3+],1,1\n").resolve_mechanism(mech)["H3O+"].charge == 1
+
+
+def test_a_card_with_an_electron_count_of_zero_is_read_as_writing_none():
+    mech = _ion_mech(**{"H3O+": "H   3O   1E   0"})
+    assert _ion_resolver("H3O+,[OH3+],1,1\n").resolve_mechanism(mech)["H3O+"].charge == 1
+
+
+def test_a_cation_whose_card_counts_an_added_electron_is_a_charge_mismatch():
+    mech = _ion_mech(**{"H3O+": "H   3O   1E   1"})
+    with pytest.raises(IdentityResolutionError) as exc:
+        _ion_resolver("H3O+,[OH3+],1,1\n").resolve_mechanism(mech)
+    assert exc.value.charge_mismatches == {"H3O+": (1, 1)}
+    assert exc.value.mismatches == {} and exc.value.count == 1
+    text = str(exc.value)
+    assert text == (
+        "1 problem in the structure inputs:\n"
+        "Charge mismatches (structure vs thermo card electron count), 1:\n"
+        "  H3O+: charge 1 from the structure vs -1 from the thermo card (E 1)"
+    )
+    assert text.isascii()
+
+
+def test_a_neutral_structure_with_an_ion_card_is_a_charge_mismatch():
+    mech = _ion_mech(H2O="H   2O   1E  -1")
+    with pytest.raises(IdentityResolutionError) as exc:
+        _ion_resolver("H2O,O,0,1\n").resolve_mechanism(mech)
+    assert exc.value.charge_mismatches == {"H2O": (0, -1)}
+    assert "  H2O: charge 0 from the structure vs 1 from the thermo card (E -1)" in str(exc.value)
+
+
+def test_the_electron_count_is_not_part_of_the_formula_that_is_compared():
+    # The atoms of the card are H2 O1 once the electron count is set aside: this is a formula mismatch only.
+    mech = _ion_mech(**{"H3O+": "H   2O   1E  -1"})
+    with pytest.raises(IdentityResolutionError) as exc:
+        _ion_resolver("H3O+,[OH3+],1,1\n").resolve_mechanism(mech)
+    assert exc.value.mismatches == {"H3O+": ("H3O1", "H2O1")}
+    assert exc.value.charge_mismatches == {}
+
+
+def test_several_charge_mismatches_are_listed_in_one_report_after_the_formula_mismatches():
+    mech = _ion_mech(**{"H3O+": "H   3O   1E   1", "OH-": "O   1H   1E  -1", "H2O": "H   2O   1"})
+    with pytest.raises(IdentityResolutionError) as exc:
+        _ion_resolver("H3O+,[OH3+],1,1\nOH-,[OH-],-1,1\nH2O,[H][H],0,1\n").resolve_mechanism(mech)
+    text = str(exc.value)
+    assert text.startswith("3 problems in the structure inputs:\n")
+    assert text.index("Formula mismatches") < text.index("Charge mismatches")
+    assert "Charge mismatches (structure vs thermo card electron count), 2:\n" in text
+    assert text.index("  H3O+: charge 1 from the structure vs -1 from the thermo card (E 1)") < text.index(
+        "  OH-: charge -1 from the structure vs 1 from the thermo card (E -1)"
+    )
+
+
+def test_a_species_named_e_with_an_electron_card_and_no_structure_stays_unmapped():
+    # No structure is derived for the electron from its card: the species is unmapped as before.
+    mech = _ion_mech(E="E   1")
+    with pytest.raises(IdentityResolutionError) as exc:
+        _ion_resolver("").resolve_mechanism(mech)
+    assert exc.value.unmapped == ["E"]
+    assert exc.value.charge_mismatches == {} and exc.value.mismatches == {}
+
+
+def test_a_pseudo_species_with_an_electron_only_card_is_still_a_formula_mismatch():
+    mech = _ion_mech(E="E   1")
+    with pytest.raises(IdentityResolutionError) as exc:
+        _ion_resolver("E,,-1,2\n", allow_pseudo=True).resolve_mechanism(mech)
+    assert exc.value.mismatches == {"E": ("", "E1")}
+    assert exc.value.charge_mismatches == {}
+
+
 def test_several_bad_pseudo_rows_are_all_listed_in_one_report():
     mech = parse_mechanism("SPECIES\nA B C D E F\nEND\n")
     resolver, _ = _lump("A,,0\nB,,x,1\nC,,0,0\nD,,0,2\nE,\n")
