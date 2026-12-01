@@ -194,12 +194,20 @@ structure comments of the species the mechanism resolves through a comment (and 
 lone `MULT=` beside a species that a source resolves). It prints one `IDENTITY ERROR:` report on stderr,
 exits with code 2 and uploads nothing. The report states the number of problems
 and groups them under headings: the species map, the dictionary, the structure
-comments, the species with no stated multiplicity, the unmapped species and the
-formula mismatches against the thermo composition. The order is fixed (the
+comments, the species with no stated multiplicity, the unmapped species, the
+formula mismatches against the thermo composition and the charge mismatches. The order is fixed (the
 species map and dictionary by position, the rest by species name), and the text
 is ASCII. It names the place of each problem and suggests no multiplicity and no
 charge. A row or block with a problem is not used and is not replaced by a
 lower-priority source, so its species is not also reported as unmapped.
+
+A thermo card of an ion states its charge by the electron `E` in its composition: `E  -1` for a cation
+(`H   3O   1E  -1`), `E   1` for an anion. The electron is no atom, so it is left out when the formula of
+the structure is compared with the card, and a card that writes a non-zero `E` states the charge minus
+that count. It is compared with the charge of the resolved structure, and a difference is a charge
+mismatch (`H3O+: charge 1 from the structure vs -1 from the thermo card (E 1)`). A charged species whose
+card writes no `E`, an `E` of 0 and a pseudo species are not compared. A species named `E` is not
+mapped from its card: it needs a structure from a source like any other species.
 
 An input file that cannot be used prints one `INPUT ERROR:` line on stderr and
 exits with code 2, with no traceback and nothing uploaded: a file that is missing
@@ -286,6 +294,31 @@ required: the 300-2500 K and 0.001-100 atm range that used to be filled in when 
 is gone. A line at fault is named by its own line; a block that does not add up is named by the line of
 its reaction and the line of its `CHEB` header.
 
+A reaction states one form of its rate. It is refused, naming its line and the lines of the keywords,
+when it states two of `PLOG`, a Chebyshev group (named by its first `TCHEB`, `PCHEB` or `CHEB`) and
+`LOW`; `HIGH` (a chemically activated rate, which would have been read as a fall-off with the wrong
+`k0`); `LOW`, `TROE` or `SRI` more than once; `TROE` with `SRI`, or either without `LOW`; `LOW`, `TROE`
+or `SRI` on a reaction with no `(+M)` or `(+species)`; `PLOG` or a Chebyshev group on a reaction with a
+plain third body `+M`; or `PLOG` with `(+M)`. A `(+M)` reaction with a Chebyshev group (RMG's form) and a
+`(+M)` reaction with `LOW` and `TROE` or `SRI` are read as before.
+
+The unit words are read from the `REACTIONS` line itself and from nowhere else. A word is `MOL`,
+`MOLE` or `MOLES` (concentrations in moles), `MOLEC`, `MOLECULE` or `MOLECULES` (in molecules), or an
+energy word: one of the units the adapter converts (`CAL/MOLE`, `CAL/MOL`, `KCAL/MOLE`, `KCAL/MOL`,
+`JOULES/MOLE`, `JOULES/MOL`, `JOUL/MOLE`, `KJOULES/MOLE`, `KJOULES/MOL`, `KJOU/MOLE`, `KELVIN`,
+`KELVINS`, `EVOLT`, `EVOLTS`) or any word that starts with `CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV` or
+`EVOL`, the four characters CHEMKIN reads (stored as `CAL/MOLE`, `KCAL/MOLE`, `JOULES/MOLE`,
+`KJOULES/MOLE`, `KELVINS` or `EVOLTS`). The line may hold one word of each kind, in either order; a
+kind it does not state keeps its default (`CAL/MOLE`, `MOLES`). A second word of a kind or a word that
+is none of these is refused with the line. A line after a bare `REACTIONS` is not read as units: it is
+an auxiliary line before any reaction.
+
+A second `ELEMENTS`, `SPECIES` or `REACTIONS` section is refused, naming its line and the first one's
+(CHEMKIN concatenates them, and only the last was kept); several `THERMO` sections are merged. In a
+`SPECIES` or `ELEMENTS` section a whole-word `END` anywhere on a line closes the section (`SPECIES H2 O2
+END`, `ELEMENTS H O END`), the names are read from what follows the keyword and a text after `END` on
+the line is refused.
+
 A NASA-7 thermo card is four lines, read field by field. Its name is the first token of columns 1 to
 24. RMG's and Arkane's writer moves the other fields of the first line to the right when the name is
 longer than 16 characters; such a line is read as shifted when it is exactly as long as that shift
@@ -300,8 +333,9 @@ composition is four fields of five columns (columns 25-44), and a fifth in colum
 letter starts there. A field is blank, or an element symbol of one or two letters in its first two
 columns and a whole-number count in its last three, in any position there (`3`, `3.`, `3.0`); a field
 whose count is 0 is an absent element when its symbol columns are blank, hold only `0` characters (a
-padding of `0   0`) or hold a letter (`O   0`), and a zero count beside any other symbol is refused. A symbol with no count, a count with no
-symbol, a count that is not a whole number or is negative, a symbol that is not letters (a count too
+padding of `0   0`) or hold a letter (`O   0`), and a zero count beside any other symbol is refused. The
+electron `E` alone may have a negative whole count (`E  -1`, a cation) and is kept as written. A symbol with no count, a count with no
+symbol, a count that is not a whole number or is negative (except that of `E`), a symbol that is not letters (a count too
 wide for its columns runs into the next field) and any other character are refused with the line
 and the field number. The common temperature is in columns 66-73 (66-75 when no element symbol
 follows), or the default temperatures supply it, and a card with neither is refused. Columns 76-79
@@ -351,6 +385,13 @@ and in `warnings` with `--json`, for the `--thermo` file as well. A line after a
 card line with no comment, or inside a card is refused as before, and so is a sentence that happens to
 have a card's shape (ending in ` 1`, holding `&`, or digits and letters in columns 25-29 that read as
 an element).
+
+A line made only of the characters `#`, `-`, `=`, `*`, `~` and `_` (and blanks or tabs), such as a
+row of `#` drawn between cards, is skipped in the same places, whatever the line above it holds. It is
+never read as the continuation of a comment, so it does not extend a chain of them, and inside a card
+it is refused as any other line. A line with any other character (`#### 1`, `+++`, `#a`) is refused as
+before. A second note, appended after the one about wrapped comments and in the same places, lists the
+skipped lines (at most ten numbers).
 
 ## Species TCKDB stores as one
 

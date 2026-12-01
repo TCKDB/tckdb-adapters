@@ -3,6 +3,73 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.21
+
+Seven leftovers of the mechanism parser. Four of them refuse input that 0.7.20 accepted without saying
+what it dropped or guessed (more than one form of a rate, unit words, repeated sections, a SPECIES
+line with `END`); two read input that 0.7.20 refused (the thermo card of an ion, a line of `#` between
+cards), and one changes the text of a message. A mechanism that is accepted by both versions parses to
+the same species, thermo and reactions, so its payloads and idempotency keys do not change, except
+that 0.7.20 declared species named `SPECIES` or `END` where a name list shared a line with the keyword
+or with `END`. A mechanism with a rule line in its THERMO section gains a warning in the payload
+warnings.
+
+What 0.7.20 did, found by running it:
+
+- A cation's thermo card, `H   3O   1E  -1`, was refused as "a negative count". An anion's card,
+  `O   1H   1E   1`, was read as three atoms and failed the formula check (`OH-: resolved=H1O1 vs
+  thermo=E1H1O1`).
+- A reaction with more than one form of its rate was accepted: `PLOG` with a Chebyshev group (sent as
+  Chebyshev with the PLOG entries as well), `(+M)` with `LOW` and a Chebyshev group (`LOW` and `TROE`
+  dropped), `(+M)` with `LOW` and `PLOG`, `LOW`, `TROE` or `SRI` with no `(+M)` (dropped), a plain `+M` with
+  `LOW`, `PLOG` or a Chebyshev group, `TROE` with `SRI` (both sets of fields), a repeated `LOW` or `TROE`
+  (the last won) and `HIGH`, which was stored as `LOW`, so a chemically activated rate was sent as a
+  Lindemann rate with the wrong `k0`. `(+M)` with `PLOG` and no `LOW` was refused later with "has no LOW/
+  block".
+- `2 X++B` with `X+` undeclared reported `not declared: '2 X+'`, the coefficient inside the name.
+- A line of `#` between thermo cards made the whole file unreadable.
+- `REACTIONS CAL/MOLE MOLE` gave the energy units `MOLE` and failed during normalisation without a line.
+  Two energy words let the last win, and a units line after a bare `REACTIONS` was read as the header.
+- With two SPECIES or two REACTIONS sections only the last was kept.
+- `SPECIES H2 O2 END` declared species named `SPECIES` and `END`, and `H O OH END` declared `END`.
+
+What 0.7.21 does:
+
+- The electron `E` of a card may have a negative whole count (`E  -1`, `E -1.`, in either case), kept
+  as written in the card's composition; any other negative count, and `E -.5` ("a count that is not a
+  whole number"), are still refused. The formula comparison leaves `E` out, and a card that writes a
+  non-zero `E` states the charge minus that count, compared with the charge of the resolved structure: a
+  difference is a new section of the identity report, `Charge mismatches (structure vs thermo card
+  electron count), N:` with lines such as `H3O+: charge 1 from the structure vs -1 from the thermo
+  card (E 1)`. A charged species whose card writes no `E` (or `E   0`) and a pseudo species are not
+  compared. A species named `E` is not mapped from its card.
+- A reaction is refused, naming its line and the lines of the two keywords, when it states two of
+  `PLOG`, a Chebyshev group (named by its first `TCHEB`, `PCHEB` or `CHEB`) and `LOW`; `HIGH` at all
+  ("a chemically activated rate (HIGH) is not supported"); `LOW`, `TROE` or `SRI` more than once;
+  `TROE` with `SRI`; `TROE` or `SRI` without `LOW`; `LOW`, `TROE` or `SRI` without `(+M)` or
+  `(+species)`; `PLOG` or a Chebyshev group with a plain `+M`; or `PLOG` with `(+M)`. A `(+M)` reaction
+  with a Chebyshev group, with `LOW` and `TROE`, or with `LOW` and `SRI` is read as before.
+- The no-reading message names an undeclared species by the species read from the term, without its
+  coefficient (`not declared: 'X+'`), and as written when the term cannot be read. No side is accepted
+  or refused differently.
+- A line made only of `#`, `-`, `=`, `*`, `~` and `_` (and blanks and tabs) is skipped where a card's
+  first line is expected: before the first card, between cards, after the last card and among the
+  leading rows before the default temperatures. It is never a continuation of a comment and is refused
+  inside a card. A note, after the one about wrapped comments, lists the lines (at most ten): `Thermo
+  section: 1 line made only of the characters # - = * ~ _ was skipped where a card's first line
+  belongs (line 3)`. It is in the parse warnings and so in the payload warnings.
+- The unit words are read from the `REACTIONS` line only: `MOL`, `MOLE`, `MOLES`, `MOLEC`, `MOLECULE`,
+  `MOLECULES`, the energy units the adapter converts and any word that starts with CHEMKIN's four
+  characters `CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV` or `EVOL` (stored as `CAL/MOLE`, `KCAL/MOLE`,
+  `JOULES/MOLE`, `KJOULES/MOLE`, `KELVINS` or `EVOLTS`; a word the adapter converts is stored as
+  written). A second word of a kind and a word that is neither are refused naming the line. A units line
+  after a bare `REACTIONS` is an auxiliary line before any reaction.
+- A second ELEMENTS, SPECIES or REACTIONS section is refused (`Line 4: a second SPECIES section (the first
+  starts on line 1); tckdb-chemkin reads one SPECIES section`). Several THERMO sections are still merged.
+- The names of a SPECIES section are read from the section body, not the raw line, and in SPECIES and
+  ELEMENTS a whole-word `END` anywhere on a line closes the section (`SPECIES H2 O2 END`, `ELEMENTS H O
+  END`). Text after `END` on the line is refused. A comment on the line still attaches to a single name.
+
 ## 0.7.20
 
 A pseudo species no longer gets a charge and a multiplicity from the adapter: the species map states
