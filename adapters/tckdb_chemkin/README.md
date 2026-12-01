@@ -460,6 +460,13 @@ multiplicity and the charge must be integers (not a `bool`, a float or a string)
 and an invalid value raises `StructureValueError` (a `ValueError`, importable from
 `tckdb_chemkin.identity`).
 
+`parse_species_map_csv(text, problems=None, *, allow_pseudo=False)` takes a keyword-only
+`allow_pseudo`, which the command sets from `--allow-pseudo`. With it, a row with no SMILES and a charge or
+multiplicity missing gets the pseudo-species message ("a row with no SMILES is a pseudo species and must
+state its charge and multiplicity"); without it, that row gets "needs at least name,smiles". A row that
+states both values is parsed as a pseudo species either way, and `IdentityResolver(allow_pseudo=...)`
+decides whether it is used.
+
 Without `names`, `parse_species_dictionary` checks every block. Pass
 `names=dictionary_labels_in_use(mech, csv_map)` (from `tckdb_chemkin.identity`;
 `csv_map` is the result of `parse_species_map_csv`, and may be omitted) to check
