@@ -2820,6 +2820,66 @@ def test_a_side_with_no_reading_as_declared_species_and_a_stray_plus_says_so_in_
     assert message.startswith("Reaction section line 5: no reading of the side 'X++B' uses only declared species")
     assert "a species whose name ends in '+' must be declared in SPECIES" in message
     assert message.isascii() and "\n" not in message
+    assert "(not declared: 'X')" in message
+
+
+def test_an_undeclared_name_beside_a_declared_ion_is_read_as_an_undeclared_name_and_the_ion_whole():
+    # The only obstacle is UNDECL, which goes on to the identity stage as an undeclared name does.
+    reactants, products = _terms("A+ B", "UNDECL + A+ => B")
+    assert reactants == [(1, "UNDECL"), (1, "A+")] and products == [(1, "B")]
+    reactants, _ = _terms("A+ B", "A+ + UNDECL => B")
+    assert reactants == [(1, "A+"), (1, "UNDECL")]
+
+
+def test_a_stray_plus_beside_an_undeclared_name_is_refused_naming_the_undeclared_name():
+    message = _ion_refused("A+ B", "UNDECL + + A+ => B")
+    assert message.startswith("Reaction section line 5: no reading of the side 'UNDECL + + A+' uses only declared")
+    assert "(not declared: 'UNDECL'" in message and "must be declared in SPECIES" in message
+
+
+def test_an_ambiguous_term_that_no_reading_of_the_side_uses_does_not_refuse_the_side():
+    # `2 C` is ambiguous (2 x C or the species 2C) but the side has no reading that contains it.
+    reactants, products = _terms("C C+ 2C B", "2 C+ + B = C + B")
+    assert reactants == [(2, "C+"), (1, "B")] and products == [(1, "C"), (1, "B")]
+    reactants, products = _terms("CH2 3CH2 CH2+ E", "3 CH2+ + E = CH2 + E")
+    assert reactants == [(3, "CH2+"), (1, "E")] and products == [(1, "CH2"), (1, "E")]
+
+
+@pytest.mark.parametrize("equation", ["2 C + A+ + B => B", "A+ + 2 C => B"])
+def test_an_ambiguous_term_that_the_one_reading_of_the_side_uses_is_refused_as_ambiguous(equation):
+    message = _ion_refused("C 2C A+ B", equation)
+    assert message.startswith("Reaction section line 5:")
+    assert "the term '2 C' reads as 2 x 'C'" in message and "does not say which is meant" in message
+
+
+@pytest.mark.parametrize(
+    "species, equation, fragment",
+    [
+        ("C4H8 1C4H8 2C4H8 X", "2 C4H8 => X", "the term '2 C4H8' reads as 2 x 'C4H8'"),
+        ("CH2 2CH2 X", "2 CH2 => X", "the term '2 CH2' reads as 2 x 'CH2'"),
+    ],
+)
+@pytest.mark.parametrize("ion", ["", " H3O+"])
+def test_the_spaced_coefficient_ambiguity_reads_the_same_with_or_without_an_ion_declared(species, equation, fragment, ion):
+    message = _ion_refused(species + ion, equation)
+    assert fragment in message and message.startswith("Reaction section line 5: the term")
+
+
+@pytest.mark.parametrize(
+    "species, equation, reactants, products",
+    [
+        ("OH H2O2 H3O+", "2 OH + M = H2O2 + M", [(2, "OH")], [(1, "H2O2")]),
+        ("CH3 C2H6 H3O+", "2 CH3 (+M) = C2H6 (+M)", [(2, "CH3")], [(1, "C2H6")]),
+        ("H O2 HO2 H3O+", "H + 2 O2 = 2 HO2", [(1, "H"), (2, "O2")], [(2, "HO2")]),
+        ("A+ B C", "2 A+ + B = C", [(2, "A+"), (1, "B")], [(1, "C")]),
+        ("A+ B C", "A+ + 2 B = C", [(1, "A+"), (2, "B")], [(1, "C")]),
+        ("E AR AR+", "2 E + AR+ = AR", [(2, "E"), (1, "AR+")], [(1, "AR")]),
+        ("CH2+ E CH2", "2 CH2+ + E = CH2 + E", [(2, "CH2+"), (1, "E")], [(1, "CH2"), (1, "E")]),
+    ],
+)
+def test_coefficients_beside_ions_and_third_bodies_are_read_as_before(species, equation, reactants, products):
+    rxn = _ion_terms(species, equation)
+    assert rxn.reactants == reactants and rxn.products == products
 
 
 def test_an_undeclared_name_beside_a_plus_is_read_as_before_when_no_term_is_empty():
@@ -2891,6 +2951,25 @@ def test_a_title_that_starts_with_site_or_bulk_stays_ignored_when_no_end_comes_n
 
 def test_a_title_with_a_number_between_slashes_is_a_header_whatever_follows():
     _surface_refused("Site density /2.5/ mol\n" + _GAS_HEAD, "Line 1", "SITE section")
+
+
+@pytest.mark.parametrize("header", ["BULK 2C(D)/3.52/", "SITE 2PT(S)/1/", "SITE _PT(S)/1/", "bulk 2c(d) /3.52/"])
+def test_a_header_whose_name_starts_with_a_digit_or_underscore_is_refused_with_no_end_after_it(header):
+    _surface_refused(header + "\n" + _GAS_HEAD, "Line 1", "section of a surface mechanism")
+
+
+@pytest.mark.parametrize("title", ["Bulk 3/4 scale", "site 3/4/5 mm", "Site 2.5/3/ data"])
+def test_a_title_with_a_fraction_or_a_number_before_the_slash_group_is_ignored(title):
+    text = title + "\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+def test_a_slash_group_glued_to_the_one_before_it_does_not_count_as_following_a_name():
+    # `/2/` follows `a/1`, a token with a slash in it: only the first group, `/1/`, follows a name.
+    _surface_refused("Site a/1/ data\n" + _GAS_HEAD, "Line 1")
+    mech = parse_mechanism("Site 1/a/2/ data\n" + _GAS_HEAD)
+    assert mech.species_names == ["H2", "O2"]
 
 
 @pytest.mark.parametrize(

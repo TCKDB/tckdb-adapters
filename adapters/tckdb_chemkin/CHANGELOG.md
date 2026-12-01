@@ -11,7 +11,10 @@ is read the same way; a file with ion names (the first item) is now read as writ
 change, and a re-import of it is a new deposit. Previously accepted files that are now refused are
 listed under each item. On a set of 4,296 distinct `chem*.inp` files, 4,194 parsed and 102 failed with
 0.7.17, and the same 4,194 parse and the same 102 fail with 0.7.18, with the same mechanisms and the
-same messages: no difference.
+same messages: no difference. No file in that set declares a species name that contains `+`, has a
+THERMO comment wrapped onto a line with no `!`, or has a `SITE` or `BULK` header of the forms this
+release adds (the files that fail on a `SITE` header failed on it before), so the sweep shows
+only that nothing else changed; the four fixes are covered by the tests alone.
 
 Species names that contain a `+` (ions):
 
@@ -49,7 +52,8 @@ A `SITE` or `BULK` header that names no section:
   (exit code 0).
 - 0.7.18 refuses them as surface sections, with the message of 0.7.15. Outside any section a line
   that starts with `SITE` or `BULK` is a header when it holds a slash group written like a number
-  whose preceding token is a name (starts with a letter: `C(D)/3.52/`, `SDEN/2.7E-9/`), when its
+  whose preceding token is a name, that is, not written as a number (`C(D)/3.52/`,
+  `2C(D)/3.52/`, `_PT(S)/1/`, `SDEN/2.7E-9/`; not `1/2/2020`), when its
   last word is `END`, or when the first later line that starts with `END`, a section keyword, `SITE`
   or `BULK` starts with `END`. A title such as `Site mechanism for Pt/Rh/Al2O3` or
   `site measurements 1/2/2020` followed by `ELEMENTS` is still ignored, and inside a section the

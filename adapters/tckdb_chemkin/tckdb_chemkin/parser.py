@@ -79,12 +79,17 @@ def _has_a_named_number_group(rest: str) -> bool:
     """True when ``rest`` holds a slash group written like a number whose preceding token is a name.
 
     The token glued to the opening slash, or the one before it when only blanks sit between, must
-    start with a letter (``C(D)/3.52/``, ``SDEN/2.7E-9/``, ``C(D) /3.52/``): a number there
-    (``1/2/2020``) is a date or a fraction, and a title that holds one stays a title.
+    be a name: it is not written as a number (``C(D)/3.52/``, ``2C(D)/3.52/``, ``_PT(S)/1/`` and
+    ``SDEN/2.7E-9/`` count; ``1/2/2020``, where ``/2/`` follows the number ``1``, does not) and
+    holds no slash (a group glued to the one before it does not count).
     """
     for match in _NUMBER_GROUP_RE.finditer(rest):
         tokens = rest[: match.start()].split()
-        if tokens and tokens[-1][:1].isalpha():
+        if not tokens or "/" in tokens[-1]:
+            continue
+        try:
+            _number(tokens[-1])
+        except _BadNumber:
             return True
     return False
 
@@ -1226,101 +1231,154 @@ def _max_plus_in_a_name(declared: frozenset[str]) -> int:
     return max((name.count("+") for name in declared), default=0)
 
 
-def _no_reading_error(side: str) -> _TermError:
+_DECLARED, _AMBIGUOUS, _UNDECLARED = 0, 1, 2
+
+
+def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
+    """The side has a ``+`` with no name beside it and no reading of it uses only declared species."""
+    undeclared: list[str] = []
+    for piece in side.split("+"):
+        if not piece.strip():
+            continue
+        try:
+            _coeff, name = _split_term(piece.strip(), declared)
+        except _TermError:
+            continue
+        if name not in declared and name not in ("M", "m") and name not in undeclared:
+            undeclared.append(name)
+    listed = ""
+    if undeclared:
+        listed = " (not declared: " + ", ".join(ascii(name) for name in undeclared[:5]) + (", ..." if len(undeclared) > 5 else "") + ")"
     return _TermError(
-        f"no reading of the side {ascii(side.strip())} uses only declared species, and it has a '+' with no "
-        "name beside it (at the start or the end of the side, or two in a row); a species whose name ends in "
-        "'+' must be declared in SPECIES"
+        f"no reading of the side {ascii(side.strip())} uses only declared species{listed}, and it has a '+' "
+        "with no name beside it (at the start or the end of the side, or two in a row); a species whose name "
+        "ends in '+' must be declared in SPECIES"
     )
 
 
-def _term_is_declared(term: str, declared: frozenset[str], reasons: list[_TermError]) -> bool:
-    """True when ``term`` reads as a declared species (with or without a coefficient) or a third body.
+def _candidate(term: str, declared: frozenset[str], reasons: list[_TermError]) -> tuple[int, _TermError | None] | None:
+    """How ``term`` can take part in a reading of a side, or None when it cannot.
 
-    A term that :func:`_split_term` refuses because it is ambiguous is not given up: the error is raised,
-    so no other reading of the side can win over it. Any other refusal means the term is not a valid
-    candidate and is kept in ``reasons``.
+    ``(_DECLARED, None)``: :func:`_split_term` reads it as a declared species (with or without a
+    coefficient) or a third body. ``(_AMBIGUOUS, error)``: it is refused as ambiguous (the coefficient
+    and name of a spaced term, or the joined name); a reading that uses it is refused with that
+    error. ``(_UNDECLARED, None)``: it reads as a name that is not declared. Any other refusal
+    means the term is not a candidate, and the error is kept in ``reasons``.
     """
     try:
         _coeff, name = _split_term(term, declared)
-    except _AmbiguousTermError:
-        raise
+    except _AmbiguousTermError as exc:
+        return _AMBIGUOUS, exc
     except _TermError as exc:
         reasons.append(exc)
-        return False
-    return name in declared or name in ("M", "m")
+        return None
+    if name in declared or name in ("M", "m"):
+        return _DECLARED, None
+    return _UNDECLARED, None
+
+
+def _count_readings(edges: dict, count: int, q: int, allow_undeclared: bool) -> tuple[int, list]:
+    """The full segmentations of ``count`` pieces over ``edges``: ``(number up to 2, up to 2 readings)``.
+
+    ``edges[(i, j)]`` is ``(term, kind, error)`` for the term made of pieces ``i`` to ``j - 1``. A reading is
+    a linked list ``(previous reading, term, error)``, so none is copied. An undeclared name is an edge
+    only when ``allow_undeclared`` and it is one piece. The longest term is tried first, so that a
+    reading with an ion name is listed before one without.
+    """
+    ways = [0] * (count + 1)
+    readings: list[list] = [[] for _ in range(count + 1)]
+    ways[0], readings[0] = 1, [None]
+    for j in range(1, count + 1):
+        for i in range(j - 1, max(-1, j - q - 2), -1):
+            edge = edges.get((i, j))
+            if ways[i] == 0 or edge is None:
+                continue
+            term, kind, error = edge
+            if kind == _UNDECLARED and not (allow_undeclared and j - i == 1):
+                continue
+            ways[j] = min(2, ways[j] + ways[i])
+            for previous in readings[i]:
+                if len(readings[j]) < 2:
+                    readings[j].append((previous, term, error))
+    return ways[count], readings[count]
+
+
+def _unwind(node) -> list[tuple[str, _TermError | None]]:
+    """The ``(term, error)`` pairs of a reading, in the order written."""
+    walk = []
+    while node is not None:
+        node, term, error = node
+        walk.append((term, error))
+    return walk[::-1]
 
 
 def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
     """The ``+``-separated terms of one side of a reaction, each stripped and non-empty.
 
     A name may contain ``+`` (``CH+``, ``H3O+``), so a ``+`` is a separator only where the
-    declared names say so. The side is cut at ``+`` characters only. A term is valid when
-    it is non-empty after stripping and :func:`_split_term` reads it as a declared species
-    or ``M``. A term :func:`_split_term` refuses as ambiguous refuses the whole side, whatever
-    other readings there are. The segmentations into valid terms are counted (up to 2, keeping
-    2 readings) by dynamic programming over the ``+`` positions, a term spanning at most
-    ``q + 1`` of the pieces between them where ``q`` is the largest number of ``+`` in a declared
-    name:
+    declared names say so. The side is cut at ``+`` characters only. A term is a candidate when
+    it is non-empty after stripping and :func:`_split_term` reads it as a declared species or ``M``,
+    or refuses it as ambiguous (see :func:`_candidate`). The full segmentations of the side into
+    candidate terms are counted (up to 2, keeping 2 readings) by dynamic programming over the ``+``
+    positions, a term spanning at most ``q + 1`` of the pieces between them where ``q`` is the
+    largest number of ``+`` in a declared name:
 
-    * exactly one: that one is used;
-    * more than one: the file does not say which is meant, and the side is refused naming two
-      readings;
+    * a candidate that no full reading uses does not matter, even an ambiguous one;
+    * a reading that uses an ambiguous term refuses the side with that term's own message, whether
+      it is the only reading or one of several (the first ambiguous term of the first such reading
+      is reported);
+    * exactly one reading, with no ambiguous term: that one is used;
+    * more than one reading, none with an ambiguous term: the file does not say which is meant, and
+      the side is refused naming two readings;
     * none: when a candidate term was refused for a specific reason (a decimal coefficient), that
       reason is reported. Otherwise the side is read as it always was, at every ``+``, and
-      undeclared names go on; a ``+`` with no name beside it is refused here rather than dropped.
+      undeclared names go on. When that split has an empty term (a ``+`` with no name beside it) it
+      is refused instead, unless there is exactly one reading in which a declared name that
+      contains ``+`` is kept whole and every other term is one piece: the other pieces are then
+      undeclared names, which go on to the identity stage.
 
     When no declared name contains a ``+`` the only reading is the split at every ``+``.
     """
     pieces = side.split("+")
     plain = [piece.strip() for piece in pieces]
     q = _max_plus_in_a_name(declared)
+    has_empty_term = len(pieces) > 1 and not all(plain)
     if q > 0 and len(pieces) > 1:
         count = len(pieces)
         reasons: list[_TermError] = []
-        valid: dict[tuple[int, int], str | None] = {}
+        edges: dict[tuple[int, int], tuple[str, int, _TermError | None]] = {}
         for j in range(1, count + 1):
             for i in range(j - 1, max(-1, j - q - 2), -1):
                 term = "+".join(pieces[i:j]).strip()
-                valid[(i, j)] = term if term and _term_is_declared(term, declared, reasons) else None
-        # ways[j]: the number of segmentations of pieces[:j], capped at 2; readings[j]: up to two of
-        # them as linked lists (previous reading, last term), so no list is copied.
-        ways = [0] * (count + 1)
-        readings: list[list] = [[] for _ in range(count + 1)]
-        ways[0], readings[0] = 1, [None]
-        for j in range(1, count + 1):
-            # The longest term first, so that a reading with an ion name is listed before one without.
-            for i in range(j - 1, max(-1, j - q - 2), -1):
-                term = valid[(i, j)]
-                if ways[i] == 0 or term is None:
-                    continue
-                ways[j] = min(2, ways[j] + ways[i])
-                for previous in readings[i]:
-                    if len(readings[j]) < 2:
-                        readings[j].append((previous, term))
-        if ways[count] == 1:
-            terms: list[str] = []
-            node = readings[count][0]
-            while node is not None:
-                node, term = node
-                terms.append(term)
-            return terms[::-1]
-        if ways[count] > 1:
-            shown = []
-            for node in readings[count][:2]:
-                terms = []
-                while node is not None:
-                    node, term = node
-                    terms.append(ascii(term))
-                shown.append(" + ".join(terms[::-1]))
+                found = _candidate(term, declared, reasons) if term else None
+                if found is not None:
+                    edges[(i, j)] = (term, found[0], found[1])
+        ways, found_readings = _count_readings(edges, count, q, False)
+        if ways:
+            walks = [_unwind(node) for node in found_readings]
+            for walk in walks:
+                for _term, error in walk:
+                    if error is not None:
+                        raise error
+            if ways == 1:
+                return [term for term, _error in walks[0]]
+            shown = [" + ".join(ascii(term) for term, _error in walk) for walk in walks]
             raise _TermError(
                 f"the side {ascii(side.strip())} can be read in more than one way as declared species "
                 f"({'; '.join(shown)}); the file does not say which is meant"
             )
         if reasons:
             raise reasons[0]
-    if len(pieces) > 1 and not all(plain):
-        raise _no_reading_error(side)
+        if has_empty_term:
+            ways, found_readings = _count_readings(edges, count, q, True)
+            if ways == 1:
+                walk = _unwind(found_readings[0])
+                for _term, error in walk:
+                    if error is not None:
+                        raise error
+                return [term for term, _error in walk]
+    if has_empty_term:
+        raise _no_reading_error(side, declared)
     return [tok for tok in plain if tok]
 
 
