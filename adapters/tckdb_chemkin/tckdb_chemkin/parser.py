@@ -878,9 +878,53 @@ def _refuse_a_coefficient_line_at_a_card_start(cards: list[tuple[int, str]], i: 
     )
 
 
+def _could_be_a_card_line(text: str) -> bool:
+    """True when ``text`` (a line without its comment) has the shape of a line of a NASA-7 card, or of the
+    lines that lead up to one.
+
+    A line that follows a ``!`` comment is read as a continuation of that comment (a comment wrapped by
+    hand) only when this is false. It is true when any of these holds:
+
+    * the line states a card index: column 80 holds a digit 1-4 after a blank (:func:`_card_index`), or its
+      last token is a lone digit 1-4, or it is longer than 80 columns and ends in ``1`` (a first line
+      shifted by a long name);
+    * at least half of its tokens (numbers written without a blank between them counted apart) are
+      numbers, numeric-looking tokens or non-finite words: a coefficient line, or a line of temperatures;
+    * columns 46-55 and 56-65 both hold a number: the low and high temperature of a first line;
+    * its composition columns (25-44 and 74-78) hold an element (:func:`_read_composition`);
+    * it holds ``&`` (a composition continued on the next line) or is ``ALL``.
+
+    Ordinary prose is none of these, but a sentence that happens to put digits and letters in the
+    composition columns, or ends in a lone ``1``-``4``, is taken for a card line and refused.
+    """
+    body = text.rstrip()
+    tokens = body.split()
+    if not tokens:
+        return False
+    if _card_index(text) is not None or (len(tokens[-1]) == 1 and tokens[-1] in "1234"):
+        return True
+    if len(body) > 80 and body.endswith("1"):
+        return True
+    parts = [part for tok in tokens for part in _split_glued(tok)]
+    numeric = sum(
+        1
+        for part in parts
+        if _NUMBER_RE.fullmatch(part) or _looks_like_a_number(part) or part.lower() in _NON_FINITE_WORDS
+    )
+    if 2 * numeric >= len(parts):
+        return True
+    if all(_NUMBER_RE.fullmatch(field.strip()) for field in (text[45:55], text[55:65])):
+        return True
+    if _read_composition(text)[0]:
+        return True
+    return "&" in text or body.upper() == "ALL"
+
+
 def _parse_thermo_block(
     body: list[tuple[int, str]],
     header_no: int | None = None,
+    commented: frozenset[int] = frozenset(),
+    notes: list[str] | None = None,
 ) -> dict[str, ThermoEntry]:
     """Parse a THERMO section body into name -> ThermoEntry.
 
@@ -909,8 +953,36 @@ def _parse_thermo_block(
     must state the same thing (phase letters compared without regard to case, as the payload
     maps them); the first card is the one kept. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
     section line N``) and, where it is known, the species.
+
+    A comment wrapped by hand onto a line with no ``!`` of its own is skipped, in one place only:
+    where a card's first line is expected (before the card, between two cards, or among the
+    leading lines before the default temperatures). A row there is skipped when the physical line
+    before it (``no - 1``) holds a ``!`` (``commented`` is the set of such line numbers) or was itself
+    skipped, that line is not the ``THERMO`` header, the row holds no ``!`` of its own, and
+    :func:`_could_be_a_card_line` is false. Anything inside a card, after a blank line or after a
+    card line with no comment is read as before. The skipped lines are listed in one note appended
+    to ``notes`` when it is given.
     """
     rows = [(no, text) for no, text in body if text.strip()]
+    skipped: list[int] = []
+    skipped_set: set[int] = set()
+
+    def skip_continuations(position: int) -> None:
+        """Remove the rows at ``position`` that continue a comment (see the docstring above)."""
+        while position < len(rows):
+            no, text = rows[position]
+            before = no - 1
+            if (
+                before == header_no
+                or no in commented
+                or not (before in commented or before in skipped_set)
+                or _could_be_a_card_line(text)
+            ):
+                return
+            skipped.append(no)
+            skipped_set.add(no)
+            del rows[position]
+
     default_common: float | None = None
     found_default = False
     if header_no is not None and rows and rows[0][0] == header_no:
@@ -923,8 +995,10 @@ def _parse_thermo_block(
             found_default = True
         elif tokens:
             rows.insert(0, (hno, " ".join(tokens)))
+    skip_continuations(0)
     if not found_default and rows and rows[0][1].strip().upper() == "ALL":
         rows.pop(0)
+        skip_continuations(0)
     if not found_default and rows and _default_candidate(rows[0][1].split()):
         default_common = _read_default_temperatures(*rows.pop(0))
 
@@ -933,6 +1007,9 @@ def _parse_thermo_block(
     previous_name = ""
     i = 0
     while i < len(cards):
+        skip_continuations(i)
+        if i >= len(cards):
+            break
         no, line1 = cards[i]
         if i >= 4:
             _refuse_a_coefficient_line_at_a_card_start(cards, i, previous_name)
@@ -998,7 +1075,22 @@ def _parse_thermo_block(
         )
         previous_name = name
         i += 4
+    if skipped and notes is not None:
+        notes.append(_skipped_note(skipped))
     return entries
+
+
+def _skipped_note(numbers: list[int]) -> str:
+    """The note about the lines of a THERMO section that were read as the continuation of a comment."""
+    many = len(numbers) > 1
+    shown = ", ".join(str(n) for n in numbers[:10])
+    if len(numbers) > 10:
+        shown += f", and {len(numbers) - 10} more"
+    return (
+        f"Thermo section: {len(numbers)} line{'s' if many else ''} after a '!' comment, with no '!' of their "
+        f"own and not the shape of a card line, {'were' if many else 'was'} read as continuation"
+        f"{'s' if many else ''} of the comment and skipped ({'lines' if many else 'line'} {shown})"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1589,6 +1681,7 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     """
     lines = text.splitlines()
     blocks = _split_blocks(lines)
+    commented = frozenset(i for i, raw in enumerate(lines, start=1) if "!" in raw)
 
     mech = Mechanism()
     raw_line_index: dict[int, str] = {i: raw for i, raw in enumerate(lines, start=1)}
@@ -1605,7 +1698,7 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
         if name == "ELEMENTS":
             mech.elements = _parse_elements(body)
         elif name == "THERMO":
-            for entry in _parse_thermo_block(body, header_no).values():
+            for entry in _parse_thermo_block(body, header_no, commented, mech.parse_warnings).values():
                 _add_thermo(mech.thermo, entry)
         elif name == "REACTIONS":
             reactions, ea_units, a_basis = _parse_reactions_block(body, declared)
@@ -1614,19 +1707,24 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
             mech.a_conc_basis = a_basis
 
     if thermo_text is not None:
-        mech.thermo.update(parse_thermo_file(thermo_text))
+        mech.thermo.update(parse_thermo_file(thermo_text, notes=mech.parse_warnings))
 
     return mech
 
 
-def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
-    """Parse a standalone ``therm.dat`` NASA-7 file into name -> ThermoEntry."""
+def parse_thermo_file(text: str, notes: list[str] | None = None) -> dict[str, ThermoEntry]:
+    """Parse a standalone ``therm.dat`` NASA-7 file into name -> ThermoEntry.
+
+    ``notes`` receives one note when lines were read as the continuation of a ``!`` comment and
+    skipped (see :func:`_parse_thermo_block`).
+    """
     lines = text.splitlines()
+    commented = frozenset(i for i, raw in enumerate(lines, start=1) if "!" in raw)
     # A therm.dat may or may not have a THERMO header; normalise by wrapping.
     blocks = _split_blocks(lines, surface_headers=False)
     for name, header_no, body in blocks:
         if name == "THERMO":
-            return _parse_thermo_block(body, header_no)
+            return _parse_thermo_block(body, header_no, commented, notes)
     # No THERMO header: treat all non-empty lines as the block body.
     body = [
         (i, _strip_comment(raw)[0].rstrip())
@@ -1634,4 +1732,4 @@ def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
         if _strip_comment(raw)[0].strip()
         and _strip_comment(raw)[0].strip().upper() not in {"END"}
     ]
-    return _parse_thermo_block(body)
+    return _parse_thermo_block(body, None, commented, notes)

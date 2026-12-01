@@ -3024,3 +3024,238 @@ def test_a_chebyshev_range_and_order_are_no_longer_filled_in_when_the_file_state
 def test_a_chebyshev_message_is_ascii_whatever_the_line_holds():
     message = _cheb_refused(_T, _P, "CHEB/2 2/ \u00e9")
     assert message.startswith("Reaction section line 8:") and "\\xe9" in message
+
+
+# --- a comment that is wrapped by hand onto lines with no '!' of their own -----------------------------
+
+_WRAP_NOTE = (
+    "Thermo section: {count} line{s} after a '!' comment, with no '!' of their own and not the shape of "
+    "a card line, {were} read as continuation{s} of the comment and skipped ({where})"
+)
+
+
+def _wrap_note(*numbers):
+    many = len(numbers) > 1
+    where = ("lines " if many else "line ") + ", ".join(str(n) for n in numbers)
+    return _WRAP_NOTE.format(count=len(numbers), s="s" if many else "", were="were" if many else "was", where=where)
+
+
+def _read_wrapped(*lines):
+    """``parse_thermo_file`` of a THERMO section made of ``lines`` (the first card line is line 3), with its notes."""
+    notes = []
+    thermo = parse_thermo_file(_thermo_text(*lines), notes=notes)
+    return thermo, notes
+
+
+def test_a_comment_wrapped_onto_a_line_with_no_comment_mark_is_skipped_and_noted():
+    thermo, notes = _read_wrapped("! He from the tables,", "fitted over a wide range of temperatures", *_HE_CARD)
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 5
+    assert notes == [_wrap_note(4)]
+
+
+def test_a_chain_of_wrapped_comment_lines_is_skipped_and_noted_once():
+    thermo, notes = _read_wrapped(
+        "! He from the tables,", "fitted over a wide range", "of temperatures and then", "checked twice", *_HE_CARD
+    )
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 7
+    assert notes == [_wrap_note(4, 5, 6)]
+
+
+def test_a_wrapped_line_after_a_card_line_that_ends_in_a_comment_is_skipped():
+    commented = (*_HE_CARD[:3], _HE_CARD[3] + " ! the fit of the reference")
+    thermo, notes = _read_wrapped(*commented, "which was repeated for the argon card", _first_line(name="Ar"), *_coefficient_lines())
+    assert list(thermo) == ["He", "Ar"] and thermo["Ar"].line_no == 8
+    assert notes == [_wrap_note(7)]
+
+
+def test_a_wrapped_line_among_the_leading_lines_before_the_default_temperatures_is_skipped():
+    text = "THERMO ALL\n! the default temperatures\nfollow on the next line\n   300.000  1000.000  5000.000\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    notes = []
+    thermo = parse_thermo_file(text, notes=notes)
+    assert list(thermo) == ["He"] and notes == [_wrap_note(3)]
+
+
+def test_a_thermo_file_without_a_header_skips_a_wrapped_line_too():
+    notes = []
+    text = "! He from the tables,\nfitted over a wide range\n" + "\n".join(_HE_CARD) + "\n"
+    thermo = parse_thermo_file(text, notes=notes)
+    assert list(thermo) == ["He"] and notes == [_wrap_note(2)]
+
+
+def test_a_wrapped_line_is_skipped_without_a_notes_list():
+    assert list(parse_thermo_file(_thermo_text("! note", "continued here", *_HE_CARD))) == ["He"]
+
+
+def test_a_mechanism_reports_the_skipped_lines_in_parse_warnings():
+    text = (
+        "SPECIES\nHe\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n! He from the tables,\n"
+        "fitted over a wide range\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    )
+    mech = parse_mechanism(text)
+    assert list(mech.thermo) == ["He"]
+    assert mech.parse_warnings == [_wrap_note(7)]
+
+
+def test_a_mechanism_with_no_wrapped_line_has_no_parse_warnings(mech):
+    assert mech.parse_warnings == []
+
+
+def test_the_separate_thermo_text_of_parse_mechanism_adds_its_skipped_lines_to_parse_warnings():
+    thermo_text = "THERMO ALL\n   300.000  1000.000  5000.000\n! note\ncontinued here\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    mech = parse_mechanism("SPECIES\nHe\nEND\n", thermo_text=thermo_text)
+    assert list(mech.thermo) == ["He"] and mech.parse_warnings == [_wrap_note(4)]
+
+
+def test_a_note_shows_at_most_ten_line_numbers():
+    wrapped = [f"words {n} of the wrapped comment" for n in range(13)]
+    thermo, notes = _read_wrapped("! a long comment", *wrapped, *_HE_CARD)
+    assert list(thermo) == ["He"]
+    (note,) = notes
+    assert "13 lines after a '!' comment" in note
+    assert "(lines 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, and 3 more)" in note
+    assert note.isascii()
+
+
+def test_a_line_after_a_blank_line_that_follows_a_comment_is_still_refused():
+    _unreadable(
+        _thermo_text("! He from the tables,", "", "fitted over a wide range", *_HE_CARD),
+        "Thermo section line 5",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+def test_a_line_after_a_card_line_with_no_comment_is_still_refused():
+    _unreadable(
+        _thermo_text(*_HE_CARD, "fitted over a wide range", _first_line(name="Ar"), *_coefficient_lines()),
+        "Thermo section line 7",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+def test_a_line_after_the_thermo_header_comment_is_not_taken_for_a_continuation():
+    text = "THERMO ALL ! the section\nfitted over a wide range\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    _unreadable(text, "Thermo section line 2")
+
+
+def test_a_line_that_has_a_comment_of_its_own_is_not_taken_for_a_continuation():
+    _unreadable(
+        _thermo_text("! He from the tables,", "fitted over a wide range ! and more", *_HE_CARD),
+        "Thermo section line 4",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "fitted over a wide range 1",
+        "the fit of the second range 4",
+        "the number of the card is 2",
+        "He                      He  1",
+        "Compiled by hand in the lab and checked & rechecked",
+        "ALL",
+        " 1.0 2.0 3.0",
+        "300 1000 5000 and so on",
+        "1.0E+00-2.0E+00 and then",
+        "x" * 79 + " 1" + "y" * 10 + "1",
+    ],
+)
+def test_a_line_that_could_be_a_line_of_a_card_after_a_comment_is_refused_not_skipped(line):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_thermo_file(_thermo_text("! He from the tables,", line, *_HE_CARD))
+    assert str(exc.value).isascii() and "Thermo section line" in str(exc.value)
+
+
+def test_a_composition_bearing_line_with_no_temperatures_after_a_comment_is_refused():
+    line = _first_line(name="Ar")[:45]
+    _unreadable(
+        _thermo_text("! the argon card", line, _first_line(name="Ar"), *_coefficient_lines()),
+        "Thermo section line 4",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+def test_a_first_line_with_two_temperatures_after_a_comment_is_a_card_and_is_read():
+    thermo, notes = _read_wrapped("! the argon card", _first_line(name="Ar"), *_coefficient_lines())
+    assert list(thermo) == ["Ar"] and notes == []
+
+
+def test_a_bad_first_line_after_a_comment_is_refused_at_its_own_line():
+    bad = _first_line(name="Ar", temps="   300.000  3000.000 5000.00")  # common above high
+    _unreadable(
+        _thermo_text("! the argon card", bad, *_coefficient_lines()),
+        "Thermo section line 4",
+        "'Ar'",
+        "not in order",
+    )
+
+
+def test_a_prose_line_inside_a_card_after_a_comment_is_still_refused_at_its_line():
+    card = list(_HE_CARD)
+    card[1:1] = ["! a note in the card", "prose that interrupts the card"]
+    _unreadable(
+        _thermo_text(*card),
+        "Thermo section line 5",
+        "interrupts the NASA-7 card for 'He' that starts on line 3",
+    )
+
+
+def test_an_indexed_extra_line_after_a_skipped_continuation_names_the_card_before_it():
+    extra = " 1.0 2.0 3.0 4.0 5.0".ljust(79) + "2"
+    _unreadable(
+        _thermo_text(*_HE_CARD, "! a note", "continued here", extra, _first_line(name="Ar"), *_coefficient_lines()),
+        "Thermo section line 9",
+        "carries card index 2 where a new card starts",
+        "the NASA-7 card for 'He' that starts on line 3",
+    )
+
+
+def test_a_second_card_after_a_skipped_continuation_is_read_with_the_right_card_for_a_later_extra_line():
+    extra = " 1.0 2.0 3.0 4.0 5.0".ljust(79) + "2"
+    _unreadable(
+        _thermo_text(
+            *_HE_CARD, "! a note", "continued here", _first_line(name="Ar"), *_coefficient_lines(), extra
+        ),
+        "the NASA-7 card for 'Ar' that starts on line 9",
+    )
+
+
+def test_ordinary_english_prose_with_an_element_like_token_in_the_composition_columns_is_refused():
+    # Columns 25-29 hold "He  2": read as a composition, so the line may be a card line and is not skipped.
+    line = "Values from the book".ljust(24) + "He  2 and more words"
+    assert line[24:29] == "He  2"
+    message = _unreadable(
+        _thermo_text("! see the book", line, *_HE_CARD), "Thermo section line 4", "is not the first line of a NASA-7 card"
+    )
+    assert "no low temperature" in message
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Data from the NIST-JANAF tables, fitted by Arkane",
+        "see the Burcat database entry for the details of the fit",
+        "valid for 300-1000 K, accuracy within 2 percent",
+        "Heat of formation taken from Ruscic ATcT version 1.122",
+        "Cp from experiment and a correction of 1.5 kcal/mol applied",
+        "This species is the ground state triplet O2 at 298 K",
+        "calculated at CBS-QB3 level with 1 hindered rotor included",
+        "from GRI-Mech 3.0, modified by Smith et al.",
+        "the radical formed by H abstraction from CH4 in the first step of the chain",
+        "Fit refit on 2024 data for temperatures between 200 and 6000 K",
+    ],
+)
+def test_plausible_wrapped_comment_sentences_are_skipped(sentence):
+    thermo, notes = _read_wrapped("! comment", sentence, *_HE_CARD)
+    assert list(thermo) == ["He"] and notes == [_wrap_note(4)]
+
+
+def test_a_plausible_wrapped_sentence_that_ends_in_a_lone_digit_is_refused():
+    # The last token 1 is a card index as far as the reader can tell: the line is refused, not skipped.
+    _unreadable(
+        _thermo_text("! comment", "Estimated by group additivity, see J. Phys. Chem. A 2004, 108, 1", *_HE_CARD),
+        "Thermo section line 4",
+        "is not the first line of a NASA-7 card",
+    )

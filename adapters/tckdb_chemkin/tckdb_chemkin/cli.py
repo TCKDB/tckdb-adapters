@@ -135,7 +135,14 @@ def _run(args: argparse.Namespace, notes: list[str]) -> int:
 
     mech = _parsed("mechanism", args.mechanism, parse_mechanism, mechanism_text)
     if thermo_text is not None:
-        mech.thermo.update(_parsed("thermo", args.thermo, parse_thermo_file, thermo_text))
+        mech.thermo.update(
+            _parsed(
+                "thermo",
+                args.thermo,
+                lambda text: parse_thermo_file(text, notes=mech.parse_warnings),
+                thermo_text,
+            )
+        )
     if transport_text is not None:
         mech.transport = _parsed("transport", args.transport, parse_transport_file, transport_text)
 
