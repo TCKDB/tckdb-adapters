@@ -198,16 +198,31 @@ _BAD_UNITS_MECH = (
 )
 
 
-def test_an_unknown_units_token_is_still_an_input_error(tmp_path, capsys, upload_calls):
+# A problem only the normaliser finds (a fall-off reaction with no LOW), so it is reported after the
+# structure report.
+_BAD_NORMALIZE_MECH = (
+    "SPECIES\nH2  O\nEND\n"
+    "REACTIONS  CAL/MOLE  MOLES\nH2 + O (+M) <=> H2 + O (+M)  1.0E+10  0.0  1.0\nEND\n"
+)
+
+
+def test_an_unknown_units_word_is_an_input_error_naming_the_reactions_line(tmp_path, capsys, upload_calls):
     rc, err = _run(tmp_path, capsys, _BAD_UNITS_MECH, "H2,[H][H],0,1\nO,[O],0,3\n")
     assert rc == 2
-    assert err.startswith("INPUT ERROR:")
-    assert "NOSUCHUNITS" in err and "Traceback" not in err
+    assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
+    assert "Reaction section line 4" in err and "'NOSUCHUNITS'" in err and "Traceback" not in err
     assert upload_calls == []
 
 
-def test_a_structure_problem_is_reported_before_a_units_problem(tmp_path, capsys, upload_calls):
-    rc, err = _run(tmp_path, capsys, _BAD_UNITS_MECH, "H2,[H][H],0,2\nO,[O],0,3\n")
+def test_a_problem_found_when_the_mechanism_is_normalised_is_still_an_input_error(tmp_path, capsys, upload_calls):
+    rc, err = _run(tmp_path, capsys, _BAD_NORMALIZE_MECH, "H2,[H][H],0,1\nO,[O],0,3\n")
+    assert rc == 2
+    assert err.startswith("INPUT ERROR:") and "has no LOW/ block" in err and "Traceback" not in err
+    assert upload_calls == []
+
+
+def test_a_structure_problem_is_reported_before_a_normalisation_problem(tmp_path, capsys, upload_calls):
+    rc, err = _run(tmp_path, capsys, _BAD_NORMALIZE_MECH, "H2,[H][H],0,2\nO,[O],0,3\n")
     assert rc == 2
     assert err.startswith("IDENTITY ERROR:")
 
@@ -387,7 +402,11 @@ def test_the_skipped_block_line_also_appears_with_a_report_and_is_not_a_problem(
 
 def test_the_skipped_block_line_also_appears_with_an_input_error(tmp_path, capsys, upload_calls):
     rc, _out, err = _go(
-        tmp_path, capsys, _BAD_UNITS_MECH.replace("H2  O", "CH4(1)  CH3(2)").replace("H2 + O <=> H2 + O", "CH4(1) <=> CH3(2)"),
+        tmp_path,
+        capsys,
+        _BAD_NORMALIZE_MECH.replace("H2  O", "CH4(1)  CH3(2)").replace(
+            "H2 + O (+M) <=> H2 + O (+M)", "CH4(1) (+M) <=> CH3(2) (+M)"
+        ),
         dict_text=_FIVE,
     )
     assert rc == 2

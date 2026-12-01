@@ -62,8 +62,9 @@ What 0.7.21 does:
   `MOLECULES`, the energy units the adapter converts and any word that starts with CHEMKIN's four
   characters `CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV` or `EVOL` (stored as `CAL/MOLE`, `KCAL/MOLE`,
   `JOULES/MOLE`, `KJOULES/MOLE`, `KELVINS` or `EVOLTS`; a word the adapter converts is stored as
-  written). A second word of a kind and a word that is neither are refused naming the line. A units line
-  after a bare `REACTIONS` is an auxiliary line before any reaction.
+  written). A second word of a kind and a word that is neither are refused naming the line, when the
+  file is parsed (an unknown word used to surface when the mechanism was normalised, after the structure
+  report). A units line after a bare `REACTIONS` is an auxiliary line before any reaction.
 - A second ELEMENTS, SPECIES or REACTIONS section is refused (`Line 4: a second SPECIES section (the first
   starts on line 1); tckdb-chemkin reads one SPECIES section`). Several THERMO sections are still merged.
 - The names of a SPECIES section are read from the section body, not the raw line, and in SPECIES and

@@ -215,9 +215,10 @@ or unreadable, a file that is not valid UTF-8, and a mechanism, thermo or
 transport file that does not parse. The line names the file (its path as Python
 writes it, with any non-ASCII character escaped) and the reason, and is ASCII.
 Every file is read before any is parsed, so an unreadable file stops the run at
-once. An unreadable value found while the mechanism is normalised (for example an
-unknown units token) prints the same kind of line; the structure report comes
-first, so a units problem cannot hide it.
+once. An unreadable value found while the mechanism is normalised (for example a
+fall-off reaction with no `LOW` line) prints the same kind of line; the structure report comes
+first, so such a problem cannot hide it. An unknown word on the `REACTIONS` line is refused when the
+file is parsed, before the structure inputs are read.
 
 Reaction terms are read against the names in the SPECIES section, which is read before REACTIONS. A
 term that is exactly a declared name is that species, so `1-C11H23(151)` is one species and not a
