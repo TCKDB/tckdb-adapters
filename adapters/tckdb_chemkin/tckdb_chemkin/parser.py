@@ -1445,7 +1445,7 @@ def _parse_reactions_block(
                 )
                 continue
             if kw in ("CHEB", "TCHEB", "PCHEB"):
-                cheb_state = _accumulate_cheb(cheb_state, kw, text)
+                cheb_state = _accumulate_cheb(cheb_state, kw, text, no)
                 continue
 
             # No recognised keyword and contains '/' -> collider efficiency list.
@@ -1468,38 +1468,109 @@ def _parse_reactions_block(
     return reactions, ea_units, a_basis
 
 
-def _accumulate_cheb(state: dict | None, kw: str, text: str) -> dict:
+def _cheb_error(no: int, text: str, message: str) -> ChemkinParseError:
+    return ChemkinParseError(f"Reaction section line {no}: {message} -- {_show(text.strip())}")
+
+
+def _cheb_values(kw: str, no: int, text: str) -> list[float]:
+    """The numbers of a ``TCHEB``, ``PCHEB`` or ``CHEB`` line, which is ``KW/ values /`` and nothing else.
+
+    The keyword, an optional blank, a slash, the values, a slash and the end of the line: a line
+    that has no closing slash, or holds text after it (another group on the same line, for
+    one), is refused rather than read in part. At least one value is required, and each is read
+    by :func:`_number`.
+    """
+    match = re.fullmatch(rf"{kw}\s*/([^/]*)/", text.strip(), re.IGNORECASE)
+    if match is None:
+        raise _cheb_error(
+            no, text, f"a {kw} line must be written {kw}/ values / with nothing else on the line"
+        )
+    values = [_number(tok) for tok in match.group(1).split()]
+    if not values:
+        raise _cheb_error(no, text, f"the {kw} line has no values")
+    return values
+
+
+def _accumulate_cheb(state: dict | None, kw: str, text: str, no: int) -> dict:
+    """Add one ``TCHEB``, ``PCHEB`` or ``CHEB`` line (line ``no``) to the block of a reaction.
+
+    A line is refused here when it is the only one at fault: a ``TCHEB`` or ``PCHEB`` must hold
+    exactly 2 values with 0 < min < max, and a reaction may state each once; the first ``CHEB``
+    line must hold at least 2 values, N and M, both whole numbers of at least 1. What only the
+    whole block can say (the count of coefficients, a missing keyword) is refused by
+    :func:`_finalize_cheb`.
+    """
     if state is None:
-        state = {"tmin": None, "tmax": None, "pmin": None, "pmax": None,
-                 "n_t": None, "n_p": None, "coeffs": []}
-    vals = _slash_floats(text)
-    if kw == "TCHEB":
-        state["tmin"], state["tmax"] = vals[0], vals[1]
-    elif kw == "PCHEB":
-        state["pmin"], state["pmax"] = vals[0], vals[1]
-    else:  # CHEB
-        if state["n_t"] is None and len(vals) >= 2 and float(vals[0]).is_integer():
-            state["n_t"] = int(vals[0])
-            state["n_p"] = int(vals[1])
-            state["coeffs"].extend(vals[2:])
+        state = {"tmin": None, "tmax": None, "pmin": None, "pmax": None, "n_t": None, "n_p": None,
+                 "coeffs": [], "t_line": None, "p_line": None, "cheb_line": None}
+    vals = _cheb_values(kw, no, text)
+    if kw in ("TCHEB", "PCHEB"):
+        key = "t_line" if kw == "TCHEB" else "p_line"
+        if state[key] is not None:
+            raise _cheb_error(no, text, f"a second {kw} line for this reaction (the first is on line {state[key]})")
+        if len(vals) != 2:
+            raise _cheb_error(no, text, f"{kw} needs exactly 2 values (a minimum and a maximum), found {len(vals)}")
+        if not 0 < vals[0] < vals[1]:
+            raise _cheb_error(no, text, f"{kw} needs 0 < min < max, found {vals[0]!r} and {vals[1]!r}")
+        state[key] = no
+        if kw == "TCHEB":
+            state["tmin"], state["tmax"] = vals
         else:
-            state["coeffs"].extend(vals)
+            state["pmin"], state["pmax"] = vals
+    elif state["cheb_line"] is None:
+        if len(vals) < 2:
+            raise _cheb_error(no, text, "the first CHEB line must hold at least 2 values, N and M")
+        if not all(v.is_integer() and v >= 1 for v in vals[:2]):
+            raise _cheb_error(
+                no, text, f"N and M of the first CHEB line must be whole numbers of at least 1, found {vals[0]!r} and {vals[1]!r}"
+            )
+        state["cheb_line"] = no
+        state["n_t"], state["n_p"] = int(vals[0]), int(vals[1])
+        state["coeffs"].extend(vals[2:])
+    else:
+        state["coeffs"].extend(vals)
     return state
 
 
 def _finalize_cheb(reaction: Reaction | None, state: dict | None) -> None:
-    if reaction is None or state is None or state["n_t"] is None:
+    """Close the Chebyshev block of ``reaction`` (the lines gathered in ``state``), or refuse it.
+
+    The block needs a ``TCHEB``, a ``PCHEB`` and a ``CHEB`` group, none filled in, and N x M
+    coefficients exactly. An error names the line of the reaction and the line of the ``CHEB``
+    header.
+    """
+    if reaction is None or state is None:
         return
+    where = f"Reaction section line {reaction.line_no}"
+    if state["cheb_line"] is None:
+        lines = ", ".join(str(state[k]) for k in ("t_line", "p_line") if state[k] is not None)
+        words = " and ".join(w for w, k in (("TCHEB", "t_line"), ("PCHEB", "p_line")) if state[k] is not None)
+        raise ChemkinParseError(
+            f"{where}: the reaction states {words} (on line {lines}) but has no CHEB line; a Chebyshev "
+            "reaction needs TCHEB, PCHEB and CHEB"
+        )
+    missing = [w for w, k in (("TCHEB", "t_line"), ("PCHEB", "p_line")) if state[k] is None]
+    if missing:
+        raise ChemkinParseError(
+            f"{where}: the CHEB block that starts on line {state['cheb_line']} has no "
+            + " and no ".join(missing)
+            + " line; the file must state the temperature and pressure range of a Chebyshev fit"
+        )
     n_t, n_p = state["n_t"], state["n_p"]
     flat = state["coeffs"]
+    if len(flat) != n_t * n_p:
+        raise ChemkinParseError(
+            f"{where}: the CHEB block that starts on line {state['cheb_line']} states N={n_t} and M={n_p}, "
+            f"so {n_t * n_p} coefficients are needed, but it has {len(flat)}"
+        )
     matrix = [flat[r * n_p : (r + 1) * n_p] for r in range(n_t)]
     reaction.chebyshev = ChebyshevBlock(
         n_temperature=n_t,
         n_pressure=n_p,
-        tmin=state["tmin"] if state["tmin"] is not None else 300.0,
-        tmax=state["tmax"] if state["tmax"] is not None else 2500.0,
-        pmin_atm=state["pmin"] if state["pmin"] is not None else 0.001,
-        pmax_atm=state["pmax"] if state["pmax"] is not None else 100.0,
+        tmin=state["tmin"],
+        tmax=state["tmax"],
+        pmin_atm=state["pmin"],
+        pmax_atm=state["pmax"],
         coefficients=matrix,
     )
 

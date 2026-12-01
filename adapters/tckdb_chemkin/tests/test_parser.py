@@ -2871,3 +2871,156 @@ def test_a_site_or_bulk_line_inside_a_section_keeps_the_rule_it_had():
     assert "SITE" in mech.species_names and "PT-SDEN/1/" in mech.species_names
     mech = parse_mechanism("SPECIES\nH2\nBULK C(D)\nO2\nEND\n")
     assert mech.species_names == ["H2", "BULK", "C(D)", "O2"]
+
+
+# --- Chebyshev blocks: every line and the whole block must say what they hold -------------------------
+
+# The reaction is on line 5; the lines of a block start on line 6.
+_CHEB_RATE = "A <=> B  1.0 0.0 0.0"
+_T = "TCHEB/300 2500/"
+_P = "PCHEB/0.01 100/"
+
+
+def _cheb_text(*lines, tail=""):
+    return "SPECIES\nA B\nEND\nREACTIONS\n" + _CHEB_RATE + "\n" + "\n".join(lines) + "\n" + tail + "END\n"
+
+
+def _cheb(*lines):
+    return parse_mechanism(_cheb_text(*lines)).reactions[0].chebyshev
+
+
+def _cheb_refused(*lines, tail=""):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_cheb_text(*lines, tail=tail))
+    message = str(exc.value)
+    assert message.isascii(), message
+    return message
+
+
+def test_a_chebyshev_block_with_one_line_per_group_is_read():
+    cheb = _cheb(_T, _P, "CHEB/2 3/", "CHEB/1 2 3/", "CHEB/4 5 6/")
+    assert (cheb.n_temperature, cheb.n_pressure) == (2, 3)
+    assert (cheb.tmin, cheb.tmax, cheb.pmin_atm, cheb.pmax_atm) == (300.0, 2500.0, 0.01, 100.0)
+    assert cheb.coefficients == [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+
+
+def test_a_chebyshev_header_and_its_coefficients_may_share_a_line():
+    cheb = _cheb(_T, _P, "CHEB/2 2 1 2 3 4/")
+    assert cheb.coefficients == [[1.0, 2.0], [3.0, 4.0]]
+
+
+@pytest.mark.parametrize("header", ["CHEB/ 2. 2.0 /", "cheb /2 2/", "CHEB  /  2.0   2  /", "CHEB / 2 +2 /"])
+def test_a_chebyshev_order_may_be_written_with_a_point_a_space_or_any_case(header):
+    cheb = _cheb(_P, header, "CHEB/1 2 3 4/", _T)
+    assert (cheb.n_temperature, cheb.n_pressure) == (2, 2)
+
+
+def test_the_groups_of_a_chebyshev_block_may_come_in_any_order_and_the_coefficients_may_be_split_anywhere():
+    cheb = _cheb("CHEB/2 2 1/", "CHEB/2 3/", "CHEB/4/", _P, _T)
+    assert cheb.coefficients == [[1.0, 2.0], [3.0, 4.0]]
+
+
+def test_two_reactions_each_carry_their_own_chebyshev_block():
+    text = (
+        "SPECIES\nA B\nEND\nREACTIONS\n"
+        + _CHEB_RATE
+        + "\n"
+        + "\n".join([_T, _P, "CHEB/1 1 5/"])
+        + "\nB <=> A  1.0 0.0 0.0\n"
+        + "\n".join(["TCHEB/400 800/", _P, "CHEB/1 2 7 8/"])
+        + "\nEND\n"
+    )
+    first, second = parse_mechanism(text).reactions
+    assert first.chebyshev.coefficients == [[5.0]] and second.chebyshev.coefficients == [[7.0, 8.0]]
+    assert second.chebyshev.tmin == 400.0
+
+
+@pytest.mark.parametrize(
+    "lines, line, fragment",
+    [
+        ([_T, _P, "CHEB/2.5 2 1 2 3 4/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 2.5 1 2 3 4/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2/"], 8, "at least 2 values"),
+        ([_T, _P, "CHEB/0 2/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 -1/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 0/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 2"], 8, "must be written"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2"], 9, "must be written"),
+        ([_T, _P, "CHEB/2 2/ extra"], 8, "must be written"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2/ 3"], 9, "must be written"),
+        ([_T, _P, "CHEB//"], 8, "no values"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/ /"], 9, "no values"),
+        ([_T, _P, "CHEB 2 2"], 8, "must be written"),
+        ([_T, "CHEB/2 2/ PCHEB/0.01 100/"], 7, "must be written"),
+        (["TCHEB/300 2500/ PCHEB/0.01 100/", "CHEB/2 2/"], 6, "must be written"),
+        (["TCHEB/300 2500 3000/", _P, "CHEB/2 2/"], 6, "exactly 2 values"),
+        (["TCHEB/300/", _P, "CHEB/2 2/"], 6, "exactly 2 values"),
+        (["TCHEB//", _P, "CHEB/2 2/"], 6, "no values"),
+        ([_T, "PCHEB/0.01 100 5/", "CHEB/2 2/"], 7, "exactly 2 values"),
+        (["TCHEB/2500 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        (["TCHEB/300 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        (["TCHEB/0 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        (["TCHEB/-5 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        ([_T, "PCHEB/100 0.01/", "CHEB/2 2/"], 7, "0 < min < max"),
+        ([_T, _P, "TCHEB/400 900/", "CHEB/2 2/"], 8, "second TCHEB"),
+        ([_T, _P, "PCHEB/1 9/", "CHEB/2 2/"], 8, "second PCHEB"),
+        ([_T, _P, "CHEB/2 nan/"], 8, "'nan' is not a number"),
+        (["TCHEB/300 nan/", _P, "CHEB/2 2/"], 6, "'nan' is not a number"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2 \u00e9/"], 9, "is not a number"),
+    ],
+)
+def test_a_chebyshev_line_that_does_not_say_what_it_holds_is_refused_at_its_line(lines, line, fragment):
+    message = _cheb_refused(*lines)
+    assert message.startswith(f"Reaction section line {line}:"), message
+    assert fragment in message, message
+
+
+@pytest.mark.parametrize(
+    "lines, fragments",
+    [
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2/"], ("line 8", "N=2", "M=2", "4 coefficients", "has 2")),
+        ([_T, _P, "CHEB/2 2/"], ("line 8", "4 coefficients", "has 0")),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2 3/", "CHEB/4 5 6/"], ("line 8", "4 coefficients", "has 6")),
+        ([_T, _P, "CHEB/2 2 1 2 3 4 5/"], ("line 8", "4 coefficients", "has 5")),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2 3 4/", "CHEB/9/"], ("line 8", "4 coefficients", "has 5")),
+        ([_T, _P], ("TCHEB", "PCHEB", "no CHEB line")),
+        ([_T], ("TCHEB", "no CHEB line")),
+        ([_P], ("PCHEB", "no CHEB line")),
+        (["CHEB/2 2/", "CHEB/1 2 3 4/"], ("line 6", "no TCHEB", "no PCHEB")),
+        ([_P, "CHEB/2 2/", "CHEB/1 2 3 4/"], ("line 7", "no TCHEB")),
+        ([_T, "CHEB/2 2/", "CHEB/1 2 3 4/"], ("line 7", "no PCHEB")),
+    ],
+)
+def test_a_chebyshev_block_that_does_not_add_up_is_refused_naming_the_reaction_and_the_block(lines, fragments):
+    message = _cheb_refused(*lines)
+    assert message.startswith("Reaction section line 5:"), message
+    for fragment in fragments:
+        assert fragment in message, (fragment, message)
+
+
+def test_a_chebyshev_block_that_does_not_add_up_names_its_own_reaction_when_another_reaction_follows():
+    text = (
+        "SPECIES\nA B\nEND\nREACTIONS\n"
+        + _CHEB_RATE
+        + "\n"
+        + "\n".join([_T, _P, "CHEB/2 2/", "CHEB/1 2/"])
+        + "\nB <=> A  1.0 0.0 0.0\nEND\n"
+    )
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).startswith("Reaction section line 5:") and "line 8" in str(exc.value)
+
+
+def test_a_chebyshev_range_and_order_are_no_longer_filled_in_when_the_file_states_none():
+    # The default 300-2500 K and 0.001-100 atm are gone: the block is refused.
+    message = _cheb_refused("CHEB/1 1 5/")
+    assert "no TCHEB" in message and "no PCHEB" in message
+
+
+def test_a_chebyshev_message_is_ascii_whatever_the_line_holds():
+    message = _cheb_refused(_T, _P, "CHEB/2 2/ \u00e9")
+    assert message.startswith("Reaction section line 8:") and "\\xe9" in message
