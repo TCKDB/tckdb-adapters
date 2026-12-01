@@ -322,6 +322,25 @@ def test_the_fetch_script_prints_only_the_two_variables_and_fails_loudly(tmp_pat
         assert failed.returncode != 0 and failed.stdout == "", bad
 
 
+def test_the_fetch_script_fails_when_the_orm_registration_would_be_checked_out(tmp_path):
+    """The guard: a script whose sparse patterns take the whole ``app/db/models`` directory (so its
+    ``__init__.py``, which imports sqlalchemy, lands in the checkout) exits 1, prints nothing on stdout and says why."""
+    original = FETCH_SCRIPT.read_text()
+    pattern = "/backend/app/db/models/common.py"
+    assert original.count(pattern) == 1
+    mutated = tmp_path / "fetch_with_models_directory.sh"
+    mutated.write_text(original.replace(pattern, "/backend/app/db/models/"))
+    url, _, new_sha = make_tckdb(tmp_path)
+    spec = f"tckdb-schemas @ git+{url}@{new_sha}#subdirectory=schemas/python/tckdb-schemas"
+    proc = subprocess.run(["bash", str(mutated), spec, str(tmp_path / "out")], capture_output=True, text=True)
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert "app/db/models/__init__.py was checked out" in proc.stderr and "sqlalchemy" in proc.stderr
+    # and the script as it is does not trip it
+    ok = subprocess.run(["bash", str(FETCH_SCRIPT), spec, str(tmp_path / "ok")], capture_output=True, text=True)
+    assert ok.returncode == 0, ok.stderr
+
+
 def test_ci_and_the_drift_workflow_fetch_the_backend_with_the_same_script():
     drift_text, ci_text = WORKFLOW.read_text(), CI_WORKFLOW.read_text()
     for name, text in (("tckdb-drift.yml", drift_text), ("ci.yml", ci_text)):

@@ -306,6 +306,44 @@ def test_no_identity_for_pseudo_or_unencodable(ik):
     assert ik.key_basis(_entry("[CH2]C=C", 0, 2)) == "InChI=1/C3H5/c1-3-2/h3H,1-2H2"
 
 
+def test_a_structure_inchi_cannot_encode_has_no_key(ik, monkeypatch):
+    """No valid text was found that InChI cannot encode: the skeleton is atoms and single bonds, and a search over
+    every element alone, every pair of elements, charges, hydrogen counts and 20000 random drawings found none. The
+    backend keys such a drawing on a display-form SMILES the replica does not compute, so the replica says no key;
+    this test reaches that branch by making InChI return nothing."""
+    monkeypatch.setattr(ik.Chem, "MolToInchi", lambda *args, **kwargs: "")
+    assert ik.species_identity_key.__wrapped__("CCO") is None  # the cached function is bypassed on purpose
+
+
+def test_the_wildcard_backstop_refuses_an_atom_of_atomic_number_zero():
+    """``[#0]`` and ``*`` are refused as text before RDKit reads them, so the check on the parsed molecule is a
+    backstop for a spelling the text check does not know; it is tested on the molecule directly."""
+    from tckdb_chemkin.species_smiles import SpeciesSmilesError, check_no_wildcard_atom
+
+    for text in ("*C", "[#0]", "C[*]C", "[*:1]"):
+        mol = Chem.MolFromSmiles(text)
+        with pytest.raises(SpeciesSmilesError) as exc:
+            check_no_wildcard_atom(mol)
+        assert exc.value.problem == "wildcard_atom" and exc.value.position == 0
+    check_no_wildcard_atom(Chem.MolFromSmiles("C[Xe]"))  # a heavy atom is not a wildcard
+    check_no_wildcard_atom(Chem.MolFromSmiles("[#6]"))
+
+
+@pytest.mark.parametrize(
+    ("smiles", "problem", "position"),
+    [("CC O", "whitespace", 2), ("CC\u00e9", "outside_alphabet", 2), ("*C", "wildcard_atom", 0),
+     ("C[#0]", "wildcard_atom", 2), ("[1000C]", "isotope_out_of_range", 1),
+     ("C[CH100]", "hydrogen_count_out_of_range", 4), ("[C+119]", "charge_out_of_range", 2)],
+)
+def test_the_text_check_says_what_is_wrong_and_where(smiles, problem, position):
+    from tckdb_chemkin.species_smiles import SpeciesSmilesError, check_species_smiles
+
+    with pytest.raises(SpeciesSmilesError) as exc:
+        check_species_smiles(smiles)
+    assert (exc.value.problem, exc.value.position) == (problem, position)
+    assert str(exc.value).isascii() and f"position {position}" in str(exc.value)
+
+
 @pytest.mark.parametrize("smiles", ["[5C]", "[100C]", "[1C]", "[5C]C"])
 def test_an_impossible_isotope_has_no_key(ik, smiles):
     """The backend validates isotopes and returns an empty key; the replica has none either."""
@@ -383,6 +421,25 @@ def test_identity_key_matches_the_tckdb_backend(ik):
         if got != expected:
             wrong[smiles] = (got, theirs)
     assert wrong == {}
+
+
+def test_the_text_check_matches_the_tckdb_schemas_module(ik):
+    """The copy in tckdb_chemkin.species_smiles refuses exactly what ``tckdb_schemas.species_smiles`` refuses."""
+    try:
+        from tckdb_schemas.species_smiles import check_species_smiles as theirs
+    except ImportError as exc:
+        _unavailable(f"tckdb_schemas.species_smiles is not importable (the pinned tckdb-schemas predates it): {exc}")
+    from tckdb_chemkin.species_smiles import check_species_smiles as ours
+
+    def refused(check, text):
+        try:
+            check(text)
+        except ValueError:
+            return True
+        return False
+
+    texts = ALL_SMILES + ["CC O", "C\tC", "[C+119]", "[C+118]", "[CH100]", "[CH99]", "[0013C]", "[C:12]", "[#00]", "[#10]"]
+    assert [t for t in texts if refused(ours, t) != refused(theirs, t)] == []
 
 
 # --- a simulated round trip through TCKDB's export ---------------------------------------

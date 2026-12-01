@@ -23,7 +23,10 @@ with every affected species listed in one error.
 A CSV charge that differs from the formal charge of the row's SMILES is refused: the
 two would describe different species. A SMILES that contains a character outside the
 SMILES alphabet, or a wildcard atom (``*``), is refused before RDKit reads it, because
-RDKit drops trailing junk. A ``MULT=`` in a species comment with no ``SMILES=`` beside it
+RDKit drops trailing junk. So is every SMILES TCKDB refuses with ``species_smiles_invalid``
+(:mod:`tckdb_chemkin.species_smiles`): whitespace, an isotope of more than three digits, more than 99
+hydrogens, a charge beyond 118, a wildcard written ``[#0]``; the SMILES RDKit writes for an adjacency list
+is checked too. A ``MULT=`` in a species comment with no ``SMILES=`` beside it
 resolves nothing; it must equal the multiplicity of the source that does resolve the
 species, and a different value is refused.
 
@@ -53,6 +56,7 @@ from rdkit import Chem, rdBase
 from rdkit.Chem import rdMolDescriptors
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
+from .species_smiles import SpeciesSmilesError, check_no_wildcard_atom, check_species_smiles
 
 _BOM = "\ufeff"  # a UTF-8 byte-order mark left at the top of a decoded file
 
@@ -409,6 +413,20 @@ def _check_smiles_text(smiles: str, where: str) -> None:
                     f"{where}: SMILES {ascii(smiles)} states a charge that "
                     f"{_out_of_range(text, _CHARGE_RANGE)}."
                 )
+    # What TCKDB refuses beyond the checks above: whitespace, an isotope of more than three digits, more than
+    # 99 hydrogens, a charge beyond 118 in magnitude and a wildcard written as [#0]. This adapter refuses a
+    # superset of that text (the empty string and the wider alphabet checks above are its own).
+    _check_tckdb_text(smiles, where)
+
+
+def _check_tckdb_text(smiles: str, where: str) -> None:
+    """Refuse SMILES text TCKDB refuses (``species_smiles_invalid``), naming the problem and its position."""
+    try:
+        check_species_smiles(smiles)
+    except SpeciesSmilesError as exc:
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)} has {exc}; TCKDB refuses such a SMILES."
+        ) from None
 
 
 @_quiet_rdkit
@@ -418,7 +436,13 @@ def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str,
     mol = Chem.MolFromSmiles(smiles)
     if mol is None:
         raise StructureValueError(f"{where}: RDKit could not parse SMILES {ascii(smiles)}.")
-    return mol, Chem.MolToSmiles(mol), Chem.GetFormalCharge(mol), _formula_from_mol(mol)
+    try:
+        check_no_wildcard_atom(mol)
+    except SpeciesSmilesError as exc:
+        raise StructureValueError(f"{where}: SMILES {ascii(smiles)} has {exc}; TCKDB refuses such a SMILES.") from None
+    canonical = Chem.MolToSmiles(mol)
+    _check_tckdb_text(canonical, f"{where} (the SMILES RDKit writes)")
+    return mol, canonical, Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 
 def _electron_count(mol: Chem.Mol, charge: int, rdkit_name: str | None = None) -> int:
@@ -646,6 +670,9 @@ def _adjlist_to_species(
     has_heavy = any(number > 1 for number in atomic_numbers)
     with _rdkit_call(name):
         canonical = Chem.MolToSmiles(Chem.RemoveHs(mol) if has_heavy else mol)
+    # The block states numbers (a charge, an isotope) that RDKit writes into the SMILES this adapter sends; TCKDB
+    # refuses the text of a few of them (a charge beyond 118, an isotope of more than three digits).
+    _check_tckdb_text(canonical, f"{label} (the SMILES RDKit writes)")
     electrons = _electron_count(mol, charge, name)
     if stated_multiplicity is None:
         multiplicity = total_u + 1

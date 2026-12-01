@@ -350,7 +350,9 @@ PYTHONDONTWRITEBYTECODE=1 TCKDB_BACKEND_PATH=/path/to/TCKDB/backend TCKDB_REQUIR
 
 The backend imports `tckdb_schemas.species_smiles`, so `tckdb-schemas` must be the checkout's own (or a
 release that ships that module), as `PYTHONPATH` does above. `tools/fetch_tckdb_backend.sh` fetches the
-backend files the comparison imports.
+`backend/` files the comparison imports, not `schemas/`: with a fetched backend, put the schemas source
+(`schemas/python/tckdb-schemas` of the same TCKDB commit, a sparse-checkout addition or a full checkout) on
+`PYTHONPATH`, or install `tckdb-schemas` from that commit.
 
 Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
 the `ci.yml` job yet, because the TCKDB revision the repository pins has no `identity_key` module; it

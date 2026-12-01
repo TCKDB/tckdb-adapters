@@ -1226,13 +1226,13 @@ def test_a_smiles_with_an_isotope_or_charge_rdkit_would_wrap_is_refused(smiles):
         parse_species_map_csv(f"X,{smiles},,1\n")
 
 
-@pytest.mark.parametrize("smiles", ["[65535C]", "[13CH4]", "[Fe+3]", "[O-2]", "[N+](=O)[O-]", "[CH3:12]", "[Cu++]"])
+@pytest.mark.parametrize("smiles", ["[999C]", "[13CH4]", "[Fe+3]", "[O-2]", "[N+](=O)[O-]", "[CH3:12]", "[Cu++]"])
 def test_a_smiles_with_an_ordinary_isotope_or_charge_is_still_accepted(smiles):
     species_from_smiles("X", smiles, multiplicity=_any_valid_multiplicity(smiles))
 
 
-@pytest.mark.parametrize("smiles", ["[65535C]", "[C+127]", "[C-128]", "[C+++]", "[13CH4]"])
-def test_the_smiles_number_check_accepts_the_edge_of_what_rdkit_stores(smiles):
+@pytest.mark.parametrize("smiles", ["[999C]", "[C+118]", "[C-118]", "[C+++]", "[13CH4]", "[CH99]"])
+def test_the_smiles_number_check_accepts_the_edge_of_what_tckdb_accepts(smiles):
     identity._check_smiles_text(smiles, "where")
 
 
@@ -1977,3 +1977,129 @@ def test_a_plain_dict_is_still_accepted_as_the_dictionary():
     plain = dict(parse_species_dictionary(_adjlist("CH4(1)", _CH4)))
     resolved = IdentityResolver(rmg_dict=plain).resolve_mechanism(parse_mechanism("SPECIES\nCH4(1) AR\nEND\n"))
     assert resolved["CH4(1)"].source == "rmg_dict" and resolved["AR"].source == "bath_gas"
+
+
+# === text TCKDB refuses (species_smiles_invalid) is refused here too ==============================
+
+#: (text, the reason the report gives). RDKit wraps or reads each of these as another molecule: a hydrogen count
+#: above 255 wraps to its low byte, a charge above 118 or an isotope of four digits is stored as written, and
+#: [#0] is a wildcard atom written without a star.
+_TCKDB_REFUSED = [
+    ("[CH256]", "hydrogen count above 99"),
+    ("[CH257]", "hydrogen count above 99"),
+    ("[CH260]", "hydrogen count above 99"),
+    ("[NH256]", "hydrogen count above 99"),
+    ("[OH258]", "hydrogen count above 99"),
+    ("[C+119].[U].[U].[U]", "charge beyond 118"),
+    ("[U+119].[U].[U]", "charge beyond 118"),
+    ("[#0]", "wildcard atom"),
+    ("[#0]C", "wildcard atom"),
+    ("[1000C]", "isotope of more than three digits"),
+    ("[9999C]", "isotope of more than three digits"),
+    ("[65535C]", "isotope of more than three digits"),
+]
+
+
+@pytest.mark.parametrize(("smiles", "reason"), _TCKDB_REFUSED)
+def test_species_from_smiles_refuses_text_tckdb_refuses(smiles, reason):
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=2)
+    msg = str(exc.value)
+    assert reason in msg and "position" in msg and "'X'" in msg and ascii(smiles) in msg and msg.isascii()
+
+
+@pytest.mark.parametrize(("smiles", "reason"), _TCKDB_REFUSED)
+def test_the_csv_a_comment_and_the_report_name_the_source_of_refused_text(smiles, reason):
+    for text in (f"X,{smiles},0,2\n", f"X,{smiles}\n"):  # with and without a multiplicity
+        csv_map, _rmg, problems = _collect(text)
+        assert [p.name for p in problems] == ["X"] and isinstance(csv_map["X"], StructureProblem)
+        assert "species-map row 1" in problems[0].message and reason in problems[0].message
+        with pytest.raises(IdentityResolutionError) as exc:
+            IdentityResolver(csv_map=csv_map).resolve_mechanism(parse_mechanism("SPECIES\nX\nEND\n"))
+        report = str(exc.value)
+        assert "'X'" in report and "species-map row 1" in report and reason in report and report.isascii()
+    with pytest.raises(ValueError, match=reason) as comment_exc:
+        _comment_species(f"SMILES={smiles}  MULT=2")
+    assert "FOO" in str(comment_exc.value)
+
+
+@pytest.mark.parametrize("smiles", ["[CH99]", "[C+118].[U].[U]", "[999C]", "[13CH4]", "[CH3:1]", "[#6]", "C.C"])
+def test_text_next_to_the_refused_text_behaves_as_before(smiles):
+    if smiles == "[CH99]":  # RDKit refuses the valence; the hydrogen-count rule does not
+        with pytest.raises(ValueError) as exc:
+            species_from_smiles("X", smiles, multiplicity=1)
+        assert "hydrogen count" not in str(exc.value) and "could not parse" in str(exc.value)
+        return
+    multiplicity = {"[CH3:1]": 2, "[999C]": 3}.get(smiles, 1)
+    assert species_from_smiles("X", smiles, multiplicity=multiplicity).smiles
+
+
+_RMG_REFUSED = [
+    (  # the charge of the first atom is 119; the SMILES RDKit writes is [C+119].[U].[U].[U]
+        "1 C u1 p0 c+119\n2 U u0 p0 c0\n3 U u0 p0 c0\n4 U u0 p0 c0\n", "charge beyond 118"),
+    ("1 C u0 p0 c0 i1000\n", "isotope of more than three digits"),
+    ("1 C u0 p0 c0 i65535\n", "isotope of more than three digits"),
+]
+
+
+@pytest.mark.parametrize(("atoms", "reason"), _RMG_REFUSED)
+def test_a_dictionary_block_whose_smiles_tckdb_refuses_is_a_problem_of_that_block(atoms, reason):
+    text = _adjlist("A(1)", atoms, "multiplicity 2" if "u1" in atoms else "multiplicity 1")
+    problems = []
+    rmg = parse_species_dictionary(text, problems=problems)
+    assert [p.name for p in problems] == ["A(1)"] and isinstance(rmg["A(1)"], StructureProblem)
+    msg = problems[0].message
+    assert reason in msg and "'A(1)'" in msg and "species dictionary" in msg and msg.isascii()
+
+
+def test_a_dictionary_block_with_the_largest_accepted_values_is_still_a_species():
+    text = _adjlist("A(1)", "1 C u0 p0 c0 i999\n", "multiplicity 1")
+    assert parse_species_dictionary(text)["A(1)"].smiles == "[999C]"
+
+
+#: Valid and invalid text, written by hand. Where TCKDB refuses one, the adapter must refuse it as well.
+_PROPERTY_STRINGS = [
+    "C", "CC", "CCO", "C=C", "C#C", "c1ccccc1", "[CH3]", "[CH2]C=C", "[OH-]", "[NH4+]", "[13CH4]", "[2H]O[2H]",
+    "[CH3:1]", "C.C", "[#6]", "[#6]C", "C/C=C/C", "F[C@H](Cl)Br", "CN(->O)=O", "[Fe+3]", "[C+118].[U].[U]", "[999C]",
+    "[CH99]", "[0C]", "[C+0]", "[C-]", "[C--]", "[O-2]", "C%10CC%10", "[Na+].[Cl-]",
+    "CC O", "C C", "C\tC", "CC\n", "C C\n", "C\u2003C", "CC\u00e9", "C\u00a0C", "C~C", "C_C", "C,C", "C;C", "C?C", "C&C", "C^C",
+    "*", "*C", "C*", "[*]", "[*:1]", "[#0]", "[#00]", "[#0]C", "[C+119]", "[C+127]", "[C+128]", "[C-119]", "[C+200]",
+    "[1000C]", "[0013C]", "[9999C]", "[65535C]", "[CH100]", "[CH256]", "[NH256]", "[OH258]", "[CH2+119]",
+]
+
+
+def test_the_adapter_refuses_whatever_tckdb_refuses():
+    """Text only: the CSV reader strips whitespace around a cell, and the SMILES sent is RDKit's own, so a padded
+    cell (" C") is the molecule it holds and is not in the list."""
+    import csv
+    import io
+
+    from tckdb_chemkin.species_smiles import check_species_smiles
+
+    assert 55 <= len(_PROPERTY_STRINGS) <= 70
+    refused_by_tckdb = []
+    for smiles in _PROPERTY_STRINGS:
+        try:
+            check_species_smiles(smiles)
+        except ValueError:
+            refused_by_tckdb.append(smiles)
+    assert len(refused_by_tckdb) >= 30  # the list holds both kinds
+    assert len(refused_by_tckdb) < len(_PROPERTY_STRINGS)
+    not_refused = []
+    for smiles in refused_by_tckdb:
+        buffer = io.StringIO()
+        csv.writer(buffer, lineterminator="\n").writerow(["X", smiles, "", "1"])
+        try:
+            csv_map = parse_species_map_csv(buffer.getvalue())
+        except ValueError:
+            continue
+        if not isinstance(csv_map["X"], StructureProblem):
+            not_refused.append(smiles)
+    assert not_refused == []
+
+
+def test_the_text_check_is_one_implementation_shared_with_the_identity_key():
+    from tckdb_chemkin import identity_key, species_smiles
+
+    assert identity_key.check_species_smiles is species_smiles.check_species_smiles
+    assert identity.check_species_smiles is species_smiles.check_species_smiles
