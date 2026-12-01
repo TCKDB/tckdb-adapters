@@ -3,6 +3,54 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.20
+
+A pseudo species no longer gets a charge and a multiplicity from the adapter: the species map states
+them. A pseudo species is sent with the charge and multiplicity of its map row, so the payload of every
+record that names it changes unless the row states charge 0 and multiplicity 1. The idempotency key
+changes in the same case where the species is a participant of a reaction or the record's own species
+(thermo, transport), and does not change where it is only a third-body collider, because a collider is
+not part of the reaction key (unchanged).
+
+What 0.7.19 sent, found by running it. With `--allow-pseudo`, a name no source resolved became
+`{"molecule_kind": "pseudo", "smiles": "<name>", "charge": 0, "multiplicity": 1}` on every record that
+names it (kinetics participants, third-body colliders, transport). No input stated the charge or the
+multiplicity. Its idempotency keys carried `m1` and no `q` part. A species-map row with an empty SMILES
+cell (`LUMP,,0,2`) was refused with "needs at least name,smiles", as were `LUMP,`, `LUMP,,` and `LUMP`.
+
+What 0.7.20 does:
+
+- A species-map row with an empty SMILES cell and a charge and a multiplicity declares a pseudo species:
+  `LUMP,,0,2` is sent as `{"molecule_kind": "pseudo", "smiles": "LUMP", "charge": 0, "multiplicity": 2}`.
+  The charge must be a whole number and the multiplicity a whole number of at least 1, with the messages
+  of any other row. No electron count is checked, because there is no structure.
+- With `--allow-pseudo`, a row with no SMILES and no charge or no multiplicity (`LUMP`, `LUMP,`,
+  `LUMP,,`, `LUMP,,0`, `LUMP,,,2`) is a problem in the collected report: "a row with no SMILES is a
+  pseudo species and must state its charge and multiplicity (name,,charge,multiplicity)." No value is
+  filled in or suggested. Without the flag such a row keeps the message of 0.7.19, "needs at least
+  name,smiles", because a user who left a SMILES out is not declaring a pseudo species.
+- A pseudo row's values are sent as written and only checked to be whole numbers (the multiplicity at
+  least 1). A row with the SMILES left out and both values filled in (`CH4,,0,1`) declares a pseudo
+  species; with a thermo card that states a composition, the formula report now says that the species
+  map declares the species pseudo (no structure) and the card states a composition, instead of
+  `resolved= vs thermo=...`.
+- `--allow-pseudo` stays the gate. A pseudo row used by the mechanism without the flag is a problem that
+  names the flag. With the flag, a name that has no row stays unmapped (it was sent as a pseudo species
+  before), is reported under "Unmapped species" and exits with code 2, and that section adds the line "a
+  pseudo species needs a species-map row name,,charge,multiplicity".
+- A pseudo row is a species-map row, so it keeps the species map's priority over the dictionary, a
+  structure comment and the bath-gas table, and a `MULT=` in the species' comment without `SMILES=` must
+  equal the row's multiplicity, as for any other row. A thermo card that states a composition for a
+  pseudo species still fails the formula cross-check.
+- The idempotency keys carry the stated values (`m2`, and `q1` for a nonzero charge) through the
+  existing key code. A pseudo species stated as charge 0 and multiplicity 1 is sent as in 0.7.19.
+- `parse_species_map_csv(text, problems=None, *, allow_pseudo=False)` takes a new keyword-only
+  `allow_pseudo`, which the command sets from `--allow-pseudo`. With it, a row with no SMILES and a
+  charge or multiplicity missing gets the pseudo-species message; without it, "needs at least
+  name,smiles". A row that states both values is parsed as a pseudo species either way, and the
+  resolver gates its use.
+- The `--allow-pseudo` help and the README describe the row form.
+
 ## 0.7.19
 
 The adapter refuses a species when the SMILES it would send is not the molecule the text states. No

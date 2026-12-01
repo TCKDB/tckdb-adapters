@@ -7,9 +7,16 @@ case is also confirmed against a strict load.
 import pytest
 
 from tckdb_chemkin.duplicates import duplicate_flag_warnings
-from tckdb_chemkin.identity import IdentityResolver
+from tckdb_chemkin.identity import IdentityResolver, parse_species_map_csv
 from tckdb_chemkin.parser import parse_mechanism
 from tckdb_chemkin.payloads import ImportConfig, build_all_payloads
+
+
+def _pseudo_resolver(names):
+    """A resolver for which each space-separated name is a pseudo species the map declares."""
+    rows = "".join(f"{name},,0,1\n" for name in names.split())
+    return IdentityResolver(csv_map=parse_species_map_csv(rows), allow_pseudo=True)
+
 
 # Reactions start on line 9 of the text below.
 _HEAD = "ELEMENTS\nH O\nEND\nSPECIES\nH2 O2 H2O2 OH HO2 H O\nEND\n\nREACTIONS\n"
@@ -99,7 +106,7 @@ def test_reporting_changes_nothing_in_the_model_or_the_payloads():
     assert [r.duplicate for r in mech.reactions] == [False, False, True]
     assert len(mech.reactions) == 3
     built = build_all_payloads(
-        mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental")
+        mech, _pseudo_resolver("H2 O2 H2O2 OH HO2 H O"), ImportConfig(scientific_origin="experimental")
     )
     assert len(built.kinetics) == 3
     assert [x for x in built.warnings if "DUPLICATE" in x] == w
@@ -214,7 +221,7 @@ def test_the_payload_warnings_use_the_declared_names():
     text = "SPECIES\n2C2H4(9) C2H4(9) X\nEND\nREACTIONS\n02C2H4(9)<=>X   1.0 0.0 0.0\nDUPLICATE\nEND\n"
     mech = parse_mechanism(text)
     built = build_all_payloads(
-        mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental")
+        mech, _pseudo_resolver("2C2H4(9) C2H4(9) X"), ImportConfig(scientific_origin="experimental")
     )
     assert any("'2 C2H4(9) <=> X'" in x for x in built.warnings)
 

@@ -215,10 +215,53 @@ def test_a_structure_problem_is_reported_before_a_units_problem(tmp_path, capsys
 # --- --allow-pseudo says what it sends ----------------------------------------------------------
 
 
-def test_allow_pseudo_help_says_charge_and_multiplicity_are_placeholders():
+def test_allow_pseudo_help_says_the_species_map_declares_the_pseudo_species():
     text = " ".join(cli.build_parser().format_help().split())
-    assert "charge 0 and multiplicity 1" in text
-    assert "placeholders" in text and "not properties of the lumped species" in text
+    assert "no SMILES" in text and "stated charge and multiplicity" in text
+    assert "placeholder" not in text and "charge 0 and multiplicity 1" not in text
+
+
+def test_allow_pseudo_with_no_map_row_leaves_the_species_unmapped(tmp_path, capsys, upload_calls):
+    rc, out, err = _go(tmp_path, capsys, "SPECIES\nLUMP\nEND\n", extra=("--allow-pseudo",))
+    assert rc == 2 and out == ""
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\nUnmapped species")
+    assert "LUMP" in err and "a pseudo species needs a species-map row name,,charge,multiplicity" in err
+    assert upload_calls == []
+
+
+def test_allow_pseudo_with_a_map_row_builds_the_pseudo_species(tmp_path, capsys, upload_calls):
+    mech = "SPECIES\nLUMP\nEND\nREACTIONS\nLUMP=>LUMP  1.0 0.0 0.0\nEND\n"
+    rc, out, err = _go(tmp_path, capsys, mech, csv_text="LUMP,,0,2\n", extra=("--allow-pseudo",))
+    assert rc == 0 and err == ""
+    assert "Parsed 1 species" in out and len(upload_calls) == 1
+    (payloads,), _kwargs = upload_calls[0]
+    (kinetics,) = payloads.kinetics
+    assert kinetics["reaction"]["reactants"][0]["species_entry"] == {
+        "molecule_kind": "pseudo", "smiles": "LUMP", "charge": 0, "multiplicity": 2,
+    }
+
+
+def test_a_pseudo_map_row_without_allow_pseudo_names_the_flag(tmp_path, capsys, upload_calls):
+    rc, out, err = _go(tmp_path, capsys, "SPECIES\nLUMP\nEND\n", csv_text="LUMP,,0,2\n")
+    assert rc == 2 and out == ""
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\nSpecies-map CSV:")
+    assert "--allow-pseudo" in err and upload_calls == []
+
+
+def test_a_map_row_with_no_smiles_and_no_values_keeps_the_missing_smiles_message_without_the_flag(
+    tmp_path, capsys, upload_calls
+):
+    rc, out, err = _go(tmp_path, capsys, "SPECIES\nCH4\nEND\n", csv_text="CH4,\n")
+    assert rc == 2 and out == ""
+    assert "needs at least name,smiles" in err and "pseudo" not in err
+    assert upload_calls == []
+
+
+def test_a_map_row_with_no_smiles_and_no_values_is_reported_with_its_row(tmp_path, capsys, upload_calls):
+    rc, out, err = _go(tmp_path, capsys, "SPECIES\nLUMP\nEND\n", csv_text="LUMP,\n", extra=("--allow-pseudo",))
+    assert rc == 2 and out == ""
+    assert "species-map row 1" in err and "must state its charge and multiplicity" in err
+    assert upload_calls == []
 
 
 # --- a malformed RMG atom value or element is a reported problem, not a traceback -----------
@@ -539,8 +582,9 @@ def test_a_lone_mult_on_an_unmapped_species_is_reported_as_unmapped_once(tmp_pat
 @pytest.mark.parametrize("comment", ["MULT=abc", "MULT=1 MULT=2"])
 def test_a_lone_mult_on_an_unmapped_species_is_ignored_with_allow_pseudo(tmp_path, capsys, upload_calls, comment):
     rc, out, err = _go(tmp_path, capsys, f"SPECIES\nQQ  ! {comment}\nEND\n", extra=("--allow-pseudo",))
-    assert rc == 0 and err == ""
-    assert "Parsed 1 species" in out and len(upload_calls) == 1
+    assert rc == 2 and out == ""
+    assert err.startswith("IDENTITY ERROR: 1 problem in the structure inputs:\nUnmapped species")
+    assert err.count("QQ") == 1 and "Structure comments" not in err and upload_calls == []
 
 
 def test_an_invalid_lone_mult_on_a_resolved_species_is_still_a_problem(tmp_path, capsys, upload_calls):

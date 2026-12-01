@@ -104,11 +104,14 @@ def test_species_sharing_smiles_and_spin_are_told_apart_by_their_label_with_no_n
 _STRUCTURES = "name,smiles,charge,multiplicity\nH2,[H][H],0,1\nO2,[O][O],0,3\nH2O,O,0,1\n"
 
 
-def _built_from(body, species="H2 O2 H2O"):
+_PSEUDO_ROWS = "A,,0,2\nB,,1,1\n"
+
+
+def _built_from(body, species="H2 O2 H2O", rows=_STRUCTURES):
     from tckdb_chemkin.identity import parse_species_map_csv
 
     text = f"SPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
-    resolver = IdentityResolver(csv_map=parse_species_map_csv(_STRUCTURES), allow_pseudo=True)
+    resolver = IdentityResolver(csv_map=parse_species_map_csv(rows), allow_pseudo=True)
     return build_all_payloads(parse_mechanism(text), resolver, ImportConfig())
 
 
@@ -126,7 +129,7 @@ def test_reactions_that_differ_only_in_a_coefficient_get_their_own_keys():
 
     from tckdb_chemkin.uploader import _digest, _reaction_identity
 
-    built = _built_from("2A=>B  1.0 0.0 0.0\nA=>B  5.0 0.0 0.0\n", species="A B")
+    built = _built_from("2A=>B  1.0 0.0 0.0\nA=>B  5.0 0.0 0.0\n", species="A B", rows=_PSEUDO_ROWS)
     first, second = built.kinetics
     assert _reaction_identity(first) != _reaction_identity(second)
     results = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
@@ -134,6 +137,62 @@ def test_reactions_that_differ_only_in_a_coefficient_get_their_own_keys():
     assert [r.key for r in results] == [
         make_idempotency_key("m", "kinetics", _digest(_reaction_identity(p)), "0") for p in (first, second)
     ]
+
+
+def test_the_key_of_a_pseudo_species_carries_the_stated_multiplicity_and_charge():
+    from tckdb_chemkin.identity import IdentityResolver, parse_species_map_csv
+    from tckdb_chemkin.uploader import _digest
+
+    mech = parse_mechanism("SPECIES\nLUMP CAT\nEND\n")
+    resolver = IdentityResolver(csv_map=parse_species_map_csv("LUMP,,0,2\nCAT,,1,1\n"), allow_pseudo=True)
+    thermo = [
+        {"species_entry": resolver.resolve_one(decl).identity_payload(), "points": []} for decl in mech.species
+    ]
+    keys, _report = _thermo_run(thermo, ["LUMP", "CAT"])
+    assert keys[0] == f"mech-1:thermo:{_digest('pseudo:LUMP')}:m2:{_digest('LUMP')}"
+    assert keys[1] == f"mech-1:thermo:{_digest('pseudo:CAT')}:m1:q1:{_digest('CAT')}"
+
+
+def test_the_reaction_identity_of_a_pseudo_participant_carries_the_stated_values():
+    import json
+
+    from tckdb_chemkin.uploader import _reaction_identity
+
+    built = _built_from("A=>B  1.0 0.0 0.0\n", species="A B", rows=_PSEUDO_ROWS)
+    (payload,) = built.kinetics
+    identity = json.loads(_reaction_identity(payload))
+    assert identity["reactants"] == [["pseudo:A", 0, 2]]
+    assert identity["products"] == [["pseudo:B", 1, 1]]
+
+
+_COLLIDER_BODY = "H+H+M<=>H2+M  1.0E+17 -1.0 0.0\n    LUMP/2.0/\n"
+_COLLIDER_ROWS = "name,smiles,charge,multiplicity\nH,[H],0,2\nH2,[H][H],0,1\n"
+
+
+def _collider_keys(lump_row):
+    built = _built_from(_COLLIDER_BODY, species="H H2 LUMP", rows=_COLLIDER_ROWS + lump_row)
+    keys = [r.key for r in upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results]
+    return built, keys
+
+
+def test_a_pseudo_collider_changes_the_payload_with_its_stated_values_but_not_the_key():
+    one, keys_one = _collider_keys("LUMP,,0,1\n")
+    two, keys_two = _collider_keys("LUMP,,1,2\n")
+    (p_one,), (p_two,) = one.kinetics, two.kinetics
+    assert p_one["third_body_efficiencies"][0]["collider"]["multiplicity"] == 1
+    assert p_two["third_body_efficiencies"][0]["collider"] == {
+        "molecule_kind": "pseudo", "smiles": "LUMP", "charge": 1, "multiplicity": 2,
+    }
+    assert p_one != p_two
+    assert keys_one == keys_two  # a collider is not part of the reaction key
+
+
+def test_a_pseudo_participant_changes_the_key_with_its_stated_values():
+    keys = []
+    for rows in ("A,,0,1\nB,,0,1\n", "A,,0,2\nB,,0,1\n"):
+        built = _built_from("A=>B  1.0 0.0 0.0\n", species="A B", rows=rows)
+        keys.append([r.key for r in upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results])
+    assert keys[0] != keys[1]
 
 
 # --- two drawings of one species, and keys that must not collide ------------------------------------------------
