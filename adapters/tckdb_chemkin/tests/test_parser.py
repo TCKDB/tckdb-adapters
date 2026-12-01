@@ -2779,6 +2779,11 @@ def test_a_side_that_reads_two_ways_as_declared_species_is_refused(species, equa
         ("A B", "A + + B => A"),
         ("A B", "+A => B"),
         ("A B", "A + => B"),
+        ("A B", "A + B + => A"),
+        ("A B", "A + B + <=> A"),
+        ("A B", "A + B +(+M) <=> A"),
+        ("A B", "+A + B => A"),
+        ("A B", "A++B => A"),
     ],
 )
 def test_a_plus_with_no_species_beside_it_is_refused_not_dropped(species, equation):
@@ -2786,6 +2791,35 @@ def test_a_plus_with_no_species_beside_it_is_refused_not_dropped(species, equati
     assert message.startswith("Reaction section line 5:")
     assert "must be declared in SPECIES" in message and "ends in '+'" in message
     assert f"-- {ascii(equation + '  1.0 0.0 0.0')}" in message
+
+
+def test_an_ambiguous_term_is_never_given_up_for_another_reading_of_the_side():
+    # `2 C+` is 2 x `C+` or the species `2C+`; the reading 2 x `C` + `+B` must not win because of it.
+    message = _ion_refused("C C+ 2C+ +B B", "2 C++B => B")
+    assert message.startswith("Reaction section line 5:")
+    assert "the term '2 C+' reads as 2 x 'C+'" in message and "does not say which is meant" in message
+    assert "can be read in more than one way" not in message
+
+
+def test_an_ambiguous_term_with_no_other_term_is_refused_as_ambiguous_not_as_an_empty_term():
+    for equation in ("2 C+ => B", "2 C+ + B => B"):
+        message = _ion_refused("C C+ 2C+ B", equation)
+        assert "the term '2 C+' reads as 2 x 'C+'" in message, message
+        assert "must be declared in SPECIES" not in message
+
+
+def test_a_decimal_coefficient_beside_an_ion_is_reported_as_a_decimal_coefficient():
+    message = _ion_refused("A+ B", "0.5A++B => B")
+    assert message.startswith("Reaction section line 5:")
+    assert "the term '0.5A' starts with a decimal number" in message
+    assert "must be declared in SPECIES" not in message
+
+
+def test_a_side_with_no_reading_as_declared_species_and_a_stray_plus_says_so_in_one_line():
+    message = _ion_refused("A+ B", "X++B => B")
+    assert message.startswith("Reaction section line 5: no reading of the side 'X++B' uses only declared species")
+    assert "a species whose name ends in '+' must be declared in SPECIES" in message
+    assert message.isascii() and "\n" not in message
 
 
 def test_an_undeclared_name_beside_a_plus_is_read_as_before_when_no_term_is_empty():
@@ -2857,6 +2891,32 @@ def test_a_title_that_starts_with_site_or_bulk_stays_ignored_when_no_end_comes_n
 
 def test_a_title_with_a_number_between_slashes_is_a_header_whatever_follows():
     _surface_refused("Site density /2.5/ mol\n" + _GAS_HEAD, "Line 1", "SITE section")
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["site measurements 1/2/2020", "Site data of 12/31/2019 and 1/1/2020", "SITE 3/4/5", "Bulk values 1.5/2.5/"],
+)
+def test_a_title_whose_slash_group_follows_a_number_not_a_name_is_ignored(title):
+    text = title + "\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+@pytest.mark.parametrize(
+    "title, keyword",
+    [
+        ("BULK MODULUS /1.0/", "BULK"),
+        ("Site of combustion END", "SITE"),
+        ("Bulk flow reactor data", "BULK"),
+    ],
+)
+def test_a_comment_less_title_that_looks_like_a_header_is_refused_and_a_comment_mark_avoids_it(title, keyword):
+    # Pinned: such a title is read as a surface header. Putting a `!` in front of it avoids that.
+    ends = "END\n" if title == "Bulk flow reactor data" else ""
+    _surface_refused(title + "\n" + ends + _GAS_HEAD, "Line 1", f"starts a {keyword} section")
+    mech = parse_mechanism("! " + title + "\n" + ends + _GAS_HEAD)
+    assert mech.species_names == ["H2", "O2"]
 
 
 def test_a_title_with_a_name_and_no_number_between_slashes_followed_by_elements_is_ignored():
@@ -3029,15 +3089,22 @@ def test_a_chebyshev_message_is_ascii_whatever_the_line_holds():
 # --- a comment that is wrapped by hand onto lines with no '!' of their own -----------------------------
 
 _WRAP_NOTE = (
-    "Thermo section: {count} line{s} after a '!' comment, with no '!' of their own and not the shape of "
-    "a card line, {were} read as continuation{s} of the comment and skipped ({where})"
+    "Thermo section: {count} line{s} after a '!' comment, with no '!' of {own} own and not the shape of "
+    "a card line, {were} read as {a}continuation{s} of the comment and skipped ({where})"
 )
 
 
 def _wrap_note(*numbers):
     many = len(numbers) > 1
     where = ("lines " if many else "line ") + ", ".join(str(n) for n in numbers)
-    return _WRAP_NOTE.format(count=len(numbers), s="s" if many else "", were="were" if many else "was", where=where)
+    return _WRAP_NOTE.format(
+        count=len(numbers),
+        s="s" if many else "",
+        own="their" if many else "its",
+        a="" if many else "a ",
+        were="were" if many else "was",
+        where=where,
+    )
 
 
 def _read_wrapped(*lines):

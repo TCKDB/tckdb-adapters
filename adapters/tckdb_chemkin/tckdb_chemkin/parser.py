@@ -72,7 +72,21 @@ _SURFACE_HEADER_TAIL_RE = re.compile(r"\s+(?:/[^/]*/|SDEN(?![A-Za-z0-9_]))", re.
 _EFFICIENCY_SHAPE_RE = re.compile(r"(?:\s*[^\s/]+\s*/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/)+\s*")
 # A slash group whose content is written like a number (``BULK C(D)/3.52/``, ``SITE PT(S)/1/``): the density
 # of a site or a bulk phase. A title such as ``Site mechanism for Pt/Rh/Al2O3`` has no such group.
-_NUMBER_GROUP_RE = re.compile(r"/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/")
+_NUMBER_GROUP_RE = re.compile(r"(?=(/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/))")
+
+
+def _has_a_named_number_group(rest: str) -> bool:
+    """True when ``rest`` holds a slash group written like a number whose preceding token is a name.
+
+    The token glued to the opening slash, or the one before it when only blanks sit between, must
+    start with a letter (``C(D)/3.52/``, ``SDEN/2.7E-9/``, ``C(D) /3.52/``): a number there
+    (``1/2/2020``) is a date or a fraction, and a title that holds one stays a title.
+    """
+    for match in _NUMBER_GROUP_RE.finditer(rest):
+        tokens = rest[: match.start()].split()
+        if tokens and tokens[-1][:1].isalpha():
+            return True
+    return False
 
 
 def _surface_section_keyword(stripped: str, current: str | None, end_follows: bool = False) -> str | None:
@@ -83,12 +97,13 @@ def _surface_section_keyword(stripped: str, current: str | None, end_follows: bo
     by a name between slashes (``SITE/PT_SURFACE/``: a closing slash is required, so ``Bulk/gas
     mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. A line that
     names no section is a header too when it carries a slash group written like a number
-    (``BULK C(D)/3.52/``, ``SITE PT(S) H(S) SDEN/2.7E-9/``), or when its last word is ``END``
+    whose token before the opening slash is a name, not a number (``BULK C(D)/3.52/``,
+    ``SITE PT(S) H(S) SDEN/2.7E-9/``), or when its last word is ``END``
     (``BULK SI(D) END``), or when ``end_follows`` is true: the first later line whose first word
     is ``END``, a section keyword, ``SITE`` or ``BULK`` is an ``END`` (``BULK C(D) SI(D)`` and an
     ``END`` line after it), as a list of site or bulk species ends in CHEMKIN's surface input.
     Anything else that starts with the word (a title line such as ``Site mechanism for H2`` or
-    ``Site mechanism for Pt/Rh/Al2O3``) is not a header and is ignored, as any line outside a
+    ``Site mechanism for Pt/Rh/Al2O3``, or ``site measurements 1/2/2020``) is not a header and is ignored, as any line outside a
     section is.
 
     Inside an open section the keyword alone stays what it was: a species named ``SITE`` in a
@@ -108,7 +123,7 @@ def _surface_section_keyword(stripped: str, current: str | None, end_follows: bo
         return word if current is None else None
     named = _SURFACE_NAME_RE.match(rest) is not None or _SURFACE_HEADER_TAIL_RE.match(rest) is not None
     if current is None:
-        if named or end_follows or _NUMBER_GROUP_RE.search(rest) or rest.split()[-1].upper() == "END":
+        if named or end_follows or _has_a_named_number_group(rest) or rest.split()[-1].upper() == "END":
             return word
         return None
     if not (named or _SITE_DENSITY_RE.search(stripped)):
@@ -1087,9 +1102,10 @@ def _skipped_note(numbers: list[int]) -> str:
     if len(numbers) > 10:
         shown += f", and {len(numbers) - 10} more"
     return (
-        f"Thermo section: {len(numbers)} line{'s' if many else ''} after a '!' comment, with no '!' of their "
-        f"own and not the shape of a card line, {'were' if many else 'was'} read as continuation"
-        f"{'s' if many else ''} of the comment and skipped ({'lines' if many else 'line'} {shown})"
+        f"Thermo section: {len(numbers)} line{'s' if many else ''} after a '!' comment, with no '!' of "
+        f"{'their' if many else 'its'} own and not the shape of a card line, {'were' if many else 'was'} read as "
+        f"{'' if many else 'a '}continuation{'s' if many else ''} of the comment and skipped "
+        f"({'lines' if many else 'line'} {shown})"
     )
 
 
@@ -1130,6 +1146,10 @@ def _coefficient(digits: str) -> int:
 
 class _TermError(ChemkinParseError):
     """A reaction term that cannot be read; the caller adds the line number and text."""
+
+
+class _AmbiguousTermError(_TermError):
+    """A term that reads two ways (a coefficient and a name, or the joined name) and does not say which."""
 
 
 def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
@@ -1189,7 +1209,7 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
     if spaced:
         digits, name = spaced.group(1), spaced.group(2)
         if digits + name in declared:
-            raise _TermError(
+            raise _AmbiguousTermError(
                 f"the term {ascii(tok)} reads as {digits.lstrip('0') or '0'} x {ascii(name)} or, with the "
                 "space removed as Cantera and RMG read it, as the declared species "
                 f"{ascii(digits + name)}; the file does not say which is meant"
@@ -1206,19 +1226,27 @@ def _max_plus_in_a_name(declared: frozenset[str]) -> int:
     return max((name.count("+") for name in declared), default=0)
 
 
-def _empty_term_error(side: str) -> _TermError:
+def _no_reading_error(side: str) -> _TermError:
     return _TermError(
-        f"the side {ascii(side.strip())} has a '+' with no name beside it (at the start or the end of the "
-        "side, or two in a row); a species name that ends in '+' or starts with '+' (an ion) must be "
-        "declared in SPECIES to be read as one name"
+        f"no reading of the side {ascii(side.strip())} uses only declared species, and it has a '+' with no "
+        "name beside it (at the start or the end of the side, or two in a row); a species whose name ends in "
+        "'+' must be declared in SPECIES"
     )
 
 
-def _term_is_declared(term: str, declared: frozenset[str]) -> bool:
-    """True when ``term`` reads as a declared species (with or without a coefficient) or a third body."""
+def _term_is_declared(term: str, declared: frozenset[str], reasons: list[_TermError]) -> bool:
+    """True when ``term`` reads as a declared species (with or without a coefficient) or a third body.
+
+    A term that :func:`_split_term` refuses because it is ambiguous is not given up: the error is raised,
+    so no other reading of the side can win over it. Any other refusal means the term is not a valid
+    candidate and is kept in ``reasons``.
+    """
     try:
         _coeff, name = _split_term(term, declared)
-    except _TermError:
+    except _AmbiguousTermError:
+        raise
+    except _TermError as exc:
+        reasons.append(exc)
         return False
     return name in declared or name in ("M", "m")
 
@@ -1229,16 +1257,18 @@ def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
     A name may contain ``+`` (``CH+``, ``H3O+``), so a ``+`` is a separator only where the
     declared names say so. The side is cut at ``+`` characters only. A term is valid when
     it is non-empty after stripping and :func:`_split_term` reads it as a declared species
-    or ``M`` (a term :func:`_split_term` refuses is not valid). The segmentations into valid
-    terms are counted (up to 2, keeping 2 readings) by dynamic programming over the ``+``
-    positions, a term spanning at most ``q + 1`` of the pieces between them where ``q`` is the
-    largest number of ``+`` in a declared name:
+    or ``M``. A term :func:`_split_term` refuses as ambiguous refuses the whole side, whatever
+    other readings there are. The segmentations into valid terms are counted (up to 2, keeping
+    2 readings) by dynamic programming over the ``+`` positions, a term spanning at most
+    ``q + 1`` of the pieces between them where ``q`` is the largest number of ``+`` in a declared
+    name:
 
     * exactly one: that one is used;
     * more than one: the file does not say which is meant, and the side is refused naming two
       readings;
-    * none: the side is read as it always was, at every ``+``, and undeclared names go on
-      (a ``+`` with no name beside it is refused here rather than dropped).
+    * none: when a candidate term was refused for a specific reason (a decimal coefficient), that
+      reason is reported. Otherwise the side is read as it always was, at every ``+``, and
+      undeclared names go on; a ``+`` with no name beside it is refused here rather than dropped.
 
     When no declared name contains a ``+`` the only reading is the split at every ``+``.
     """
@@ -1247,22 +1277,22 @@ def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
     q = _max_plus_in_a_name(declared)
     if q > 0 and len(pieces) > 1:
         count = len(pieces)
+        reasons: list[_TermError] = []
+        valid: dict[tuple[int, int], str | None] = {}
+        for j in range(1, count + 1):
+            for i in range(j - 1, max(-1, j - q - 2), -1):
+                term = "+".join(pieces[i:j]).strip()
+                valid[(i, j)] = term if term and _term_is_declared(term, declared, reasons) else None
         # ways[j]: the number of segmentations of pieces[:j], capped at 2; readings[j]: up to two of
         # them as linked lists (previous reading, last term), so no list is copied.
         ways = [0] * (count + 1)
         readings: list[list] = [[] for _ in range(count + 1)]
         ways[0], readings[0] = 1, [None]
-        valid: dict[tuple[int, int], str | None] = {}
         for j in range(1, count + 1):
             # The longest term first, so that a reading with an ion name is listed before one without.
             for i in range(j - 1, max(-1, j - q - 2), -1):
-                if ways[i] == 0:
-                    continue
-                if (i, j) not in valid:
-                    term = "+".join(pieces[i:j]).strip()
-                    valid[(i, j)] = term if term and _term_is_declared(term, declared) else None
                 term = valid[(i, j)]
-                if term is None:
+                if ways[i] == 0 or term is None:
                     continue
                 ways[j] = min(2, ways[j] + ways[i])
                 for previous in readings[i]:
@@ -1287,8 +1317,10 @@ def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
                 f"the side {ascii(side.strip())} can be read in more than one way as declared species "
                 f"({'; '.join(shown)}); the file does not say which is meant"
             )
+        if reasons:
+            raise reasons[0]
     if len(pieces) > 1 and not all(plain):
-        raise _empty_term_error(side)
+        raise _no_reading_error(side)
     return [tok for tok in plain if tok]
 
 

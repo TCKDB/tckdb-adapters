@@ -112,9 +112,11 @@ message "surface species are not supported", whatever its bond list looks like
 (RMG writes the adsorbate first and `X` last). A surface mechanism is refused as well: a `SITE`
 or `BULK` section header (the keyword alone on a line, followed directly by `/name/`, or followed by
 blanks and `SDEN` or a `/name/` group; outside any section also a line that starts with the keyword and
-holds a slash group written like a number (`BULK C(D)/3.52/`, `SITE PT(S) H(S) SDEN/2.7E-9/`), ends in
-`END`, or is followed by an `END` line before any other section keyword, `SITE` or `BULK`; a title line
-such as `Site mechanism for H2` or `Site mechanism for Pt/Rh/Al2O3` is not one), or a
+holds a slash group written like a number after a name (`BULK C(D)/3.52/`, `SITE PT(S) H(S) SDEN/2.7E-9/`),
+ends in `END`, or is followed by an `END` line before any other section keyword, `SITE` or `BULK`; a
+title line such as `Site mechanism for H2`, `Site mechanism for Pt/Rh/Al2O3` or `site measurements
+1/2/2020` is not one, while a title that has one of those three shapes is, unless a `!` is written in
+front of it), or a
 `STICK`, `COV`, `MWON` or `MWOFF` line after a reaction, stops the read with a message that names
 the line and says tckdb-chemkin reads gas-phase mechanisms only. A gas species named `SITE` or
 `STICK` is still read. On any other atom a bond order that is
@@ -195,7 +197,9 @@ declared name (with or without a coefficient) or `M`, and a term may span at mos
 most plus-rich declared name has. With `CH` and `CH+` declared, `CH+ + O` and `CH++O` are `CH+` and
 `O`. A side that can be read in more than one way as declared species (`A++B` with `A`, `A+`, `B`
 and `+B` declared, or `A+B` with `A`, `B` and `A+B` declared) is refused, naming two readings, because
-the file does not say which is meant. A side with no reading as declared species is read at every `+`
+the file does not say which is meant, and so is a side with a term that is itself ambiguous (`2 C+`
+with `C`, `C+` and `2C+` declared), whatever other readings exist. A side with no reading as declared
+species is read at every `+`
 as before, undeclared names included, except that a `+` with no name beside it (`CH+ + O` with `CH+`
 undeclared, a `+` at the start or the end of a side, two in a row) is refused and no longer dropped:
 a name that ends in `+` must be declared in SPECIES. A fall-off collider may end in `+`

@@ -9,8 +9,9 @@ Four parts of the parser stop reading a file in a way it does not state. Each st
 0.7.17 was checked by running it. Payload bodies and idempotency keys do not change for a file that
 is read the same way; a file with ion names (the first item) is now read as written, so its reactions
 change, and a re-import of it is a new deposit. Previously accepted files that are now refused are
-listed under each item. On a set of 4194 distinct `chem*.inp` files, every one that parsed with
-0.7.17 parses with 0.7.18 into the same mechanism, and the 102 that failed fail with the same message.
+listed under each item. On a set of 4,296 distinct `chem*.inp` files, 4,194 parsed and 102 failed with
+0.7.17, and the same 4,194 parse and the same 102 fail with 0.7.18, with the same mechanisms and the
+same messages: no difference.
 
 Species names that contain a `+` (ions):
 
@@ -22,12 +23,19 @@ Species names that contain a `+` (ions):
   plus-rich declared name has. One reading: it is used (`CH+ + O` and `CH++O` are `CH+` and `O` when
   `CH+` is declared). Two readings (`A++B` with `A`, `A+`, `B` and `+B` declared, or `A+B` with `A`,
   `B` and `A+B` declared): the line is refused with `Reaction section line N: the side 'A++B' can be
-  read in more than one way as declared species (...)`. No reading: the side is read at every `+` as
-  before, with one change, below.
+  read in more than one way as declared species (...)`. A candidate term that is itself ambiguous
+  (`2 C+` with `C`, `C+` and `2C+` declared: 2 x `C+` or the species `2C+`) refuses the side with that
+  term's message, whatever other readings exist; it never loses to another reading (`2 C++B` is not
+  2 x `C` + `+B`). No reading: the side is read at every `+` as before, with the changes below. A
+  candidate term refused for a specific reason (`0.5A++B` with `A+` declared: a decimal coefficient)
+  reports that reason.
 - Now refused: a `+` with no name beside it (at the start or the end of a side, or two in a row)
-  when the declared names give no reading, for example `AR+ + E => AR` with `AR+` undeclared. It used
-  to be dropped (`AR + E => AR`). A file with no declared name that contains a `+` is read as before
-  apart from that refusal.
+  when the declared names give no reading, for example `AR+ + E => AR` with `AR+` undeclared, or
+  `X++B` with `A+` declared and `X` not; the message says that no reading of the side uses only
+  declared species and that a species whose name ends in `+` must be declared in SPECIES. These
+  forms were dropped before (`AR + E => AR`), and the refusal also applies to a file that declares no
+  ion at all: `A + + B`, `A + B +`, `+A + B`, `A++B`, and a `+` directly before `(+M)` or before the
+  arrow (`A + B + => C`, `A + B +(+M) <=> C`) are refused where 0.7.17 read them as `A + B`.
 - A fall-off collider may end in `+` (`(+H3O+)`).
 - A message that names the participants of a reaction (the kinetics line of a key error, a dry-run
   description) joins them with ` + ` instead of `+`, because `CH++O` is ambiguous with ions.
@@ -40,10 +48,16 @@ A `SITE` or `BULK` header that names no section:
   `SITE PT(S) H(S) SDEN/2.7E-9/`, in any case, and went on to read the file as a gas-phase mechanism
   (exit code 0).
 - 0.7.18 refuses them as surface sections, with the message of 0.7.15. Outside any section a line
-  that starts with `SITE` or `BULK` is a header when it holds a slash group written like a number,
-  when its last word is `END`, or when the first later line that starts with `END`, a section
-  keyword, `SITE` or `BULK` starts with `END`. A title such as `Site mechanism for Pt/Rh/Al2O3`
-  followed by `ELEMENTS` is still ignored, and inside a section the 0.7.15 rule is unchanged.
+  that starts with `SITE` or `BULK` is a header when it holds a slash group written like a number
+  whose preceding token is a name (starts with a letter: `C(D)/3.52/`, `SDEN/2.7E-9/`), when its
+  last word is `END`, or when the first later line that starts with `END`, a section keyword, `SITE`
+  or `BULK` starts with `END`. A title such as `Site mechanism for Pt/Rh/Al2O3` or
+  `site measurements 1/2/2020` followed by `ELEMENTS` is still ignored, and inside a section the
+  0.7.15 rule is unchanged.
+- A title line without a comment mark that begins with the word `SITE` or `BULK` is now refused when
+  it carries a `name/number/` group (`BULK MODULUS /1.0/`), ends in `END` (`Site of combustion END`)
+  or is followed by an `END` line before any other section keyword (`Bulk flow reactor data`). Writing
+  a `!` in front of the title avoids this.
 
 Chebyshev blocks:
 
@@ -73,10 +87,11 @@ A THERMO comment wrapped by hand:
   element in the composition columns, no `&`, not `ALL`. A line after a blank line, after a card line
   with no comment, or inside a card is refused as before. The skipped lines are one note per THERMO
   section in `Mechanism.parse_warnings`, reported with the other warnings by the payload builder and
-  for a `--thermo` file. A sentence that ends in a lone `1` to `4`, holds `&`, is mostly numbers or
-  puts an element-like token in columns 25-44 is refused as before, not skipped: of 12 plausible
-  wrapped sentences, 11 are skipped and 1 (ending in ` 1`) refused; of 1188 prose lines of this
-  repository's documentation, 8 have a card line's shape.
+  for a `--thermo` file; for one line it reads `Thermo section: 1 line after a '!' comment, with no '!'
+  of its own and not the shape of a card line, was read as a continuation of the comment and skipped
+  (line 4)`. A sentence that ends in a lone `1` to `4`, holds `&`, is mostly numbers or puts an
+  element-like token in columns 25-44 is refused as before, not skipped: of 12 plausible wrapped
+  sentences, 11 are skipped and 1 (ending in ` 1`) refused.
 
 ## 0.7.17
 
