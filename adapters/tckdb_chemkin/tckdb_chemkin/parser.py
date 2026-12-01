@@ -1612,13 +1612,19 @@ def _parse_reactions_block(
     current: Reaction | None = None
     # Pending Chebyshev accumulation across CHEB continuation lines.
     cheb_state: dict | None = None
+    # The lines of the rate-form keywords of the current reaction (see _check_reaction_forms) and its text.
+    forms: dict[str, list[int]] = {}
+    current_text = ""
 
     for no, text in rows[start:]:
         try:
             if _looks_like_reaction(text):
                 # New reaction main line: "<equation>  A  n  Ea"
+                _check_reaction_forms(current, current_text, forms)
                 _finalize_cheb(current, cheb_state)
                 cheb_state = None
+                forms = {}
+                current_text = text
                 tokens = text.split()
                 if len(tokens) < 3:
                     raise ChemkinParseError(
@@ -1672,14 +1678,14 @@ def _parse_reactions_block(
                 current.duplicate = True
                 current.duplicate_line_no = no
                 continue
+            if kw in _FORM_KEYWORDS:
+                forms.setdefault(kw, []).append(no)
             if kw == "LOW":
                 vals = _slash_floats(text)
                 current.low = (vals[0], vals[1], vals[2])
                 continue
             if kw == "HIGH":
-                # Chemically-activated high-pressure limit; store like LOW for now.
-                vals = _slash_floats(text)
-                current.low = (vals[0], vals[1], vals[2])
+                # A chemically activated rate: the reaction is refused when its lines are checked.
                 continue
             if kw == "TROE":
                 current.troe = _slash_floats(text)
@@ -1717,8 +1723,96 @@ def _parse_reactions_block(
                 f"Reaction section line {no} has too few values: {ascii(text.strip())}"
             ) from None
 
+    _check_reaction_forms(current, current_text, forms)
     _finalize_cheb(current, cheb_state)
     return reactions, ea_units, a_basis
+
+
+# The keywords that state a form of a reaction's rate or a falloff shape: ``LOW`` (with ``TROE`` or
+# ``SRI``) makes a falloff, ``PLOG`` a pressure-logarithmic rate, ``TCHEB``/``PCHEB``/``CHEB`` a
+# Chebyshev fit; ``HIGH`` is a chemically activated rate, which is not read.
+_FORM_KEYWORDS = frozenset({"LOW", "HIGH", "TROE", "SRI", "PLOG", "CHEB", "TCHEB", "PCHEB"})
+_CHEB_KEYWORDS = ("CHEB", "TCHEB", "PCHEB")
+
+
+def _check_reaction_forms(reaction: Reaction | None, text: str, forms: dict[str, list[int]]) -> None:
+    """Refuse a reaction that states more than one form of its rate, or a form its equation does not allow.
+
+    ``forms`` holds the lines of each keyword of :data:`_FORM_KEYWORDS` the reaction has. A reaction is
+    refused, naming its line and the lines of the keywords, when it states:
+
+    * ``HIGH`` (a chemically activated rate, which would be sent as a falloff with the wrong ``k0``);
+    * ``LOW``, ``TROE``, ``SRI`` or ``HIGH`` more than once (the last would win silently);
+    * two families among ``PLOG``, the Chebyshev group (named by its first ``TCHEB``, ``PCHEB`` or
+      ``CHEB`` line as written) and ``LOW``;
+    * ``TROE`` with ``SRI``, or either without ``LOW``;
+    * ``LOW``, ``TROE`` or ``SRI`` on a reaction that has no falloff mark (``(+M)`` or ``(+species)``);
+    * ``PLOG`` or a Chebyshev block on a reaction with a plain third body (``+M``);
+    * ``PLOG`` on a reaction with a falloff mark.
+
+    A falloff reaction with a Chebyshev block (``R(+M)<=>P(+M)`` as RMG writes it) is read.
+    """
+    if reaction is None or not forms:
+        return
+
+    def refuse(message: str) -> ChemkinParseError:
+        return ChemkinParseError(f"Reaction section line {reaction.line_no}: {message} -- {_show(text.strip())}")
+
+    def earliest(keywords: tuple[str, ...]) -> tuple[int, str] | None:
+        found = [(line, kw) for kw in keywords for line in forms.get(kw, [])]
+        return min(found) if found else None
+
+    if "HIGH" in forms:
+        raise refuse(f"a chemically activated rate (HIGH) is not supported (HIGH on line {forms['HIGH'][0]})")
+    for kw in ("LOW", "TROE", "SRI"):
+        lines = forms.get(kw, [])
+        if len(lines) > 1:
+            where = (
+                f"twice (lines {lines[0]} and {lines[1]})"
+                if len(lines) == 2
+                else f"{len(lines)} times (lines {', '.join(str(n) for n in lines)})"
+            )
+            raise refuse(f"{kw} is stated {where}; tckdb-chemkin does not choose")
+    families = sorted(f for f in (earliest(("PLOG",)), earliest(_CHEB_KEYWORDS), earliest(("LOW",))) if f)
+    if len(families) > 1:
+        (line_a, kw_a), (line_b, kw_b) = families[:2]
+        raise refuse(
+            f"the reaction states {kw_a} (line {line_a}) and {kw_b} (line {line_b}), two forms of its rate; "
+            "tckdb-chemkin does not choose"
+        )
+    if "TROE" in forms and "SRI" in forms:
+        first, second = sorted([(forms["TROE"][0], "TROE"), (forms["SRI"][0], "SRI")])
+        raise refuse(
+            f"the reaction states {first[1]} (line {first[0]}) and {second[1]} (line {second[0]}), two shapes of "
+            "its falloff; tckdb-chemkin does not choose"
+        )
+    for kw in ("TROE", "SRI"):
+        if kw in forms and "LOW" not in forms:
+            raise refuse(f"the reaction states {kw} (line {forms[kw][0]}) but no LOW line; a falloff shape needs LOW")
+    shape = earliest(("LOW", "TROE", "SRI"))
+    if shape is not None and not reaction.is_falloff:
+        line, kw = shape
+        if reaction.is_third_body:
+            raise refuse(
+                f"the reaction states {kw} (line {line}) and has a plain third body (+M) in its equation, "
+                f"not a falloff mark; {kw} belongs to a falloff reaction written with (+M)"
+            )
+        raise refuse(
+            f"the reaction states {kw} (line {line}) but is not a falloff reaction (its equation has no (+M) "
+            "or (+species))"
+        )
+    pressure = earliest(("PLOG", *_CHEB_KEYWORDS))
+    if pressure is not None and reaction.is_third_body:
+        line, kw = pressure
+        raise refuse(
+            f"the reaction states {kw} (line {line}) and has a plain third body (+M) in its equation: a "
+            "pressure-dependent form does not take a plain third body"
+        )
+    if "PLOG" in forms and reaction.is_falloff:
+        raise refuse(
+            f"the reaction states PLOG (line {forms['PLOG'][0]}) and has the falloff mark "
+            f"(+{reaction.falloff_collider}), two forms of its rate; tckdb-chemkin does not choose"
+        )
 
 
 def _cheb_error(no: int, text: str, message: str) -> ChemkinParseError:

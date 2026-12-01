@@ -3470,3 +3470,136 @@ def test_a_plausible_wrapped_sentence_that_ends_in_a_lone_digit_is_refused():
         "Thermo section line 4",
         "is not the first line of a NASA-7 card",
     )
+
+
+# --- one reaction, one form of its rate -----------------------------------------------------------
+
+_PLOG_1 = "PLOG/0.1 1.0E10 0.0 1000.0/"
+_PLOG_2 = "PLOG/1.0 2.0E10 0.0 1000.0/"
+_LOW = "LOW/1.0E20 -1.5 0.0/"
+_TROE = "TROE/0.6 100 1000 5000/"
+_SRI = "SRI/0.5 100 1000/"
+_CHEB_BLOCK = ["TCHEB/300 2500/", "PCHEB/0.01 100/", "CHEB/1 1 5.0/"]
+_PLAIN = "A+B<=>C  1.0 0.0 0.0"
+_FALLOFF = "A+B(+M)<=>C(+M)  1.0 0.0 0.0"
+_THIRD_BODY = "A+B+M<=>C+M  1.0 0.0 0.0"
+
+
+def _forms_text(equation, *aux):
+    """A mechanism whose reaction is on line 5 and whose auxiliary lines start on line 6."""
+    return "SPECIES\nA B C\nEND\nREACTIONS\n" + equation + "\n" + "".join(line + "\n" for line in aux) + "END\n"
+
+
+def _forms_refused(equation, *aux):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_forms_text(equation, *aux))
+    message = str(exc.value)
+    assert message.isascii(), message
+    assert message.startswith("Reaction section line 5: "), message
+    assert message.endswith(f"-- {equation.strip()!r}"), message
+    return message
+
+
+@pytest.mark.parametrize(
+    "equation, aux, fragments",
+    [
+        (_PLAIN, [_PLOG_1, *_CHEB_BLOCK], ["PLOG (line 6) and TCHEB (line 7), two forms of its rate", "does not choose"]),
+        (_PLAIN, [_PLOG_1, "CHEB/1 1 5.0/", "PCHEB/0.01 100/", "TCHEB/300 2500/"], ["PLOG (line 6) and CHEB (line 7)"]),
+        (_FALLOFF, [_LOW, _TROE, *_CHEB_BLOCK], ["LOW (line 6) and TCHEB (line 8), two forms of its rate"]),
+        (_FALLOFF, [_LOW, _PLOG_1], ["LOW (line 6) and PLOG (line 7), two forms of its rate"]),
+        (_PLAIN, [_PLOG_1, _LOW], ["PLOG (line 6) and LOW (line 7), two forms of its rate"]),
+        (_PLAIN, [_LOW], ["LOW (line 6)", "not a falloff reaction"]),
+        (_PLAIN, [_LOW, _TROE], ["LOW (line 6)", "not a falloff reaction"]),
+        (_PLAIN, [_LOW, _SRI], ["LOW (line 6)", "not a falloff reaction"]),
+        (_THIRD_BODY, [_LOW], ["LOW (line 6)", "plain third body"]),
+        (_THIRD_BODY, [_PLOG_1], ["PLOG (line 6)", "plain third body"]),
+        (_THIRD_BODY, _CHEB_BLOCK, ["TCHEB (line 6)", "plain third body"]),
+        (_FALLOFF, [_PLOG_1], ["PLOG (line 6)", "(+M)", "two forms"]),
+        (_FALLOFF, [_LOW, _TROE, _SRI], ["TROE (line 7) and SRI (line 8)", "does not choose"]),
+        (_FALLOFF, [_TROE], ["TROE (line 6)", "no LOW line"]),
+        (_FALLOFF, [_SRI], ["SRI (line 6)", "no LOW line"]),
+        (_FALLOFF, [_LOW, "HIGH/1.0E20 -1.5 0.0/"], ["a chemically activated rate (HIGH) is not supported", "line 7"]),
+        (_FALLOFF, ["HIGH/1.0E20 -1.5 0.0/"], ["a chemically activated rate (HIGH) is not supported", "line 6"]),
+        (_FALLOFF, [_LOW, "LOW/2.0E20 -1.5 0.0/"], ["LOW is stated twice (lines 6 and 7)", "does not choose"]),
+        (_FALLOFF, [_LOW, _TROE, "TROE/0.7 100 1000 5000/"], ["TROE is stated twice (lines 7 and 8)"]),
+        (_FALLOFF, [_LOW, _SRI, "SRI/0.6 100 1000/"], ["SRI is stated twice (lines 7 and 8)"]),
+    ],
+)
+def test_a_reaction_that_states_two_forms_of_its_rate_is_refused_naming_its_line_and_both_keywords(
+    equation, aux, fragments
+):
+    message = _forms_refused(equation, *aux)
+    for fragment in fragments:
+        assert fragment in message, (fragment, message)
+    assert "has no LOW" not in message
+
+
+def test_a_falloff_reaction_with_plog_is_not_refused_as_having_no_low_block():
+    message = _forms_refused(_FALLOFF, _PLOG_1, _PLOG_2)
+    assert "PLOG (line 6)" in message and "has no LOW" not in message
+
+
+def test_a_conflict_on_the_last_reaction_of_the_section_is_refused():
+    text = "SPECIES\nA B C\nEND\nREACTIONS\n" + _PLAIN + "\n" + _PLAIN + "\n" + _PLOG_1 + "\n" + _LOW + "\nEND\n"
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).startswith("Reaction section line 6: the reaction states PLOG (line 7) and LOW (line 8)")
+
+
+def test_a_conflict_is_reported_against_its_own_reaction_when_another_follows():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = _forms_text(_PLAIN, _PLOG_1, _LOW)[: -len("END\n")] + _PLAIN + "\nEND\n"
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).startswith("Reaction section line 5: ")
+
+
+def test_a_conflict_is_named_before_an_incomplete_chebyshev_block_is():
+    message = _forms_refused(_PLAIN, _PLOG_1, "TCHEB/300 2500/")
+    assert "PLOG (line 6) and TCHEB (line 7), two forms of its rate" in message
+    assert "no CHEB line" not in message
+
+
+def test_the_chebyshev_family_is_named_by_its_first_keyword_as_written():
+    message = _forms_refused(_PLAIN, "PCHEB/0.01 100/", _PLOG_1, "TCHEB/300 2500/", "CHEB/1 1 5.0/")
+    assert "PCHEB (line 6) and PLOG (line 7)" in message
+
+
+def test_a_falloff_reaction_with_low_and_troe_is_still_read():
+    rxn = parse_mechanism(_forms_text(_FALLOFF, _LOW, _TROE, "H2/2.0/ AR/0.7/")).reactions[0]
+    assert rxn.is_falloff and rxn.low == (1.0e20, -1.5, 0.0)
+    assert rxn.troe == [0.6, 100, 1000, 5000] and rxn.efficiencies == {"H2": 2.0, "AR": 0.7}
+
+
+def test_a_falloff_reaction_with_low_and_sri_is_still_read():
+    rxn = parse_mechanism(_forms_text(_FALLOFF, _LOW, _SRI)).reactions[0]
+    assert rxn.low == (1.0e20, -1.5, 0.0) and rxn.sri == [0.5, 100, 1000]
+
+
+def test_a_falloff_reaction_with_a_named_collider_and_low_is_still_read():
+    rxn = parse_mechanism(_forms_text("A+B(+AR)<=>C(+AR)  1.0 0.0 0.0", _LOW)).reactions[0]
+    assert rxn.is_falloff and rxn.low is not None
+
+
+def test_a_falloff_reaction_with_a_chebyshev_block_is_still_read():
+    rxn = parse_mechanism(_forms_text(_FALLOFF, *_CHEB_BLOCK)).reactions[0]
+    assert rxn.is_falloff and rxn.chebyshev is not None and rxn.low is None
+
+
+def test_a_chebyshev_reaction_without_a_falloff_mark_is_still_read():
+    assert parse_mechanism(_forms_text(_PLAIN, *_CHEB_BLOCK)).reactions[0].chebyshev is not None
+
+
+def test_a_plog_reaction_with_several_lines_and_a_duplicate_mark_is_still_read():
+    rxn = parse_mechanism(_forms_text(_PLAIN, _PLOG_1, _PLOG_2, "PLOG/1.0 3.0E10 0.5 2000.0/", "DUP")).reactions[0]
+    assert len(rxn.plog) == 3 and rxn.duplicate
+
+
+def test_a_third_body_reaction_with_efficiencies_is_still_read():
+    rxn = parse_mechanism(_forms_text(_THIRD_BODY, "H2/2.0/ AR/0.7/")).reactions[0]
+    assert rxn.is_third_body and rxn.efficiencies == {"H2": 2.0, "AR": 0.7}
