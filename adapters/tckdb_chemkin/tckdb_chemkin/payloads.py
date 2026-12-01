@@ -322,7 +322,7 @@ class BuiltPayloads:
     thermo_names: list[str] = field(default_factory=list)
     transport_names: list[str] = field(default_factory=list)
     #: Where each ``kinetics`` payload came from, in the same order, for an error message: the source line and the
-    #: equation as CHEMKIN names the species (for example ``line 5: H+C3H4 <=> CH3+C2H2``).
+    #: equation as CHEMKIN names the species (for example ``line 5: H + C3H4 <=> CH3 + C2H2``).
     kinetics_where: list[str] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
@@ -353,6 +353,8 @@ def build_all_payloads(
     # CHEMKIN names TCKDB stores as one species are reported, not merged: each is sent with its own drawing.
     warnings: list[str] = one_species_warnings(resolved)
     warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names)))
+    # What the parser read in a way the file does not state outright (see ``Mechanism.parse_warnings``).
+    warnings.extend(mech.parse_warnings)
 
     thermo_payloads: list[dict] = []
     thermo_names: list[str] = []
@@ -380,7 +382,7 @@ def build_all_payloads(
         warnings.extend(rxn.warnings)
         arrow = "<=>" if rxn.reversible else "=>"
         equation = (
-            f"{'+'.join(rxn.reactant_occurrences)} {arrow} {'+'.join(rxn.product_occurrences)}"
+            f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
         ).encode("ascii", "backslashreplace").decode("ascii")
         kinetics_where.append(f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation)
         # ``normalized.reactions`` has already collapsed each CHEMKIN

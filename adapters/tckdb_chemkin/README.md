@@ -111,7 +111,12 @@ message "surface species are not supported", whatever its bond list looks like
 (RMG writes orders such as `vdW` there) and wherever the line sits in the block
 (RMG writes the adsorbate first and `X` last). A surface mechanism is refused as well: a `SITE`
 or `BULK` section header (the keyword alone on a line, followed directly by `/name/`, or followed by
-blanks and `SDEN` or a `/name/` group; a title line such as `Site mechanism for H2` is not one), or a
+blanks and `SDEN` or a `/name/` group; outside any section also a line that starts with the keyword and
+holds a slash group written like a number after a name (`BULK C(D)/3.52/`, `SITE PT(S) H(S) SDEN/2.7E-9/`),
+ends in `END`, or is followed by an `END` line before any other section keyword, `SITE` or `BULK`; a
+title line such as `Site mechanism for H2`, `Site mechanism for Pt/Rh/Al2O3` or `site measurements
+1/2/2020` is not one, while a title that has one of those three shapes is, unless a `!` is written in
+front of it), or a
 `STICK`, `COV`, `MWON` or `MWOFF` line after a reaction, stops the read with a message that names
 the line and says tckdb-chemkin reads gas-phase mechanisms only. A gas species named `SITE` or
 `STICK` is still read. On any other atom a bond order that is
@@ -186,6 +191,25 @@ reads 0 x `1A` and 0 x `2H2` (RMG-Py was not run for this case). Where only one 
 declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2`). A coefficient of 0 (`0H2`) is refused here,
 where Cantera 3.2 reads it as 0 x `H2`.
 
+A species name may contain `+` (an ion: `CH+`, `HCO+`, `H3O+`, `AR+`), so a `+` separates two terms
+only where the declared names say so. A side is cut at `+` characters only, a term must read as a
+declared name (with or without a coefficient) or `M`, and a term may span at most as many `+` as the
+most plus-rich declared name has. With `CH` and `CH+` declared, `CH+ + O` and `CH++O` are `CH+` and
+`O`. A side that can be read in more than one way as declared species (`A++B` with `A`, `A+`, `B`
+and `+B` declared, or `A+B` with `A`, `B` and `A+B` declared) is refused, naming two readings, because
+the file does not say which is meant, and so is a side when a full reading of it uses a term that is
+itself ambiguous (`2 C++B` with `C`, `C+`, `2C+`, `+B` and `B` declared); an ambiguous candidate that
+no full reading uses is ignored (`2 C+ + B` with `C`, `C+`, `2C` and `B` declared is 2 x `C+` + `B`).
+A side with no reading as declared species is read at every `+` as before, undeclared names included.
+If it has a `+` with no name beside it (`CH+ + O` with `CH+` undeclared, a `+` at the start or the end
+of a side, two in a row) it is refused and no longer dropped, with one exception: when exactly one
+reading keeps the declared names that contain a `+` whole and every other term is a single piece, that
+reading is used and the other terms are undeclared names, which go on to the identity stage like any
+undeclared species (`UNDECL + A+` and `A++X` with `A+` declared are `UNDECL` and `A+`, and `A+` and
+`X`). This assumes an undeclared name contains no `+`: a name that ends in `+` must be declared in
+SPECIES to be read as one name. A fall-off collider may end in `+`
+(`(+H3O+)`). The arrow is found first, so `A+=B`, `A+<=>B` and `A+=>B` all have `A+` on the left.
+
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
 coefficient field and states a species that takes part n times by listing it n times. Each side of
 a reaction lists one participant per occurrence, in the order written: `2H2 + O2` is sent as
@@ -207,6 +231,15 @@ a plain decimal number in ASCII: an optional sign, digits with an optional decim
 optional exponent introduced by `E`, `e`, `D` or `d` (`1.0E+13`, `1.E13`, `1.0D13`). `inf`, `nan`,
 `1_000`, non-ASCII digits and a value too large for a float are refused with the line number and
 the token.
+
+A Chebyshev rate is a `TCHEB`, a `PCHEB` and a `CHEB` group, each line written `KW/ values /` with
+nothing else on the line (`CHEB/2 2 1 2 3 4/`, header and coefficients together, is fine; two groups
+on one line are not). `TCHEB` and `PCHEB` hold exactly two values with 0 < min < max, and a reaction
+states each once. The first `CHEB` line holds N and M, whole numbers of at least 1 (`2.` and `2.0`
+count), and the coefficients, over all the `CHEB` lines, number N x M exactly. All three keywords are
+required: the 300-2500 K and 0.001-100 atm range that used to be filled in when the file stated none
+is gone. A line at fault is named by its own line; a block that does not add up is named by the line of
+its reaction and the line of its `CHEB` header.
 
 A NASA-7 thermo card is four lines, read field by field. Its name is the first token of columns 1 to
 24. RMG's and Arkane's writer moves the other fields of the first line to the right when the name is
@@ -260,6 +293,19 @@ for the first. Every number is read by the same number grammar as the
 reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a number
 that is not one are refused with the line, the species and the token. An input line or field echoed
 in a thermo error is cut at 80 characters.
+
+A `!` comment that was wrapped by hand onto a line with no `!` of its own is skipped, in one place
+only: where a card's first line is expected (before a card, between two cards, or before the default
+temperatures). The line is skipped when the physical line above it holds a `!` or was itself
+skipped (and is not the `THERMO` header), it holds no `!` of its own, and it has no shape a card line
+has: no card index (a last token that is a lone 1-4, a digit 1-4 in column 80, or a line over 80
+columns ending in `1`), fewer than half of its tokens numeric, no two numbers in columns 46-55 and 56-65,
+no element in the composition columns, no `&` and not `ALL`. One note per THERMO section lists the
+skipped lines (at most ten numbers); it is in `Mechanism.parse_warnings`, printed as a `WARN:` line
+and in `warnings` with `--json`, for the `--thermo` file as well. A line after a blank line, after a
+card line with no comment, or inside a card is refused as before, and so is a sentence that happens to
+have a card's shape (ending in ` 1`, holding `&`, or digits and letters in columns 25-29 that read as
+an element).
 
 ## Species TCKDB stores as one
 

@@ -821,3 +821,20 @@ def test_a_key_error_keeps_the_json_output_and_the_one_error_line(tmp_path, caps
     assert [ln for ln in err.splitlines() if ln.strip()][0].startswith("INPUT ERROR:")
     assert len(err.splitlines()) == 1
     assert any("as one species" in w for w in json.loads(out)["warnings"])
+
+
+# --- a comment wrapped by hand in a thermo file ------------------------------------------------
+
+
+def test_a_wrapped_comment_in_the_thermo_file_is_reported_as_a_warning_in_a_dry_run(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SPECIES\nHe\nEND\n")
+    thermo = tmp_path / "therm.dat"
+    thermo.write_text(_THERMO_HEAD + "! He from the tables,\nfitted over a wide range\n" + _HE_CARD + "END\n")
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text("He,[He],,1\n")
+    rc = cli.main([str(mech), "--thermo", str(thermo), "--species-map", str(csv_path), "--dry-run"])
+    out = capsys.readouterr().out
+    assert rc == 0
+    (line,) = [ln for ln in out.splitlines() if ln.startswith("  WARN:") and "continuation" in ln]
+    assert "skipped (line 4)" in line

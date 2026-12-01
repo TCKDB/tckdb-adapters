@@ -2684,3 +2684,752 @@ def test_a_thermo_file_is_not_checked_for_surface_headers():
     assert card[0].upper().startswith("SITE SDEN")
     thermo = parse_thermo_file("\n".join(card) + "\n")
     assert list(thermo) == ["SITE"] and thermo["SITE"].composition == {"H": 2}
+
+
+# --- species names that contain a plus sign (ions) -----------------------------------------------
+
+
+def _ion_terms(species, equation):
+    """The one reaction of ``equation`` over the SPECIES list ``species``, so a test can read its flags too."""
+    text = f"SPECIES\n{species}\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    return parse_mechanism(text).reactions[0]
+
+
+@pytest.mark.parametrize("equation", ["CH+ + O = HCO+ + E", "CH++O=HCO++E", "CH+ +O=HCO+ +E"])
+def test_a_declared_ion_name_that_ends_in_a_plus_is_one_species(equation):
+    reactants, products = _terms("CH CH+ O HCO HCO+ E", equation)
+    assert reactants == [(1, "CH+"), (1, "O")]
+    assert products == [(1, "HCO+"), (1, "E")]
+
+
+def test_a_plus_between_declared_names_is_a_separator_when_the_ion_reading_does_not_fit():
+    reactants, products = _terms("A A+ B", "A++B=A+B")
+    assert reactants == [(1, "A+"), (1, "B")]
+    assert products == [(1, "A"), (1, "B")]
+
+
+def test_a_coefficient_before_an_ion_name_is_read():
+    reactants, products = _terms("A A+ B", "2A+ + B => A+ + A+ + B")
+    assert reactants == [(2, "A+"), (1, "B")]
+    assert products == [(1, "A+"), (1, "A+"), (1, "B")]
+
+
+def test_a_third_body_beside_an_ion_is_still_a_third_body():
+    rxn = _ion_terms("A A+ E", "A+ + M = A + E + M")
+    assert rxn.is_third_body and not rxn.is_falloff
+    assert rxn.reactants == [(1, "A+")]
+    assert rxn.products == [(1, "A"), (1, "E")]
+
+
+def test_a_falloff_collider_after_an_ion_is_removed_before_the_side_is_read():
+    rxn = _ion_terms("A A+ B", "A+(+M)<=>B(+M)")
+    assert rxn.is_falloff and rxn.falloff_collider == "M"
+    assert rxn.reactants == [(1, "A+")] and rxn.products == [(1, "B")]
+
+
+def test_a_falloff_collider_may_be_an_ion():
+    rxn = _ion_terms("A B C H3O+", "A + B (+H3O+) <=> C (+H3O+)")
+    assert rxn.is_falloff and rxn.falloff_collider == "H3O+"
+    assert rxn.reactants == [(1, "A"), (1, "B")] and rxn.products == [(1, "C")]
+
+
+def test_two_falloff_colliders_are_not_run_together_by_a_trailing_plus():
+    rxn = _ion_terms("A B C", "A (+M) + B <=> C (+M)")
+    assert rxn.falloff_collider == "M" and rxn.reactants == [(1, "A"), (1, "B")]
+    rxn = _ion_terms("A B C", "A(+M)+B<=>C(+M)")
+    assert rxn.falloff_collider == "M" and rxn.reactants == [(1, "A"), (1, "B")]
+
+
+@pytest.mark.parametrize("arrow", ["=", "<=>", "=>"])
+def test_an_arrow_written_right_after_an_ion_name_leaves_the_name_whole(arrow):
+    reactants, products = _terms("A A+ B", f"A+{arrow}B")
+    assert reactants == [(1, "A+")] and products == [(1, "B")]
+
+
+def _ion_refused(species, equation):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        _terms(species, equation)
+    message = str(exc.value)
+    assert message.isascii()
+    return message
+
+
+@pytest.mark.parametrize(
+    "species, equation, side, readings",
+    [
+        ("A A+ B +B", "A++B=>A", "'A++B'", "('A+' + 'B'; 'A' + '+B')"),
+        ("A B A+B", "A+B=>A", "'A+B'", "('A' + 'B'; 'A+B')"),
+    ],
+)
+def test_a_side_that_reads_two_ways_as_declared_species_is_refused(species, equation, side, readings):
+    message = _ion_refused(species, equation)
+    assert message.startswith("Reaction section line 5: the side " + side + " can be read in more than one way")
+    assert readings in message
+    assert "the file does not say which is meant" in message
+    assert f"-- {ascii(equation + '  1.0 0.0 0.0')}" in message
+
+
+@pytest.mark.parametrize(
+    "species, equation",
+    [
+        ("CH O HCO E", "CH+ + O = HCO + E"),
+        ("E AR", "AR+ + E => AR"),
+        ("A B", "A + + B => A"),
+        ("A B", "+A => B"),
+        ("A B", "A + => B"),
+        ("A B", "A + B + => A"),
+        ("A B", "A + B + <=> A"),
+        ("A B", "A + B +(+M) <=> A"),
+        ("A B", "+A + B => A"),
+        ("A B", "A++B => A"),
+    ],
+)
+def test_a_plus_with_no_species_beside_it_is_refused_not_dropped(species, equation):
+    message = _ion_refused(species, equation)
+    assert message.startswith("Reaction section line 5:")
+    assert "must be declared in SPECIES" in message and "ends in '+'" in message
+    assert f"-- {ascii(equation + '  1.0 0.0 0.0')}" in message
+
+
+def test_an_ambiguous_term_is_never_given_up_for_another_reading_of_the_side():
+    # `2 C+` is 2 x `C+` or the species `2C+`; the reading 2 x `C` + `+B` must not win because of it.
+    message = _ion_refused("C C+ 2C+ +B B", "2 C++B => B")
+    assert message.startswith("Reaction section line 5:")
+    assert "the term '2 C+' reads as 2 x 'C+'" in message and "does not say which is meant" in message
+    assert "can be read in more than one way" not in message
+
+
+def test_an_ambiguous_term_with_no_other_term_is_refused_as_ambiguous_not_as_an_empty_term():
+    for equation in ("2 C+ => B", "2 C+ + B => B"):
+        message = _ion_refused("C C+ 2C+ B", equation)
+        assert "the term '2 C+' reads as 2 x 'C+'" in message, message
+        assert "must be declared in SPECIES" not in message
+
+
+def test_a_decimal_coefficient_beside_an_ion_is_reported_as_a_decimal_coefficient():
+    message = _ion_refused("A+ B", "0.5A++B => B")
+    assert message.startswith("Reaction section line 5:")
+    assert "the term '0.5A' starts with a decimal number" in message
+    assert "must be declared in SPECIES" not in message
+
+
+def test_a_side_with_no_reading_as_declared_species_and_a_stray_plus_says_so_in_one_line():
+    message = _ion_refused("A+ B", "X++B => B")
+    assert message.startswith("Reaction section line 5: no reading of the side 'X++B' uses only declared species")
+    assert "a species whose name ends in '+' must be declared in SPECIES" in message
+    assert message.isascii() and "\n" not in message
+    assert "(not declared: 'X+')" in message
+    assert "no name beside it" not in message
+
+
+@pytest.mark.parametrize(
+    "species, equation, named, not_named",
+    [
+        # A trailing `+` after a declared ion: the problem is the `+`, not a fragment of the ion.
+        ("A+ B", "A+ + => B", ["at the end of the side"], ["not declared", "'A'"]),
+        ("A+ B", "+ A+ => B", ["at the start of the side"], ["not declared", "'A'"]),
+        ("AB+ C D", "AB+ + + C => D", ["two in a row after 'AB+'"], ["not declared", "'AB'", "'C'"]),
+        # `X+` is the undeclared name, written with its trailing `+`; `A+` is declared and whole.
+        ("A+ B", "X+ + A+ => B", ["(not declared: 'X+')"], ["'X'", "'A'", "no name beside it"]),
+        ("A+ B", "UNDECL + + A+ => B", ["(not declared: 'UNDECL'", "two in a row after 'UNDECL'"], ["'UNDECL+'", "'A'"]),
+        ("A B", "A+ => B", ["(not declared: 'A+')"], ["'A'"]),
+    ],
+)
+def test_the_no_reading_message_names_what_is_wrong_and_no_fragment_of_a_declared_ion(species, equation, named, not_named):
+    message = _ion_refused(species, equation)
+    assert message.startswith("Reaction section line 5: no reading of the side")
+    assert "must be declared in SPECIES" in message and "\n" not in message
+    for text in named:
+        assert text in message, (text, message)
+    # The line echoed after `--` may hold anything; look at the part before it.
+    head = message.split(" -- ")[0]
+    for text in not_named:
+        assert text not in head, (text, message)
+
+
+def test_an_undeclared_name_beside_a_declared_ion_is_read_as_an_undeclared_name_and_the_ion_whole():
+    # The only obstacle is UNDECL, which goes on to the identity stage as an undeclared name does.
+    reactants, products = _terms("A+ B", "UNDECL + A+ => B")
+    assert reactants == [(1, "UNDECL"), (1, "A+")] and products == [(1, "B")]
+    reactants, _ = _terms("A+ B", "A+ + UNDECL => B")
+    assert reactants == [(1, "A+"), (1, "UNDECL")]
+    reactants, _ = _terms("A+ B", "A++X => B")
+    assert reactants == [(1, "A+"), (1, "X")]
+
+
+def test_a_stray_plus_beside_an_undeclared_name_is_refused_naming_the_undeclared_name():
+    message = _ion_refused("A+ B", "UNDECL + + A+ => B")
+    assert message.startswith("Reaction section line 5: no reading of the side 'UNDECL + + A+' uses only declared")
+    assert "(not declared: 'UNDECL'" in message and "must be declared in SPECIES" in message
+
+
+def test_an_ambiguous_term_that_no_reading_of_the_side_uses_does_not_refuse_the_side():
+    # `2 C` is ambiguous (2 x C or the species 2C) but the side has no reading that contains it.
+    reactants, products = _terms("C C+ 2C B", "2 C+ + B = C + B")
+    assert reactants == [(2, "C+"), (1, "B")] and products == [(1, "C"), (1, "B")]
+    reactants, products = _terms("CH2 3CH2 CH2+ E", "3 CH2+ + E = CH2 + E")
+    assert reactants == [(3, "CH2+"), (1, "E")] and products == [(1, "CH2"), (1, "E")]
+
+
+@pytest.mark.parametrize("equation", ["2 C + A+ + B => B", "A+ + 2 C => B"])
+def test_an_ambiguous_term_that_the_one_reading_of_the_side_uses_is_refused_as_ambiguous(equation):
+    message = _ion_refused("C 2C A+ B", equation)
+    assert message.startswith("Reaction section line 5:")
+    assert "the term '2 C' reads as 2 x 'C'" in message and "does not say which is meant" in message
+
+
+@pytest.mark.parametrize(
+    "species, equation, fragment",
+    [
+        ("C4H8 1C4H8 2C4H8 X", "2 C4H8 => X", "the term '2 C4H8' reads as 2 x 'C4H8'"),
+        ("CH2 2CH2 X", "2 CH2 => X", "the term '2 CH2' reads as 2 x 'CH2'"),
+    ],
+)
+@pytest.mark.parametrize("ion", ["", " H3O+"])
+def test_the_spaced_coefficient_ambiguity_reads_the_same_with_or_without_an_ion_declared(species, equation, fragment, ion):
+    message = _ion_refused(species + ion, equation)
+    assert fragment in message and message.startswith("Reaction section line 5: the term")
+
+
+@pytest.mark.parametrize(
+    "species, equation, reactants, products",
+    [
+        ("OH H2O2 H3O+", "2 OH + M = H2O2 + M", [(2, "OH")], [(1, "H2O2")]),
+        ("CH3 C2H6 H3O+", "2 CH3 (+M) = C2H6 (+M)", [(2, "CH3")], [(1, "C2H6")]),
+        ("H O2 HO2 H3O+", "H + 2 O2 = 2 HO2", [(1, "H"), (2, "O2")], [(2, "HO2")]),
+        ("A+ B C", "2 A+ + B = C", [(2, "A+"), (1, "B")], [(1, "C")]),
+        ("A+ B C", "A+ + 2 B = C", [(1, "A+"), (2, "B")], [(1, "C")]),
+        ("E AR AR+", "2 E + AR+ = AR", [(2, "E"), (1, "AR+")], [(1, "AR")]),
+        ("CH2+ E CH2", "2 CH2+ + E = CH2 + E", [(2, "CH2+"), (1, "E")], [(1, "CH2"), (1, "E")]),
+    ],
+)
+def test_coefficients_beside_ions_and_third_bodies_are_read_as_before(species, equation, reactants, products):
+    rxn = _ion_terms(species, equation)
+    assert rxn.reactants == reactants and rxn.products == products
+
+
+def test_an_undeclared_name_beside_a_plus_is_read_as_before_when_no_term_is_empty():
+    reactants, products = _terms("H2 X", "H2+X=>H2")
+    assert reactants == [(1, "H2"), (1, "X")] and products == [(1, "H2")]
+    reactants, _ = _terms("H2 A+", "H2+X=>H2")
+    assert reactants == [(1, "H2"), (1, "X")]
+
+
+@pytest.mark.parametrize("extra", ["", " S0+"])
+def test_a_side_with_hundreds_of_plus_signs_is_read_fast(extra):
+    import time
+
+    names = [f"S{i}" for i in range(301)]
+    equation = "+".join(names) + "=>S0"
+    start = time.perf_counter()
+    reactants, _ = _terms(" ".join(names) + extra, equation)
+    assert time.perf_counter() - start < 2.0
+    assert [name for _, name in reactants] == names
+
+
+def test_a_coefficient_of_zero_before_an_ion_is_still_refused():
+    message = _ion_refused("A A+ B", "0A+ + B => A")
+    assert "stoichiometric coefficient of 0" in message
+
+
+# --- a SITE or BULK header outside any section that names no section ------------------------------
+
+
+@pytest.mark.parametrize(
+    "header, tail, keyword",
+    [
+        ("BULK C(D)/3.52/", "", "BULK"),
+        ("bulk c(d)/3.52/", "", "BULK"),
+        ("BULK  C(D) /3.52/", "", "BULK"),
+        ("BULK SI(D) END", "", "BULK"),
+        ("BULK C(D) SI(D)", "END\n", "BULK"),
+        ("BULK C(D) SI(D)", "\n  \n! a comment\nEND ! done\n", "BULK"),
+        ("SITE PT(S)/1/ H(S)", "", "SITE"),
+        ("SITE PT(S) H(S)", "END\n", "SITE"),
+        ("site pt(s) h(s)", "end\n", "SITE"),
+        ("SITE PT(S) H(S) SDEN/2.7E-9/", "", "SITE"),
+        ("SITE PT(S) H(S) SDEN/2.7D-9/ BULK2/ 1e3 /", "", "SITE"),
+        ("SITE END", "", "SITE"),
+    ],
+)
+def test_a_site_or_bulk_header_that_names_no_section_is_refused_outside_any_section(header, tail, keyword):
+    text = "Surface mechanism\n" + header + "\n" + tail + _GAS_HEAD
+    message = _surface_refused(text, "Line 2", f"starts a {keyword} section of a surface mechanism")
+    assert message.startswith("Line 2:")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Site mechanism for Pt/Rh/Al2O3",
+        "Bulk gas mechanism",
+        "BULK C(D) SI(D)",
+        "SITE PT(S) H(S)",
+        "site pt(s) h(s) ! an END in a comment",
+    ],
+)
+@pytest.mark.parametrize("between", ["", "\n  \n", "! a note\n"])
+def test_a_title_that_starts_with_site_or_bulk_stays_ignored_when_no_end_comes_next(title, between):
+    text = title + "\n" + between + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+def test_a_title_with_a_number_between_slashes_is_a_header_whatever_follows():
+    _surface_refused("Site density /2.5/ mol\n" + _GAS_HEAD, "Line 1", "SITE section")
+
+
+@pytest.mark.parametrize("header", ["BULK 2C(D)/3.52/", "SITE 2PT(S)/1/", "SITE _PT(S)/1/", "bulk 2c(d) /3.52/"])
+def test_a_header_whose_name_starts_with_a_digit_or_underscore_is_refused_with_no_end_after_it(header):
+    _surface_refused(header + "\n" + _GAS_HEAD, "Line 1", "section of a surface mechanism")
+
+
+@pytest.mark.parametrize("title", ["Bulk 3/4 scale", "site 3/4/5 mm", "Site 2.5/3/ data"])
+def test_a_title_with_a_fraction_or_a_number_before_the_slash_group_is_ignored(title):
+    text = title + "\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+def test_a_slash_group_glued_to_the_one_before_it_does_not_count_as_following_a_name():
+    # `/2/` follows `a/1`, a token with a slash in it: only the first group, `/1/`, follows a name.
+    _surface_refused("Site a/1/ data\n" + _GAS_HEAD, "Line 1")
+    mech = parse_mechanism("Site 1/a/2/ data\n" + _GAS_HEAD)
+    assert mech.species_names == ["H2", "O2"]
+
+
+@pytest.mark.parametrize(
+    "title",
+    ["site measurements 1/2/2020", "Site data of 12/31/2019 and 1/1/2020", "SITE 3/4/5", "Bulk values 1.5/2.5/"],
+)
+def test_a_title_whose_slash_group_follows_a_number_not_a_name_is_ignored(title):
+    text = title + "\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+@pytest.mark.parametrize(
+    "title, keyword",
+    [
+        ("BULK MODULUS /1.0/", "BULK"),
+        ("Site of combustion END", "SITE"),
+        ("Bulk flow reactor data", "BULK"),
+    ],
+)
+def test_a_comment_less_title_that_looks_like_a_header_is_refused_and_a_comment_mark_avoids_it(title, keyword):
+    # Pinned: such a title is read as a surface header. Putting a `!` in front of it avoids that.
+    ends = "END\n" if title == "Bulk flow reactor data" else ""
+    _surface_refused(title + "\n" + ends + _GAS_HEAD, "Line 1", f"starts a {keyword} section")
+    mech = parse_mechanism("! " + title + "\n" + ends + _GAS_HEAD)
+    assert mech.species_names == ["H2", "O2"]
+
+
+def test_a_title_with_a_name_and_no_number_between_slashes_followed_by_elements_is_ignored():
+    text = "Site mechanism for Pt/Rh/Al2O3\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+def test_a_site_or_bulk_line_inside_a_section_keeps_the_rule_it_had():
+    # Inside a section the keyword with a name, a density or nothing else is read as before.
+    mech = parse_mechanism("SPECIES\nH2\nSITE PT-SDEN/1/\nO2\nEND\n")
+    assert "SITE" in mech.species_names and "PT-SDEN/1/" in mech.species_names
+    mech = parse_mechanism("SPECIES\nH2\nBULK C(D)\nO2\nEND\n")
+    assert mech.species_names == ["H2", "BULK", "C(D)", "O2"]
+
+
+# --- Chebyshev blocks: every line and the whole block must say what they hold -------------------------
+
+# The reaction is on line 5; the lines of a block start on line 6.
+_CHEB_RATE = "A <=> B  1.0 0.0 0.0"
+_T = "TCHEB/300 2500/"
+_P = "PCHEB/0.01 100/"
+
+
+def _cheb_text(*lines, tail=""):
+    return "SPECIES\nA B\nEND\nREACTIONS\n" + _CHEB_RATE + "\n" + "\n".join(lines) + "\n" + tail + "END\n"
+
+
+def _cheb(*lines):
+    return parse_mechanism(_cheb_text(*lines)).reactions[0].chebyshev
+
+
+def _cheb_refused(*lines, tail=""):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_cheb_text(*lines, tail=tail))
+    message = str(exc.value)
+    assert message.isascii(), message
+    return message
+
+
+def test_a_chebyshev_block_with_one_line_per_group_is_read():
+    cheb = _cheb(_T, _P, "CHEB/2 3/", "CHEB/1 2 3/", "CHEB/4 5 6/")
+    assert (cheb.n_temperature, cheb.n_pressure) == (2, 3)
+    assert (cheb.tmin, cheb.tmax, cheb.pmin_atm, cheb.pmax_atm) == (300.0, 2500.0, 0.01, 100.0)
+    assert cheb.coefficients == [[1.0, 2.0, 3.0], [4.0, 5.0, 6.0]]
+
+
+def test_a_chebyshev_header_and_its_coefficients_may_share_a_line():
+    cheb = _cheb(_T, _P, "CHEB/2 2 1 2 3 4/")
+    assert cheb.coefficients == [[1.0, 2.0], [3.0, 4.0]]
+
+
+@pytest.mark.parametrize("header", ["CHEB/ 2. 2.0 /", "cheb /2 2/", "CHEB  /  2.0   2  /", "CHEB / 2 +2 /"])
+def test_a_chebyshev_order_may_be_written_with_a_point_a_space_or_any_case(header):
+    cheb = _cheb(_P, header, "CHEB/1 2 3 4/", _T)
+    assert (cheb.n_temperature, cheb.n_pressure) == (2, 2)
+
+
+def test_the_groups_of_a_chebyshev_block_may_come_in_any_order_and_the_coefficients_may_be_split_anywhere():
+    cheb = _cheb("CHEB/2 2 1/", "CHEB/2 3/", "CHEB/4/", _P, _T)
+    assert cheb.coefficients == [[1.0, 2.0], [3.0, 4.0]]
+
+
+def test_two_reactions_each_carry_their_own_chebyshev_block():
+    text = (
+        "SPECIES\nA B\nEND\nREACTIONS\n"
+        + _CHEB_RATE
+        + "\n"
+        + "\n".join([_T, _P, "CHEB/1 1 5/"])
+        + "\nB <=> A  1.0 0.0 0.0\n"
+        + "\n".join(["TCHEB/400 800/", _P, "CHEB/1 2 7 8/"])
+        + "\nEND\n"
+    )
+    first, second = parse_mechanism(text).reactions
+    assert first.chebyshev.coefficients == [[5.0]] and second.chebyshev.coefficients == [[7.0, 8.0]]
+    assert second.chebyshev.tmin == 400.0
+
+
+@pytest.mark.parametrize(
+    "lines, line, fragment",
+    [
+        ([_T, _P, "CHEB/2.5 2 1 2 3 4/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 2.5 1 2 3 4/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2/"], 8, "at least 2 values"),
+        ([_T, _P, "CHEB/0 2/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 -1/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 0/"], 8, "whole number"),
+        ([_T, _P, "CHEB/2 2"], 8, "must be written"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2"], 9, "must be written"),
+        ([_T, _P, "CHEB/2 2/ extra"], 8, "must be written"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2/ 3"], 9, "must be written"),
+        ([_T, _P, "CHEB//"], 8, "no values"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/ /"], 9, "no values"),
+        ([_T, _P, "CHEB 2 2"], 8, "must be written"),
+        ([_T, "CHEB/2 2/ PCHEB/0.01 100/"], 7, "must be written"),
+        (["TCHEB/300 2500/ PCHEB/0.01 100/", "CHEB/2 2/"], 6, "must be written"),
+        (["TCHEB/300 2500 3000/", _P, "CHEB/2 2/"], 6, "exactly 2 values"),
+        (["TCHEB/300/", _P, "CHEB/2 2/"], 6, "exactly 2 values"),
+        (["TCHEB//", _P, "CHEB/2 2/"], 6, "no values"),
+        ([_T, "PCHEB/0.01 100 5/", "CHEB/2 2/"], 7, "exactly 2 values"),
+        (["TCHEB/2500 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        (["TCHEB/300 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        (["TCHEB/0 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        (["TCHEB/-5 300/", _P, "CHEB/2 2/"], 6, "0 < min < max"),
+        ([_T, "PCHEB/100 0.01/", "CHEB/2 2/"], 7, "0 < min < max"),
+        ([_T, _P, "TCHEB/400 900/", "CHEB/2 2/"], 8, "second TCHEB"),
+        ([_T, _P, "PCHEB/1 9/", "CHEB/2 2/"], 8, "second PCHEB"),
+        ([_T, _P, "CHEB/2 nan/"], 8, "'nan' is not a number"),
+        (["TCHEB/300 nan/", _P, "CHEB/2 2/"], 6, "'nan' is not a number"),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2 \u00e9/"], 9, "is not a number"),
+    ],
+)
+def test_a_chebyshev_line_that_does_not_say_what_it_holds_is_refused_at_its_line(lines, line, fragment):
+    message = _cheb_refused(*lines)
+    assert message.startswith(f"Reaction section line {line}:"), message
+    assert fragment in message, message
+
+
+@pytest.mark.parametrize(
+    "lines, fragments",
+    [
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2/"], ("line 8", "N=2", "M=2", "4 coefficients", "has 2")),
+        ([_T, _P, "CHEB/2 2/"], ("line 8", "4 coefficients", "has 0")),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2 3/", "CHEB/4 5 6/"], ("line 8", "4 coefficients", "has 6")),
+        ([_T, _P, "CHEB/2 2 1 2 3 4 5/"], ("line 8", "4 coefficients", "has 5")),
+        ([_T, _P, "CHEB/2 2/", "CHEB/1 2 3 4/", "CHEB/9/"], ("line 8", "4 coefficients", "has 5")),
+        ([_T, _P], ("TCHEB", "PCHEB", "no CHEB line")),
+        ([_T], ("TCHEB", "no CHEB line")),
+        ([_P], ("PCHEB", "no CHEB line")),
+        (["CHEB/2 2/", "CHEB/1 2 3 4/"], ("line 6", "no TCHEB", "no PCHEB")),
+        ([_P, "CHEB/2 2/", "CHEB/1 2 3 4/"], ("line 7", "no TCHEB")),
+        ([_T, "CHEB/2 2/", "CHEB/1 2 3 4/"], ("line 7", "no PCHEB")),
+    ],
+)
+def test_a_chebyshev_block_that_does_not_add_up_is_refused_naming_the_reaction_and_the_block(lines, fragments):
+    message = _cheb_refused(*lines)
+    assert message.startswith("Reaction section line 5:"), message
+    for fragment in fragments:
+        assert fragment in message, (fragment, message)
+
+
+def test_a_chebyshev_block_that_does_not_add_up_names_its_own_reaction_when_another_reaction_follows():
+    text = (
+        "SPECIES\nA B\nEND\nREACTIONS\n"
+        + _CHEB_RATE
+        + "\n"
+        + "\n".join([_T, _P, "CHEB/2 2/", "CHEB/1 2/"])
+        + "\nB <=> A  1.0 0.0 0.0\nEND\n"
+    )
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).startswith("Reaction section line 5:") and "line 8" in str(exc.value)
+
+
+def test_a_chebyshev_range_and_order_are_no_longer_filled_in_when_the_file_states_none():
+    # The default 300-2500 K and 0.001-100 atm are gone: the block is refused.
+    message = _cheb_refused("CHEB/1 1 5/")
+    assert "no TCHEB" in message and "no PCHEB" in message
+
+
+def test_a_chebyshev_message_is_ascii_whatever_the_line_holds():
+    message = _cheb_refused(_T, _P, "CHEB/2 2/ \u00e9")
+    assert message.startswith("Reaction section line 8:") and "\\xe9" in message
+
+
+# --- a comment that is wrapped by hand onto lines with no '!' of their own -----------------------------
+
+_WRAP_NOTE = (
+    "Thermo section: {count} line{s} after a '!' comment, with no '!' of {own} own and not the shape of "
+    "a card line, {were} read as {a}continuation{s} of the comment and skipped ({where})"
+)
+
+
+def _wrap_note(*numbers):
+    many = len(numbers) > 1
+    where = ("lines " if many else "line ") + ", ".join(str(n) for n in numbers)
+    return _WRAP_NOTE.format(
+        count=len(numbers),
+        s="s" if many else "",
+        own="their" if many else "its",
+        a="" if many else "a ",
+        were="were" if many else "was",
+        where=where,
+    )
+
+
+def _read_wrapped(*lines):
+    """``parse_thermo_file`` of a THERMO section made of ``lines`` (the first card line is line 3), with its notes."""
+    notes = []
+    thermo = parse_thermo_file(_thermo_text(*lines), notes=notes)
+    return thermo, notes
+
+
+def test_a_comment_wrapped_onto_a_line_with_no_comment_mark_is_skipped_and_noted():
+    thermo, notes = _read_wrapped("! He from the tables,", "fitted over a wide range of temperatures", *_HE_CARD)
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 5
+    assert notes == [_wrap_note(4)]
+
+
+def test_a_chain_of_wrapped_comment_lines_is_skipped_and_noted_once():
+    thermo, notes = _read_wrapped(
+        "! He from the tables,", "fitted over a wide range", "of temperatures and then", "checked twice", *_HE_CARD
+    )
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 7
+    assert notes == [_wrap_note(4, 5, 6)]
+
+
+def test_a_wrapped_line_after_a_card_line_that_ends_in_a_comment_is_skipped():
+    commented = (*_HE_CARD[:3], _HE_CARD[3] + " ! the fit of the reference")
+    thermo, notes = _read_wrapped(*commented, "which was repeated for the argon card", _first_line(name="Ar"), *_coefficient_lines())
+    assert list(thermo) == ["He", "Ar"] and thermo["Ar"].line_no == 8
+    assert notes == [_wrap_note(7)]
+
+
+def test_a_wrapped_line_among_the_leading_lines_before_the_default_temperatures_is_skipped():
+    text = "THERMO ALL\n! the default temperatures\nfollow on the next line\n   300.000  1000.000  5000.000\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    notes = []
+    thermo = parse_thermo_file(text, notes=notes)
+    assert list(thermo) == ["He"] and notes == [_wrap_note(3)]
+
+
+def test_a_thermo_file_without_a_header_skips_a_wrapped_line_too():
+    notes = []
+    text = "! He from the tables,\nfitted over a wide range\n" + "\n".join(_HE_CARD) + "\n"
+    thermo = parse_thermo_file(text, notes=notes)
+    assert list(thermo) == ["He"] and notes == [_wrap_note(2)]
+
+
+def test_a_wrapped_line_is_skipped_without_a_notes_list():
+    assert list(parse_thermo_file(_thermo_text("! note", "continued here", *_HE_CARD))) == ["He"]
+
+
+def test_a_mechanism_reports_the_skipped_lines_in_parse_warnings():
+    text = (
+        "SPECIES\nHe\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n! He from the tables,\n"
+        "fitted over a wide range\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    )
+    mech = parse_mechanism(text)
+    assert list(mech.thermo) == ["He"]
+    assert mech.parse_warnings == [_wrap_note(7)]
+
+
+def test_a_mechanism_with_no_wrapped_line_has_no_parse_warnings(mech):
+    assert mech.parse_warnings == []
+
+
+def test_the_separate_thermo_text_of_parse_mechanism_adds_its_skipped_lines_to_parse_warnings():
+    thermo_text = "THERMO ALL\n   300.000  1000.000  5000.000\n! note\ncontinued here\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    mech = parse_mechanism("SPECIES\nHe\nEND\n", thermo_text=thermo_text)
+    assert list(mech.thermo) == ["He"] and mech.parse_warnings == [_wrap_note(4)]
+
+
+def test_a_note_shows_at_most_ten_line_numbers():
+    wrapped = [f"words {n} of the wrapped comment" for n in range(13)]
+    thermo, notes = _read_wrapped("! a long comment", *wrapped, *_HE_CARD)
+    assert list(thermo) == ["He"]
+    (note,) = notes
+    assert "13 lines after a '!' comment" in note
+    assert "(lines 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, and 3 more)" in note
+    assert note.isascii()
+
+
+def test_a_line_after_a_blank_line_that_follows_a_comment_is_still_refused():
+    _unreadable(
+        _thermo_text("! He from the tables,", "", "fitted over a wide range", *_HE_CARD),
+        "Thermo section line 5",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+def test_a_line_after_a_card_line_with_no_comment_is_still_refused():
+    _unreadable(
+        _thermo_text(*_HE_CARD, "fitted over a wide range", _first_line(name="Ar"), *_coefficient_lines()),
+        "Thermo section line 7",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+def test_a_line_after_the_thermo_header_comment_is_not_taken_for_a_continuation():
+    text = "THERMO ALL ! the section\nfitted over a wide range\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    _unreadable(text, "Thermo section line 2")
+
+
+def test_a_line_that_has_a_comment_of_its_own_is_not_taken_for_a_continuation():
+    _unreadable(
+        _thermo_text("! He from the tables,", "fitted over a wide range ! and more", *_HE_CARD),
+        "Thermo section line 4",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "fitted over a wide range 1",
+        "the fit of the second range 4",
+        "the number of the card is 2",
+        "He                      He  1",
+        "Compiled by hand in the lab and checked & rechecked",
+        "ALL",
+        " 1.0 2.0 3.0",
+        "300 1000 5000 and so on",
+        "1.0E+00-2.0E+00 and then",
+        "x" * 79 + " 1" + "y" * 10 + "1",
+    ],
+)
+def test_a_line_that_could_be_a_line_of_a_card_after_a_comment_is_refused_not_skipped(line):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_thermo_file(_thermo_text("! He from the tables,", line, *_HE_CARD))
+    assert str(exc.value).isascii() and "Thermo section line" in str(exc.value)
+
+
+def test_a_composition_bearing_line_with_no_temperatures_after_a_comment_is_refused():
+    line = _first_line(name="Ar")[:45]
+    _unreadable(
+        _thermo_text("! the argon card", line, _first_line(name="Ar"), *_coefficient_lines()),
+        "Thermo section line 4",
+        "is not the first line of a NASA-7 card",
+    )
+
+
+def test_a_first_line_with_two_temperatures_after_a_comment_is_a_card_and_is_read():
+    thermo, notes = _read_wrapped("! the argon card", _first_line(name="Ar"), *_coefficient_lines())
+    assert list(thermo) == ["Ar"] and notes == []
+
+
+def test_a_bad_first_line_after_a_comment_is_refused_at_its_own_line():
+    bad = _first_line(name="Ar", temps="   300.000  3000.000 5000.00")  # common above high
+    _unreadable(
+        _thermo_text("! the argon card", bad, *_coefficient_lines()),
+        "Thermo section line 4",
+        "'Ar'",
+        "not in order",
+    )
+
+
+def test_a_prose_line_inside_a_card_after_a_comment_is_still_refused_at_its_line():
+    card = list(_HE_CARD)
+    card[1:1] = ["! a note in the card", "prose that interrupts the card"]
+    _unreadable(
+        _thermo_text(*card),
+        "Thermo section line 5",
+        "interrupts the NASA-7 card for 'He' that starts on line 3",
+    )
+
+
+def test_an_indexed_extra_line_after_a_skipped_continuation_names_the_card_before_it():
+    extra = " 1.0 2.0 3.0 4.0 5.0".ljust(79) + "2"
+    _unreadable(
+        _thermo_text(*_HE_CARD, "! a note", "continued here", extra, _first_line(name="Ar"), *_coefficient_lines()),
+        "Thermo section line 9",
+        "carries card index 2 where a new card starts",
+        "the NASA-7 card for 'He' that starts on line 3",
+    )
+
+
+def test_a_second_card_after_a_skipped_continuation_is_read_with_the_right_card_for_a_later_extra_line():
+    extra = " 1.0 2.0 3.0 4.0 5.0".ljust(79) + "2"
+    _unreadable(
+        _thermo_text(
+            *_HE_CARD, "! a note", "continued here", _first_line(name="Ar"), *_coefficient_lines(), extra
+        ),
+        "the NASA-7 card for 'Ar' that starts on line 9",
+    )
+
+
+def test_ordinary_english_prose_with_an_element_like_token_in_the_composition_columns_is_refused():
+    # Columns 25-29 hold "He  2": read as a composition, so the line may be a card line and is not skipped.
+    line = "Values from the book".ljust(24) + "He  2 and more words"
+    assert line[24:29] == "He  2"
+    message = _unreadable(
+        _thermo_text("! see the book", line, *_HE_CARD), "Thermo section line 4", "is not the first line of a NASA-7 card"
+    )
+    assert "no low temperature" in message
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        "Data from the NIST-JANAF tables, fitted by Arkane",
+        "see the Burcat database entry for the details of the fit",
+        "valid for 300-1000 K, accuracy within 2 percent",
+        "Heat of formation taken from Ruscic ATcT version 1.122",
+        "Cp from experiment and a correction of 1.5 kcal/mol applied",
+        "This species is the ground state triplet O2 at 298 K",
+        "calculated at CBS-QB3 level with 1 hindered rotor included",
+        "from GRI-Mech 3.0, modified by Smith et al.",
+        "the radical formed by H abstraction from CH4 in the first step of the chain",
+        "Fit refit on 2024 data for temperatures between 200 and 6000 K",
+    ],
+)
+def test_plausible_wrapped_comment_sentences_are_skipped(sentence):
+    thermo, notes = _read_wrapped("! comment", sentence, *_HE_CARD)
+    assert list(thermo) == ["He"] and notes == [_wrap_note(4)]
+
+
+def test_a_plausible_wrapped_sentence_that_ends_in_a_lone_digit_is_refused():
+    # The last token 1 is a card index as far as the reader can tell: the line is refused, not skipped.
+    _unreadable(
+        _thermo_text("! comment", "Estimated by group additivity, see J. Phys. Chem. A 2004, 108, 1", *_HE_CARD),
+        "Thermo section line 4",
+        "is not the first line of a NASA-7 card",
+    )

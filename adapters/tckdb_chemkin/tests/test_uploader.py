@@ -308,7 +308,7 @@ def test_a_kinetics_key_error_names_the_line_and_the_equation():
     with pytest.raises(ValueError) as caught:
         upload_payloads(built, client=None, mechanism_id="m" * 190, dry_run=True)
     message = str(caught.value)
-    assert "kinetics record 1" in message and "line 5" in message and "H+C3H4 <=> CH3+C2H2" in message
+    assert "kinetics record 1" in message and "line 5" in message and "H + C3H4 <=> CH3 + C2H2" in message
 
 
 def test_long_reaction_keys_fit_the_limit():

@@ -197,6 +197,9 @@ class Mechanism:
     :param transport: Species name -> transport entry (from tran.dat if given).
     :param ea_units: Ea-units token from the REACTIONS header (e.g. ``CAL/MOLE``).
     :param a_conc_basis: ``MOLES`` or ``MOLECULES`` from the REACTIONS header.
+    :param parse_warnings: Notes about what the parser read in a way the file does not state
+        outright (for example thermo lines read as the continuation of a ``!`` comment); the
+        payload builder reports them with its other warnings.
     """
 
     elements: list[str] = field(default_factory=list)
@@ -206,6 +209,7 @@ class Mechanism:
     transport: dict[str, TransportEntry] = field(default_factory=dict)
     ea_units: str = "CAL/MOLE"
     a_conc_basis: str = "MOLES"
+    parse_warnings: list[str] = field(default_factory=list)
 
     @property
     def species_names(self) -> list[str]:

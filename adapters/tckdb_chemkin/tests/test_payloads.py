@@ -589,3 +589,19 @@ def test_a_backslash_in_a_drawing_is_not_doubled_and_non_ascii_is_escaped():
     assert "C\\\\C" not in warning
     assert warning.isascii()
     assert ascii(label) in warning
+
+
+def test_a_comment_wrapped_in_the_thermo_section_is_reported_in_the_payload_warnings():
+    text = (
+        "SPECIES\nHe\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n! He from the tables,\n"
+        "fitted over a wide range\n"
+        "He                      He  1               G   200.000  6000.000 1000.00      1\n"
+        " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2\n"
+        "-7.45375000E+02 9.28724000E-01 2.50000000E+00 0.00000000E+00 0.00000000E+00    3\n"
+        " 0.00000000E+00 0.00000000E+00-7.45375000E+02 9.28724000E-01                   4\n"
+        "END\n"
+    )
+    mech = parse_mechanism(text)
+    built = build_all_payloads(mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental"))
+    assert mech.parse_warnings and mech.parse_warnings[0] in built.warnings
+    assert "continuation of the comment and skipped (line 7)" in mech.parse_warnings[0]

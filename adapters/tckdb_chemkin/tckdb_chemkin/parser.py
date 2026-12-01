@@ -15,6 +15,7 @@ characters is read too (see ``_first_line_layouts``).
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 
@@ -69,17 +70,46 @@ _SURFACE_HEADER_TAIL_RE = re.compile(r"\s+(?:/[^/]*/|SDEN(?![A-Za-z0-9_]))", re.
 # exponent letter and signs), whether or not the reader takes them for numbers: the shape of a list of
 # collider efficiencies. A value such as ``PT`` (``SITE/PT/SDEN/2.7E-9/``) is not written like a number.
 _EFFICIENCY_SHAPE_RE = re.compile(r"(?:\s*[^\s/]+\s*/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/)+\s*")
+# A slash group whose content is written like a number (``BULK C(D)/3.52/``, ``SITE PT(S)/1/``): the density
+# of a site or a bulk phase. A title such as ``Site mechanism for Pt/Rh/Al2O3`` has no such group.
+_NUMBER_GROUP_RE = re.compile(r"(?=(/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/))")
 
 
-def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
+def _has_a_named_number_group(rest: str) -> bool:
+    """True when ``rest`` holds a slash group written like a number whose preceding token is a name.
+
+    The token glued to the opening slash, or the one before it when only blanks sit between, must
+    be a name: it is not written as a number (``C(D)/3.52/``, ``2C(D)/3.52/``, ``_PT(S)/1/`` and
+    ``SDEN/2.7E-9/`` count; ``1/2/2020``, where ``/2/`` follows the number ``1``, does not) and
+    holds no slash (a group glued to the one before it does not count).
+    """
+    for match in _NUMBER_GROUP_RE.finditer(rest):
+        tokens = rest[: match.start()].split()
+        if not tokens or "/" in tokens[-1]:
+            continue
+        try:
+            _number(tokens[-1])
+        except _BadNumber:
+            return True
+    return False
+
+
+def _surface_section_keyword(stripped: str, current: str | None, end_follows: bool = False) -> str | None:
     """``SITE`` or ``BULK`` when ``stripped`` (a line without its comment) is the header of that section.
 
     The first word, up to a blank or a slash and in any case, must be the keyword. Where no
     section is open the line is a header when the keyword stands alone, or is followed directly
     by a name between slashes (``SITE/PT_SURFACE/``: a closing slash is required, so ``Bulk/gas
-    mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. Anything else
-    that starts with the word (a title line such as ``Site mechanism for H2``) is not a header and
-    is ignored, as any line outside a section is.
+    mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. A line that
+    names no section is a header too when it carries a slash group written like a number
+    whose token before the opening slash is a name, not a number (``BULK C(D)/3.52/``,
+    ``SITE PT(S) H(S) SDEN/2.7E-9/``), or when its last word is ``END``
+    (``BULK SI(D) END``), or when ``end_follows`` is true: the first later line whose first word
+    is ``END``, a section keyword, ``SITE`` or ``BULK`` is an ``END`` (``BULK C(D) SI(D)`` and an
+    ``END`` line after it), as a list of site or bulk species ends in CHEMKIN's surface input.
+    Anything else that starts with the word (a title line such as ``Site mechanism for H2`` or
+    ``Site mechanism for Pt/Rh/Al2O3``, or ``site measurements 1/2/2020``) is not a header and is ignored, as any line outside a
+    section is.
 
     Inside an open section the keyword alone stays what it was: a species named ``SITE`` in a
     SPECIES section, or a card, reaction or efficiency list that starts with the name. There a
@@ -98,7 +128,9 @@ def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
         return word if current is None else None
     named = _SURFACE_NAME_RE.match(rest) is not None or _SURFACE_HEADER_TAIL_RE.match(rest) is not None
     if current is None:
-        return word if named else None
+        if named or end_follows or _has_a_named_number_group(rest) or rest.split()[-1].upper() == "END":
+            return word
+        return None
     if not (named or _SITE_DENSITY_RE.search(stripped)):
         return None
     if current == "REACTIONS" and (
@@ -187,6 +219,20 @@ def _split_blocks(
     header_no = 0
     body: list[tuple[int, str]] = []
 
+    # end_follows[i]: the first later line whose first word is END, a section keyword, SITE or BULK
+    # is an END line (one backward pass; blank lines and comments are not lines of interest).
+    end_follows = [False] * (len(lines) + 1)
+    next_is_end = False
+    for i in range(len(lines), 0, -1):
+        end_follows[i] = next_is_end
+        words = _strip_comment(lines[i - 1])[0].split()
+        if words:
+            word = words[0].upper()
+            if word == "END":
+                next_is_end = True
+            elif word in _BLOCK_STARTS or re.split(r"[\s/]", words[0], maxsplit=1)[0].upper() in _SURFACE_SECTIONS:
+                next_is_end = False
+
     def flush() -> None:
         nonlocal current, body, header_no
         if current is not None:
@@ -203,7 +249,7 @@ def _split_blocks(
 
         first = stripped.split()[0].upper()
         if surface_headers:
-            surface = _surface_section_keyword(stripped, current)
+            surface = _surface_section_keyword(stripped, current, end_follows[i])
             if surface is not None:
                 raise ChemkinParseError(
                     f"Line {i}: {_show(stripped)} starts a {surface} section of a surface mechanism; "
@@ -852,9 +898,53 @@ def _refuse_a_coefficient_line_at_a_card_start(cards: list[tuple[int, str]], i: 
     )
 
 
+def _could_be_a_card_line(text: str) -> bool:
+    """True when ``text`` (a line without its comment) has the shape of a line of a NASA-7 card, or of the
+    lines that lead up to one.
+
+    A line that follows a ``!`` comment is read as a continuation of that comment (a comment wrapped by
+    hand) only when this is false. It is true when any of these holds:
+
+    * the line states a card index: column 80 holds a digit 1-4 after a blank (:func:`_card_index`), or its
+      last token is a lone digit 1-4, or it is longer than 80 columns and ends in ``1`` (a first line
+      shifted by a long name);
+    * at least half of its tokens (numbers written without a blank between them counted apart) are
+      numbers, numeric-looking tokens or non-finite words: a coefficient line, or a line of temperatures;
+    * columns 46-55 and 56-65 both hold a number: the low and high temperature of a first line;
+    * its composition columns (25-44 and 74-78) hold an element (:func:`_read_composition`);
+    * it holds ``&`` (a composition continued on the next line) or is ``ALL``.
+
+    Ordinary prose is none of these, but a sentence that happens to put digits and letters in the
+    composition columns, or ends in a lone ``1``-``4``, is taken for a card line and refused.
+    """
+    body = text.rstrip()
+    tokens = body.split()
+    if not tokens:
+        return False
+    if _card_index(text) is not None or (len(tokens[-1]) == 1 and tokens[-1] in "1234"):
+        return True
+    if len(body) > 80 and body.endswith("1"):
+        return True
+    parts = [part for tok in tokens for part in _split_glued(tok)]
+    numeric = sum(
+        1
+        for part in parts
+        if _NUMBER_RE.fullmatch(part) or _looks_like_a_number(part) or part.lower() in _NON_FINITE_WORDS
+    )
+    if 2 * numeric >= len(parts):
+        return True
+    if all(_NUMBER_RE.fullmatch(field.strip()) for field in (text[45:55], text[55:65])):
+        return True
+    if _read_composition(text)[0]:
+        return True
+    return "&" in text or body.upper() == "ALL"
+
+
 def _parse_thermo_block(
     body: list[tuple[int, str]],
     header_no: int | None = None,
+    commented: frozenset[int] = frozenset(),
+    notes: list[str] | None = None,
 ) -> dict[str, ThermoEntry]:
     """Parse a THERMO section body into name -> ThermoEntry.
 
@@ -883,8 +973,36 @@ def _parse_thermo_block(
     must state the same thing (phase letters compared without regard to case, as the payload
     maps them); the first card is the one kept. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
     section line N``) and, where it is known, the species.
+
+    A comment wrapped by hand onto a line with no ``!`` of its own is skipped, in one place only:
+    where a card's first line is expected (before the card, between two cards, or among the
+    leading lines before the default temperatures). A row there is skipped when the physical line
+    before it (``no - 1``) holds a ``!`` (``commented`` is the set of such line numbers) or was itself
+    skipped, that line is not the ``THERMO`` header, the row holds no ``!`` of its own, and
+    :func:`_could_be_a_card_line` is false. Anything inside a card, after a blank line or after a
+    card line with no comment is read as before. The skipped lines are listed in one note appended
+    to ``notes`` when it is given.
     """
     rows = [(no, text) for no, text in body if text.strip()]
+    skipped: list[int] = []
+    skipped_set: set[int] = set()
+
+    def skip_continuations(position: int) -> None:
+        """Remove the rows at ``position`` that continue a comment (see the docstring above)."""
+        while position < len(rows):
+            no, text = rows[position]
+            before = no - 1
+            if (
+                before == header_no
+                or no in commented
+                or not (before in commented or before in skipped_set)
+                or _could_be_a_card_line(text)
+            ):
+                return
+            skipped.append(no)
+            skipped_set.add(no)
+            del rows[position]
+
     default_common: float | None = None
     found_default = False
     if header_no is not None and rows and rows[0][0] == header_no:
@@ -897,8 +1015,10 @@ def _parse_thermo_block(
             found_default = True
         elif tokens:
             rows.insert(0, (hno, " ".join(tokens)))
+    skip_continuations(0)
     if not found_default and rows and rows[0][1].strip().upper() == "ALL":
         rows.pop(0)
+        skip_continuations(0)
     if not found_default and rows and _default_candidate(rows[0][1].split()):
         default_common = _read_default_temperatures(*rows.pop(0))
 
@@ -907,6 +1027,9 @@ def _parse_thermo_block(
     previous_name = ""
     i = 0
     while i < len(cards):
+        skip_continuations(i)
+        if i >= len(cards):
+            break
         no, line1 = cards[i]
         if i >= 4:
             _refuse_a_coefficient_line_at_a_card_start(cards, i, previous_name)
@@ -972,7 +1095,23 @@ def _parse_thermo_block(
         )
         previous_name = name
         i += 4
+    if skipped and notes is not None:
+        notes.append(_skipped_note(skipped))
     return entries
+
+
+def _skipped_note(numbers: list[int]) -> str:
+    """The note about the lines of a THERMO section that were read as the continuation of a comment."""
+    many = len(numbers) > 1
+    shown = ", ".join(str(n) for n in numbers[:10])
+    if len(numbers) > 10:
+        shown += f", and {len(numbers) - 10} more"
+    return (
+        f"Thermo section: {len(numbers)} line{'s' if many else ''} after a '!' comment, with no '!' of "
+        f"{'their' if many else 'its'} own and not the shape of a card line, {'were' if many else 'was'} read as "
+        f"{'' if many else 'a '}continuation{'s' if many else ''} of the comment and skipped "
+        f"({'lines' if many else 'line'} {shown})"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -980,7 +1119,7 @@ def _parse_thermo_block(
 # ---------------------------------------------------------------------------
 
 _ARROW_RE = re.compile(r"<=>|=>|<=|=")
-_FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+)\s*\)")
+_FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+\+*)\s*\)")
 _SLASH_TOKEN_RE = re.compile(r"[^/]+")
 
 
@@ -1012,6 +1151,10 @@ def _coefficient(digits: str) -> int:
 
 class _TermError(ChemkinParseError):
     """A reaction term that cannot be read; the caller adds the line number and text."""
+
+
+class _AmbiguousTermError(_TermError):
+    """A term that reads two ways (a coefficient and a name, or the joined name) and does not say which."""
 
 
 def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
@@ -1071,7 +1214,7 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
     if spaced:
         digits, name = spaced.group(1), spaced.group(2)
         if digits + name in declared:
-            raise _TermError(
+            raise _AmbiguousTermError(
                 f"the term {ascii(tok)} reads as {digits.lstrip('0') or '0'} x {ascii(name)} or, with the "
                 "space removed as Cantera and RMG read it, as the declared species "
                 f"{ascii(digits + name)}; the file does not say which is meant"
@@ -1082,10 +1225,227 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
     return 1, tok
 
 
+@functools.lru_cache(maxsize=8)
+def _max_plus_in_a_name(declared: frozenset[str]) -> int:
+    """The largest number of ``+`` characters in any declared species name."""
+    return max((name.count("+") for name in declared), default=0)
+
+
+_DECLARED, _AMBIGUOUS, _UNDECLARED = 0, 1, 2
+
+
+def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
+    """The side has a ``+`` with no name beside it and no reading of it uses only declared species.
+
+    The message says what is wrong, reading the side with the declared names that contain a ``+``
+    taken whole (longest first), so that it never names a fragment of a declared ion. A name that
+    is not declared is named as written, with the ``+`` that touches it when that ``+`` has no name
+    after it (``X++B`` has the undeclared name ``X+``); a ``+`` with nothing beside it is placed
+    (at the start or the end of the side, or two in a row after a name).
+    """
+    pieces = side.split("+")
+    count = len(pieces)
+    q = _max_plus_in_a_name(declared)
+
+    def declared_term(term: str) -> bool:
+        found = _candidate(term, declared, [])
+        return found is not None and found[0] in (_DECLARED, _AMBIGUOUS)
+
+    # items: (kind, text, glued): kind is "decl", "undecl" or "empty"; glued says that no blank
+    # follows the text before the next ``+``.
+    items: list[tuple[str, str, bool]] = []
+    i = 0
+    while i < count:
+        for j in range(min(count, i + q + 1), i + 1, -1):
+            term = "+".join(pieces[i:j]).strip()
+            if term and declared_term(term):
+                items.append(("decl", term, False))
+                i = j
+                break
+        else:
+            text = pieces[i].strip()
+            if not text:
+                items.append(("empty", "", False))
+            else:
+                glued = not pieces[i][-1:].isspace()
+                items.append(("decl" if declared_term(text) else "undecl", text, glued))
+            i += 1
+    undeclared: list[str] = []
+    recognised: list[str] = []
+    empties: list[str] = []
+    previous = ""
+    k = 0
+    # the index of the first piece of each item, to place an empty term
+    starts = []
+    position = 0
+    for kind, text, _glued in items:
+        starts.append(position)
+        position += text.count("+") + 1 if kind != "empty" else 1
+    while k < len(items):
+        kind, text, glued = items[k]
+        if kind == "empty":
+            if starts[k] == 0:
+                empties.append("at the start of the side")
+            elif starts[k] == count - 1:
+                empties.append("at the end of the side")
+            else:
+                empties.append(f"two in a row after {ascii(previous)}" if previous else "two in a row")
+        else:
+            previous = text
+            if glued and k + 1 < len(items) and items[k + 1][0] == "empty":
+                # `X++B`: the name is `X+`, written as it is, and it is not declared.
+                undeclared.append(text + "+")
+                previous = text + "+"
+                k += 1
+            elif kind == "undecl":
+                undeclared.append(text)
+            else:
+                recognised.append(text)
+        k += 1
+    parts = []
+    if undeclared:
+        parts.append("not declared: " + ", ".join(ascii(name) for name in undeclared[:5]) + (", ..." if len(undeclared) > 5 else ""))
+    if empties:
+        parts.append("a '+' with no name beside it " + ", ".join(empties[:5]))
+    if not parts:
+        parts.append("declared names recognised in it: " + (", ".join(ascii(name) for name in recognised[:5]) or "none"))
+    return _TermError(
+        f"no reading of the side {ascii(side.strip())} uses only declared species ({'; '.join(parts)}); "
+        "a species whose name ends in '+' must be declared in SPECIES"
+    )
+
+
+def _candidate(term: str, declared: frozenset[str], reasons: list[_TermError]) -> tuple[int, _TermError | None] | None:
+    """How ``term`` can take part in a reading of a side, or None when it cannot.
+
+    ``(_DECLARED, None)``: :func:`_split_term` reads it as a declared species (with or without a
+    coefficient) or a third body. ``(_AMBIGUOUS, error)``: it is refused as ambiguous (the coefficient
+    and name of a spaced term, or the joined name); a reading that uses it is refused with that
+    error. ``(_UNDECLARED, None)``: it reads as a name that is not declared. Any other refusal
+    means the term is not a candidate, and the error is kept in ``reasons``.
+    """
+    try:
+        _coeff, name = _split_term(term, declared)
+    except _AmbiguousTermError as exc:
+        return _AMBIGUOUS, exc
+    except _TermError as exc:
+        reasons.append(exc)
+        return None
+    if name in declared or name in ("M", "m"):
+        return _DECLARED, None
+    return _UNDECLARED, None
+
+
+def _count_readings(edges: dict, count: int, q: int, allow_undeclared: bool) -> tuple[int, list]:
+    """The full segmentations of ``count`` pieces over ``edges``: ``(number up to 2, up to 2 readings)``.
+
+    ``edges[(i, j)]`` is ``(term, kind, error)`` for the term made of pieces ``i`` to ``j - 1``. A reading is
+    a linked list ``(previous reading, term, error)``, so none is copied. An undeclared name is an edge
+    only when ``allow_undeclared`` and it is one piece. The longest term is tried first, so that a
+    reading with an ion name is listed before one without.
+    """
+    ways = [0] * (count + 1)
+    readings: list[list] = [[] for _ in range(count + 1)]
+    ways[0], readings[0] = 1, [None]
+    for j in range(1, count + 1):
+        for i in range(j - 1, max(-1, j - q - 2), -1):
+            edge = edges.get((i, j))
+            if ways[i] == 0 or edge is None:
+                continue
+            term, kind, error = edge
+            if kind == _UNDECLARED and not (allow_undeclared and j - i == 1):
+                continue
+            ways[j] = min(2, ways[j] + ways[i])
+            for previous in readings[i]:
+                if len(readings[j]) < 2:
+                    readings[j].append((previous, term, error))
+    return ways[count], readings[count]
+
+
+def _unwind(node) -> list[tuple[str, _TermError | None]]:
+    """The ``(term, error)`` pairs of a reading, in the order written."""
+    walk = []
+    while node is not None:
+        node, term, error = node
+        walk.append((term, error))
+    return walk[::-1]
+
+
+def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
+    """The ``+``-separated terms of one side of a reaction, each stripped and non-empty.
+
+    A name may contain ``+`` (``CH+``, ``H3O+``), so a ``+`` is a separator only where the
+    declared names say so. The side is cut at ``+`` characters only. A term is a candidate when
+    it is non-empty after stripping and :func:`_split_term` reads it as a declared species or ``M``,
+    or refuses it as ambiguous (see :func:`_candidate`). The full segmentations of the side into
+    candidate terms are counted (up to 2, keeping 2 readings) by dynamic programming over the ``+``
+    positions, a term spanning at most ``q + 1`` of the pieces between them where ``q`` is the
+    largest number of ``+`` in a declared name:
+
+    * a candidate that no full reading uses does not matter, even an ambiguous one;
+    * a reading that uses an ambiguous term refuses the side with that term's own message, whether
+      it is the only reading or one of several (the first ambiguous term of the first such reading
+      is reported);
+    * exactly one reading, with no ambiguous term: that one is used;
+    * more than one reading, none with an ambiguous term: the file does not say which is meant, and
+      the side is refused naming two readings;
+    * none: when a candidate term was refused for a specific reason (a decimal coefficient), that
+      reason is reported. Otherwise the side is read as it always was, at every ``+``, and
+      undeclared names go on. When that split has an empty term (a ``+`` with no name beside it) it
+      is refused instead, unless there is exactly one reading in which a declared name that
+      contains ``+`` is kept whole and every other term is one piece: the other pieces are then
+      undeclared names, which go on to the identity stage.
+
+    When no declared name contains a ``+`` the only reading is the split at every ``+``.
+    """
+    pieces = side.split("+")
+    plain = [piece.strip() for piece in pieces]
+    q = _max_plus_in_a_name(declared)
+    has_empty_term = len(pieces) > 1 and not all(plain)
+    if q > 0 and len(pieces) > 1:
+        count = len(pieces)
+        reasons: list[_TermError] = []
+        edges: dict[tuple[int, int], tuple[str, int, _TermError | None]] = {}
+        for j in range(1, count + 1):
+            for i in range(j - 1, max(-1, j - q - 2), -1):
+                term = "+".join(pieces[i:j]).strip()
+                found = _candidate(term, declared, reasons) if term else None
+                if found is not None:
+                    edges[(i, j)] = (term, found[0], found[1])
+        ways, found_readings = _count_readings(edges, count, q, False)
+        if ways:
+            walks = [_unwind(node) for node in found_readings]
+            for walk in walks:
+                for _term, error in walk:
+                    if error is not None:
+                        raise error
+            if ways == 1:
+                return [term for term, _error in walks[0]]
+            shown = [" + ".join(ascii(term) for term, _error in walk) for walk in walks]
+            raise _TermError(
+                f"the side {ascii(side.strip())} can be read in more than one way as declared species "
+                f"({'; '.join(shown)}); the file does not say which is meant"
+            )
+        if reasons:
+            raise reasons[0]
+        if has_empty_term:
+            ways, found_readings = _count_readings(edges, count, q, True)
+            if ways == 1:
+                walk = _unwind(found_readings[0])
+                for _term, error in walk:
+                    if error is not None:
+                        raise error
+                return [term for term, _error in walk]
+    if has_empty_term:
+        raise _no_reading_error(side, declared)
+    return [tok for tok in plain if tok]
+
+
 def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple[int, str]]:
     """Split one side of a reaction into ``(coefficient, species)`` pairs.
 
-    Each ``+``-separated term is read by :func:`_split_term` against the declared
+    Each term (see :func:`_segment_side`: a ``+`` separates two terms unless the declared
+    names make it part of one) is read by :func:`_split_term` against the declared
     species names. A bare ``M`` term is left in place here; the caller strips it.
 
     :raises _TermError: when a term has a stoichiometric coefficient of 0 or above
@@ -1094,10 +1454,7 @@ def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple
         takes part more than ``_MAX_COEFFICIENT`` times.
     """
     out: list[tuple[int, str]] = []
-    for term in re.split(r"\+", side):
-        tok = term.strip()
-        if not tok:
-            continue
+    for tok in _segment_side(side, declared):
         coeff, name = _split_term(tok, declared)
         if coeff == 0:
             raise _TermError(
@@ -1329,7 +1686,7 @@ def _parse_reactions_block(
                 )
                 continue
             if kw in ("CHEB", "TCHEB", "PCHEB"):
-                cheb_state = _accumulate_cheb(cheb_state, kw, text)
+                cheb_state = _accumulate_cheb(cheb_state, kw, text, no)
                 continue
 
             # No recognised keyword and contains '/' -> collider efficiency list.
@@ -1352,38 +1709,109 @@ def _parse_reactions_block(
     return reactions, ea_units, a_basis
 
 
-def _accumulate_cheb(state: dict | None, kw: str, text: str) -> dict:
+def _cheb_error(no: int, text: str, message: str) -> ChemkinParseError:
+    return ChemkinParseError(f"Reaction section line {no}: {message} -- {_show(text.strip())}")
+
+
+def _cheb_values(kw: str, no: int, text: str) -> list[float]:
+    """The numbers of a ``TCHEB``, ``PCHEB`` or ``CHEB`` line, which is ``KW/ values /`` and nothing else.
+
+    The keyword, an optional blank, a slash, the values, a slash and the end of the line: a line
+    that has no closing slash, or holds text after it (another group on the same line, for
+    one), is refused rather than read in part. At least one value is required, and each is read
+    by :func:`_number`.
+    """
+    match = re.fullmatch(rf"{kw}\s*/([^/]*)/", text.strip(), re.IGNORECASE)
+    if match is None:
+        raise _cheb_error(
+            no, text, f"a {kw} line must be written {kw}/ values / with nothing else on the line"
+        )
+    values = [_number(tok) for tok in match.group(1).split()]
+    if not values:
+        raise _cheb_error(no, text, f"the {kw} line has no values")
+    return values
+
+
+def _accumulate_cheb(state: dict | None, kw: str, text: str, no: int) -> dict:
+    """Add one ``TCHEB``, ``PCHEB`` or ``CHEB`` line (line ``no``) to the block of a reaction.
+
+    A line is refused here when it is the only one at fault: a ``TCHEB`` or ``PCHEB`` must hold
+    exactly 2 values with 0 < min < max, and a reaction may state each once; the first ``CHEB``
+    line must hold at least 2 values, N and M, both whole numbers of at least 1. What only the
+    whole block can say (the count of coefficients, a missing keyword) is refused by
+    :func:`_finalize_cheb`.
+    """
     if state is None:
-        state = {"tmin": None, "tmax": None, "pmin": None, "pmax": None,
-                 "n_t": None, "n_p": None, "coeffs": []}
-    vals = _slash_floats(text)
-    if kw == "TCHEB":
-        state["tmin"], state["tmax"] = vals[0], vals[1]
-    elif kw == "PCHEB":
-        state["pmin"], state["pmax"] = vals[0], vals[1]
-    else:  # CHEB
-        if state["n_t"] is None and len(vals) >= 2 and float(vals[0]).is_integer():
-            state["n_t"] = int(vals[0])
-            state["n_p"] = int(vals[1])
-            state["coeffs"].extend(vals[2:])
+        state = {"tmin": None, "tmax": None, "pmin": None, "pmax": None, "n_t": None, "n_p": None,
+                 "coeffs": [], "t_line": None, "p_line": None, "cheb_line": None}
+    vals = _cheb_values(kw, no, text)
+    if kw in ("TCHEB", "PCHEB"):
+        key = "t_line" if kw == "TCHEB" else "p_line"
+        if state[key] is not None:
+            raise _cheb_error(no, text, f"a second {kw} line for this reaction (the first is on line {state[key]})")
+        if len(vals) != 2:
+            raise _cheb_error(no, text, f"{kw} needs exactly 2 values (a minimum and a maximum), found {len(vals)}")
+        if not 0 < vals[0] < vals[1]:
+            raise _cheb_error(no, text, f"{kw} needs 0 < min < max, found {vals[0]!r} and {vals[1]!r}")
+        state[key] = no
+        if kw == "TCHEB":
+            state["tmin"], state["tmax"] = vals
         else:
-            state["coeffs"].extend(vals)
+            state["pmin"], state["pmax"] = vals
+    elif state["cheb_line"] is None:
+        if len(vals) < 2:
+            raise _cheb_error(no, text, "the first CHEB line must hold at least 2 values, N and M")
+        if not all(v.is_integer() and v >= 1 for v in vals[:2]):
+            raise _cheb_error(
+                no, text, f"N and M of the first CHEB line must be whole numbers of at least 1, found {vals[0]!r} and {vals[1]!r}"
+            )
+        state["cheb_line"] = no
+        state["n_t"], state["n_p"] = int(vals[0]), int(vals[1])
+        state["coeffs"].extend(vals[2:])
+    else:
+        state["coeffs"].extend(vals)
     return state
 
 
 def _finalize_cheb(reaction: Reaction | None, state: dict | None) -> None:
-    if reaction is None or state is None or state["n_t"] is None:
+    """Close the Chebyshev block of ``reaction`` (the lines gathered in ``state``), or refuse it.
+
+    The block needs a ``TCHEB``, a ``PCHEB`` and a ``CHEB`` group, none filled in, and N x M
+    coefficients exactly. An error names the line of the reaction and the line of the ``CHEB``
+    header.
+    """
+    if reaction is None or state is None:
         return
+    where = f"Reaction section line {reaction.line_no}"
+    if state["cheb_line"] is None:
+        lines = ", ".join(str(state[k]) for k in ("t_line", "p_line") if state[k] is not None)
+        words = " and ".join(w for w, k in (("TCHEB", "t_line"), ("PCHEB", "p_line")) if state[k] is not None)
+        raise ChemkinParseError(
+            f"{where}: the reaction states {words} (on line {lines}) but has no CHEB line; a Chebyshev "
+            "reaction needs TCHEB, PCHEB and CHEB"
+        )
+    missing = [w for w, k in (("TCHEB", "t_line"), ("PCHEB", "p_line")) if state[k] is None]
+    if missing:
+        raise ChemkinParseError(
+            f"{where}: the CHEB block that starts on line {state['cheb_line']} has no "
+            + " and no ".join(missing)
+            + " line; the file must state the temperature and pressure range of a Chebyshev fit"
+        )
     n_t, n_p = state["n_t"], state["n_p"]
     flat = state["coeffs"]
+    if len(flat) != n_t * n_p:
+        raise ChemkinParseError(
+            f"{where}: the CHEB block that starts on line {state['cheb_line']} states N={n_t} and M={n_p}, "
+            f"so {n_t * n_p} coefficients are needed, but it has {len(flat)}"
+        )
     matrix = [flat[r * n_p : (r + 1) * n_p] for r in range(n_t)]
     reaction.chebyshev = ChebyshevBlock(
         n_temperature=n_t,
         n_pressure=n_p,
-        tmin=state["tmin"] if state["tmin"] is not None else 300.0,
-        tmax=state["tmax"] if state["tmax"] is not None else 2500.0,
-        pmin_atm=state["pmin"] if state["pmin"] is not None else 0.001,
-        pmax_atm=state["pmax"] if state["pmax"] is not None else 100.0,
+        tmin=state["tmin"],
+        tmax=state["tmax"],
+        pmin_atm=state["pmin"],
+        pmax_atm=state["pmax"],
         coefficients=matrix,
     )
 
@@ -1402,6 +1830,7 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     """
     lines = text.splitlines()
     blocks = _split_blocks(lines)
+    commented = frozenset(i for i, raw in enumerate(lines, start=1) if "!" in raw)
 
     mech = Mechanism()
     raw_line_index: dict[int, str] = {i: raw for i, raw in enumerate(lines, start=1)}
@@ -1418,7 +1847,7 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
         if name == "ELEMENTS":
             mech.elements = _parse_elements(body)
         elif name == "THERMO":
-            for entry in _parse_thermo_block(body, header_no).values():
+            for entry in _parse_thermo_block(body, header_no, commented, mech.parse_warnings).values():
                 _add_thermo(mech.thermo, entry)
         elif name == "REACTIONS":
             reactions, ea_units, a_basis = _parse_reactions_block(body, declared)
@@ -1427,19 +1856,24 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
             mech.a_conc_basis = a_basis
 
     if thermo_text is not None:
-        mech.thermo.update(parse_thermo_file(thermo_text))
+        mech.thermo.update(parse_thermo_file(thermo_text, notes=mech.parse_warnings))
 
     return mech
 
 
-def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
-    """Parse a standalone ``therm.dat`` NASA-7 file into name -> ThermoEntry."""
+def parse_thermo_file(text: str, notes: list[str] | None = None) -> dict[str, ThermoEntry]:
+    """Parse a standalone ``therm.dat`` NASA-7 file into name -> ThermoEntry.
+
+    ``notes`` receives one note when lines were read as the continuation of a ``!`` comment and
+    skipped (see :func:`_parse_thermo_block`).
+    """
     lines = text.splitlines()
+    commented = frozenset(i for i, raw in enumerate(lines, start=1) if "!" in raw)
     # A therm.dat may or may not have a THERMO header; normalise by wrapping.
     blocks = _split_blocks(lines, surface_headers=False)
     for name, header_no, body in blocks:
         if name == "THERMO":
-            return _parse_thermo_block(body, header_no)
+            return _parse_thermo_block(body, header_no, commented, notes)
     # No THERMO header: treat all non-empty lines as the block body.
     body = [
         (i, _strip_comment(raw)[0].rstrip())
@@ -1447,4 +1881,4 @@ def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
         if _strip_comment(raw)[0].strip()
         and _strip_comment(raw)[0].strip().upper() not in {"END"}
     ]
-    return _parse_thermo_block(body)
+    return _parse_thermo_block(body, None, commented, notes)
