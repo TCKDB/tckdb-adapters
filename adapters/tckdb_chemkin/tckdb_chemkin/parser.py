@@ -1460,13 +1460,12 @@ def _candidate(term: str, declared: frozenset[str], reasons: list[_TermError]) -
     return _UNDECLARED, None
 
 
-def _count_readings(edges: dict, count: int, q: int, allow_undeclared: bool) -> tuple[int, list]:
+def _count_readings(edges: dict, count: int, q: int) -> tuple[int, list]:
     """The full segmentations of ``count`` pieces over ``edges``: ``(number up to 2, up to 2 readings)``.
 
     ``edges[(i, j)]`` is ``(term, kind, error)`` for the term made of pieces ``i`` to ``j - 1``. A reading is
-    a linked list ``(previous reading, term, error)``, so none is copied. An undeclared name is an edge
-    only when ``allow_undeclared`` and it is one piece. The longest term is tried first, so that a
-    reading with an ion name is listed before one without.
+    a linked list ``(previous reading, term, error)``, so none is copied. An undeclared name is never an
+    edge. The longest term is tried first, so that a reading with an ion name is listed before one without.
     """
     ways = [0] * (count + 1)
     readings: list[list] = [[] for _ in range(count + 1)]
@@ -1477,7 +1476,7 @@ def _count_readings(edges: dict, count: int, q: int, allow_undeclared: bool) -> 
             if ways[i] == 0 or edge is None:
                 continue
             term, kind, error = edge
-            if kind == _UNDECLARED and not (allow_undeclared and j - i == 1):
+            if kind == _UNDECLARED:
                 continue
             ways[j] = min(2, ways[j] + ways[i])
             for previous in readings[i]:
@@ -1514,11 +1513,9 @@ def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
     * more than one reading, none with an ambiguous term: the file does not say which is meant, and
       the side is refused naming two readings;
     * none: when a candidate term was refused for a specific reason (a decimal coefficient), that
-      reason is reported. Otherwise the side is read as it always was, at every ``+``, and
-      undeclared names go on. When that split has an empty term (a ``+`` with no name beside it) it
-      is refused instead, unless there is exactly one reading in which a declared name that
-      contains ``+`` is kept whole and every other term is one piece: the other pieces are then
-      undeclared names, which go on to the identity stage.
+      reason is reported. Otherwise the side is split at every ``+``; when that split has an empty
+      term (a ``+`` with no name beside it) the side is refused (:func:`_no_reading_error`). A name
+      that is not declared is not refused here: the caller checks every name against SPECIES.
 
     When no declared name contains a ``+`` the only reading is the split at every ``+``.
     """
@@ -1536,7 +1533,7 @@ def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
                 found = _candidate(term, declared, reasons) if term else None
                 if found is not None:
                     edges[(i, j)] = (term, found[0], found[1])
-        ways, found_readings = _count_readings(edges, count, q, False)
+        ways, found_readings = _count_readings(edges, count, q)
         if ways:
             walks = [_unwind(node) for node in found_readings]
             for walk in walks:
@@ -1552,14 +1549,6 @@ def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
             )
         if reasons:
             raise reasons[0]
-        if has_empty_term:
-            ways, found_readings = _count_readings(edges, count, q, True)
-            if ways == 1:
-                walk = _unwind(found_readings[0])
-                for _term, error in walk:
-                    if error is not None:
-                        raise error
-                return [term for term, _error in walk]
     if has_empty_term:
         raise _no_reading_error(side, declared)
     return [tok for tok in plain if tok]
@@ -1758,16 +1747,41 @@ def _read_unit_words(no: int, remainder: str, line: str) -> tuple[str, str]:
     return ea_units, a_basis
 
 
+def _refuse_undeclared(
+    no: int, names: list[str], declared: frozenset[str], species_section: bool, line: str
+) -> None:
+    """Refuse a reaction line that names a species the SPECIES section does not declare.
+
+    ``names`` are the names the line uses, in the order written; each is checked once. The message names
+    the line and up to five of the names, and says so when nothing at all is declared.
+    """
+    missing = [name for name in dict.fromkeys(names) if name not in declared]
+    if not missing:
+        return
+    shown = ", ".join(ascii(name) for name in missing[:5]) + (", ..." if len(missing) > 5 else "")
+    verb = "is" if len(missing) == 1 else "are"
+    message = (
+        f"Reaction section line {no}: {shown} {verb} not declared in the SPECIES section; "
+        f"a reaction may name only declared species -- {line}"
+    )
+    if not declared:
+        message += " (the SPECIES section declares no species)" if species_section else " (the file has no SPECIES section)"
+    raise ChemkinParseError(message)
+
+
 def _parse_reactions_block(
     body: list[tuple[int, str]],
     declared: frozenset[str] = frozenset(),
     header_no: int | None = None,
     header_line: str = "",
+    species_section: bool = True,
 ) -> tuple[list[Reaction], str, str]:
     """Parse a REACTIONS section into reactions + header units.
 
     ``declared`` is the set of SPECIES names; it decides how a term that starts with
-    a digit is read (see :func:`_split_term`). ``header_no`` is the line of the ``REACTIONS``
+    a digit is read (see :func:`_split_term`), and a reaction or an efficiency list may name no other
+    species (see :func:`_refuse_undeclared`; ``species_section`` says whether the file has a SPECIES
+    section, for the message when ``declared`` is empty). ``header_no`` is the line of the ``REACTIONS``
     keyword and ``header_line`` that line without its comment: the unit words (see
     :func:`_read_unit_words`) are read from what follows the keyword on that line and from nowhere else.
     """
@@ -1820,6 +1834,10 @@ def _parse_reactions_block(
                     raise ChemkinParseError(
                         f"Reaction section line {no}: {exc} -- {ascii(text.strip())}"
                     ) from None
+                used = [name for _coeff, name in reactants] + [name for _coeff, name in products]
+                if collider is not None and collider.upper() != "M":
+                    used.append(collider)
+                _refuse_undeclared(no, used, declared, species_section, ascii(text.strip()))
                 current = Reaction(
                     reactants=reactants,
                     products=products,
@@ -1884,7 +1902,9 @@ def _parse_reactions_block(
 
             # No recognised keyword and contains '/' -> collider efficiency list.
             if "/" in text:
-                current.efficiencies.update(_parse_efficiency_line(text))
+                efficiencies = _parse_efficiency_line(text)
+                _refuse_undeclared(no, list(efficiencies), declared, species_section, _show(text.strip()))
+                current.efficiencies.update(efficiencies)
                 continue
 
             raise ChemkinParseError(f"Unrecognised reaction aux line {no}: {ascii(text)}")
@@ -2153,7 +2173,11 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
                 _add_thermo(mech.thermo, entry)
         elif name == "REACTIONS":
             reactions, ea_units, a_basis = _parse_reactions_block(
-                body, declared, header_no, _strip_comment(lines[header_no - 1])[0]
+                body,
+                declared,
+                header_no,
+                _strip_comment(lines[header_no - 1])[0],
+                species_section=any(block_name == "SPECIES" for block_name, _no, _body in blocks),
             )
             mech.reactions = reactions
             mech.ea_units = ea_units

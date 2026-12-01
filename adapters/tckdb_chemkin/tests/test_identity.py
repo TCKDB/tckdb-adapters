@@ -1396,13 +1396,15 @@ def test_no_names_means_nothing_is_skipped_and_an_empty_set_skips_every_block():
 
 def test_the_labels_in_use_are_the_mechanism_names_the_species_map_does_not_map():
     mech = parse_mechanism(
-        "SPECIES\nA B C\nEND\n"
+        "SPECIES\nA B C D E F G H I J\nEND\n"
         "REACTIONS\nA + D <=> E + B  1.0 0.0 0.0\n"
         "    F/2.0/  G/3.0/\n"
         "H (+ I) <=> J (+ I)  1.0 0.0 0.0\n"
         "    LOW / 1.0 0.0 0.0 /\n"
         "END\n"
     )
+    # The reaction names (participants, efficiency colliders, fall-off collider) are all declared now.
+    assert identity._reaction_species_names(mech) == {"A", "B", "D", "E", "F", "G", "H", "I", "J"}
     names = identity.dictionary_labels_in_use(mech)
     assert {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"} <= names
     assert "M" not in names

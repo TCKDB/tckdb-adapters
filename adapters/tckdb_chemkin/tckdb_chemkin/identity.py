@@ -1483,8 +1483,9 @@ class IdentityResolver:
         missing: list[MissingMultiplicity] = []
         problems: list[StructureProblem] = list(self.problems)
 
-        # Ensure we cover species referenced in reactions/thermo too, not just
-        # the SPECIES block, by seeding declarations for any extra names.
+        # The parser refuses a reaction that names an undeclared species, so a mechanism it returns adds
+        # nothing here. A Mechanism built another way may, and its extra names are resolved too: they
+        # are seeded as declarations.
         decls: dict[str, SpeciesDecl] = {s.name: s for s in mech.species}
         for name in _reaction_species_names(mech):
             decls.setdefault(name, SpeciesDecl(name=name))
