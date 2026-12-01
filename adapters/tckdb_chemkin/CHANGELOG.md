@@ -3,6 +3,11 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.23
+
+Tracks TCKDB 03609ae (tckdb-schemas 0.178.1, tckdb-client 0.216.0). Requires
+`tckdb-client>=0.216,<0.217` (was `>=0.211,<0.212`). Package code is unchanged.
+
 ## 0.7.22
 
 Inputs that 0.7.21 read without saying what it dropped or guessed are refused, and the idempotency key of a
