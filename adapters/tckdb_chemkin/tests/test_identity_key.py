@@ -8,7 +8,7 @@ Parity with the backend has two parts:
 
 * ``GOLDEN_KEYS`` below always runs. Every value was produced by running the backend function
   ``app.chemistry.identity_key.identity_key_of_smiles`` at TCKDB commit
-  ``b4224054a96869f5e3a48dde736924aadd45307f``, not by the replica.
+  ``bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be``, not by the replica.
 * ``test_identity_key_matches_the_tckdb_backend`` compares the replica with that function directly over every
   SMILES in this module. It runs only when ``TCKDB_BACKEND_PATH`` names a TCKDB ``backend/`` directory that
   imports ``app.chemistry.identity_key``, and fails instead of skipping when ``TCKDB_REQUIRE_BACKEND=1``.
@@ -123,7 +123,18 @@ GOLDEN_KEYS = {
     'c1ccccc1': 'InChI=1/C6H6/c1-2-4-6-5-3-1/h1-6H',
     '[Na+]': 'InChI=1/Na',
     '[Cl-]': 'InChI=1/Cl',
-    '*C': 'smiles:*C',
+    '*C': '',
+    'CC O': '',
+    'C C': '',
+    'CC\tO': '',
+    'CC\u00e9': '',
+    'C~C': '',
+    '[C+200]': '',
+    '[CH100]': '',
+    '[1000C]': '',
+    '[#0]': '',
+    '[#6]': 'InChI=1/C',
+    'C.C': 'InChI=1/2CH4/h2*1H4',
     '[5C]': '',
     '[100C]': '',
     '[1C]': '',
@@ -309,8 +320,28 @@ def test_a_real_isotope_still_has_a_key(ik):
     assert ik.species_identity_key("[37ClH]") == "InChI=1/ClH/h1H"
 
 
+#: SMILES text TCKDB refuses before it computes a key: whitespace, a character outside the SMILES alphabet, a query
+#: feature (``~``), a wildcard atom however it is spelled (``*``, ``[#0]``) and a number RDKit would wrap around.
+REFUSED_TEXT = ["CC O", "C C", "CC\tO", "CC\u00e9", "C~C", "[C+200]", "[CH100]", "[1000C]", "[#0]", "*C"]
+
+
+@pytest.mark.parametrize("smiles", REFUSED_TEXT)
+def test_text_tckdb_refuses_has_no_key(ik, smiles):
+    """The backend refuses this text before RDKit sees it; RDKit alone would read most of it as another molecule."""
+    assert GOLDEN_KEYS[smiles] == ""
+    assert ik.species_identity_key(smiles) is None
+    assert ik.tckdb_identity(_entry(smiles)) is None
+    assert ik.key_basis(_entry(smiles)) == f"smiles:{smiles}"
+
+
+@pytest.mark.parametrize(("smiles", "key"), [("[#6]", "InChI=1/C"), ("C.C", "InChI=1/2CH4/h2*1H4")])
+def test_text_next_to_the_refused_text_still_has_a_key(ik, smiles, key):
+    assert GOLDEN_KEYS[smiles] == key
+    assert ik.species_identity_key(smiles) == key
+
+
 def test_the_replica_names_the_commit_it_mirrors(ik):
-    assert ik.TCKDB_COMMIT == "b4224054a96869f5e3a48dde736924aadd45307f"
+    assert ik.TCKDB_COMMIT == "bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be"
 
 
 # --- the comparison with the real backend function ---------------------------------------
@@ -329,9 +360,14 @@ def _backend_identity_key_of_smiles():
         _unavailable("set TCKDB_BACKEND_PATH to a TCKDB backend/ directory to compare with the real function")
     sys.path.insert(0, backend)
     try:
+        # The function imports app.chemistry.species (and, for a key InChI cannot encode, app.chemistry.resonance)
+        # when it is called; import both here so a module the fetch lacks reads as "unavailable", not as an error
+        # in the middle of the comparison.
+        import app.chemistry.resonance  # noqa: F401
+        import app.chemistry.species  # noqa: F401
         from app.chemistry.identity_key import identity_key_of_smiles
     except ImportError as exc:
-        _unavailable(f"app.chemistry.identity_key is not importable from {backend}: {exc}")
+        _unavailable(f"the backend's identity key is not importable from {backend}: {exc}")
     finally:
         sys.path.remove(backend)
     return identity_key_of_smiles

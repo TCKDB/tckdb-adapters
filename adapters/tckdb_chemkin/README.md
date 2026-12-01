@@ -295,10 +295,11 @@ not), it says they are one species and that TCKDB may keep them as separate entr
 names are the same drawing, or state no stereo and no isotopes, does it say the records are filed on
 that species together.
 
-A pseudo species has no structure, so it is never compared. A drawing the InChI library cannot
+A pseudo species has no structure, so it is never compared. A drawing TCKDB refuses (whitespace, a wildcard
+atom, a charge above 118 in magnitude) or the InChI library cannot
 encode has no key here and is not compared either (TCKDB falls back to a display-form SMILES that this
 adapter does not compute). The key is a replica of TCKDB's backend rule in
-`tckdb_chemkin/identity_key.py`; it mirrors TCKDB commit `b4224054a96869f5e3a48dde736924aadd45307f`,
+`tckdb_chemkin/identity_key.py`; it mirrors TCKDB commit `bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be`,
 and it is used for this report and for the idempotency keys only, never to change a payload.
 
 The tests compare the replica with a table of keys that the backend's own function produced at that
@@ -307,12 +308,16 @@ of a TCKDB checkout of that commit (or a later one), from `adapters/tckdb_chemki
 
 ```
 PYTHONDONTWRITEBYTECODE=1 TCKDB_BACKEND_PATH=/path/to/TCKDB/backend TCKDB_REQUIRE_BACKEND=1 \
-    python -m pytest tests/test_identity_key.py
+    PYTHONPATH=/path/to/TCKDB/schemas/python/tckdb-schemas python -m pytest tests/test_identity_key.py
 ```
 
+The backend imports `tckdb_schemas.species_smiles`, so `tckdb-schemas` must be the checkout's own (or a
+release that ships that module), as `PYTHONPATH` does above. `tools/fetch_tckdb_backend.sh` fetches the
+backend files the comparison imports.
+
 Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
-CI yet, because the TCKDB revision the repository pins has no `identity_key` module; it joins CI when
-the pin reaches that commit.
+the `ci.yml` job yet, because the TCKDB revision the repository pins has no `identity_key` module; it
+joins that job when the pin reaches that commit. The drift workflow runs it.
 
 ## Idempotency keys
 

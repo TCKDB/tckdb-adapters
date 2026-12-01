@@ -3,6 +3,25 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.17
+
+The adapter's copy of TCKDB's species identity key now follows TCKDB (commit
+`bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be`) in refusing SMILES text before it computes a key. TCKDB
+refuses whitespace, a character outside the SMILES alphabet, a wildcard atom (`*` and `[#0]`), an
+isotope of more than three digits, more than 99 hydrogens and a charge above 118 in magnitude, and it
+files nothing under such a drawing. Before this release the copy computed a key for text RDKit reads
+in part or wraps around: `CC O` got the key of ethane, and `[C+119]` through `[C+127]` and
+`[C+200]` got the key of a carbon atom.
+
+- Text TCKDB refuses now has no key. The key basis for such a drawing is `smiles:<text>`, so the
+  idempotency keys of those species change; nothing else does. Payload bodies are unchanged.
+- The adapter's own SMILES text check (0.7.11) already refuses most of that text before the key is
+  computed, so a charge of 119 to 127 is the case a CHEMKIN species could reach. It still accepts
+  `[#0]` and an isotope of four or more digits, which TCKDB refuses; the copy gave those no key before
+  this release either.
+- The copy matches the backend over the cases above and over `[#6]` (a carbon atom, which keeps its
+  key) and `C.C`.
+
 ## 0.7.16
 
 The adapter says which CHEMKIN names TCKDB stores as one species, idempotency keys no longer repeat

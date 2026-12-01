@@ -204,6 +204,7 @@ def test_every_suite_gets_tckdbs_backend_at_the_new_commit_and_requires_it(run):
     backend_dir = run.runner_temp / "tckdb" / "backend"
     assert all((backend_dir / name).is_file() for name in fx.PARSER_FILES)  # the deck parsers are fetched
     assert not (backend_dir / "app" / "services" / "other_service.py").exists()  # and no more of services
+    assert not (backend_dir / fx.NEVER_FETCHED).exists()  # app.db.models stays a namespace package: no sqlalchemy
 
 
 def test_the_step_bumps_the_pins_itself_before_it_installs_and_tests(run):
@@ -216,10 +217,15 @@ def test_the_step_bumps_the_pins_itself_before_it_installs_and_tests(run):
 
 
 @pytest.mark.parametrize("breakage", [
-    "unreachable repository", "commit without the backend directory", "commit without a deck parser"])
+    "unreachable repository", "commit without the backend directory", "commit without a deck parser",
+    "commit without an identity-key module"])
 def test_a_failed_backend_fetch_is_a_failed_run_that_runs_no_suite(run, breakage):
     if breakage == "unreachable repository":
         run.set_pin(f"file://{run.runner_temp}/no-such-repository", run.old_sha)
+    elif breakage == "commit without an identity-key module":  # what app/chemistry/species.py imports moved
+        _git(run.tckdb_src, "rm", "-q", "backend/app/db/models/common.py")
+        _git(run.tckdb_src, "commit", "-q", "-m", "move the enums")
+        run.bump["sha"] = _git(run.tckdb_src, "rev-parse", "HEAD")
     elif breakage == "commit without a deck parser":  # TCKDB moved or renamed a parser module
         _git(run.tckdb_src, "rm", "-q", "backend/app/services/orca_parameter_parser.py")
         _git(run.tckdb_src, "commit", "-q", "-m", "move the parser")
@@ -310,6 +316,7 @@ def test_the_fetch_script_prints_only_the_two_variables_and_fails_loudly(tmp_pat
     assert (dest / "backend" / "app" / "chemistry" / "marker.txt").read_text() == "NEW"
     assert all((dest / "backend" / name).is_file() for name in fx.PARSER_FILES)
     assert not (dest / "backend" / "app" / "services" / "other_service.py").exists()  # sparse: a few files only
+    assert not (dest / "backend" / fx.NEVER_FETCHED).exists()  # the ORM registration (sqlalchemy) stays out
     for bad in ("not a spec", f"tckdb-schemas @ git+{url}@{'0' * 40}#x"):
         failed = subprocess.run(["bash", str(FETCH_SCRIPT), bad, str(tmp_path / "again")], capture_output=True, text=True)
         assert failed.returncode != 0 and failed.stdout == "", bad
