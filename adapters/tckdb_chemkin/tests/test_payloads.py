@@ -636,3 +636,22 @@ def test_a_comment_wrapped_in_the_thermo_section_is_reported_in_the_payload_warn
     built = build_all_payloads(mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental"))
     assert mech.parse_warnings and mech.parse_warnings[0] in built.warnings
     assert "continuation of the comment and skipped (line 7)" in mech.parse_warnings[0]
+
+
+def test_a_rule_line_in_the_thermo_section_is_reported_in_the_payload_warnings():
+    text = (
+        "SPECIES\nHe\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n############################\n"
+        "He                      He  1               G   200.000  6000.000 1000.00      1\n"
+        " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2\n"
+        "-7.45375000E+02 9.28724000E-01 2.50000000E+00 0.00000000E+00 0.00000000E+00    3\n"
+        " 0.00000000E+00 0.00000000E+00-7.45375000E+02 9.28724000E-01                   4\n"
+        "END\n"
+    )
+    mech = parse_mechanism(text)
+    built = build_all_payloads(mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental"))
+    (note,) = mech.parse_warnings
+    assert note in built.warnings
+    assert note == (
+        "Thermo section: 1 line made only of the characters # - = * ~ _ was skipped where a card's first line "
+        "belongs (line 6)"
+    )

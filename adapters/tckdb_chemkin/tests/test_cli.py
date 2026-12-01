@@ -637,7 +637,7 @@ _THERMO_HEAD = "THERMO ALL\n   300.000  1000.000  5000.000\n"
 def test_a_thermo_card_that_cannot_be_read_is_one_input_error_line_naming_the_line(tmp_path, capsys, upload_calls):
     mech = tmp_path / "chem.inp"
     # The stray line is line 10: it is refused as a first line, not taken for a card.
-    mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + _NE_CARD + "############################\n" + _HE_CARD + "END\n")
+    mech.write_text("SPECIES\nHe\nEND\n" + _THERMO_HEAD + _NE_CARD + "++++++++++++++++++++++++++++\n" + _HE_CARD + "END\n")
     rc = cli.main([str(mech), "--dry-run"])
     err = capsys.readouterr().err
     _assert_one_input_error(

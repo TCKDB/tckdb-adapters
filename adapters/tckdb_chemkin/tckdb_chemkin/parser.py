@@ -994,15 +994,27 @@ def _parse_thermo_block(
     :func:`_could_be_a_card_line` is false. Anything inside a card, after a blank line or after a
     card line with no comment is read as before. The skipped lines are listed in one note appended
     to ``notes`` when it is given.
+
+    A line made only of the characters ``# - = * ~ _``, blanks and tabs (a rule drawn between the
+    cards) is skipped in the same places, whatever the line before it holds. It is never counted as
+    a continuation of a comment, so it does not extend a chain of them, and inside a card (between
+    its lines 1 and 4) it is refused as any other line. The rule lines are listed in a note of their
+    own, appended after the note about the wrapped comments.
     """
     rows = [(no, text) for no, text in body if text.strip()]
     skipped: list[int] = []
     skipped_set: set[int] = set()
+    ruled: list[int] = []
 
     def skip_continuations(position: int) -> None:
-        """Remove the rows at ``position`` that continue a comment (see the docstring above)."""
+        """Remove the rows at ``position`` that are a rule line or continue a comment (see the docstring above)."""
         while position < len(rows):
             no, text = rows[position]
+            if _is_rule_line(text):
+                # Never added to ``skipped_set``: a rule line does not extend a comment's continuation chain.
+                ruled.append(no)
+                del rows[position]
+                continue
             before = no - 1
             if (
                 before == header_no
@@ -1109,7 +1121,31 @@ def _parse_thermo_block(
         i += 4
     if skipped and notes is not None:
         notes.append(_skipped_note(skipped))
+    if ruled and notes is not None:
+        notes.append(_ruled_note(ruled))
     return entries
+
+
+# A line made only of these characters, blanks and tabs is a rule drawn between the cards of a file.
+_RULE_CHARACTERS = frozenset("#-=*~_ \t")
+
+
+def _is_rule_line(text: str) -> bool:
+    """True when ``text`` is not empty after stripping and holds only ``#``, ``-``, ``=``, ``*``, ``~``, ``_``, blanks and tabs."""
+    return bool(text.strip()) and set(text) <= _RULE_CHARACTERS
+
+
+def _ruled_note(numbers: list[int]) -> str:
+    """The note about the rule lines of a THERMO section that were skipped where a card's first line belongs."""
+    many = len(numbers) > 1
+    shown = ", ".join(str(n) for n in numbers[:10])
+    if len(numbers) > 10:
+        shown += f", and {len(numbers) - 10} more"
+    return (
+        f"Thermo section: {len(numbers)} line{'s' if many else ''} made only of the characters # - = * ~ _ "
+        f"{'were' if many else 'was'} skipped where a card's first line belongs "
+        f"({'lines' if many else 'line'} {shown})"
+    )
 
 
 def _skipped_note(numbers: list[int]) -> str:

@@ -849,14 +849,13 @@ def test_a_first_line_with_text_in_the_gap_after_the_name_is_not_read_as_shifted
 # --- a line that is not part of a card, a card cut short, extended composition -----------------
 
 
-def test_a_line_that_is_not_part_of_a_card_is_refused():
+def test_a_line_of_rule_characters_between_two_cards_is_skipped_and_noted():
     text = _thermo_text(*_ne_card(_NE_SHIFTED_6), _STRAY, *_HE_CARD)
-    # The stray line is line 7. It is refused as a first line and not taken for a card.
-    message = _unreadable(
-        text, "Thermo section line 7", "is not the first line of a NASA-7 card", "'############################'"
-    )
-    assert "composition field 1" in message and "no low temperature in columns 46-55" in message
-    assert "expected line" not in message
+    # The rule line is line 7, where the first line of the next card belongs.
+    notes = []
+    thermo = parse_thermo_file(text, notes=notes)
+    assert list(thermo) == ["PS_scission_tail_2_mu0", "He"] and thermo["He"].line_no == 8
+    assert notes == [_rule_note(7)]
 
 
 def test_a_blank_line_between_cards_does_not_move_a_card():
@@ -869,8 +868,11 @@ def test_a_blank_line_between_a_shifted_card_and_the_next_does_not_move_a_card()
     assert list(parse_thermo_file(text)) == ["PS_scission_tail_2_mu0", "He"]
 
 
-def test_a_stray_line_before_the_first_card_is_refused():
-    _unreadable(_thermo_text(_STRAY, *_HE_CARD), "Thermo section line 3", "is not the first line of a NASA-7 card")
+def test_a_line_of_rule_characters_before_the_first_card_is_skipped_and_noted():
+    notes = []
+    thermo = parse_thermo_file(_thermo_text(_STRAY, *_HE_CARD), notes=notes)
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 4
+    assert notes == [_rule_note(3)]
 
 
 def test_a_card_that_lacks_a_line_is_refused_at_the_line_that_does_not_fit():
@@ -3622,3 +3624,115 @@ def test_a_plog_reaction_with_several_lines_and_a_duplicate_mark_is_still_read()
 def test_a_third_body_reaction_with_efficiencies_is_still_read():
     rxn = parse_mechanism(_forms_text(_THIRD_BODY, "H2/2.0/ AR/0.7/")).reactions[0]
     assert rxn.is_third_body and rxn.efficiencies == {"H2": 2.0, "AR": 0.7}
+
+
+# --- a line of rule characters where a card's first line belongs ----------------------------------
+
+_RULE_NOTE = (
+    "Thermo section: {count} line{s} made only of the characters # - = * ~ _ {were} skipped where a card's "
+    "first line belongs ({where})"
+)
+
+
+def _rule_note(*numbers):
+    many = len(numbers) > 1
+    shown = ", ".join(str(n) for n in numbers[:10])
+    if len(numbers) > 10:
+        shown += f", and {len(numbers) - 10} more"
+    return _RULE_NOTE.format(
+        count=len(numbers),
+        s="s" if many else "",
+        were="were" if many else "was",
+        where=("lines " if many else "line ") + shown,
+    )
+
+
+def _read_ruled(*lines, head=_THERMO_HEAD):
+    notes = []
+    thermo = parse_thermo_file(head + "\n".join(lines) + "\nEND\n", notes=notes)
+    return thermo, notes
+
+
+@pytest.mark.parametrize("rule", [_STRAY, "----", "  ###  ", "# # #", "#-=*~_", "====", "\t***\t", "_", "~ ~ ~"])
+def test_a_line_made_only_of_rule_characters_is_skipped_where_a_card_starts(rule):
+    thermo, notes = _read_ruled(rule, *_HE_CARD)
+    assert list(thermo) == ["He"] and thermo["He"].line_no == 4
+    assert notes == [_rule_note(3)]
+
+
+def test_rule_lines_after_the_last_card_and_between_cards_are_skipped_and_noted_once():
+    thermo, notes = _read_ruled("####", *_HE_CARD, "----", _first_line(name="Ar"), *_coefficient_lines(), "====")
+    assert list(thermo) == ["He", "Ar"]
+    assert notes == [_rule_note(3, 8, 13)]
+
+
+def test_a_rule_line_among_the_leading_lines_before_the_default_temperatures_is_skipped():
+    card = _card_without_common("X")
+    text = "THERMO ALL\n####\n   300.000  1000.000  5000.000\n" + "\n".join(card) + "\nEND\n"
+    notes = []
+    thermo = parse_thermo_file(text, notes=notes)
+    assert thermo["X"].t_common == 1000.0
+    assert notes == [_rule_note(2)]
+
+
+def test_a_rule_line_after_the_all_line_is_skipped_too():
+    card = _card_without_common("X")
+    text = "THERMO\nALL\n----\n   300.000  1000.000  5000.000\n" + "\n".join(card) + "\nEND\n"
+    notes = []
+    assert parse_thermo_file(text, notes=notes)["X"].t_common == 1000.0
+    assert notes == [_rule_note(3)]
+
+
+def test_rule_lines_in_a_mechanism_reach_the_parse_warnings():
+    text = "SPECIES\nHe\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n####\n" + "\n".join(_HE_CARD) + "\nEND\n"
+    mech = parse_mechanism(text)
+    assert list(mech.thermo) == ["He"] and mech.parse_warnings == [_rule_note(6)]
+
+
+def test_the_rule_note_follows_the_wrap_note_and_each_is_its_own_note():
+    thermo, notes = _read_ruled("! He from the tables,", "fitted over a wide range", "####", *_HE_CARD)
+    assert list(thermo) == ["He"]
+    assert notes == [_wrap_note(4), _rule_note(5)]
+
+
+def test_a_rule_line_does_not_extend_a_comment_continuation_chain():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_thermo_file(_thermo_text("! c", "####", "prose follows here", *_HE_CARD))
+    message = str(exc.value)
+    assert message.startswith("Thermo section line 5: ") and "is not the first line of a NASA-7 card" in message
+
+
+def test_a_rule_line_after_a_comment_is_a_rule_line_and_not_a_wrapped_comment():
+    thermo, notes = _read_ruled("! heading", "####", *_HE_CARD)
+    assert list(thermo) == ["He"] and notes == [_rule_note(4)]
+
+
+def test_more_than_ten_rule_lines_are_listed_as_ten_and_a_count():
+    lines = []
+    for _ in range(12):
+        lines += ["####"]
+    thermo, notes = _read_ruled(*lines, *_HE_CARD)
+    assert list(thermo) == ["He"]
+    assert notes == [_rule_note(*range(3, 15))]
+    assert notes[0].endswith("(lines 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, and 2 more)")
+
+
+@pytest.mark.parametrize("stray", ["#### 1", "+++", "...", "#a", "#### x ####", "-- 1 --"])
+def test_a_line_with_anything_but_rule_characters_is_still_refused_as_a_first_line(stray):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_thermo_file(_thermo_text(stray, *_HE_CARD))
+    message = str(exc.value)
+    assert message.startswith("Thermo section line 3: ") and "is not the first line of a NASA-7 card" in message
+
+
+def test_a_rule_line_inside_a_card_is_still_refused():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    card = [*_HE_CARD[:2], "####", *_HE_CARD[2:]]
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_thermo_file(_thermo_text(*card))
+    assert str(exc.value).startswith("Thermo section line 5: ")
