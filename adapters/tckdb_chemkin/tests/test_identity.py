@@ -1396,18 +1396,43 @@ def test_no_names_means_nothing_is_skipped_and_an_empty_set_skips_every_block():
 
 def test_the_labels_in_use_are_the_mechanism_names_the_species_map_does_not_map():
     mech = parse_mechanism(
-        "SPECIES\nA B C\nEND\n"
+        "SPECIES\nA B C D E F G H I J\nEND\n"
         "REACTIONS\nA + D <=> E + B  1.0 0.0 0.0\n"
         "    F/2.0/  G/3.0/\n"
         "H (+ I) <=> J (+ I)  1.0 0.0 0.0\n"
         "    LOW / 1.0 0.0 0.0 /\n"
         "END\n"
     )
+    # The reaction names (participants, efficiency colliders, fall-off collider) are all declared now.
+    assert identity._reaction_species_names(mech) == {"A", "B", "D", "E", "F", "G", "H", "I", "J"}
     names = identity.dictionary_labels_in_use(mech)
     assert {"A", "B", "C", "D", "E", "F", "G", "H", "I", "J"} <= names
     assert "M" not in names
     mapped = parse_species_map_csv("A,C,0,1\nB,C,0,x\nZ,C,0,1\n", problems=[])
     assert identity.dictionary_labels_in_use(mech, mapped) == names - {"A", "B"}
+
+
+def test_the_resolver_seeds_a_name_used_only_in_a_reaction_of_a_mechanism_built_by_hand():
+    # The parser refuses such a mechanism; the resolver is a public entry and takes any Mechanism.
+    from tckdb_chemkin.ast import Mechanism, Reaction
+
+    rxn = Reaction(
+        reactants=[(1, "A"), (1, "D")], products=[(1, "B")], reversible=True, a=1.0, n=0.0, ea=0.0,
+        is_falloff=True, falloff_collider="F",
+    )
+    rxn.efficiencies["E"] = 2.0
+    mech = Mechanism(species=[SpeciesDecl(name="A"), SpeciesDecl(name="B")], reactions=[rxn])
+    assert identity._reaction_species_names(mech) == {"A", "D", "B", "E", "F"}
+    csv_map = parse_species_map_csv(
+        "A,[H],0,2\nB,[H][H],0,1\nD,O,0,1\nE,[Ar],0,1\nF,[He],0,1\n"
+    )
+    resolved = IdentityResolver(csv_map=csv_map).resolve_mechanism(mech)
+    assert set(resolved) == {"A", "B", "D", "E", "F"}
+    assert resolved["F"].smiles == "[He]" and resolved["D"].source == "csv"
+    # Without a row for a reaction-only name it is reported as unmapped, as a declared name is.
+    with pytest.raises(identity.IdentityResolutionError) as exc:
+        IdentityResolver(csv_map=parse_species_map_csv("A,[H],0,2\nB,[H][H],0,1\n")).resolve_mechanism(mech)
+    assert set(exc.value.unmapped) == {"D", "E", "F"}
 
 
 def test_a_malformed_block_for_a_name_the_species_map_maps_is_no_problem():
@@ -1587,6 +1612,15 @@ def test_bonds_listed_the_way_rmg_writes_them_are_accepted():
         f"{i} C u0 p0 c0 {{{(i % 6) + 1},B}} {{{(i - 2) % 6 + 1},B}} {{{i + 6},S}}\n" for i in range(1, 7)
     ) + "".join(f"{i + 6} H u0 p0 c0 {{{i},S}}\n" for i in range(1, 7))
     for atoms, smiles in ((benzene, "c1ccccc1"), (_ethene("D", "D"), "C=C"), (_CH4_ATOMS, "C")):
+        resolved = parse_species_dictionary(_adjlist("OK(1)", atoms))["OK(1)"]
+        assert resolved.smiles == canon(smiles)
+
+
+def test_an_ordinary_rmg_species_still_passes_the_hydrogen_bond_check():
+    # The adjacency-list path shares the check; its hydrogens are atoms joined by single bonds.
+    h_atom = "1 H u1 p0 c0\n"
+    h2 = "1 H u0 p0 c0 {2,S}\n2 H u0 p0 c0 {1,S}\n"
+    for atoms, smiles in ((_CH4_ATOMS, "C"), (_CH3_ATOMS, "[CH3]"), (_ethene("D", "D"), "C=C"), (h_atom, "[H]"), (h2, "[H][H]")):
         resolved = parse_species_dictionary(_adjlist("OK(1)", atoms))["OK(1)"]
         assert resolved.smiles == canon(smiles)
 
@@ -2604,12 +2638,81 @@ def test_text_that_states_what_rdkit_reads_is_accepted_and_sends_the_same_smiles
     assert _states_what_is_sent(smiles, resolved.smiles)
 
 
-@pytest.mark.parametrize("smiles", ["[H]->[Fe]", "[Fe]<-[H]"])
-def test_bond_orders_are_not_part_of_the_comparison(smiles):
-    # The check compares atoms, charges, isotopes and hydrogen counts. RDKit writes a dative bond to a hydrogen
-    # as a covalent one, and that is not noticed.
+@pytest.mark.parametrize(
+    "smiles, kind, partner, multiplicity",
+    [
+        ("[H]->[Fe]", "dative", "Fe", 2),
+        ("[Fe]<-[H]", "dative", "Fe", 2),
+        ("[H]->[Fe]<-[H]", "dative", "Fe", 1),
+        ("[H]->O", "dative", "O", 1),
+    ],
+)
+def test_a_dative_bond_to_a_folded_hydrogen_is_refused(smiles, kind, partner, multiplicity):
+    # RDKit writes a neutral, unlabelled hydrogen of one bond as a hydrogen count, so the bond type is lost.
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=multiplicity)
+    msg = str(exc.value)
+    assert msg == (
+        f"Species 'X': SMILES {ascii(smiles)} states {'an' if kind[0] in 'aeiou' else 'a'} {kind} bond between H and {partner}, and "
+        f"RDKit reads it as a single bond between H and {partner} (it writes the hydrogen as a hydrogen count), "
+        "so the SMILES sent would not state the bond the text states. The species is not sent."
+    )
+    assert msg.isascii() and not _ADVICE.search(msg.lower())
+
+
+def test_an_aromatic_bond_to_a_folded_hydrogen_is_refused_on_every_rdkit_version():
+    # Which refusal this is depends on the RDKit version: one that reads the text with its hydrogens kept reaches
+    # the bond check; one that cannot read it that way refuses the species earlier. Both are refusals.
+    smiles = "[H]:[Fe]"
+    bond_message = (
+        f"Species 'X': SMILES {ascii(smiles)} states an aromatic bond between H and Fe, and "
+        "RDKit reads it as a single bond between H and Fe (it writes the hydrogen as a hydrogen count), "
+        "so the SMILES sent would not state the bond the text states. The species is not sent."
+    )
+    unreadable_message = (
+        f"Species 'X': RDKit cannot read SMILES {ascii(smiles)} with its hydrogen atoms kept as written, "
+        "so the molecule it states cannot be checked against the one RDKit sends. The species is not sent."
+    )
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=2)
+    msg = str(exc.value)
+    assert msg in (bond_message, unreadable_message)
+    assert msg.isascii()
+
+
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "[2H]->[Fe]",
+        "C[H]->[Fe]",
+        "[H-]->[Fe+]",
+        "[H][H]->[Fe]",
+    ],
+)
+def test_a_dative_bond_to_a_kept_hydrogen_is_accepted(smiles):
+    # RDKit keeps these hydrogens as atoms (an isotope, a second bond, a charge, a bond to another hydrogen), so
+    # the bond it sends is the bond stated.
     resolved = _first_accepted(smiles)
-    assert resolved is not None and resolved.smiles == "[FeH]"
+    assert resolved is not None
+    assert resolved.smiles == Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
+
+
+def test_an_aromatic_bond_to_a_hydrogen_that_rdkit_reads_as_single_is_accepted_or_refused_as_unreadable():
+    # Not a dative bond, and the hydrogen is folded into a hydrogen count. RDKit's own sanitisation turns the
+    # aromatic bond into a single bond, so the bond check has nothing to refuse. Whether RDKit reads the text
+    # with its hydrogens kept depends on its version: either the species is sent as benzene, or it is refused
+    # earlier because the text cannot be read that way.
+    smiles = "c1ccccc1:[H]"
+    unreadable_message = (
+        f"Species 'X': RDKit cannot read SMILES {ascii(smiles)} with its hydrogen atoms kept as written, "
+        "so the molecule it states cannot be checked against the one RDKit sends. The species is not sent."
+    )
+    try:
+        resolved = species_from_smiles("X", smiles, multiplicity=1)
+    except ValueError as exc:
+        assert str(exc) == unreadable_message
+    else:
+        assert resolved.smiles == "c1ccccc1"
 
 
 def test_cancelling_charges_on_removed_hydrogens_name_the_atoms_that_differ():

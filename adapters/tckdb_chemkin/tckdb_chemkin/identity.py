@@ -29,7 +29,8 @@ hydrogens, a charge beyond 118, a wildcard written ``[#0]``; the SMILES RDKit wr
 is checked too. The SMILES sent must also be the molecule the text states: RDKit's default parse deletes
 some bracket hydrogens with their charge (``C[H+]`` reads as ``C``), so the text and the canonical SMILES
 are compared atom by atom (element, formal charge, isotope, every hydrogen an atom) and refused when
-they differ; bond orders are not compared (an adjacency list is compared with the SMILES written for it,
+they differ; the bonds that touch a hydrogen are compared too, and other bond orders are not (an adjacency
+list is compared with the SMILES written for it,
 and an isotope written as zero is refused, because RDKit reads it as none). A ``MULT=`` in a species
 comment with no ``SMILES=`` beside it
 resolves nothing; it must equal the multiplicity of the source that does resolve the
@@ -462,6 +463,39 @@ def _describe_atoms(labels: Counter) -> str:
     return ", ".join(parts)
 
 
+def _hydrogen_bonds(mol: Chem.Mol) -> Counter:
+    """The multiset of ``(bond type, sorted element symbols)`` over every bond of ``mol`` that touches a hydrogen atom.
+
+    Hydrogens are added first, so a hydrogen count and a hydrogen atom joined by a single bond are one thing.
+    """
+    found: Counter = Counter()
+    for bond in Chem.AddHs(mol).GetBonds():
+        begin, end = bond.GetBeginAtom(), bond.GetEndAtom()
+        if 1 in (begin.GetAtomicNum(), end.GetAtomicNum()):
+            found[(str(bond.GetBondType()), tuple(sorted((begin.GetSymbol(), end.GetSymbol()))))] += 1
+    return found
+
+
+def _check_hydrogen_bonds(stated: Chem.Mol, read_back: Chem.Mol, where: str, subject: str) -> None:
+    """Refuse when a bond to a hydrogen of the molecule ``stated`` is not the bond of ``read_back``.
+
+    The atoms agree when this runs. A bond that touches a hydrogen RDKit folds into a hydrogen count
+    comes back as a single bond, so ``[H]->[Fe]`` would be sent as ``[FeH]``.
+    """
+    lost = _hydrogen_bonds(stated) - _hydrogen_bonds(read_back)
+    if not lost:
+        return
+    kind, (first, second) = sorted(lost)[0]
+    other = second if first == "H" else first
+    word = kind.lower()
+    article = "an" if word[0] in "aeiou" else "a"
+    raise StructureValueError(
+        f"{where}: {subject} states {article} {word} bond between H and {other}, and RDKit reads it as a "
+        f"single bond between H and {other} (it writes the hydrogen as a hydrogen count), so the SMILES sent "
+        "would not state the bond the text states. The species is not sent."
+    )
+
+
 def _check_same_molecule(stated: Chem.Mol, sent: str, where: str, subject: str) -> None:
     """Refuse when the SMILES ``sent`` is not the molecule ``stated``, atom by atom.
 
@@ -473,8 +507,9 @@ def _check_same_molecule(stated: Chem.Mol, sent: str, where: str, subject: str) 
     explicit (:func:`_atom_labels`), because the totals can agree while atoms differ (a charged
     hydrogen of +2 and one of -2 removed together leave the total charge at 0).
 
-    Bonds are not compared: the check covers atoms, charges, isotopes and hydrogen counts, not
-    bond orders (RDKit writes a dative bond to a hydrogen as a covalent one).
+    Bonds are compared only where they touch a hydrogen (:func:`_check_hydrogen_bonds`): RDKit writes
+    a neutral, unlabelled hydrogen of one bond as a hydrogen count, and the count stands for a single
+    bond whatever bond the text states. Other bond orders are not part of the check.
     """
     read_back = Chem.MolFromSmiles(sent)
     if read_back is None:
@@ -485,6 +520,7 @@ def _check_same_molecule(stated: Chem.Mol, sent: str, where: str, subject: str) 
     stated_labels = _atom_labels(stated)
     sent_labels = _atom_labels(read_back)
     if stated_labels == sent_labels:
+        _check_hydrogen_bonds(stated, read_back, where, subject)
         return
     stated_composition = _composition(Chem.AddHs(stated))
     sent_composition = _composition(Chem.AddHs(read_back))
@@ -1483,8 +1519,9 @@ class IdentityResolver:
         missing: list[MissingMultiplicity] = []
         problems: list[StructureProblem] = list(self.problems)
 
-        # Ensure we cover species referenced in reactions/thermo too, not just
-        # the SPECIES block, by seeding declarations for any extra names.
+        # The parser refuses a reaction that names an undeclared species, so a mechanism it returns adds
+        # nothing here. A Mechanism built another way may, and its extra names are resolved too: they
+        # are seeded as declarations.
         decls: dict[str, SpeciesDecl] = {s.name: s for s in mech.species}
         for name in _reaction_species_names(mech):
             decls.setdefault(name, SpeciesDecl(name=name))

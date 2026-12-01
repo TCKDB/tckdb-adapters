@@ -38,8 +38,9 @@ def _digest(text: str) -> str:
 def _reaction_identity(payload: dict) -> str:
     """What names a reaction: each participant's (basis, charge, multiplicity) in the order sent, and the model.
 
-    A species that takes part n times on a side counts n times. The text is JSON, so two different
-    reactions cannot serialise alike.
+    A species that takes part n times on a side counts n times. A reaction that sends third-body efficiencies
+    also names each collider the same way, in the order sent (the efficiency values stay out, as the rates do).
+    The text is JSON, so two different reactions cannot serialise alike.
     """
 
     def side(participants: list[dict]) -> list[list]:
@@ -49,16 +50,16 @@ def _reaction_identity(payload: dict) -> str:
         ]
 
     reaction = payload["reaction"]
-    return json.dumps(
-        {
-            "reactants": side(reaction["reactants"]),
-            "products": side(reaction["products"]),
-            "reversible": bool(reaction.get("reversible")),
-            "model_kind": payload.get("model_kind", ""),
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    identity = {
+        "reactants": side(reaction["reactants"]),
+        "products": side(reaction["products"]),
+        "reversible": bool(reaction.get("reversible")),
+        "model_kind": payload.get("model_kind", ""),
+    }
+    efficiencies = payload.get("third_body_efficiencies")
+    if efficiencies:
+        identity["colliders"] = side([{"species_entry": e["collider"]} for e in efficiencies])
+    return json.dumps(identity, sort_keys=True, separators=(",", ":"))
 
 
 def _species_key_parts(kind: str, entry: dict, label: str) -> list[str]:

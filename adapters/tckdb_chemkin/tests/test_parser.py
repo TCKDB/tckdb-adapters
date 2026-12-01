@@ -222,7 +222,7 @@ def test_a_longer_coefficient_is_taken_when_only_the_longer_split_is_declared():
 
 def test_the_spaced_coefficient_refusal_matches_with_case():
     # 2 1-c4h9 joins to 21-c4h9, which is not the declared 21-C4H9, so nothing is refused.
-    reactants, _ = _terms("21-C4H9 X", "2 1-c4h9<=>X")
+    reactants, _ = _terms("21-C4H9 1-c4h9 X", "2 1-c4h9<=>X")
     assert reactants == [(2, "1-c4h9")]
 
 
@@ -301,32 +301,35 @@ def test_a_declared_name_that_starts_with_a_point_makes_a_decimal_term_a_coeffic
 @pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
 def test_a_non_ascii_digit_before_a_point_is_an_ordinary_name_not_a_decimal_refusal(digit):
     # Only ASCII digits make a decimal term, so this is one name with coefficient 1.
-    reactants, _ = _terms("X", f"{digit}.5H2<=>X")
+    reactants, _ = _terms(f"X {digit}.5H2", f"{digit}.5H2<=>X")
     assert reactants == [(1, f"{digit}.5H2")]
-    reactants, _ = _terms("X", f"{digit}.<=>X")
+    reactants, _ = _terms(f"X {digit}.", f"{digit}.<=>X")
     assert reactants == [(1, f"{digit}.")]
+    # Undeclared, it is refused as an undeclared name, not as a decimal coefficient.
+    message = _ion_refused("X", f"{digit}.5H2<=>X")
+    assert f"{ascii(digit + '.5H2')} is not declared" in message and "decimal" not in message
 
 
 @pytest.mark.parametrize("digit", ["\u0661", "\uff12"])
 def test_a_term_that_starts_with_a_non_ascii_digit_is_an_ordinary_name(digit):
     # Not split as a coefficient, even when the remainder is a declared name.
-    reactants, _ = _terms("H2 X", f"{digit}H2<=>X")
+    reactants, _ = _terms(f"H2 X {digit}H2", f"{digit}H2<=>X")
     assert reactants == [(1, f"{digit}H2")]
-    reactants, _ = _terms("H2 X", f"{digit} H2<=>X")
-    assert reactants == [(1, f"{digit} H2")]
-    reactants, _ = _terms("X", f"{digit}H2<=>X")
+    message = _ion_refused("H2 X", f"{digit} H2<=>X")
+    assert f"{ascii(digit + ' H2')} is not declared" in message
+    reactants, _ = _terms(f"X {digit}H2", f"{digit}H2<=>X")
     assert reactants == [(1, f"{digit}H2")]
 
 
 def test_a_non_ascii_digit_after_ascii_digits_is_part_of_the_name():
-    reactants, _ = _terms("X", "2\u0661H2<=>X")
+    reactants, _ = _terms("X \u0661H2", "2\u0661H2<=>X")
     assert reactants == [(2, "\u0661H2")]
 
 
-def test_an_undeclared_digit_leading_term_splits_as_before():
-    reactants, _ = _terms("X", "2Y<=>X")
+def test_a_digit_leading_term_with_a_declared_remainder_splits_as_before():
+    reactants, _ = _terms("X Y", "2Y<=>X")
     assert reactants == [(2, "Y")]
-    text = "REACTIONS\n2H2+O2<=>2H2O  1.0 0.0 0.0\nEND\n"
+    text = "SPECIES\nH2 O2 H2O\nEND\nREACTIONS\n2H2+O2<=>2H2O  1.0 0.0 0.0\nEND\n"
     rxn = parse_mechanism(text).reactions[0]
     assert rxn.reactants == [(2, "H2"), (1, "O2")]
     assert rxn.products == [(2, "H2O")]
@@ -355,10 +358,10 @@ def test_digit_leading_names_in_a_falloff_collider_and_an_efficiency_list():
 
 def test_declared_names_match_with_case():
     # A case-insensitive whole-term match would read 2c2h4 as the species 2C2H4 (rule A).
-    reactants, _ = _terms("2C2H4 C2H4 X", "2c2h4<=>X")
+    reactants, _ = _terms("2C2H4 C2H4 X c2h4", "2c2h4<=>X")
     assert reactants == [(2, "c2h4")]
     # A case-insensitive remainder match would read 21-c4h9 as 2 x 1-c4h9 (rule C).
-    reactants, _ = _terms("1-C4H9 X", "21-c4h9<=>X")
+    reactants, _ = _terms("1-C4H9 X -c4h9", "21-c4h9<=>X")
     assert reactants == [(21, "-c4h9")]
 
 
@@ -377,17 +380,16 @@ def test_a_term_of_only_digits_takes_the_shortest_prefix():
     assert reactants == [(2, "22")]
 
 
-def test_a_term_of_only_digits_with_nothing_declared_is_one_species_as_before():
-    reactants, _ = _terms("X", "222<=>X")
+def test_a_term_of_only_digits_with_no_declared_remainder_is_one_species_as_before():
+    reactants, _ = _terms("X 222", "222<=>X")
     assert reactants == [(1, "222")]
 
 
 def test_a_leading_zero_is_not_a_coefficient_of_zero():
     reactants, _ = _terms("2H2 H2 X", "02H2<=>X")
     assert reactants == [(2, "H2")]
-    # Every prefix that could split 001A is zero or leaves an undeclared remainder:
-    # the split is the greedy one.
-    reactants, _ = _terms("1A 01A X", "001A<=>X")
+    # The prefixes 0 and 00 have the value 0 and are skipped, though 01A and 1A are declared; 001 leaves A.
+    reactants, _ = _terms("1A 01A X A", "001A<=>X")
     assert reactants == [(1, "A")]
 
 
@@ -399,7 +401,7 @@ def test_a_zero_prefix_is_skipped_but_a_longer_prefix_of_a_non_zero_value_is_tak
 
 def test_an_all_digit_term_with_no_declared_remainder_stays_one_species():
     # 00 is not split into a coefficient of 0 and an empty name: it is one species.
-    reactants, _ = _terms("X", "00<=>X")
+    reactants, _ = _terms("X 00", "00<=>X")
     assert reactants == [(1, "00")]
 
 
@@ -2140,7 +2142,7 @@ def test_a_species_named_site_or_bulk_keeps_its_thermo_card_and_its_collider_eff
     assert set(parse_mechanism(text).thermo) == {"SITE"}
     assert set(parse_thermo_file("\n".join(he) + "\n")) == {"SITE"}
     reactions = (
-        "SPECIES\nSITE\nH2\nH\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n"
+        "SPECIES\nSITE\nBULK\nH2\nH\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n"
         "SITE/2.0/ BULK/3.0/\nEND\n"
     )
     assert parse_mechanism(reactions).reactions[0].efficiencies == {"SITE": 2.0, "BULK": 3.0}
@@ -2634,7 +2636,7 @@ def test_a_bare_site_or_bulk_alone_on_a_line_inside_a_species_section_is_a_speci
     ],
 )
 def test_a_name_and_number_line_inside_the_reactions_section_stays_an_efficiency_list(line, expected):
-    text = "SPECIES\nH\nH2\nSITE\nBULK\nO2\nOH\nH2O\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n" + line + "\nEND\n"
+    text = "SPECIES\nH\nH2\nSITE\nBULK\nsite\nO2\nOH\nH2O\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n" + line + "\nEND\n"
     assert parse_mechanism(text).reactions[0].efficiencies == expected
 
 
@@ -2648,7 +2650,7 @@ def test_a_site_header_with_a_name_inside_the_reactions_section_is_not_an_effici
     ["STICK/2.0/ O2/6.0/ OH/.7", "COV/2.0/", "COV/2.0/ H2O/6.0/", "MWON/2/", "mwoff/1.5/", "STICK / 2.0 /"],
 )
 def test_an_efficiency_list_for_a_species_named_like_a_surface_keyword_is_read_as_the_parser_reads_it(line):
-    text = "SPECIES\nH\nH2\nSTICK\nCOV\nMWON\nMWOFF\nO2\nOH\nH2O\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n" + line + "\nEND\n"
+    text = "SPECIES\nH\nH2\nSTICK\nCOV\nMWON\nMWOFF\nmwoff\nO2\nOH\nH2O\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n" + line + "\nEND\n"
     assert parse_mechanism(text).reactions[0].efficiencies
 
 
@@ -2951,14 +2953,15 @@ def test_the_no_reading_message_names_what_is_wrong_and_no_fragment_of_a_declare
         assert text not in head, (text, message)
 
 
-def test_an_undeclared_name_beside_a_declared_ion_is_read_as_an_undeclared_name_and_the_ion_whole():
-    # The only obstacle is UNDECL, which goes on to the identity stage as an undeclared name does.
-    reactants, products = _terms("A+ B", "UNDECL + A+ => B")
-    assert reactants == [(1, "UNDECL"), (1, "A+")] and products == [(1, "B")]
-    reactants, _ = _terms("A+ B", "A+ + UNDECL => B")
-    assert reactants == [(1, "A+"), (1, "UNDECL")]
-    reactants, _ = _terms("A+ B", "A++X => B")
-    assert reactants == [(1, "A+"), (1, "X")]
+@pytest.mark.parametrize(
+    "equation, name",
+    [("UNDECL + A+ => B", "UNDECL"), ("A+ + UNDECL => B", "UNDECL"), ("A++X => B", "X")],
+)
+def test_an_undeclared_name_beside_a_declared_ion_is_refused_as_an_undeclared_name(equation, name):
+    # The only obstacle is the undeclared name; it is no longer passed on to the identity stage.
+    message = _ion_refused("A+ B", equation)
+    assert message.startswith("Reaction section line 5:")
+    assert f"{ascii(name)}" in message.split(" -- ")[0] and "not declared" in message
 
 
 def test_a_stray_plus_beside_an_undeclared_name_is_refused_naming_the_undeclared_name():
@@ -3012,11 +3015,10 @@ def test_coefficients_beside_ions_and_third_bodies_are_read_as_before(species, e
     assert rxn.reactants == reactants and rxn.products == products
 
 
-def test_an_undeclared_name_beside_a_plus_is_read_as_before_when_no_term_is_empty():
-    reactants, products = _terms("H2 X", "H2+X=>H2")
-    assert reactants == [(1, "H2"), (1, "X")] and products == [(1, "H2")]
-    reactants, _ = _terms("H2 A+", "H2+X=>H2")
-    assert reactants == [(1, "H2"), (1, "X")]
+def test_an_undeclared_name_beside_a_plus_is_refused_when_no_term_is_empty():
+    assert _terms("H2 X", "H2+X=>H2") == ([(1, "H2"), (1, "X")], [(1, "H2")])  # X is declared here
+    message = _ion_refused("H2 A+", "H2+X=>H2")
+    assert message.startswith("Reaction section line 5: 'X' is not declared in the SPECIES section; ")
 
 
 @pytest.mark.parametrize("extra", ["", " S0+"])
@@ -3552,7 +3554,8 @@ _THIRD_BODY = "A+B+M<=>C+M  1.0 0.0 0.0"
 
 def _forms_text(equation, *aux):
     """A mechanism whose reaction is on line 5 and whose auxiliary lines start on line 6."""
-    return "SPECIES\nA B C\nEND\nREACTIONS\n" + equation + "\n" + "".join(line + "\n" for line in aux) + "END\n"
+    species = "A B C H2 AR"
+    return f"SPECIES\n{species}\nEND\nREACTIONS\n" + equation + "\n" + "".join(line + "\n" for line in aux) + "END\n"
 
 
 def _forms_refused(equation, *aux):
@@ -4079,3 +4082,216 @@ def test_one_section_of_each_kind_in_any_order_is_read():
     text = "REACTIONS\nA=>B 1.0 0.0 0.0\nEND\nSPECIES\nA B\nEND\nELEMENTS\nH\nEND\n"
     mech = parse_mechanism(text)
     assert mech.species_names == ["A", "B"] and mech.elements == ["H"] and len(mech.reactions) == 1
+
+
+# --- a reaction on the REACTIONS line --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "header, echoed",
+    [
+        ("REACTIONS  H+O2=OH+O 1e13 0 0", "REACTIONS  H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS KCAL/MOLE H+O2=OH+O 1e13 0 0", "REACTIONS KCAL/MOLE H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS CAL/MOLE MOLES H+O2=OH+O 1e13 0 0", "REACTIONS CAL/MOLE MOLES H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS H+O2=OH+O 1e13 0 0 ! a comment", "REACTIONS H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS H+O2(+M)<=>OH+O(+M) 1e13 0 0", "REACTIONS H+O2(+M)<=>OH+O(+M) 1e13 0 0"),
+    ],
+)
+def test_a_reaction_on_the_reactions_line_is_refused_naming_the_line(header, echoed):
+    message = _refused(f"SPECIES\nH O2 OH O\nEND\n{header}\nEND\n")
+    assert message == (
+        "Reaction section line 4: the REACTIONS line holds a reaction equation; that line carries unit "
+        "words only (an energy unit such as CAL/MOLE or KCAL/MOLE, and MOLES or MOLECULES) -- " + ascii(echoed)
+    )
+
+
+def test_unit_words_alone_on_the_reactions_line_are_still_read():
+    mech = parse_mechanism("SPECIES\nH O2 OH O\nEND\nREACTIONS KCAL/MOLE MOLECULES ! units\nH+O2=OH+O 1e13 0 0\nEND\n")
+    assert mech.ea_units == "KCAL/MOLE" and mech.a_conc_basis == "MOLECULES" and len(mech.reactions) == 1
+
+
+# --- a reaction may name only the species the SPECIES section declares ------------------------------------------
+
+
+def _refused(text):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    message = str(exc.value)
+    assert message.isascii() and "\n" not in message
+    return message
+
+
+def test_an_undeclared_participant_is_refused_naming_the_line():
+    message = _refused("SPECIES\nH H2\nEND\nREACTIONS\nH+H+X<=>H2+X  1.0E+10 0.0 0.0\nEND\n")
+    assert message == (
+        "Reaction section line 5: 'X' is not declared in the SPECIES section; a reaction may name only "
+        "declared species -- 'H+H+X<=>H2+X  1.0E+10 0.0 0.0'"
+    )
+
+
+def test_several_undeclared_names_are_listed_up_to_five():
+    message = _refused("SPECIES\nH\nEND\nREACTIONS\nH+A+B<=>C+D+E+F+G  1.0 0.0 0.0\nEND\n")
+    assert message.startswith(
+        "Reaction section line 5: 'A', 'B', 'C', 'D', 'E', ... are not declared in the SPECIES section; "
+    )
+    two = _refused("SPECIES\nH\nEND\nREACTIONS\nH+A<=>B+A  1.0 0.0 0.0\nEND\n")
+    assert two.startswith("Reaction section line 5: 'A', 'B' are not declared in the SPECIES section; ")
+
+
+def test_an_undeclared_efficiency_collider_is_refused_naming_its_line():
+    text = "SPECIES\nH H2\nEND\nREACTIONS\nH+H+M<=>H2+M  1.0E+17 -1.0 0.0\n    H2/2.0/ XX/3.0/\nEND\n"
+    message = _refused(text)
+    assert message == (
+        "Reaction section line 6: 'XX' is not declared in the SPECIES section; a reaction may name only "
+        "declared species -- 'H2/2.0/ XX/3.0/'"
+    )
+
+
+def test_an_undeclared_falloff_collider_is_refused():
+    text = "SPECIES\nH H2\nEND\nREACTIONS\nH+H(+N2)<=>H2(+N2)  1.0E+17 -1.0 0.0\n    LOW/1 2 3/\nEND\n"
+    message = _refused(text)
+    assert message.startswith("Reaction section line 5: 'N2' is not declared in the SPECIES section; ")
+
+
+def test_a_declared_falloff_collider_and_the_plain_third_body_need_no_declaration():
+    text = (
+        "SPECIES\nH H2 N2\nEND\nREACTIONS\n"
+        "H+H(+N2)<=>H2(+N2)  1.0E+17 -1.0 0.0\n    LOW/1 2 3/\n"
+        "H+H+M<=>H2+M  1.0E+17 -1.0 0.0\n"
+        "H+H(+M)<=>H2(+M)  1.0E+17 -1.0 0.0\n    LOW/1 2 3/\nEND\n"
+    )
+    assert len(parse_mechanism(text).reactions) == 3
+
+
+def test_an_empty_species_section_refuses_every_reaction():
+    message = _refused("SPECIES\nEND\nREACTIONS\nA=>B  1.0 0.0 0.0\nEND\n")
+    assert message.startswith("Reaction section line 4: 'A', 'B' are not declared in the SPECIES section; ")
+    assert message.endswith("(the SPECIES section declares no species)")
+
+
+def test_a_file_without_a_species_section_refuses_its_reactions():
+    message = _refused("REACTIONS\nA=>B  1.0 0.0 0.0\nEND\n")
+    assert message.startswith("Reaction section line 2: 'A', 'B' are not declared in the SPECIES section; ")
+    assert message.endswith("(the file has no SPECIES section)")
+
+
+def test_an_undeclared_name_beside_a_declared_ion_gets_the_no_reading_message():
+    message = _ion_refused("A+ B", "UNDECL + A+ => B")
+    assert message.startswith("Reaction section line 5: no reading of the side 'UNDECL + A+' uses only declared")
+    assert "(not declared: 'UNDECL')" in message
+
+
+# --- one fall-off collider per reaction -------------------------------------------------------------------------
+
+
+def _falloff_text(equation):
+    return f"SPECIES\nH O2 HO2 N2 AR\nEND\nREACTIONS\n{equation}  1.0E10 0.0 0.0\n    LOW/1.0 2.0 3.0/\nEND\n"
+
+
+@pytest.mark.parametrize(
+    "equation, names",
+    [
+        ("H+O2(+N2)<=>HO2(+XX)", "'N2' and 'XX'"),
+        ("H+O2(+M)<=>HO2(+XX)", "'M' and 'XX'"),
+        ("H+O2(+N2)<=>HO2(+AR)", "'N2' and 'AR'"),
+        ("H+O2(+N2)<=>HO2(+M)", "'N2' and 'M'"),
+        ("H+O2(+AR)<=>HO2(+ar)", "'AR' and 'ar'"),
+    ],
+)
+def test_a_fall_off_collider_that_differs_between_the_two_sides_is_refused(equation, names):
+    message = _refused(_falloff_text(equation))
+    assert message == (
+        f"Reaction section line 5: the fall-off collider differs between the two sides ({names}); "
+        f"tckdb-chemkin does not choose -- {ascii(equation + '  1.0E10 0.0 0.0')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "equation, side, names",
+    [
+        ("H+O2(+N2)(+XX)<=>HO2(+N2)", "left", "'N2', 'XX'"),
+        ("H+O2(+M)<=>HO2(+N2)(+N2)", "right", "'N2', 'N2'"),
+        ("H(+M)+O2(+M)<=>HO2(+M)", "left", "'M', 'M'"),
+    ],
+)
+def test_a_side_with_more_than_one_fall_off_collider_is_refused(equation, side, names):
+    message = _refused(_falloff_text(equation))
+    assert message == (
+        f"Reaction section line 5: the {side} side states more than one fall-off collider ({names}); "
+        f"tckdb-chemkin does not choose -- {ascii(equation + '  1.0E10 0.0 0.0')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "equation, collider",
+    [
+        ("H+O2(+N2)<=>HO2(+N2)", "N2"),
+        ("H+O2(+M)<=>HO2(+m)", "M"),
+        ("H+O2(+m)<=>HO2(+M)", "m"),
+        ("H+O2(+M)<=>HO2(+M)", "M"),
+        # A group on one side only is read as a fall-off with that collider, as it always was.
+        ("H+O2(+M)<=>HO2", "M"),
+        ("H+O2<=>HO2(+N2)", "N2"),
+    ],
+)
+def test_matching_and_one_sided_fall_off_colliders_are_still_read(equation, collider):
+    rxn = parse_mechanism(_falloff_text(equation)).reactions[0]
+    assert rxn.is_falloff and rxn.falloff_collider == collider
+    assert rxn.reactants == [(1, "H"), (1, "O2")] and rxn.products == [(1, "HO2")]
+
+
+def _eff_text(*lines):
+    body = "".join(f"    {line}\n" for line in lines)
+    return f"SPECIES\nH H2 H2O AR XX\nEND\nREACTIONS\nH+H+M<=>H2+M  1.0E17 -1.0 0.0\n{body}END\n"
+
+
+@pytest.mark.parametrize(
+    "lines, line_no, dangling, echoed",
+    [
+        (["H2/2.0/ XX"], 6, "XX", "H2/2.0/ XX"),
+        (["H2/2.0/ XX/"], 6, "XX", "H2/2.0/ XX/"),
+        (["H2/2.0/ H2O/", "6.0/"], 6, "H2O", "H2/2.0/ H2O/"),
+        (["H2/2.0/", "H2O/6.0/ AR"], 7, "AR", "H2O/6.0/ AR"),
+        (["H2/2.0/", "6.0/"], 7, "6.0", "6.0/"),
+    ],
+)
+def test_an_efficiency_line_with_a_name_but_no_number_is_refused_naming_the_line(lines, line_no, dangling, echoed):
+    message = _refused(_eff_text(*lines))
+    assert message == (
+        f"Reaction section line {line_no}: the efficiency line ends with {ascii(dangling)} and no efficiency "
+        f"after it (a collider is written NAME/value/) -- {ascii(echoed)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "lines, name, values",
+    [
+        (["H2/2.0/", "H2/3.0/"], "H2", "2.0 and 3.0"),
+        (["H2/2.0/ AR/0.7/ H2/3.0/"], "H2", "2.0 and 3.0"),
+        (["H2/2.0/", "H2/2.0/"], "H2", "2.0 and 2.0"),
+    ],
+)
+def test_a_collider_given_twice_for_one_reaction_is_refused_even_with_the_same_value(lines, name, values):
+    message = _refused(_eff_text(*lines))
+    assert message.startswith(
+        f"Reaction section line {5 + len(lines) if len(lines) > 1 else 6}: the collider {ascii(name)} is "
+        f"given an efficiency twice for this reaction ({values}); tckdb-chemkin does not choose -- "
+    )
+
+
+def test_the_same_collider_in_two_reactions_and_whole_lists_are_still_read():
+    text = (
+        "SPECIES\nH H2 H2O AR\nEND\nREACTIONS\n"
+        "H+H+M<=>H2+M  1.0E17 -1.0 0.0\n    H2/2.0/ H2O/6.0/\n    AR/0.7/\n"
+        "H+H+M<=>H2+M  2.0E17 -1.0 0.0\n    H2/3.0/ H2O /5.0/ AR / 0.5 /\nEND\n"
+    )
+    first, second = parse_mechanism(text).reactions
+    assert first.efficiencies == {"H2": 2.0, "H2O": 6.0, "AR": 0.7}
+    assert second.efficiencies == {"H2": 3.0, "H2O": 5.0, "AR": 0.5}
+
+
+def test_an_undeclared_collider_on_both_sides_is_refused_as_undeclared():
+    message = _refused(_falloff_text("H+O2(+XX)<=>HO2(+XX)"))
+    assert message.startswith("Reaction section line 5: 'XX' is not declared in the SPECIES section; ")

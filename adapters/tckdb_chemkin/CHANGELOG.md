@@ -3,6 +3,52 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.22
+
+Inputs that 0.7.21 read without saying what it dropped or guessed are refused, and the idempotency key of a
+kinetics record names the colliders of its efficiency list.
+
+Newly refused, completely:
+
+- a reaction that names a species the SPECIES section does not declare: a reactant, a product, a named
+  fall-off collider (`(+N2)`; `(+M)` needs no declaration) or a collider on an efficiency line. The message
+  names the line and up to five of the names. A file whose SPECIES section declares no species, and a file
+  with no SPECIES section, refuse every reaction, and the message says which. 0.7.21 read such a name as it
+  stood and let the species map or the dictionary resolve it, so a typo in a reaction became a species. The
+  lenient second reading of a side that has a stray `+` beside a declared ion name is gone with it:
+  `UNDECL + A+` is refused as a side with no reading that uses only declared species. Names are matched
+  exactly, including their case, everywhere (`M` and `m` are the same third body): an efficiency or fall-off
+  collider that is undeclared, or written in another case than its declaration (`ar/0.7/` for a declared
+  `AR`), is refused. 0.7.21 resolved such a collider from a built-in bath-gas table that covers only `AR`, `HE`,
+  `NE` and `N2`; any other undeclared name needed a species-map row.
+  A name such as `HV` (a photon) is refused unless the file declares it;
+- a fall-off collider that is not one thing: a side with more than one group (`(+N2)(+XX)`), and two sides
+  with different colliders (`H+O2(+N2)<=>HO2(+XX)`, `H+O2(+M)<=>HO2(+XX)`, `H+O2(+N2)<=>HO2(+AR)`). 0.7.21
+  kept the first group and dropped the others without a word. A group on one side only
+  (`H+O2(+M)<=>HO2`) is read as before, as a fall-off with that collider;
+- an efficiency line whose last token has no efficiency after it (`H2/2.0/ XX`, `H2/2.0/ XX/`, or a list
+  split as `H2/2.0/ H2O/` and `6.0/`), which 0.7.21 dropped, and a collider given twice for one reaction,
+  on one line or two, whether the values differ or not (0.7.21 kept the last);
+- a reaction equation on the `REACTIONS` line (`REACTIONS  H+O2=OH+O 1e13 0 0`, or after unit words). That
+  line carries unit words only. 0.7.21 parsed the row as an ordinary reaction and sent it with the default
+  units, or, after `KCAL/MOLE`, read `KCAL/MOLE H` as a reactant;
+- a SMILES (or an adjacency list) that states a bond to a hydrogen other than a single bond when RDKit folds
+  that hydrogen into a hydrogen count: `[H]->[Fe]` and `[Fe]<-[H]` were sent as `[FeH]`, `[H]->[Fe]<-[H]` as
+  `[FeH2]` and `[H]->O` as `O`; `[H]:[Fe]` is refused too (on an RDKit that cannot read it with its hydrogens
+  kept, the refusal says so instead). A hydrogen RDKit keeps as an atom (`[2H]->[Fe]`, `C[H]->[Fe]`,
+  `[H-]->[Fe+]`, `[H][H]->[Fe]`) is read as stated and is accepted. An aromatic bond to a hydrogen that
+  RDKit's own sanitisation already turns into a single bond (`c1ccccc1:[H]`) is not refused by this check;
+  whether RDKit reads such a text at all depends on its version.
+
+Idempotency keys change for every reaction that carries a third-body efficiency list: the key of a kinetics
+record now names each collider of that list (its identity key, charge and multiplicity, in the order sent;
+the efficiency values stay out, as the rates do). Before, two reactions that differed only in an
+efficiency-list collider, or one reaction whose efficiency-list collider was mapped to another species, kept
+one key. A named fall-off collider (`(+N2)`) is still not part of the key. A re-upload of a reaction with an
+efficiency list is recorded as a new deposit. A reaction without an efficiency list has the identity it had,
+but can also change key through its ordinal, which counts the reactions that share an identity: reactions
+that differed only in an efficiency-list collider no longer share one.
+
 ## 0.7.21
 
 Seven leftovers of the mechanism parser. Four of them refuse input that 0.7.20 accepted without saying
