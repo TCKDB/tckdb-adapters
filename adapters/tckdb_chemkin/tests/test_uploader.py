@@ -175,7 +175,7 @@ def _collider_keys(lump_row):
     return built, keys
 
 
-def test_a_pseudo_collider_changes_the_payload_with_its_stated_values_but_not_the_key():
+def test_a_pseudo_collider_changes_the_payload_and_the_key_with_its_stated_values():
     one, keys_one = _collider_keys("LUMP,,0,1\n")
     two, keys_two = _collider_keys("LUMP,,1,2\n")
     (p_one,), (p_two,) = one.kinetics, two.kinetics
@@ -184,7 +184,49 @@ def test_a_pseudo_collider_changes_the_payload_with_its_stated_values_but_not_th
         "molecule_kind": "pseudo", "smiles": "LUMP", "charge": 1, "multiplicity": 2,
     }
     assert p_one != p_two
-    assert keys_one == keys_two  # a collider is not part of the reaction key
+    assert keys_one != keys_two  # a collider is part of the reaction key
+
+
+def test_a_collider_mapped_to_another_species_changes_the_key():
+    body = "H+H+M<=>H2+M  1.0E+17 -1.0 0.0\n    X/2.0/\n"
+    keys = []
+    for smiles in ("[Ar]", "[He]"):
+        rows = _COLLIDER_ROWS + f"X,{smiles},0,1\n"
+        built = _built_from(body, species="H H2 X", rows=rows)
+        keys.append([r.key for r in upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results])
+    assert keys[0] != keys[1]
+
+
+def test_the_collider_identity_is_stated_in_the_order_sent_and_leaves_efficiencies_out():
+    import json
+
+    from tckdb_chemkin.uploader import _reaction_identity
+
+    built, _keys = _collider_keys("LUMP,,0,1\n")
+    (payload,) = built.kinetics
+    identity = json.loads(_reaction_identity(payload))
+    assert identity["colliders"] == [["pseudo:LUMP", 0, 1]]
+    other = _built_from(
+        _COLLIDER_BODY.replace("2.0", "5.0"), species="H H2 LUMP", rows=_COLLIDER_ROWS + "LUMP,,0,1\n"
+    )
+    assert _reaction_identity(other.kinetics[0]) == _reaction_identity(payload)
+
+
+def test_a_reaction_without_efficiencies_keeps_its_key():
+    from tckdb_client import make_idempotency_key
+
+    from tckdb_chemkin.uploader import _digest
+
+    built = _built_from("A=>B  1.0 0.0 0.0\n", species="A B", rows=_PSEUDO_ROWS)
+    (payload,) = built.kinetics
+    assert "third_body_efficiencies" not in payload
+    # The identity text as it was written before colliders were added.
+    old_identity = (
+        '{"model_kind":"arrhenius","products":[["pseudo:B",1,1]],"reactants":[["pseudo:A",0,2]],'
+        '"reversible":false}'
+    )
+    (result,) = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
+    assert result.key == make_idempotency_key("m", "kinetics", _digest(old_identity), "0")
 
 
 def test_a_pseudo_participant_changes_the_key_with_its_stated_values():
