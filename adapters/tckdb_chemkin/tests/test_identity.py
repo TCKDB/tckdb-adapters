@@ -2644,7 +2644,6 @@ def test_text_that_states_what_rdkit_reads_is_accepted_and_sends_the_same_smiles
         ("[H]->[Fe]", "dative", "Fe", 2),
         ("[Fe]<-[H]", "dative", "Fe", 2),
         ("[H]->[Fe]<-[H]", "dative", "Fe", 1),
-        ("[H]:[Fe]", "aromatic", "Fe", 2),
         ("[H]->O", "dative", "O", 1),
     ],
 )
@@ -2661,6 +2660,26 @@ def test_a_dative_bond_to_a_folded_hydrogen_is_refused(smiles, kind, partner, mu
     assert msg.isascii() and not _ADVICE.search(msg.lower())
 
 
+def test_an_aromatic_bond_to_a_folded_hydrogen_is_refused_on_every_rdkit_version():
+    # Which refusal this is depends on the RDKit version: one that reads the text with its hydrogens kept reaches
+    # the bond check; one that cannot read it that way refuses the species earlier. Both are refusals.
+    smiles = "[H]:[Fe]"
+    bond_message = (
+        f"Species 'X': SMILES {ascii(smiles)} states an aromatic bond between H and Fe, and "
+        "RDKit reads it as a single bond between H and Fe (it writes the hydrogen as a hydrogen count), "
+        "so the SMILES sent would not state the bond the text states. The species is not sent."
+    )
+    unreadable_message = (
+        f"Species 'X': RDKit cannot read SMILES {ascii(smiles)} with its hydrogen atoms kept as written, "
+        "so the molecule it states cannot be checked against the one RDKit sends. The species is not sent."
+    )
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=2)
+    msg = str(exc.value)
+    assert msg in (bond_message, unreadable_message)
+    assert msg.isascii()
+
+
 @pytest.mark.parametrize(
     "smiles",
     [
@@ -2668,8 +2687,6 @@ def test_a_dative_bond_to_a_folded_hydrogen_is_refused(smiles, kind, partner, mu
         "C[H]->[Fe]",
         "[H-]->[Fe+]",
         "[H][H]->[Fe]",
-        # RDKit's own sanitisation already turns this aromatic bond to the hydrogen into a single bond.
-        "c1ccccc1:[H]",
     ],
 )
 def test_a_dative_bond_to_a_kept_hydrogen_is_accepted(smiles):
@@ -2678,6 +2695,24 @@ def test_a_dative_bond_to_a_kept_hydrogen_is_accepted(smiles):
     resolved = _first_accepted(smiles)
     assert resolved is not None
     assert resolved.smiles == Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
+
+
+def test_an_aromatic_bond_to_a_hydrogen_that_rdkit_reads_as_single_is_accepted_or_refused_as_unreadable():
+    # Not a dative bond, and the hydrogen is folded into a hydrogen count. RDKit's own sanitisation turns the
+    # aromatic bond into a single bond, so the bond check has nothing to refuse. Whether RDKit reads the text
+    # with its hydrogens kept depends on its version: either the species is sent as benzene, or it is refused
+    # earlier because the text cannot be read that way.
+    smiles = "c1ccccc1:[H]"
+    unreadable_message = (
+        f"Species 'X': RDKit cannot read SMILES {ascii(smiles)} with its hydrogen atoms kept as written, "
+        "so the molecule it states cannot be checked against the one RDKit sends. The species is not sent."
+    )
+    try:
+        resolved = species_from_smiles("X", smiles, multiplicity=1)
+    except ValueError as exc:
+        assert str(exc) == unreadable_message
+    else:
+        assert resolved.smiles == "c1ccccc1"
 
 
 def test_cancelling_charges_on_removed_hydrogens_name_the_atoms_that_differ():

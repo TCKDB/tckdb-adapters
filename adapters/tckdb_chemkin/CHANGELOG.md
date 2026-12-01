@@ -19,7 +19,8 @@ Newly refused, completely:
   `UNDECL + A+` is refused as a side with no reading that uses only declared species. Names are matched
   exactly, including their case, everywhere (`M` and `m` are the same third body): an efficiency or fall-off
   collider that is undeclared, or written in another case than its declaration (`ar/0.7/` for a declared
-  `AR`), is refused, where 0.7.21 resolved it from the built-in bath-gas table without a species-map row.
+  `AR`), is refused. 0.7.21 resolved such a collider from a built-in bath-gas table that covers only `AR`, `HE`,
+  `NE` and `N2`; any other undeclared name needed a species-map row.
   A name such as `HV` (a photon) is refused unless the file declares it;
 - a fall-off collider that is not one thing: a side with more than one group (`(+N2)(+XX)`), and two sides
   with different colliders (`H+O2(+N2)<=>HO2(+XX)`, `H+O2(+M)<=>HO2(+XX)`, `H+O2(+N2)<=>HO2(+AR)`). 0.7.21
@@ -33,9 +34,11 @@ Newly refused, completely:
   units, or, after `KCAL/MOLE`, read `KCAL/MOLE H` as a reactant;
 - a SMILES (or an adjacency list) that states a bond to a hydrogen other than a single bond when RDKit folds
   that hydrogen into a hydrogen count: `[H]->[Fe]` and `[Fe]<-[H]` were sent as `[FeH]`, `[H]->[Fe]<-[H]` as
-  `[FeH2]`, `[H]:[Fe]` as `[FeH]` and `[H]->O` as `O`. A hydrogen RDKit keeps as an atom (`[2H]->[Fe]`,
-  `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`) is read as stated and is accepted, and so is an aromatic bond
-  to a hydrogen that RDKit's own sanitisation already turns into a single bond (`c1ccccc1:[H]`).
+  `[FeH2]` and `[H]->O` as `O`; `[H]:[Fe]` is refused too (on an RDKit that cannot read it with its hydrogens
+  kept, the refusal says so instead). A hydrogen RDKit keeps as an atom (`[2H]->[Fe]`, `C[H]->[Fe]`,
+  `[H-]->[Fe+]`, `[H][H]->[Fe]`) is read as stated and is accepted. An aromatic bond to a hydrogen that
+  RDKit's own sanitisation already turns into a single bond (`c1ccccc1:[H]`) is not refused by this check;
+  whether RDKit reads such a text at all depends on its version.
 
 Idempotency keys change for every reaction that carries a third-body efficiency list: the key of a kinetics
 record now names each collider of that list (its identity key, charge and multiplicity, in the order sent;

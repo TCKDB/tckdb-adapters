@@ -129,9 +129,11 @@ check compares atoms, charges, isotopes and hydrogen counts, and the bonds that 
 other bond orders are not compared. RDKit writes a neutral, unlabelled hydrogen with one bond as a hydrogen
 count, which stands for a single bond, so a text that states another bond to such a hydrogen, one that
 RDKit does not itself turn into a single bond, is refused. `[H]->[Fe]` and `[Fe]<-[H]` would be sent as
-`[FeH]`, `[H]->[Fe]<-[H]` as `[FeH2]`, `[H]:[Fe]` as `[FeH]` and `[H]->O` as `O`; the message names the
-bond and says RDKit reads it as a single bond. An aromatic bond that RDKit's own sanitisation already
-turns into a single bond (`c1ccccc1:[H]`, sent as `c1ccccc1`) is accepted. A hydrogen RDKit keeps as an
+`[FeH]`, `[H]->[Fe]<-[H]` as `[FeH2]` and `[H]->O` as `O`; the message names the
+bond and says RDKit reads it as a single bond. `[H]:[Fe]` is refused too (on an RDKit that cannot read it
+with its hydrogens kept, the refusal says so instead). An aromatic bond that RDKit's own sanitisation
+already turns into a single bond (`c1ccccc1:[H]`) is not refused by this check; whether RDKit reads such a
+text at all depends on its version. A hydrogen RDKit keeps as an
 atom states its bond as written (`[2H]->[Fe]`, `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`) and is
 accepted. Unpaired
 electrons are not compared: the multiplicity is stated separately and checked
