@@ -127,11 +127,13 @@ readings (and, when those agree, the atoms whose charge or isotope differs),
 and ends "The species is not sent."; it does not say which value to write. The
 check compares atoms, charges, isotopes and hydrogen counts, and the bonds that touch a hydrogen; the
 other bond orders are not compared. RDKit writes a neutral, unlabelled hydrogen with one bond as a hydrogen
-count, which stands for a single bond, so a text that states another bond to such a hydrogen is refused
-(`[H]->[Fe]`, `[Fe]<-[H]`, `[H]->[Fe]<-[H]`, `[H]:[Fe]` and `[H]->O` would be sent as `[FeH]`, `[FeH2]`,
-`[FeH]` and `O`); the message names the bond and says RDKit reads it as a single bond. A hydrogen RDKit
-keeps as an atom states its bond as written (`[2H]->[Fe]`, `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`) and
-is accepted. Unpaired
+count, which stands for a single bond, so a text that states another bond to such a hydrogen, one that
+RDKit does not itself turn into a single bond, is refused. `[H]->[Fe]` and `[Fe]<-[H]` would be sent as
+`[FeH]`, `[H]->[Fe]<-[H]` as `[FeH2]`, `[H]:[Fe]` as `[FeH]` and `[H]->O` as `O`; the message names the
+bond and says RDKit reads it as a single bond. An aromatic bond that RDKit's own sanitisation already
+turns into a single bond (`c1ccccc1:[H]`, sent as `c1ccccc1`) is accepted. A hydrogen RDKit keeps as an
+atom states its bond as written (`[2H]->[Fe]`, `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`) and is
+accepted. Unpaired
 electrons are not compared: the multiplicity is stated separately and checked
 against the electron count. An RMG dictionary block is checked the same way
 (the built molecule against the SMILES written for it), and an atom line with
@@ -181,9 +183,9 @@ ignored.
 
 A dictionary may hold species the mechanism never uses (a gas-phase mechanism
 given a dictionary that also has surface species). Only the blocks the mechanism
-uses are checked: a block whose label is a species name of the mechanism (declared
-in SPECIES, or used in a reaction, an efficiency list or as a fall-off collider)
-that the species map has no row for. A block the mechanism does not use is not
+uses are checked: a block whose label is a species name the mechanism declares in
+SPECIES (a reaction, an efficiency list and a fall-off collider may name only declared
+species, so every name they use is declared) that the species map has no row for. A block the mechanism does not use is not
 read, so it can never be a problem and never be used; a block under a name the map
 maps is one of them, because the map row wins that name. A label that names more
 than one block is refused when the mechanism uses it and skipped when it does
@@ -269,7 +271,17 @@ A reaction may name only species the SPECIES section declares: a reactant, a pro
 collider (`(+N2)`; `(+M)` and a plain `+M` need no declaration) and a collider on an efficiency line.
 A name that is not declared refuses the file, naming the line and up to five of the names, so a typo in
 a reaction is never resolved as a species of its own. A file whose SPECIES section declares no species,
-or that has none, refuses every reaction, and the message says which.
+or that has none, refuses every reaction, and the message says which. Names are matched exactly,
+including their case (`ar/0.7/` does not name a declared `AR`); only `M` and `m` are the same third body.
+
+A reaction has one fall-off collider. A side that states more than one group (`(+N2)(+XX)`) is refused,
+and so is a reaction whose two sides state different colliders (`H+O2(+N2)<=>HO2(+AR)`; `(+M)` and `(+m)`
+are the same); the message names the line and the colliders. A group on one side only
+(`H+O2(+M)<=>HO2`) is read as a fall-off with that collider, as it always was.
+
+On an efficiency line, a last token with no efficiency after it (`H2/2.0/ XX`, `H2/2.0/ XX/`, or a list
+split as `H2/2.0/ H2O/` and `6.0/`) is refused, naming the line, and so is a collider given twice for
+one reaction, on one line or two, whether the values differ or not.
 
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
 coefficient field and states a species that takes part n times by listing it n times. Each side of
@@ -479,7 +491,8 @@ one species have different keys. A reaction key is `<mechanism id>:kinetics:<dig
 digest covers the identity key, charge and multiplicity of each participant in the order sent, `reversible`,
 the model kind and, for a reaction that sends third-body efficiencies, the identity key, charge and
 multiplicity of each collider in the order sent (the efficiency values are not part of it, as the rates are
-not). A reaction without efficiencies has no collider part. The ordinal counts the records with the same participants, direction and rate form in
+not). A named fall-off collider (`(+N2)`) is not part of it. A reaction without efficiencies has no collider
+part. The ordinal counts the records with the same participants, direction and rate form in
 file order, so reordering such records changes their keys.
 
 Redrawing a species under the same label keeps its key while its body changes, which TCKDB answers as a

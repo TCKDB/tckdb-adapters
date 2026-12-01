@@ -2661,7 +2661,17 @@ def test_a_dative_bond_to_a_folded_hydrogen_is_refused(smiles, kind, partner, mu
     assert msg.isascii() and not _ADVICE.search(msg.lower())
 
 
-@pytest.mark.parametrize("smiles", ["[2H]->[Fe]", "C[H]->[Fe]", "[H-]->[Fe+]", "[H][H]->[Fe]"])
+@pytest.mark.parametrize(
+    "smiles",
+    [
+        "[2H]->[Fe]",
+        "C[H]->[Fe]",
+        "[H-]->[Fe+]",
+        "[H][H]->[Fe]",
+        # RDKit's own sanitisation already turns this aromatic bond to the hydrogen into a single bond.
+        "c1ccccc1:[H]",
+    ],
+)
 def test_a_dative_bond_to_a_kept_hydrogen_is_accepted(smiles):
     # RDKit keeps these hydrogens as atoms (an isotope, a second bond, a charge, a bond to another hydrogen), so
     # the bond it sends is the bond stated.
