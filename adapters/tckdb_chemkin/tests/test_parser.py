@@ -3926,7 +3926,7 @@ def _species_of(text):
         ("SPEC H2 O2 END\n", ["H2", "O2"]),
         ("SPECIES H2 O2\nEND\n", ["H2", "O2"]),
         ("SPECIES\nH O\nOH END\n", ["H", "O", "OH"]),
-        ("SPECIES\nH O END\nOH\n", ["H", "O"]),
+        ("SPECIES\nH O END\n", ["H", "O"]),
         ("SPECIES\nH O\nEND\n", ["H", "O"]),
         ("SPECIES\nEND1 ENDO XEND\nEND\n", ["END1", "ENDO", "XEND"]),
         ("SPECIES END1 ENDO END\n", ["END1", "ENDO"]),
@@ -3975,6 +3975,46 @@ def test_text_after_end_on_the_line_of_a_species_or_elements_section_is_refused(
     message = str(exc.value)
     assert message.startswith(f"Line {line}: "), message
     assert "after END" in message and message.isascii()
+
+
+@pytest.mark.parametrize(
+    "text, line, kind, first",
+    [
+        # What follows an END that closed the section on a line with other words is not read.
+        ("SPECIES\nH2 O2 END\nOH\nEND\n", 3, "SPECIES", 1),
+        ("SPECIES\nH2 O2 END\nEND\n", 3, "SPECIES", 1),
+        ("SPECIES H2 O2 END\nOH\n", 2, "SPECIES", 1),
+        ("SPECIES H2 END\n\n! c\nOH\n", 4, "SPECIES", 1),
+        ("SPECIES END\nOH\n", 2, "SPECIES", 1),
+        ("ELEMENTS H O END\nN\n", 2, "ELEMENTS", 1),
+        ("ELEMENTS H O\nN END\nC\n", 3, "ELEMENTS", 1),
+        ("ELEMENTS H END\nEND\nSPECIES A\nEND\n", 2, "ELEMENTS", 1),
+    ],
+)
+def test_text_between_an_inline_end_and_the_next_section_is_refused(text, line, kind, first):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    message = str(exc.value)
+    assert message.startswith(f"Line {line}: text after the END that closed the {kind} section on line {first}; "), message
+    assert message.isascii()
+
+
+@pytest.mark.parametrize(
+    "text, species",
+    [
+        ("SPECIES H2 O2 END\n\n! comment\n   \n", ["H2", "O2"]),
+        ("SPECIES H2 O2 END\nTHERMO\nEND\n", ["H2", "O2"]),
+        ("ELEMENTS H O END\nSPECIES\nH2\nEND\n", ["H2"]),
+        ("ELEMENTS H O END\n\nSPECIES\nH2\nEND\n", ["H2"]),
+        # An END alone on its line closes the section as before, and nothing after it is checked.
+        ("SPECIES\nH2 O2\nEND\nOH\n", ["H2", "O2"]),
+        ("SPECIES\nH2\nEND\nEND\n", ["H2"]),
+    ],
+)
+def test_blank_lines_comments_and_the_next_section_may_follow_an_inline_end(text, species):
+    assert parse_mechanism(text).species_names == species
 
 
 def test_an_elements_section_on_one_line_with_end_is_read_and_the_next_section_follows():

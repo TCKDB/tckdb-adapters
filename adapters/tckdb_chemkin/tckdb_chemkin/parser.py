@@ -263,6 +263,9 @@ def _split_blocks(
             blocks.append((current, header_no, body))
         current, body = None, []
 
+    # ``(section, header line)`` of a SPECIES or ELEMENTS section closed by an END that shares its line with
+    # other words, until the next section keyword: nothing but blanks and comments may stand between.
+    inline_closed: tuple[str, int] | None = None
     for i, raw in enumerate(lines, start=1):
         code, _comment = _strip_comment(raw)
         stripped = code.strip()
@@ -279,6 +282,14 @@ def _split_blocks(
                     f"Line {i}: {_show(stripped)} starts a {surface} section of a surface mechanism; "
                     "tckdb-chemkin reads gas-phase mechanisms only"
                 )
+        if inline_closed is not None:
+            if first not in _BLOCK_STARTS:
+                raise ChemkinParseError(
+                    f"Line {i}: text after the END that closed the {inline_closed[0]} section on line "
+                    f"{inline_closed[1]}; tckdb-chemkin reads nothing between that END and the next "
+                    f"section keyword -- {_show(stripped)}"
+                )
+            inline_closed = None
         if first in _BLOCK_STARTS:
             flush()
             current = _BLOCK_STARTS[first]
@@ -288,6 +299,7 @@ def _split_blocks(
                 remainder, closed = _before_end(i, remainder, stripped)
                 if closed:
                     body = [(i, remainder)] if remainder else []
+                    inline_closed = (current, i)
                     flush()
                     continue
             body = [(i, remainder)] if remainder else []
@@ -305,6 +317,7 @@ def _split_blocks(
                 if text.strip():
                     body.append((i, text))
                 if closed:
+                    inline_closed = (current, header_no)
                     flush()
                 continue
             body.append((i, code.rstrip()))
