@@ -1746,6 +1746,32 @@ def test_only_the_electron_count_may_be_negative_and_it_must_be_a_whole_number(c
     )
 
 
+@pytest.mark.parametrize("comp", ["H   3O   1E -1.0", "H   3O   1e -1.0", "H   3O   1E  1.0", "H   3O   1E  3.5"])
+def test_a_count_that_runs_past_its_five_columns_is_hinted_at_in_the_next_field(comp):
+    message = _unreadable(
+        _thermo_text(_comp_first_line(comp, name="BAD"), *_coefficient_lines()),
+        "Thermo section line 3",
+        "'BAD'",
+        "composition field 4 (columns 40-44)",
+        "is not an element symbol",
+    )
+    assert "the count of field 3 may have run past its 5 columns" in message
+
+
+def test_the_hint_is_not_added_where_the_field_before_has_no_decimal_point():
+    message = _unreadable(
+        _thermo_text(_comp_first_line("C 1250H   4", name="BAD"), *_coefficient_lines()),
+        "composition field 2",
+    )
+    assert "run past its 5 columns" not in message
+
+
+@pytest.mark.parametrize("comp", ["H   3O   1e   1", "H   3O   1E   1", "H   3O   1e  -1", "H   3O   1E  -1"])
+def test_the_electron_is_stored_under_an_upper_case_key_whatever_the_sign(comp):
+    entry = parse_thermo_file(_thermo_text(_comp_first_line(comp, name="ION"), *_coefficient_lines()))["ION"]
+    assert set(entry.composition) == {"H", "O", "E"}
+
+
 def test_a_real_line_with_a_symbol_one_column_to_the_left_and_a_four_digit_count_is_refused_not_read_as_h_812():
     first = ("BIN7AJ" + " " * 17 + "C 1250H 812").ljust(44) + "G" + "   300.000  3000.000 1000.00"
     first = first.ljust(79) + "1"

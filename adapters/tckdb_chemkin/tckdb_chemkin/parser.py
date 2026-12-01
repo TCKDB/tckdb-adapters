@@ -472,8 +472,16 @@ def _read_composition(fields: str) -> tuple[dict[str, int], list[str]]:
     for number, (start, stop) in enumerate(spans, start=1):
         field = fields[start:stop].ljust(5)
         got = _composition_field(field, previous)
-        previous = field
+        previous_field, previous = previous, field
         if isinstance(got, str):
+            if (
+                number > 1
+                and got.endswith("is not an element symbol")
+                and field[:2].strip()[:1].isdigit()
+                and previous_field[2:5].strip().endswith(".")
+            ):
+                # ``E -1.0``: the count of the field before ends in a point at the edge and its digits spill over.
+                got += f" (the count of field {number - 1} may have run past its 5 columns)"
             problems.append(
                 f"composition field {number} (columns {start + 1}-{stop}) holds {_show(field)}: {got}"
             )
