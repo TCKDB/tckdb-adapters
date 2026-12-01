@@ -201,8 +201,8 @@ def test_units_kcal_molecules_payload():
     # H and H2 need resolving too; add via bath/dict-free CSV.
     from tckdb_chemkin.identity import species_from_smiles
 
-    resolver.csv_map["H"] = species_from_smiles("H", "[H]", source="csv")
-    resolver.csv_map["H2"] = species_from_smiles("H2", "[H][H]", source="csv")
+    resolver.csv_map["H"] = species_from_smiles("H", "[H]", multiplicity=2, source="csv")
+    resolver.csv_map["H2"] = species_from_smiles("H2", "[H][H]", multiplicity=1, source="csv")
     config = ImportConfig(scientific_origin="experimental")
     built = build_all_payloads(mech, resolver, config)
     p = built.kinetics[0]

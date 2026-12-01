@@ -15,15 +15,61 @@ import json
 import sys
 from pathlib import Path
 
-from .identity import IdentityResolutionError, IdentityResolver, parse_species_dictionary, parse_species_map_csv
+from .identity import (
+    IdentityResolutionError,
+    IdentityResolver,
+    dictionary_labels_in_use,
+    parse_species_dictionary,
+    parse_species_map_csv,
+)
 from .normalizer import normalize_mechanism
 from .parser import parse_mechanism, parse_thermo_file
 from .payloads import ImportConfig, build_all_payloads
 from .transport import parse_transport_file
 
 
-def _read(path: str | None) -> str | None:
-    return Path(path).read_text() if path else None
+class _InputError(Exception):
+    """An input the run cannot use. Its message is the one line printed after ``INPUT ERROR:``."""
+
+
+def _one_ascii_line(text: str) -> str:
+    return " ".join(text.split()).encode("ascii", "backslashreplace").decode("ascii")
+
+
+def _read(path: str | None, what: str) -> str | None:
+    """The text of an input file (UTF-8), or an :class:`_InputError` naming the file and the reason."""
+    if not path:
+        return None
+    try:
+        return Path(path).read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise _InputError(
+            f"cannot read the {what} file {ascii(path)}: it is not valid UTF-8 ({exc.reason} at byte {exc.start})"
+        ) from None
+    except OSError as exc:
+        raise _InputError(f"cannot read the {what} file {ascii(path)}: {exc.strerror or type(exc).__name__}") from None
+
+
+def _parsed(what: str, path: str, parse, text: str):
+    """``parse(text)``; an error the parser raises for malformed input becomes an :class:`_InputError`.
+
+    The parsers raise :class:`ChemkinParseError` and ``ValueError`` (a number that is not one,
+    a transport row that is short). The ``IndexError`` handler remains for the thermo parser, which
+    raises it for a card whose first line states fewer than two temperatures; a reaction-section
+    keyword line with too few values is a :class:`ChemkinParseError`.
+    """
+    try:
+        return parse(text)
+    except ValueError as exc:
+        raise _InputError(f"cannot parse the {what} file {ascii(path)}: {exc}") from None
+    except IndexError as exc:
+        raise _InputError(f"cannot parse the {what} file {ascii(path)}: a line is malformed ({exc})") from None
+
+
+def _unchecked_note(count: int) -> str:
+    if count == 1:
+        return "Species dictionary: 1 block the mechanism does not use was not checked."
+    return f"Species dictionary: {count} blocks the mechanism does not use were not checked."
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -32,7 +78,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--thermo", help="Separate NASA-7 thermo file (therm.dat)")
     p.add_argument("--transport", help="Transport file (tran.dat)")
     p.add_argument("--species-dict", help="RMG species_dictionary.txt")
-    p.add_argument("--species-map", help="CSV map: name,smiles[,charge,multiplicity]")
+    p.add_argument("--species-map", help="CSV map: name,smiles,charge,multiplicity (charge may be empty)")
     p.add_argument("--mechanism-name", help="Mechanism name (workflow_tool_release)")
     p.add_argument("--mechanism-version", help="Mechanism version")
     p.add_argument("--mechanism-id", help="Stable id for idempotency (default: name)")
@@ -42,7 +88,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=["experimental", "estimated", "computed"],
     )
     p.add_argument("--allow-pseudo", action="store_true",
-                   help="Map unresolved names to pseudo species (needs a source note).")
+                   help="Map unresolved names to pseudo species (needs a source note). "
+                        "A pseudo species is sent with charge 0 and multiplicity 1; these two values "
+                        "are placeholders the adapter fills in, not properties of the lumped species.")
     p.add_argument("--upload", action="store_true", help="POST to a live TCKDB API.")
     p.add_argument("--dry-run", action="store_true",
                    help="Build payloads + idempotency keys without sending.")
@@ -53,16 +101,46 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    notes: list[str] = []
+    try:
+        rc = _run(args, notes)
+    except _InputError as exc:
+        print(f"INPUT ERROR: {_one_ascii_line(str(exc))}", file=sys.stderr)
+        rc = 2
+    for note in notes:
+        print(note, file=sys.stderr)
+    return rc
 
-    mech = parse_mechanism(_read(args.mechanism), thermo_text=_read(args.thermo))
-    if args.transport:
-        mech.transport = parse_transport_file(_read(args.transport))
+
+def _run(args: argparse.Namespace, notes: list[str]) -> int:
+    # Every file is read first: one that cannot be read stops the run at once.
+    mechanism_text = _read(args.mechanism, "mechanism")
+    thermo_text = _read(args.thermo, "thermo")
+    transport_text = _read(args.transport, "transport")
+    species_map_text = _read(args.species_map, "species-map")
+    species_dict_text = _read(args.species_dict, "species-dictionary")
+
+    mech = _parsed("mechanism", args.mechanism, parse_mechanism, mechanism_text)
+    if thermo_text is not None:
+        mech.thermo.update(_parsed("thermo", args.thermo, parse_thermo_file, thermo_text))
+    if transport_text is not None:
+        mech.transport = _parsed("transport", args.transport, parse_transport_file, transport_text)
 
     resolver = IdentityResolver(allow_pseudo=args.allow_pseudo)
-    if args.species_map:
-        resolver.csv_map = parse_species_map_csv(_read(args.species_map))
-    if args.species_dict:
-        resolver.rmg_dict = parse_species_dictionary(_read(args.species_dict))
+    # Both parsers append every invalid row and block to resolver.problems, so one
+    # run reports all of them together with the unmapped and the unstated species.
+    if species_map_text is not None:
+        resolver.csv_map = parse_species_map_csv(species_map_text, problems=resolver.problems)
+    if species_dict_text is not None:
+        # Only the blocks the mechanism can use are checked (a dictionary may also hold
+        # species of another phase); the others are counted and reported in one line.
+        resolver.rmg_dict = parse_species_dictionary(
+            species_dict_text,
+            problems=resolver.problems,
+            names=dictionary_labels_in_use(mech, resolver.csv_map),
+        )
+        if resolver.rmg_dict.unchecked_blocks:
+            notes.append(_unchecked_note(resolver.rmg_dict.unchecked_blocks))
 
     config = ImportConfig(
         scientific_origin=args.scientific_origin,
@@ -71,11 +149,18 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        # Structure identity first, so a units problem found while normalising cannot
+        # hide the structure report. build_all_payloads resolves again; that is cheap.
+        resolver.resolve_mechanism(mech)
         normalized = normalize_mechanism(mech)
         payloads = build_all_payloads(mech, resolver, config, normalized=normalized)
     except IdentityResolutionError as exc:
         print(f"IDENTITY ERROR: {exc}", file=sys.stderr)
         return 2
+    except ValueError as exc:
+        # Structure identity is reported above. What reaches here is another unreadable
+        # input value found while normalising or building (for example an unknown units token).
+        raise _InputError(str(exc)) from None
 
     summary = {
         "counts": payloads.counts(),

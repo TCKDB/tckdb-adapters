@@ -287,7 +287,7 @@ def _parse_thermo_block(
         coeffs = c2 + c3 + c4
         if len(coeffs) < 14:
             raise ChemkinParseError(
-                f"NASA thermo card for '{name}' (line {no}) has "
+                f"NASA thermo card for {ascii(name)} (line {no}) has "
                 f"{len(coeffs)} coefficients; expected 14."
             )
         coeffs_high = coeffs[0:7]
@@ -358,7 +358,7 @@ def _parse_equation(
 
     arrow = _ARROW_RE.search(equation)
     if not arrow:
-        raise ChemkinParseError(f"No reaction arrow in equation: {equation!r}")
+        raise ChemkinParseError(f"No reaction arrow in equation: {ascii(equation)}")
     token = arrow.group(0)
     reversible = token in ("<=>", "=")
     lhs = equation[: arrow.start()]
@@ -445,88 +445,94 @@ def _parse_reactions_block(
     cheb_state: dict | None = None
 
     for no, text in rows[start:]:
-        if _looks_like_reaction(text):
-            # New reaction main line: "<equation>  A  n  Ea"
-            _finalize_cheb(current, cheb_state)
-            cheb_state = None
-            tokens = text.split()
-            if len(tokens) < 3:
-                raise ChemkinParseError(
-                    f"Reaction line {no} has too few tokens: {text!r}"
+        try:
+            if _looks_like_reaction(text):
+                # New reaction main line: "<equation>  A  n  Ea"
+                _finalize_cheb(current, cheb_state)
+                cheb_state = None
+                tokens = text.split()
+                if len(tokens) < 3:
+                    raise ChemkinParseError(
+                        f"Reaction line {no} has too few tokens: {ascii(text)}"
+                    )
+                a, n, ea = (float(t) for t in tokens[-3:])
+                equation = " ".join(tokens[:-3])
+                (
+                    reactants,
+                    products,
+                    reversible,
+                    is_tb,
+                    is_fo,
+                    collider,
+                ) = _parse_equation(equation)
+                current = Reaction(
+                    reactants=reactants,
+                    products=products,
+                    reversible=reversible,
+                    a=a,
+                    n=n,
+                    ea=ea,
+                    is_third_body=is_tb,
+                    is_falloff=is_fo,
+                    falloff_collider=collider,
+                    line_no=no,
                 )
-            a, n, ea = (float(t) for t in tokens[-3:])
-            equation = " ".join(tokens[:-3])
-            (
-                reactants,
-                products,
-                reversible,
-                is_tb,
-                is_fo,
-                collider,
-            ) = _parse_equation(equation)
-            current = Reaction(
-                reactants=reactants,
-                products=products,
-                reversible=reversible,
-                a=a,
-                n=n,
-                ea=ea,
-                is_third_body=is_tb,
-                is_falloff=is_fo,
-                falloff_collider=collider,
-                line_no=no,
-            )
-            reactions.append(current)
-            continue
+                reactions.append(current)
+                continue
 
-        if current is None:
+            if current is None:
+                raise ChemkinParseError(
+                    f"Auxiliary line {no} before any reaction: {ascii(text)}"
+                )
+
+            kw = _aux_keyword(text)
+            if kw in UNSUPPORTED_AUX_KEYWORDS:
+                current.unsupported_aux.append(text.strip())
+                continue
+            if kw in ("DUP", "DUPLICATE"):
+                current.duplicate = True
+                current.duplicate_line_no = no
+                continue
+            if kw == "LOW":
+                vals = _slash_floats(text)
+                current.low = (vals[0], vals[1], vals[2])
+                continue
+            if kw == "HIGH":
+                # Chemically-activated high-pressure limit; store like LOW for now.
+                vals = _slash_floats(text)
+                current.low = (vals[0], vals[1], vals[2])
+                continue
+            if kw == "TROE":
+                current.troe = _slash_floats(text)
+                continue
+            if kw == "SRI":
+                current.sri = _slash_floats(text)
+                continue
+            if kw == "REV":
+                vals = _slash_floats(text)
+                current.rev = (vals[0], vals[1], vals[2])
+                continue
+            if kw == "PLOG":
+                vals = _slash_floats(text)
+                current.plog.append(
+                    PlogPoint(pressure_atm=vals[0], a=vals[1], n=vals[2], ea=vals[3])
+                )
+                continue
+            if kw in ("CHEB", "TCHEB", "PCHEB"):
+                cheb_state = _accumulate_cheb(cheb_state, kw, text)
+                continue
+
+            # No recognised keyword and contains '/' -> collider efficiency list.
+            if "/" in text:
+                current.efficiencies.update(_parse_efficiency_line(text))
+                continue
+
+            raise ChemkinParseError(f"Unrecognised reaction aux line {no}: {ascii(text)}")
+        except IndexError:
+            # A keyword line with fewer values than it needs (LOW, TROE, PLOG, CHEB, ...).
             raise ChemkinParseError(
-                f"Auxiliary line {no} before any reaction: {text!r}"
-            )
-
-        kw = _aux_keyword(text)
-        if kw in UNSUPPORTED_AUX_KEYWORDS:
-            current.unsupported_aux.append(text.strip())
-            continue
-        if kw in ("DUP", "DUPLICATE"):
-            current.duplicate = True
-            current.duplicate_line_no = no
-            continue
-        if kw == "LOW":
-            vals = _slash_floats(text)
-            current.low = (vals[0], vals[1], vals[2])
-            continue
-        if kw == "HIGH":
-            # Chemically-activated high-pressure limit; store like LOW for now.
-            vals = _slash_floats(text)
-            current.low = (vals[0], vals[1], vals[2])
-            continue
-        if kw == "TROE":
-            current.troe = _slash_floats(text)
-            continue
-        if kw == "SRI":
-            current.sri = _slash_floats(text)
-            continue
-        if kw == "REV":
-            vals = _slash_floats(text)
-            current.rev = (vals[0], vals[1], vals[2])
-            continue
-        if kw == "PLOG":
-            vals = _slash_floats(text)
-            current.plog.append(
-                PlogPoint(pressure_atm=vals[0], a=vals[1], n=vals[2], ea=vals[3])
-            )
-            continue
-        if kw in ("CHEB", "TCHEB", "PCHEB"):
-            cheb_state = _accumulate_cheb(cheb_state, kw, text)
-            continue
-
-        # No recognised keyword and contains '/' -> collider efficiency list.
-        if "/" in text:
-            current.efficiencies.update(_parse_efficiency_line(text))
-            continue
-
-        raise ChemkinParseError(f"Unrecognised reaction aux line {no}: {text!r}")
+                f"Reaction section line {no} has too few values: {ascii(text.strip())}"
+            ) from None
 
     _finalize_cheb(current, cheb_state)
     return reactions, ea_units, a_basis

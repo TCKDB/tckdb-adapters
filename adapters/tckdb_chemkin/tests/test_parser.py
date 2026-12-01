@@ -131,3 +131,36 @@ def test_units_header_kcal_molecules():
     mech = parse_mechanism(read("units_kcal.inp"))
     assert mech.ea_units == "KCAL/MOLE"
     assert mech.a_conc_basis == "MOLECULES"
+
+
+def test_a_keyword_line_with_too_few_values_is_a_parse_error_naming_the_line():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  1 0 0\n    LOW / 1 2 /\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 6.*'LOW / 1 2 /'"):
+        parse_mechanism(text)
+
+
+def test_a_short_keyword_line_message_is_ascii_whatever_the_line_holds():
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    text = "SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  1 0 0\n    LOW / 1 2 / \u00e9\nEND\n"
+    with pytest.raises(ChemkinParseError, match=r"line 6.*too few values") as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii() and "\\xe9" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    "text, fragment",
+    [
+        ("SPECIES\nH H2\nEND\nREACTIONS\nKCAL/MOLE\n    \u00e9 / 1 /\nEND\n", "before any reaction"),
+        ("SPECIES\nH H2\nEND\nREACTIONS\nH<=>\u00e9 1\nEND\n", "too few tokens"),
+        ("SPECIES\nH H2\nEND\nREACTIONS\nH + H <=> H2  1 0 0\n    \u00e9 \u00e9\nEND\n", "Unrecognised reaction aux line"),
+    ],
+)
+def test_other_parse_messages_echoing_input_are_ascii(text, fragment):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError, match=fragment) as exc:
+        parse_mechanism(text)
+    assert str(exc.value).isascii()
