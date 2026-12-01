@@ -112,6 +112,11 @@ What 0.7.20 does:
   pseudo species still fails the formula cross-check.
 - The idempotency keys carry the stated values (`m2`, and `q1` for a nonzero charge) through the
   existing key code. A pseudo species stated as charge 0 and multiplicity 1 is sent as in 0.7.19.
+- `parse_species_map_csv(text, problems=None, *, allow_pseudo=False)` takes a new keyword-only
+  `allow_pseudo`, which the command sets from `--allow-pseudo`. With it, a row with no SMILES and a
+  charge or multiplicity missing gets the pseudo-species message; without it, "needs at least
+  name,smiles". A row that states both values is parsed as a pseudo species either way, and the
+  resolver gates its use.
 - The `--allow-pseudo` help and the README describe the row form.
 
 ## 0.7.19
