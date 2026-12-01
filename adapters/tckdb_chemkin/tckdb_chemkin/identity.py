@@ -29,7 +29,8 @@ hydrogens, a charge beyond 118, a wildcard written ``[#0]``; the SMILES RDKit wr
 is checked too. The SMILES sent must also be the molecule the text states: RDKit's default parse deletes
 some bracket hydrogens with their charge (``C[H+]`` reads as ``C``), so the text and the canonical SMILES
 are compared atom by atom (element, formal charge, isotope, every hydrogen an atom) and refused when
-they differ; bond orders are not compared (an adjacency list is compared with the SMILES written for it,
+they differ; the bonds that touch a hydrogen are compared too, and other bond orders are not (an adjacency
+list is compared with the SMILES written for it,
 and an isotope written as zero is refused, because RDKit reads it as none). A ``MULT=`` in a species
 comment with no ``SMILES=`` beside it
 resolves nothing; it must equal the multiplicity of the source that does resolve the

@@ -49,8 +49,7 @@ needs a species-map row `name,,charge,multiplicity`. The pseudo species is sent
 as `{"molecule_kind": "pseudo", "smiles": "<name>", "charge": <stated>,
 "multiplicity": <stated>}` where the mechanism uses it (a kinetics participant, a
 third-body collider, a transport record), and its idempotency keys carry the
-stated values where it is a reaction participant or the record's own species (a collider is not part of
-the reaction key). A pseudo species has no composition, so a thermo card that
+stated values where it is a reaction participant, a third-body collider or the record's own species. A pseudo species has no composition, so a thermo card that
 states one for it fails the formula cross-check, and the report says the species map declares it
 pseudo. A pseudo row's values are sent as written and only checked to be whole
 numbers (the multiplicity at least 1). A row with the SMILES left out and both values filled in
@@ -126,8 +125,13 @@ atom, so charges that cancel across two atoms are caught. The message names the
 species and the row, comment or block, states the formula and charge of both
 readings (and, when those agree, the atoms whose charge or isotope differs),
 and ends "The species is not sent."; it does not say which value to write. The
-check compares atoms, charges, isotopes and hydrogen counts, not bond orders
-(`[H]->[Fe]` and `[Fe]<-[H]` are accepted and sent as `[FeH]`). Unpaired
+check compares atoms, charges, isotopes and hydrogen counts, and the bonds that touch a hydrogen; the
+other bond orders are not compared. RDKit writes a neutral, unlabelled hydrogen with one bond as a hydrogen
+count, which stands for a single bond, so a text that states another bond to such a hydrogen is refused
+(`[H]->[Fe]`, `[Fe]<-[H]`, `[H]->[Fe]<-[H]`, `[H]:[Fe]` and `[H]->O` would be sent as `[FeH]`, `[FeH2]`,
+`[FeH]` and `O`); the message names the bond and says RDKit reads it as a single bond. A hydrogen RDKit
+keeps as an atom states its bond as written (`[2H]->[Fe]`, `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`) and
+is accepted. Unpaired
 electrons are not compared: the multiplicity is stated separately and checked
 against the electron count. An RMG dictionary block is checked the same way
 (the built molecule against the SMILES written for it), and an atom line with
@@ -228,16 +232,16 @@ taking the fewest digits whose value is not 0 and that leave a declared name (`2
 digits are coefficients: a term that starts with another digit is an ordinary name. A prefix of
 value 0 is not taken when choosing the shortest prefix; when no other prefix leaves a declared name,
 the leading zeros are split off as a coefficient of 0, which is refused (see below). When no
-remainder is a declared name, the leading digits are still split off as the coefficient, as they
-always were (Cantera and RMG-Py refuse an undeclared species), and a term of only digits stays
-whole. A term that starts with a decimal number
+remainder is a declared name, the leading digits are still split off as the coefficient and the rest
+is read as a species name, which the reaction then refuses as undeclared (see below; Cantera and
+RMG-Py refuse an undeclared species too), and a term of only digits stays whole. A term that starts with a decimal number
 (`1.5`, `.5`, `10.`, `0.5 O2`, `1.5H2`, `2.5 1.2-C4H6`) is refused, unless the whole term is a
 declared name (`1.2-C4H6`) or the rule above reads it (a species literally named `.5H2` makes
 `1.5H2` 1 x `.5H2`). A spaced coefficient whose joined text is also a declared name (`2 1-C4H9`
 beside a declared `21-C4H9`) is refused, and `2 1.2-C4H6` is 2 x `1.2-C4H6`. Where a declared name
 decides the reading it matches Cantera's `ck2yaml` and RMG-Py, with these differences: a term whose
-remainder is not declared keeps its split-off leading number (both readers refuse an undeclared
-species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
+remainder is not declared is read with its split-off leading number and then refused as an undeclared
+name (both readers refuse an undeclared species); a non-integer coefficient, which Cantera reads, is refused; whitespace inside a term is
 not removed (`2 H2 O` is not `2 H2O`); and where a zero-valued prefix and a longer prefix both
 leave a declared name, the zero-valued prefix is skipped here (`01A` is 1 x `A` when `A` and `1A`
 are both declared, `02H2` is 2 x `H2` when `H2` and `2H2` are) and taken by Cantera 3.2, which
@@ -254,15 +258,18 @@ and `+B` declared, or `A+B` with `A`, `B` and `A+B` declared) is refused, naming
 the file does not say which is meant, and so is a side when a full reading of it uses a term that is
 itself ambiguous (`2 C++B` with `C`, `C+`, `2C+`, `+B` and `B` declared); an ambiguous candidate that
 no full reading uses is ignored (`2 C+ + B` with `C`, `C+`, `2C` and `B` declared is 2 x `C+` + `B`).
-A side with no reading as declared species is read at every `+` as before, undeclared names included.
-If it has a `+` with no name beside it (`CH+ + O` with `CH+` undeclared, a `+` at the start or the end
-of a side, two in a row) it is refused and no longer dropped, with one exception: when exactly one
-reading keeps the declared names that contain a `+` whole and every other term is a single piece, that
-reading is used and the other terms are undeclared names, which go on to the identity stage like any
-undeclared species (`UNDECL + A+` and `A++X` with `A+` declared are `UNDECL` and `A+`, and `A+` and
-`X`). This assumes an undeclared name contains no `+`: a name that ends in `+` must be declared in
-SPECIES to be read as one name. A fall-off collider may end in `+`
+A side with no reading as declared species is read at every `+`. If it has a `+` with no name
+beside it (`CH+ + O` with `CH+` undeclared, a `+` at the start or the end of a side, two in a row) it
+is refused, naming the undeclared names it finds (`UNDECL + A+` and `A++X` with `A+` declared are
+refused this way); otherwise the names it holds go on to the check below. This assumes an undeclared
+name contains no `+`: a name that ends in `+` must be declared in SPECIES to be read as one name. A fall-off collider may end in `+`
 (`(+H3O+)`). The arrow is found first, so `A+=B`, `A+<=>B` and `A+=>B` all have `A+` on the left.
+
+A reaction may name only species the SPECIES section declares: a reactant, a product, a named fall-off
+collider (`(+N2)`; `(+M)` and a plain `+M` need no declaration) and a collider on an efficiency line.
+A name that is not declared refuses the file, naming the line and up to five of the names, so a typo in
+a reaction is never resolved as a species of its own. A file whose SPECIES section declares no species,
+or that has none, refuses every reaction, and the message says which.
 
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
 coefficient field and states a species that takes part n times by listing it n times. Each side of
@@ -312,8 +319,9 @@ energy word: one of the units the adapter converts (`CAL/MOLE`, `CAL/MOL`, `KCAL
 `KJOULES/MOLE`, `KELVINS` or `EVOLTS`). A word that only starts like one of them (`CAL/MOLECULE`,
 `KJOULES/KMOL`, `KCALORIES`) is refused. The line may hold one word of each kind, in either order; a
 kind it does not state keeps its default (`CAL/MOLE`, `MOLES`). A second word of a kind or a word that
-is none of these is refused with the line. A line after a bare `REACTIONS` is not read as units: it is
-an auxiliary line before any reaction.
+is none of these is refused with the line. A reaction equation on the `REACTIONS` line (`REACTIONS
+H+O2=OH+O 1e13 0 0`, or after unit words) is refused, naming the line: that line carries unit words
+only. A line after a bare `REACTIONS` is not read as units: it is an auxiliary line before any reaction.
 
 A second `ELEMENTS`, `SPECIES` or `REACTIONS` section is refused, naming its line and the first one's
 (CHEMKIN concatenates them, and only the last was kept); several `THERMO` sections are merged. In a
@@ -468,8 +476,10 @@ sha256) of what names the record. A thermo or transport key is
 it depends only on the mechanism id, the kind, the species' own identity and its own label: adding a
 second drawing of a species to the mechanism does not change the key of the first, and two names for
 one species have different keys. A reaction key is `<mechanism id>:kinetics:<digest>:<ordinal>`, where the
-digest covers the identity key, charge and multiplicity of each participant in the order sent, `reversible`
-and the model kind. The ordinal counts the records with the same participants, direction and rate form in
+digest covers the identity key, charge and multiplicity of each participant in the order sent, `reversible`,
+the model kind and, for a reaction that sends third-body efficiencies, the identity key, charge and
+multiplicity of each collider in the order sent (the efficiency values are not part of it, as the rates are
+not). A reaction without efficiencies has no collider part. The ordinal counts the records with the same participants, direction and rate form in
 file order, so reordering such records changes their keys.
 
 Redrawing a species under the same label keeps its key while its body changes, which TCKDB answers as a
