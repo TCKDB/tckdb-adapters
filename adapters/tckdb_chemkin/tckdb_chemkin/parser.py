@@ -6,8 +6,11 @@ a separate ``therm.dat`` thermo file. A companion ``tran.dat`` parser lives in
 ``transport.py``.
 
 The parser is deliberately forgiving about column alignment for reaction lines
-(free format) while parsing NASA-7 thermo cards by the fixed-column layout with
-a whitespace fallback, so it handles both canonical and loosely-formatted files.
+(free format). A NASA-7 thermo card is read by its layout: a coefficient line is either
+fixed-width (its numbers sit in 15-column fields) or free-format (whitespace-separated numbers),
+decided once for the line and never mixed (see ``_read_coefficient_line``). The first line of a
+card that RMG's or Arkane's writer shifted to the right for a species name of more than 16
+characters is read too (see ``_first_line_layouts``).
 """
 
 from __future__ import annotations
@@ -60,52 +63,48 @@ def _strip_comment(line: str) -> tuple[str, str | None]:
     return line[:idx], line[idx + 1 :].strip() or None
 
 
-def _fortran_floats(
-    line: str, width: int = 15, max_count: int | None = None
-) -> list[float]:
-    """Read fixed-width Fortran floats, falling back to whitespace splitting.
+_MAX_SHOWN = 80
 
-    NASA-7 coefficient lines are written in ``E15.8`` fields that can run
-    together with no separating space (e.g. ``-1.0E+01-2.0E-02``); fixed-width
-    chunking is required to split those. Loosely-formatted files that *do* use
-    spaces are handled by the whitespace fallback.
 
-    :param max_count: Stop after this many values. Used to ignore the trailing
-        card-index digit in column 80 of NASA coefficient lines.
+def _show(text: str) -> str:
+    """Input echoed in an error: ``ascii`` of at most 80 characters, then ``...`` when there were more."""
+    if len(text) > _MAX_SHOWN:
+        return ascii(text[:_MAX_SHOWN]) + "..."
+    return ascii(text)
+
+
+class _BadNumber(ChemkinParseError):
+    """A token that is not a number, of a reaction line or a thermo card; the caller adds the line.
+
+    ``token`` is the text read and ``reason`` the rest of the message (``is not a number`` or
+    ``is too large to read as a number``).
     """
-    body = line.rstrip("\n")
 
-    def _norm(tok: str) -> str:
-        return tok.strip().replace("D", "E").replace("d", "e")
+    def __init__(self, token: str, reason: str) -> None:
+        super().__init__(f"{_show(token)} {reason}")
+        self.token = token
+        self.reason = reason
 
-    def _cap(values: list[float]) -> list[float]:
-        return values[:max_count] if max_count is not None else values
 
-    # Try fixed-width chunks first.
-    chunks = [body[i : i + width] for i in range(0, len(body), width)]
-    fixed: list[float] = []
-    ok = True
-    for chunk in chunks:
-        tok = _norm(chunk)
-        if not tok:
-            continue
-        try:
-            fixed.append(float(tok))
-        except ValueError:
-            ok = False
-            break
-        if max_count is not None and len(fixed) >= max_count:
-            break
-    if ok and fixed:
-        return _cap(fixed)
+# A plain decimal number in ASCII: an optional sign, digits with an optional point (or a
+# point and digits), and an optional exponent whose letter is E or D in either case.
+_NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?")
 
-    # Fallback: whitespace split.
-    out: list[float] = []
-    for tok in body.split():
-        out.append(float(_norm(tok)))
-        if max_count is not None and len(out) >= max_count:
-            break
-    return _cap(out)
+
+def _number(tok: str) -> float:
+    """Read a number of a reaction line or a thermo card, or raise a :class:`_BadNumber` naming the token.
+
+    Only a plain decimal number is read (``1``, ``1.``, ``.5``, ``+1.5``, ``1.0E+13``,
+    ``1.0D13``). Python's own ``float`` also takes ``inf``, ``nan``, ``1_000`` and
+    non-ASCII digits, none of which is a CHEMKIN number. A value too large for a
+    float is refused rather than read as infinity.
+    """
+    if not _NUMBER_RE.fullmatch(tok):
+        raise _BadNumber(tok, "is not a number")
+    value = float(tok.replace("D", "E").replace("d", "e"))
+    if not math.isfinite(value):
+        raise _BadNumber(tok, "is too large to read as a number")
+    return value
 
 
 # ---------------------------------------------------------------------------
@@ -197,114 +196,712 @@ def _parse_species(lines: list[str]) -> list[SpeciesDecl]:
 # THERMO (NASA-7)
 # ---------------------------------------------------------------------------
 
-_COMP_RE = re.compile(r"([A-Za-z][A-Za-z]?)\s*(-?\d+)")
+# A token that looks like a number without being one the grammar reads: ``1_000``, ``300,``,
+# ``1,5``, and the non-finite words. A line made only of such tokens, or of exactly three
+# numbers, is a line of default temperatures (or a malformed one); anything else is a card line.
+_NUMBER_LOOKING_RE = re.compile(r"[+-]?[0-9.,;_]*[0-9][0-9.,;_]*(?:[EeDd][+-]?[0-9]+)?")
+_NON_FINITE_WORDS = frozenset({"nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"})
+# The count of an element in a composition field: whole-number shapes only (``3``, ``3.``,
+# ``3.0``, ``0``); the sign and a fractional part are looked at separately.
+_WHOLE_COUNT_RE = re.compile(r"([0-9]+)(?:\.0*)?|\.0+")
+_NEGATIVE_COUNT_RE = re.compile(r"-(?:[0-9]+\.?[0-9]*|\.[0-9]+)")
+_FRACTIONAL_COUNT_RE = re.compile(r"(?:[0-9]*\.[0-9]*)")
 
 
-def _parse_composition(card1: str) -> dict[str, int]:
-    """Parse the elemental composition from a NASA card's first line.
+def _thermo_error(line_no: int, message: str) -> ChemkinParseError:
+    return ChemkinParseError(f"Thermo section line {line_no}: {message}")
 
-    Standard layout: four 5-char (element[2] + count[3]) fields in columns
-    25-44, plus an optional fifth field in columns 74-78. Zero counts are
-    dropped. Element symbols are normalised to CHEMKIN's upper-case form.
+
+def _has_non_ascii_digit(text: str) -> bool:
+    """True when ``text`` holds a decimal digit that is not ``0``-``9`` (Arabic-Indic, fullwidth, ...)."""
+    return any(ch.isdecimal() and not ch.isascii() for ch in text)
+
+
+def _card_index(text: str) -> int | None:
+    """The card index a line states in column 80 (a digit 1-4 after a blank in column 79), or None.
+
+    A digit in column 80 that follows a character with no blank between is part of a loosely
+    formatted line, not an index.
+    """
+    if len(text) >= 80 and text[79] in "1234" and text[78] == " ":
+        return int(text[79])
+    return None
+
+
+def _composition_field(field: str, previous: str) -> tuple[str, int] | str | None:
+    """Read one five-column composition field: ``None`` (no element), ``(symbol, count)`` or a problem.
+
+    The field is a symbol in its first two columns (one or two ASCII letters, in either
+    column; case is not significant) and a count in its last three. Blank is no element. A
+    count is a whole number written as digits, with or without a trailing point and zeros after it
+    (``3``, ``3.``, ``3.0``), anywhere in its three columns. A count of zero means the element is
+    absent when the symbol columns are blank, hold only ``0`` characters (Konnov's files pad an empty
+    field as ``0   0``), or hold a letter symbol (``O   0``). A zero count beside any other
+    symbol (``.   0``, ``1   0``) is refused, as is a ``0`` symbol with a count that is not zero.
+    Everything else is returned as the text of the problem; ``previous`` is the field to the left,
+    to say when a count too wide for its columns has run into this one.
+    """
+    if _has_non_ascii_digit(field):
+        return "a digit that is not 0-9 (only ASCII digits are read)"
+    symbol = field[:2].strip()
+    count = field[2:5].strip()
+    if not symbol and not count:
+        return None
+    whole = _WHOLE_COUNT_RE.fullmatch(count) if count else None
+    value = int(whole.group(1) or 0) if whole else None
+    if not symbol:
+        if value == 0:
+            return None
+        if value is not None:
+            return "a count with no element symbol"
+        return "characters that are neither an element symbol nor a count"
+    if value == 0 and set(symbol) == {"0"}:
+        return None
+    if not (symbol.isascii() and symbol.isalpha()):
+        text = f"{_show(symbol)} is not an element symbol"
+        if symbol[0].isdigit() and previous[2:5].isdigit():
+            text += " (a count of more than 3 digits in the field before it would end here)"
+        return text
+    if not count:
+        return "an element symbol with no count"
+    if value is None:
+        if _NEGATIVE_COUNT_RE.fullmatch(count):
+            return "a negative count"
+        if _FRACTIONAL_COUNT_RE.fullmatch(count) and any(ch.isdigit() for ch in count):
+            return "a count that is not a whole number"
+        return "characters that are neither an element symbol nor a count"
+    return None if value == 0 else (symbol.upper(), value)
+
+
+def _read_composition(fields: str) -> tuple[dict[str, int], list[str]]:
+    """The elemental composition of a first line (in the standard columns) and what is wrong with it.
+
+    Four fields of five columns each, columns 25-44, and a fifth in columns 74-78 that exists
+    only when those columns hold a letter (without one they hold the end of a common temperature
+    written across column 73). Each field is read by :func:`_composition_field`. Element symbols
+    are normalised to CHEMKIN's upper-case form; an element named in two fields is counted in both.
     """
     comp: dict[str, int] = {}
-    fields = [card1[24:29], card1[29:34], card1[34:39], card1[39:44]]
-    if len(card1) >= 78:
-        fields.append(card1[73:78])
-    for field in fields:
-        chunk = field.strip()
-        if not chunk:
+    problems: list[str] = []
+    spans = [(24 + 5 * i, 29 + 5 * i) for i in range(4)]
+    if re.search("[A-Za-z]", fields[73:78]):
+        spans.append((73, 78))
+    previous = ""
+    for number, (start, stop) in enumerate(spans, start=1):
+        field = fields[start:stop].ljust(5)
+        got = _composition_field(field, previous)
+        previous = field
+        if isinstance(got, str):
+            problems.append(
+                f"composition field {number} (columns {start + 1}-{stop}) holds {_show(field)}: {got}"
+            )
+        elif got is not None:
+            comp[got[0]] = comp.get(got[0], 0) + got[1]
+    if len(problems) > 1:
+        more = len(problems) - 1
+        problems = problems[:1] + [f"{more} more composition field{'s are' if more > 1 else ' is'} unreadable"]
+    return comp, problems
+
+
+def _first_line_layouts(line1: str) -> list[tuple[str, str, str]]:
+    """The ways a card's first line can be laid out: ``(layout, name, fields)``, the first being preferred.
+
+    ``fields`` is a line whose columns 25 onward hold the composition, the phase, the
+    temperatures, the fifth composition field and the card index at their standard positions, so
+    the caller reads one layout.
+
+    RMG's and Arkane's writer puts a species name of more than 16 characters in front of the
+    other fields and so moves every one of them to the right by the length of the name
+    minus 16 columns. A first line is a candidate for the shifted layout only when all of these
+    hold, and the shift is then fixed by the name alone:
+
+    * the name, the first blank-separated token, begins in column 1 and is longer than 16
+      characters, ``n`` of them;
+    * the line, without trailing blanks, is exactly ``80 + (n - 16)`` characters long, so the
+      shift ``k`` is ``n - 16`` and the card index sits in column ``80 + k``;
+    * that last character is the card index ``1``;
+    * exactly 8 blanks follow the name: the next 8 characters are blank and the one after
+      them is not.
+
+    Then the line from column ``25 + k`` on is the standard line from column 25 on. The standard
+    layout is always a candidate too (its name is the first token of columns 1 to 24, the name
+    field Cantera reads), and :func:`_read_card_first_line` decides between the two.
+    """
+    body = line1.rstrip()
+    name = body.split()[0]
+    n = len(name)
+    shift = len(body) - 80
+    head = line1[:24]
+    standard = ("standard", head.split()[0] if head.strip() else name, line1)
+    if (
+        n > 16
+        and shift == n - 16
+        and body.startswith(name)
+        and body.endswith("1")
+        and body[n : n + 8] == " " * 8
+        and body[n + 8] != " "
+    ):
+        return [("shifted", name, " " * 24 + body[24 + shift :]), standard]
+    return [standard]
+
+
+def _read_first_line(
+    no: int, line1: str, name: str, fields: str, default_common: float | None
+) -> tuple[dict[str, int], str, float, float, float]:
+    """Read the composition, phase and temperatures of a card's first line (in ``fields``).
+
+    Returns ``(composition, phase, t_low, t_high, t_common)``. A line that is not the first
+    line of a NASA-7 card is refused, naming everything that is missing or unreadable: the
+    composition (columns 25-44 and 74-78, see :func:`_read_composition`) must not be empty and
+    every field must be well formed, column 45 must hold an ASCII letter (``G``, ``L`` or ``S``,
+    in either case, are the phases the payload maps; any other letter is read and the payload
+    leaves the phase undeclared) or a blank (some writers leave it blank), and the low and
+    high temperature must be numbers in their own fields, columns 46-55 and 56-65. The
+    common temperature is the number in columns 66-73, or in columns 66-75 when columns
+    74-78 hold no element symbol (some writers write it across column 73); it may be blank,
+    and then the default temperature after ``THERMO`` is used. The temperatures must satisfy
+    low < high and low <= common <= high. Nothing is read from outside these fields, and
+    nothing may be written past them: columns 76-79 must be blank, except that real files write
+    one stray digit there after a blank (``1385.000    31``, ``1000.00    0 1``) and it is
+    accepted and not read. Any other text there is refused, because a common temperature written
+    across it would be cut. When columns 74-78 hold a letter, they are a fifth element and its
+    count; the common temperature field is then columns 66-73, it must not run into column 74,
+    and column 79 must be blank (a digit there may be the end of the count, so none is excepted).
+    """
+    shown = _show(line1.strip())
+    if line1.rstrip().endswith("&"):
+        raise _thermo_error(
+            no,
+            f"the NASA-7 card for {_show(name)} continues its elemental composition on the next "
+            "line ('&'), which tckdb-chemkin does not read",
+        )
+    comp, problems = _read_composition(fields)
+    if not comp and not problems:
+        problems.append("no element composition in columns 25-44 or 74-78")
+    phase = fields[44:45]
+    if phase.strip() and not (phase.isascii() and phase.isalpha()):
+        problems.append(f"column 45 holds {ascii(phase)}, where a phase letter or a blank belongs")
+
+    has_fifth_element = re.search("[A-Za-z]", fields[73:78]) is not None
+    if has_fifth_element:
+        # Columns 76-78 hold the count of the fifth element and the common temperature field is
+        # columns 66-73; column 79 is left over and must be blank, because a digit there may be the
+        # end of the count (``N  12`` and a 3 would be 123), whatever the column before it holds.
+        if fields[78:79].strip():
+            problems.append(
+                f"column 79 holds {_show(fields[78:79])}: with a fifth element in columns 74-78 its count "
+                "ends in column 78, so column 79 must be blank (a count running past column 78 is not read)"
+            )
+    else:
+        # What real files write past column 75 is one stray digit with a blank before it (``1000.0    31``,
+        # ``1000.00    0 1``); a longer text, or a character touching column 75, may be the end of a number.
+        tail = fields[75:79].strip()
+        stray_digit = len(tail) == 1 and tail.isascii() and tail.isdigit() and not fields[74:75].strip()
+        if tail and not stray_digit:
+            problems.append(
+                f"columns 76-79 hold {_show(tail)}: the common temperature field ends in "
+                "column 75 and a number running past it is not read (columns 76-79 must be blank, or hold "
+                "one digit after a blank)"
+            )
+    if has_fifth_element and fields[72:73].strip() and fields[73:74].strip() and not fields[73:74].isalpha():
+        problems.append("the common temperature field ends in column 73 (a fifth element follows) and a number running past it is not read")
+    common_cols = "66-73" if has_fifth_element else "66-75"
+    common_field = fields[65:73] if has_fifth_element else fields[65:75]
+    values: dict[str, float] = {}
+    for label, cols, field, required in (
+        ("low", "46-55", fields[45:55], True),
+        ("high", "56-65", fields[55:65], True),
+        ("common", common_cols, common_field, False),
+    ):
+        token = field.strip()
+        if not token:
+            if required:
+                problems.append(f"no {label} temperature in columns {cols}")
             continue
-        m = _COMP_RE.fullmatch(chunk.replace(" ", ""))
-        if not m:
-            # Loose fallback: try scanning the raw chunk.
-            m = _COMP_RE.search(chunk)
-            if not m:
-                continue
-        sym = m.group(1).upper()
-        count = int(m.group(2))
-        if count != 0:
-            comp[sym] = comp.get(sym, 0) + count
-    return comp
+        try:
+            values[label] = _number(token)
+        except _BadNumber as exc:
+            problems.append(f"the {label} temperature field (columns {cols}) holds {_show(token)}, which {exc.reason}")
+    if problems:
+        listed = problems[:3] + ([f"and {len(problems) - 3} more"] if len(problems) > 3 else [])
+        raise _thermo_error(
+            no,
+            f"{shown} is not the first line of a NASA-7 card (its name field starts with {_show(name)}): "
+            + "; ".join(listed),
+        )
+    t_low, t_high = values["low"], values["high"]
+    t_common = values.get("common")
+    if t_common is None:
+        t_common = default_common
+    if t_common is None:
+        raise _thermo_error(
+            no,
+            f"the NASA-7 card for {_show(name)} has no common temperature on the card and no default "
+            f"temperature line after THERMO -- {shown}",
+        )
+    if not (t_low < t_high and t_low <= t_common <= t_high):
+        raise _thermo_error(
+            no,
+            f"the temperatures of the NASA-7 card for {_show(name)} are not in order (low {t_low!r}, "
+            f"common {t_common!r}, high {t_high!r}; the low temperature must be below the high one "
+            f"and the common temperature between them) -- {shown}",
+        )
+    return comp, phase.strip(), t_low, t_high, t_common
+
+
+def _read_card_first_line(
+    no: int, line1: str, default_common: float | None
+) -> tuple[str, dict[str, int], str, float, float, float]:
+    """The name, composition, phase and temperatures of a card's first line, in the one layout that fits.
+
+    The layouts are those of :func:`_first_line_layouts`. A line that meets the rule of the
+    shifted layout is read in both. If only one reading is a first line, that one is taken. If both
+    are and they say the same, there is nothing to choose. If both are and they differ, the line
+    is refused as ambiguous, naming both readings: no reading is preferred because the shift rule
+    happens to hold. (With a phase letter in column 45 at most one reading can be a first line,
+    because the letter of one layout falls inside a number field of the other; two readings occur
+    when both leave the phase blank.) A line that is not a first line in any layout is refused with
+    the problems of the first layout, the shifted one when the line meets its rule.
+    """
+    readings = []
+    first_error: ChemkinParseError | None = None
+    for layout, name, fields in _first_line_layouts(line1):
+        try:
+            readings.append((layout, name, _read_first_line(no, line1, name, fields, default_common)))
+        except ChemkinParseError as exc:
+            first_error = first_error or exc
+    if not readings:
+        assert first_error is not None
+        raise first_error
+    if len(readings) == 1 or readings[0][1:] == readings[1][1:]:
+        _layout, name, read = readings[0]
+        return (name, *read)
+    (layout_a, name_a, read_a), (layout_b, name_b, read_b) = readings
+
+    def describe(layout: str, name: str, read: tuple) -> str:
+        comp, _phase, low, high, common = read
+        return (
+            f"as a {layout} first line it is the card for {_show(name)} with composition {comp!r} "
+            f"and temperatures {low!r}, {common!r}, {high!r}"
+        )
+
+    raise _thermo_error(
+        no,
+        f"{_show(line1.strip())} is ambiguous, and tckdb-chemkin does not choose: "
+        f"{describe(layout_a, name_a, read_a)}; {describe(layout_b, name_b, read_b)}",
+    )
+
+
+class _CoefficientError(ChemkinParseError):
+    """A coefficient line that cannot be read; ``stray`` when it does not look like a coefficient line at all."""
+
+    def __init__(self, message: str, *, stray: bool = False) -> None:
+        super().__init__(message)
+        self.stray = stray
+
+
+_FIELD_WIDTH = 15
+# A token that begins like a number and holds nothing a number does not (digits, a point, an
+# exponent letter and signs): a long prose line is not taken for a number running into column 76.
+_RUNS_ON_RE = re.compile(r"[+-]?[0-9.][0-9.EeDd+\-]*")
+# A sign that follows a digit or a point starts a new number; the sign of an exponent follows a letter.
+_GLUED_SIGN_RE = re.compile(r"(?<=[0-9.])(?=[+-])")
+
+
+def _split_glued(tok: str) -> list[str]:
+    """The numbers written without a blank between them in a token: ``1.0E+00-2.0E+00`` -> two."""
+    return _GLUED_SIGN_RE.split(tok)
+
+
+def _is_fixed_width(text: str) -> bool:
+    """True when the numbers of a coefficient line sit in its five 15-column fields (columns 1-75).
+
+    Every field is blank or holds one number, and no number runs across the edge of its field:
+    two fields may touch only where the second starts with a sign (a negative number fills its
+    whole field in the usual ``E15.8``). A line where this does not hold is not laid out in the
+    fields at all. Only columns 1-75 decide: what sits in columns 76-80 (a card index, or text
+    glued to the last number) never makes a line free-format, so it cannot change how the
+    numbers before it are read.
+    """
+    text = text[:75]
+    for q in range(5):
+        start = _FIELD_WIDTH * q
+        field = text[start : start + _FIELD_WIDTH].strip()
+        if field and not _NUMBER_RE.fullmatch(field):
+            return False
+        if q > 0 and text[start - 1 : start].strip() and text[start : start + 1].strip() not in ("", "+", "-"):
+            return False
+    return True
+
+
+def _read_coefficient_line(text: str, count: int, index: int) -> list[float]:
+    """The ``count`` coefficients of card line ``index`` (2 or 3: 5 numbers; 4: 4 numbers).
+
+    A line is either fixed-width or free-format, decided once from the line by
+    :func:`_is_fixed_width`, and the two are never mixed.
+
+    A fixed-width line is read by its fields. Columns 1-75 hold five 15-column fields on lines 2
+    and 3 and four on line 4, and each of them must hold exactly one number: a blank field is
+    refused with its number (1 to ``count``) and no number moves into its place, whatever else
+    the line holds. Columns 76-79 must be blank, and column 80 holds the card index. On line 4
+    columns 61-75 may hold a fifth number (some writers put one there); it is not a coefficient
+    and is ignored.
+
+    A free-format line (one whose numbers are not in the fields) is read as whitespace-separated
+    numbers and accepted only when there are exactly ``count`` of them. If its last token is the
+    single digit that is this line's card index (``2``, ``3`` or ``4``), wherever it sits (column
+    80 or not), that token is the index and is never a number. A free-format line 4 with a fifth
+    number is refused: unlike a number in columns 61-75 of a fixed-width line, a fifth token
+    cannot be told from a card index written in the wrong place. A number that begins before
+    column 76 and ends in one of the columns 76-80 is refused, because it runs into the index
+    columns (a number that runs past column 80 leaves no index column at all and is read);
+    when it ends in column 80 with an exponent of more than two digits whose last digit is this
+    line's card index it is refused as ambiguous (``5.5E-14`` and the index ``2`` written without
+    a blank read as ``5.5E-142``). A number token of more than one character that starts in column
+    76 or later and ends in column 80 with this line's card index as its last character is refused as
+    ambiguous too (``0.02`` in columns 77-80 on line 2 is ``0.0`` and the index, or ``0.02``), and
+    only a lone index digit in column 80 after a blank is the index.
+    """
+    if _is_fixed_width(text):
+        values = []
+        for q in range(count):
+            field = text[_FIELD_WIDTH * q : _FIELD_WIDTH * (q + 1)].strip()
+            if not field:
+                cols = f"{_FIELD_WIDTH * q + 1}-{_FIELD_WIDTH * (q + 1)}"
+                raise _CoefficientError(f"coefficient field {q + 1} (columns {cols}) is blank")
+            values.append(_number(field))
+        if count == 4 and text[60:75].strip():
+            _number(text[60:75].strip())  # the extra number is not used, but must not be too large to be one
+        tail = text[75:79].strip()
+        if tail:
+            raise _CoefficientError(
+                f"columns 76-79 hold {_show(tail)}; a coefficient line holds its numbers in columns 1-75 "
+                "and the card index in column 80"
+            )
+        return values
+
+    for m in re.finditer(r"\S+", text):
+        tok = m.group()
+        if m.start() >= 75 and m.end() == 80 and len(tok) > 1 and tok[-1] == str(index) and _RUNS_ON_RE.fullmatch(tok):
+            # A number that starts after column 75 is not caught by the check below. It is a number,
+            # or a number with the index written against it without a blank, and the line does not say which.
+            raise _CoefficientError(
+                f"the token {_show(tok)} ends in column 80 with the digit {index}, this line's card index: "
+                f"it is ambiguous whether it is a number ({_show(tok)}) or a number ({_show(tok[:-1])}) "
+                "with the card index written against it without a blank"
+            )
+        if m.start() < 75 < m.end() <= 80 and _RUNS_ON_RE.fullmatch(tok):
+            if (
+                m.end() == 80
+                and tok[-1] == str(index)
+                and re.search(r"[0-9.][EeDd][+-]?[0-9]{3,}$", tok)
+            ):
+                raise _CoefficientError(
+                    f"the number {_show(tok)} ends in column 80 with the digit {index}, this line's card index, "
+                    "and its exponent has more than two digits: it is ambiguous whether that digit is part of "
+                    "the exponent or the index written without a blank"
+                )
+            raise _CoefficientError(
+                f"the number {_show(tok)} runs into columns 76-80, where the card index belongs"
+            )
+
+    tokens = text.split()
+    removed = bool(tokens) and tokens[-1] == str(index)
+    if removed:
+        tokens.pop()
+    values = []
+    bad: _BadNumber | None = None
+    for tok in tokens:
+        try:
+            values.append(_number(tok))
+        except _BadNumber as exc:
+            bad = bad or exc
+    if bad is not None:
+        # Numbers written without a blank between them (``E+00-2.0``) are counted as the numbers
+        # they are: a line of them is a coefficient line with unreadable fields, not a stray line.
+        parts = [part for tok in tokens for part in _split_glued(tok)]
+        numbers = sum(1 for part in parts if _NUMBER_RE.fullmatch(part))
+        raise _CoefficientError(
+            f"{bad}; the line is neither laid out in 15-column fields nor whitespace-separated numbers",
+            stray=2 * numbers < len(parts),
+        )
+    if len(values) != count:
+        note = f" (the last token, {index}, was read as the card index)" if removed else ""
+        if count == 4 and len(values) == 5:
+            note += "; only a fixed-width line may hold a fifth number in columns 61-75"
+        raise _CoefficientError(
+            f"read as whitespace-separated numbers it holds {len(values)} numbers, {count} expected{note}"
+        )
+    return values
+
+
+def _looks_like_a_number(tok: str) -> bool:
+    """True for a token written like a number that the grammar does not read (``1_000``, ``300,``, other scripts)."""
+    return _NUMBER_LOOKING_RE.fullmatch("".join("0" if ch.isdecimal() else ch for ch in tok)) is not None
+
+
+def _default_candidate(tokens: list[str]) -> bool:
+    """True when the tokens of a line make it a line of default temperatures, well formed or not.
+
+    That is a line of exactly three numbers, or a line of which every token looks numeric (a
+    number the grammar reads, or ``nan``, ``1_000``, ``300,``) except a lone number. Any other
+    line, and in particular any card line (a name, then a composition, a phase letter and
+    temperatures), is not one.
+    """
+    if not tokens:
+        return False
+    strict = [_NUMBER_RE.fullmatch(tok) is not None for tok in tokens]
+    if len(tokens) == 3 and all(strict):
+        return True
+    if len(tokens) == 1 and strict[0]:
+        return False
+    return all(
+        is_number or _looks_like_a_number(tok) or tok.lower() in _NON_FINITE_WORDS
+        for is_number, tok in zip(strict, tokens)
+    )
+
+
+def _read_default_temperatures(no: int, text: str) -> float:
+    """The common temperature of the line ``low common high`` that may follow ``THERMO``.
+
+    The line must hold exactly three numbers in that order (the order CHEMKIN files use), with
+    low <= common <= high. The low and high values are not otherwise used.
+    """
+    shown = _show(text.strip())
+    prefix = "the default temperatures after THERMO (low, common, high) cannot be read: "
+    tokens = text.split()
+    if len(tokens) != 3:
+        n = len(tokens)
+        raise _thermo_error(no, f"{prefix}it has {n} value{'s' if n != 1 else ''}, 3 expected -- {shown}")
+    try:
+        low, common, high = (_number(tok) for tok in tokens)
+    except _BadNumber as exc:
+        raise _thermo_error(no, f"{prefix}{exc} -- {shown}") from None
+    if not (low <= common <= high):
+        raise _thermo_error(
+            no, f"{prefix}they are not in order (low, common and high must not decrease) -- {shown}"
+        )
+    return common
+
+
+def _same_card(a: ThermoEntry, b: ThermoEntry) -> bool:
+    """True when two cards state the same thing (everything but the line they were read from)."""
+    return (
+        a.composition == b.composition
+        and a.phase.upper() == b.phase.upper()
+        and (a.t_low, a.t_high, a.t_common) == (b.t_low, b.t_high, b.t_common)
+        and a.coeffs_high == b.coeffs_high
+        and a.coeffs_low == b.coeffs_low
+    )
+
+
+def _first_difference(a: ThermoEntry, b: ThermoEntry) -> str:
+    """What differs first between two cards of one species, with both values and the line of each card.
+
+    The order is the order of the card: composition, phase, low, high and common temperature,
+    the seven coefficients of the high-temperature range, then the seven of the low. A numeric
+    difference carries its relative size, so a rounding difference can be told from another fit;
+    the number of other values that also differ is added.
+    """
+    items: list[tuple[str, object, object]] = [
+        ("composition", a.composition, b.composition),
+        ("phase", a.phase, b.phase),
+        ("low temperature", a.t_low, b.t_low),
+        ("high temperature", a.t_high, b.t_high),
+        ("common temperature", a.t_common, b.t_common),
+    ]
+    for label, xs, ys in (("high", a.coeffs_high, b.coeffs_high), ("low", a.coeffs_low, b.coeffs_low)):
+        items += [
+            (f"coefficient {k + 1} of the {label}-temperature range", x, y) for k, (x, y) in enumerate(zip(xs, ys))
+        ]
+    # A phase letter is compared as the payload maps it, without regard to case (``G`` and ``g``).
+    different = [
+        item
+        for item in items
+        if (item[1].upper() != item[2].upper() if item[0] == "phase" else item[1] != item[2])
+    ]
+    label, x, y = different[0]
+    text = f"{label}: {x!r} on line {a.line_no}, {y!r} on line {b.line_no}"
+    if isinstance(x, float) and isinstance(y, float) and x != 0.0:
+        text += f" (relative difference {abs(y - x) / abs(x):.1E})"
+    if len(different) > 1:
+        others = len(different) - 1
+        text += f"; {others} other value{'s' if others > 1 else ''} also differ{'s' if others == 1 else ''}"
+    return text
+
+
+def _add_thermo(entries: dict[str, ThermoEntry], entry: ThermoEntry) -> None:
+    """Add a card; a second card for a species must state the same thing as the first.
+
+    The first card is the one kept, so a message names its line, not the line of the last card
+    that agreed with it.
+    """
+    first = entries.get(entry.name)
+    if first is None:
+        entries[entry.name] = entry
+    elif not _same_card(first, entry):
+        raise _thermo_error(
+            entry.line_no,
+            f"the NASA-7 card for {_show(entry.name)} differs from the card for {_show(entry.name)} "
+            f"on line {first.line_no}: {_first_difference(first, entry)}",
+        )
+
+
+def _refuse_a_coefficient_line_at_a_card_start(cards: list[tuple[int, str]], i: int, previous_name: str) -> None:
+    """Refuse a line that carries card index 2, 3 or 4 and holds only numbers where a card starts.
+
+    Such a line is a coefficient line of a card, so the card before it (the four lines from
+    ``cards[i - 4]``) has an extra line, or the first line of the next card is missing. The message
+    names that card; when exactly one of its lines 2-4 carries no card index, that line is named
+    as the one that may be the extra line (the card may be complete and the first line of the next
+    card missing), and when none of them carries an index it says only that the card may have
+    an extra or missing line.
+    """
+    no, text = cards[i]
+    stated = _card_index(text)
+    if stated is None or stated == 1:
+        return
+    tokens = [part for tok in text[:79].split() for part in _split_glued(tok)]
+    if len(tokens) < 3 or not all(_NUMBER_RE.fullmatch(part) for part in tokens):
+        return
+    start_no = cards[i - 4][0]
+    name = _show(previous_name)
+    without = [q for q in (2, 3, 4) if _card_index(cards[i - 4 + q - 1][1]) is None]
+    where = f"the NASA-7 card for {name} that starts on line {start_no}"
+    if len(without) == 3:
+        cause = f"{where} carries no card indices, so it may have an extra or missing line"
+    elif len(without) == 1:
+        q = without[0]
+        cause = (
+            f"{where} may have an extra line (its card line {q}, line {cards[i - 4 + q - 1][0]}, is the one "
+            "that carries no card index), or the first line of the next card is missing"
+        )
+    else:
+        cause = f"{where} may have an extra line, or the first line of the next card is missing"
+    raise _thermo_error(
+        no, f"{_show(text.strip())} carries card index {stated} where a new card starts: {cause}"
+    )
 
 
 def _parse_thermo_block(
     body: list[tuple[int, str]],
+    header_no: int | None = None,
 ) -> dict[str, ThermoEntry]:
     """Parse a THERMO section body into name -> ThermoEntry.
 
-    The optional global temperature-defaults line (three floats right after
-    ``THERMO``/``THERMO ALL``) is consumed and used only when a card omits its
-    common temperature.
+    ``header_no`` is the line of the ``THERMO`` keyword when the body starts with what follows it
+    on that line.
+
+    The default temperatures, which give the common temperature of a card that states none, are
+    looked for in two places only: on the header line after ``THERMO`` or ``THERMO ALL``, and on
+    the first non-blank line after the header. They are exactly three numbers (low, common, high)
+    and nothing else. A line made only of numbers or of numeric-looking tokens that is not three
+    numbers (``300 1000``, ``nan nan nan``, ``300,1000,5000``) is refused as a malformed default
+    line; a line of any other shape is not a default line and is read as a card line. Nothing
+    is looked for after the first card.
+
+    A card is four non-blank lines. The first line is read by :func:`_read_card_first_line` before
+    anything else, so a line that is not the first line of a card is refused as such. Lines 2 to
+    4 are read in order by :func:`_read_coefficient_line`. Where a line carries a card index in
+    column 80 (a digit 1-4 after a blank in column 79) it must be the number of the line: a line
+    with a later index means a line of the card is missing; a line with an earlier index means
+    the lines before it that carry no index are not part of the card, and the first of them is
+    reported by its own line. A line that cannot be a coefficient line at all is reported by its
+    own line, naming the card it interrupts. Where a card should start, a line of numbers that
+    carries card index 2, 3 or 4 is refused as the sign of an extra line in the card before it
+    (see :func:`_refuse_a_coefficient_line_at_a_card_start`). A card cut short by the end of the
+    section is refused. Every number goes through :func:`_number`. Two cards for one species
+    must state the same thing (phase letters compared without regard to case, as the payload
+    maps them); the first card is the one kept. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
+    section line N``) and, where it is known, the species.
     """
-    # Drop leading "ALL" token / temperature-default line.
     rows = [(no, text) for no, text in body if text.strip()]
     default_common: float | None = None
-    start = 0
-    if rows and rows[0][1].strip().upper() in {"ALL", ""}:
-        start = 1
-    # A line of exactly three floats is the global default temp line.
-    if len(rows) > start:
-        toks = rows[start][1].split()
-        if len(toks) == 3:
-            try:
-                _tlo, default_common, _thi = (float(t) for t in toks)
-                start += 1
-            except ValueError:
-                pass
+    found_default = False
+    if header_no is not None and rows and rows[0][0] == header_no:
+        hno, htext = rows.pop(0)
+        tokens = htext.split()
+        if tokens and tokens[0].upper() == "ALL":
+            tokens = tokens[1:]
+        if tokens and _default_candidate(tokens):
+            default_common = _read_default_temperatures(hno, " ".join(tokens))
+            found_default = True
+        elif tokens:
+            rows.insert(0, (hno, " ".join(tokens)))
+    if not found_default and rows and rows[0][1].strip().upper() == "ALL":
+        rows.pop(0)
+    if not found_default and rows and _default_candidate(rows[0][1].split()):
+        default_common = _read_default_temperatures(*rows.pop(0))
 
-    cards = rows[start:]
+    cards = rows
     entries: dict[str, ThermoEntry] = {}
+    previous_name = ""
     i = 0
     while i < len(cards):
         no, line1 = cards[i]
-        # A valid NASA card line 1 ends with a '1' index in column 80 region.
-        if i + 3 >= len(cards):
-            break
-        _n2, line2 = cards[i + 1]
-        _n3, line3 = cards[i + 2]
-        _n4, line4 = cards[i + 3]
-
-        name = line1[:18].split()[0] if line1[:18].strip() else line1.split()[0]
-        comp = _parse_composition(line1)
-        # Column 45 is the phase letter; blank stays blank.
-        phase = line1[44:45].strip()
-        # Temperatures in columns 46-73 (three E10 fields), fallback to split.
-        temp_region = line1[45:73]
-        temps = _fortran_floats(temp_region, width=10)
-        if len(temps) < 2:
-            # Loose fallback: pull trailing floats from the whole line.
-            nums = re.findall(r"[-+]?\d*\.?\d+(?:[EeDd][-+]?\d+)?", line1[45:])
-            temps = [float(x.replace("D", "E").replace("d", "e")) for x in nums[:3]]
-        t_low = temps[0]
-        t_high = temps[1]
-        t_common = temps[2] if len(temps) >= 3 and temps[2] else (default_common or 1000.0)
-
-        # Cap each coefficient line to its field count so the column-80 card
-        # index ("2"/"3"/"4") is never read as a coefficient.
-        c2 = _fortran_floats(line2, max_count=5)
-        c3 = _fortran_floats(line3, max_count=5)
-        c4 = _fortran_floats(line4, max_count=4)
-        coeffs = c2 + c3 + c4
-        if len(coeffs) < 14:
-            raise ChemkinParseError(
-                f"NASA thermo card for {ascii(name)} (line {no}) has "
-                f"{len(coeffs)} coefficients; expected 14."
+        if i >= 4:
+            _refuse_a_coefficient_line_at_a_card_start(cards, i, previous_name)
+        name, comp, phase, t_low, t_high, t_common = _read_card_first_line(no, line1, default_common)
+        present = len(cards) - i
+        if present < 4:
+            raise _thermo_error(
+                no, f"the NASA-7 card for {_show(name)} has {present} of its 4 lines before the end of the section"
             )
-        coeffs_high = coeffs[0:7]
-        coeffs_low = coeffs[7:14]
+        coeffs: list[float] = []
+        for position, count in ((2, 5), (3, 5), (4, 4)):
+            n_line, text = cards[i + position - 1]
+            stated = _card_index(text)
+            if stated is not None and stated != position:
+                between = range(stated, position)
+                if 2 <= stated < position and all(_card_index(cards[i + q - 1][1]) is None for q in between):
+                    n_stray, stray = cards[i + stated - 1]
+                    raise _thermo_error(
+                        n_stray,
+                        f"{_show(stray.strip())} interrupts the NASA-7 card for {_show(name)} that starts on "
+                        f"line {no}: it is found where card line {stated} belongs, and line {n_line} "
+                        f"carries card index {stated}",
+                    )
+                raise _thermo_error(
+                    n_line,
+                    f"expected line {position} of the NASA-7 card that starts on line {no}, "
+                    f"found card index {stated} in column 80: {_show(text.strip())}",
+                )
+            try:
+                coeffs += _read_coefficient_line(text, count, position)
+            except _CoefficientError as exc:
+                if exc.stray:
+                    raise _thermo_error(
+                        n_line,
+                        f"{_show(text.strip())} is not a coefficient line ({exc}); it interrupts the NASA-7 "
+                        f"card for {_show(name)} that starts on line {no} (card line {position} belongs here)",
+                    ) from None
+                raise _thermo_error(
+                    n_line,
+                    f"card line {position} of the NASA-7 card for {_show(name)} (starts on line {no}): "
+                    f"{exc} -- {_show(text.strip())}",
+                ) from None
+            except _BadNumber as exc:
+                raise _thermo_error(
+                    n_line,
+                    f"card line {position} of the NASA-7 card for {_show(name)} (starts on line {no}): "
+                    f"{exc} -- {_show(text.strip())}",
+                ) from None
 
-        entries[name] = ThermoEntry(
-            name=name,
-            composition=comp,
-            phase=phase,
-            t_low=t_low,
-            t_high=t_high,
-            t_common=t_common,
-            coeffs_high=coeffs_high,
-            coeffs_low=coeffs_low,
-            line_no=no,
+        _add_thermo(
+            entries,
+            ThermoEntry(
+                name=name,
+                composition=comp,
+                phase=phase,
+                t_low=t_low,
+                t_high=t_high,
+                t_common=t_common,
+                coeffs_high=coeffs[0:7],
+                coeffs_low=coeffs[7:14],
+                line_no=no,
+            ),
         )
+        previous_name = name
         i += 4
     return entries
 
@@ -493,31 +1090,6 @@ def _parse_equation(
     products = _strip_m(products)
 
     return reactants, products, reversible, is_third_body, is_falloff, falloff_collider
-
-
-class _BadNumber(ChemkinParseError):
-    """A token of a reaction line that is not a number; the caller adds the line."""
-
-
-# A plain decimal number in ASCII: an optional sign, digits with an optional point (or a
-# point and digits), and an optional exponent whose letter is E or D in either case.
-_NUMBER_RE = re.compile(r"[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[EeDd][+-]?[0-9]+)?")
-
-
-def _number(tok: str) -> float:
-    """Read a number of a reaction line, or raise a :class:`_BadNumber` naming the token.
-
-    Only a plain decimal number is read (``1``, ``1.``, ``.5``, ``+1.5``, ``1.0E+13``,
-    ``1.0D13``). Python's own ``float`` also takes ``inf``, ``nan``, ``1_000`` and
-    non-ASCII digits, none of which is a CHEMKIN number. A value too large for a
-    float is refused rather than read as infinity.
-    """
-    if not _NUMBER_RE.fullmatch(tok):
-        raise _BadNumber(f"{ascii(tok)} is not a number")
-    value = float(tok.replace("D", "E").replace("d", "e"))
-    if not math.isfinite(value):
-        raise _BadNumber(f"{ascii(tok)} is too large to read as a number")
-    return value
 
 
 def _slash_floats(text: str) -> list[float]:
@@ -753,7 +1325,8 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
         if name == "ELEMENTS":
             mech.elements = _parse_elements(body)
         elif name == "THERMO":
-            mech.thermo.update(_parse_thermo_block(body))
+            for entry in _parse_thermo_block(body, header_no).values():
+                _add_thermo(mech.thermo, entry)
         elif name == "REACTIONS":
             reactions, ea_units, a_basis = _parse_reactions_block(body, declared)
             mech.reactions = reactions
@@ -771,9 +1344,9 @@ def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
     lines = text.splitlines()
     # A therm.dat may or may not have a THERMO header; normalise by wrapping.
     blocks = _split_blocks(lines)
-    for name, _no, body in blocks:
+    for name, header_no, body in blocks:
         if name == "THERMO":
-            return _parse_thermo_block(body)
+            return _parse_thermo_block(body, header_no)
     # No THERMO header: treat all non-empty lines as the block body.
     body = [
         (i, _strip_comment(raw)[0].rstrip())
