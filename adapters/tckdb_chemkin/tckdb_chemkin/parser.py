@@ -1792,8 +1792,15 @@ def _parse_reactions_block(
     start = 0
     # The unit words are read from the REACTIONS line itself: the first row is that line's remainder
     # only when it sits on the line of the keyword. A line after a bare ``REACTIONS`` is an
-    # auxiliary line before any reaction, whatever it holds.
-    if rows and header_no is not None and rows[0][0] == header_no and not _looks_like_reaction(rows[0][1]):
+    # auxiliary line before any reaction, whatever it holds. That line carries unit words only: a reaction
+    # equation on it is refused rather than read with the default units.
+    if rows and header_no is not None and rows[0][0] == header_no:
+        if _looks_like_reaction(rows[0][1]):
+            raise ChemkinParseError(
+                f"Reaction section line {header_no}: the REACTIONS line holds a reaction equation; that line "
+                "carries unit words only (an energy unit such as CAL/MOLE or KCAL/MOLE, and MOLES or "
+                f"MOLECULES) -- {_show(header_line.strip())}"
+            )
         ea_units, a_basis = _read_unit_words(header_no, rows[0][1], header_line.strip())
         start = 1
 

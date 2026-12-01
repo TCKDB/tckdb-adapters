@@ -4084,6 +4084,32 @@ def test_one_section_of_each_kind_in_any_order_is_read():
     assert mech.species_names == ["A", "B"] and mech.elements == ["H"] and len(mech.reactions) == 1
 
 
+# --- a reaction on the REACTIONS line --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "header, echoed",
+    [
+        ("REACTIONS  H+O2=OH+O 1e13 0 0", "REACTIONS  H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS KCAL/MOLE H+O2=OH+O 1e13 0 0", "REACTIONS KCAL/MOLE H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS CAL/MOLE MOLES H+O2=OH+O 1e13 0 0", "REACTIONS CAL/MOLE MOLES H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS H+O2=OH+O 1e13 0 0 ! a comment", "REACTIONS H+O2=OH+O 1e13 0 0"),
+        ("REACTIONS H+O2(+M)<=>OH+O(+M) 1e13 0 0", "REACTIONS H+O2(+M)<=>OH+O(+M) 1e13 0 0"),
+    ],
+)
+def test_a_reaction_on_the_reactions_line_is_refused_naming_the_line(header, echoed):
+    message = _refused(f"SPECIES\nH O2 OH O\nEND\n{header}\nEND\n")
+    assert message == (
+        "Reaction section line 4: the REACTIONS line holds a reaction equation; that line carries unit "
+        "words only (an energy unit such as CAL/MOLE or KCAL/MOLE, and MOLES or MOLECULES) -- " + ascii(echoed)
+    )
+
+
+def test_unit_words_alone_on_the_reactions_line_are_still_read():
+    mech = parse_mechanism("SPECIES\nH O2 OH O\nEND\nREACTIONS KCAL/MOLE MOLECULES ! units\nH+O2=OH+O 1e13 0 0\nEND\n")
+    assert mech.ea_units == "KCAL/MOLE" and mech.a_conc_basis == "MOLECULES" and len(mech.reactions) == 1
+
+
 # --- a reaction may name only the species the SPECIES section declares ------------------------------------------
 
 
