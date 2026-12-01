@@ -1704,7 +1704,11 @@ _NEEDS_VALUES = (
 
 def _lump(csv_text=None, *, allow_pseudo=True, mech_text=_LUMP_MECH):
     problems = []
-    csv_map = parse_species_map_csv(csv_text, problems=problems) if csv_text is not None else {}
+    csv_map = (
+        parse_species_map_csv(csv_text, problems=problems, allow_pseudo=allow_pseudo)
+        if csv_text is not None
+        else {}
+    )
     resolver = IdentityResolver(csv_map=csv_map, problems=problems, allow_pseudo=allow_pseudo)
     return resolver, parse_mechanism(mech_text)
 
@@ -1778,7 +1782,7 @@ def test_a_pseudo_row_with_an_invalid_value_gets_the_existing_message(row, messa
 @pytest.mark.parametrize("row", ["LUMP", "LUMP,", "LUMP,,", "LUMP,,,2", "LUMP,,0", "LUMP,,0,", "LUMP,, ,2", "LUMP,,,"])
 def test_a_row_with_no_smiles_and_a_missing_charge_or_multiplicity_is_a_problem(row):
     problems = []
-    csv_map = parse_species_map_csv(row + "\n", problems=problems)
+    csv_map = parse_species_map_csv(row + "\n", problems=problems, allow_pseudo=True)
     assert isinstance(csv_map["LUMP"], StructureProblem)
     (problem,) = problems
     assert (problem.name, problem.source, problem.position) == ("LUMP", "csv", 1)
@@ -1786,7 +1790,38 @@ def test_a_row_with_no_smiles_and_a_missing_charge_or_multiplicity_is_a_problem(
     for advice in ("should", "use ", "try", "suggest", "default"):
         assert advice not in problem.message
     with pytest.raises(IdentityResolutionError):
-        parse_species_map_csv(row + "\n")
+        parse_species_map_csv(row + "\n", allow_pseudo=True)
+
+
+@pytest.mark.parametrize("row", ["LUMP", "LUMP,", "LUMP,,", "LUMP,,,2", "LUMP,,0", "LUMP,,0,", "LUMP,, ,2", "LUMP,,,"])
+def test_without_allow_pseudo_an_incomplete_row_with_no_smiles_keeps_the_missing_smiles_message(row):
+    problems = []
+    parse_species_map_csv(row + "\n", problems=problems)
+    (problem,) = problems
+    assert problem.message == f"Species-map row 1 needs at least name,smiles: {ascii(row)}"
+    assert "pseudo" not in problem.message
+    resolver, mech = _lump(row + "\n", allow_pseudo=False)
+    with pytest.raises(IdentityResolutionError) as exc:
+        resolver.resolve_mechanism(mech)
+    assert "needs at least name,smiles" in str(exc.value) and "pseudo" not in str(exc.value)
+
+
+def test_a_complete_pseudo_row_without_allow_pseudo_names_the_flag_and_an_incomplete_one_with_it_states_the_values():
+    # The four combinations of a row and the flag.
+    outcome = {}
+    for row in ("LUMP,,0,2", "LUMP,,0"):
+        for flag in (False, True):
+            resolver, mech = _lump(row + "\n", allow_pseudo=flag)
+            try:
+                resolver.resolve_mechanism(mech)
+            except IdentityResolutionError as exc:
+                outcome[row, flag] = exc.problems[0].message
+            else:
+                outcome[row, flag] = None
+    assert outcome["LUMP,,0,2", True] is None
+    assert "--allow-pseudo" in outcome["LUMP,,0,2", False]
+    assert outcome["LUMP,,0", False].startswith("Species-map row 1 needs at least name,smiles")
+    assert _NEEDS_VALUES in outcome["LUMP,,0", True]
 
 
 def test_a_pseudo_row_with_a_non_empty_cell_after_the_fourth_is_a_row_problem():
@@ -1824,7 +1859,20 @@ def test_a_pseudo_species_with_a_thermo_card_is_refused_by_the_formula_cross_che
     with pytest.raises(IdentityResolutionError) as exc:
         resolver.resolve_mechanism(mech)
     assert exc.value.mismatches == {"CH4": ("", "C1H4")}
-    assert "resolved= vs thermo=C1H4" in str(exc.value)
+    text = str(exc.value)
+    assert (
+        "CH4: declared as a pseudo species (no structure) in the species map, "
+        "but the thermo card states the composition C1H4"
+    ) in text
+    assert "resolved=" not in text and text.isascii()
+
+
+def test_a_structure_mismatch_of_a_real_species_keeps_its_formula_line(rmg_dict):
+    mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
+    csv_map = {"CH4": species_from_smiles("CH4", "O", multiplicity=1, source="csv")}
+    with pytest.raises(IdentityResolutionError) as exc:
+        IdentityResolver(csv_map=csv_map, rmg_dict=rmg_dict).resolve_mechanism(mech)
+    assert "CH4: resolved=H2O1 vs thermo=C1H4" in str(exc.value)
 
 
 def test_several_bad_pseudo_rows_are_all_listed_in_one_report():

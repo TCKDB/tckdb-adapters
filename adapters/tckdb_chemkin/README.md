@@ -49,10 +49,18 @@ needs a species-map row `name,,charge,multiplicity`. The pseudo species is sent
 as `{"molecule_kind": "pseudo", "smiles": "<name>", "charge": <stated>,
 "multiplicity": <stated>}` where the mechanism uses it (a kinetics participant, a
 third-body collider, a transport record), and its idempotency keys carry the
-stated values. A pseudo species has no composition, so a thermo card that
-states one for it fails the formula cross-check. Whether TCKDB accepts a pseudo species on a given
-route is TCKDB's decision, not checked here; a deposit it refuses is refused by
-the server.
+stated values where it is a reaction participant or the record's own species (a collider is not part of
+the reaction key). A pseudo species has no composition, so a thermo card that
+states one for it fails the formula cross-check, and the report says the species map declares it
+pseudo. A pseudo row's values are sent as written and only checked to be whole
+numbers (the multiplicity at least 1). A row with the SMILES left out and both values filled in
+(`CH4,,0,1`) is a pseudo species by this rule, and with `--allow-pseudo` it is sent as pseudo `CH4`;
+without the flag a row with no SMILES and a value missing keeps the message "needs at least
+name,smiles".
+
+At TCKDB (schemas 0.178), a deposit that names a pseudo species is refused by the server on the
+kinetics, thermo, transport and reaction routes. The adapter builds the payload as the contract's
+schema allows; whether TCKDB accepts it is TCKDB's rule.
 
 The adapter never derives a multiplicity from a SMILES, because one structure
 can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
@@ -93,8 +101,11 @@ which of the two is wrong. An empty cell takes the formal charge of the SMILES.
 A SMILES may contain only SMILES characters: ASCII letters and digits
 and `[ ] ( ) = # $ : / \ @ + - . % < >` (the last two only for a dative bond,
 `->`). RDKit reads the start of a string and drops the rest, so `CC` followed by
-stray characters would otherwise upload as ethane; an empty SMILES, a space and
-any other character are refused. A wildcard atom (`*`, `[*]`) is refused too: it
+stray characters would otherwise upload as ethane; a space and any other character are
+refused, and so is an empty SMILES where one is read as a SMILES (a `SMILES=` in a comment with no
+text after it states no structure, and a dictionary block holds an adjacency list). In a species-map row an
+empty or blank SMILES cell is not read as a SMILES: it declares a pseudo species when the row states its
+charge and multiplicity (above). A wildcard atom (`*`, `[*]`) is refused too: it
 is not a species. An atom-map number (`[CH3:1]`) is accepted. A bracket atom's
 isotope (1 to 65535) and charge (-128 to 127) must fit what RDKit stores; RDKit
 would otherwise wrap `[70000C]` to a different isotope and `[C+300]` to a

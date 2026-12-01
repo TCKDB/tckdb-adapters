@@ -150,7 +150,9 @@ def _run(args: argparse.Namespace, notes: list[str]) -> int:
     # Both parsers append every invalid row and block to resolver.problems, so one
     # run reports all of them together with the unmapped and the unstated species.
     if species_map_text is not None:
-        resolver.csv_map = parse_species_map_csv(species_map_text, problems=resolver.problems)
+        resolver.csv_map = parse_species_map_csv(
+            species_map_text, problems=resolver.problems, allow_pseudo=args.allow_pseudo
+        )
     if species_dict_text is not None:
         # Only the blocks the mechanism can use are checked (a dictionary may also hold
         # species of another phase); the others are counted and reported in one line.

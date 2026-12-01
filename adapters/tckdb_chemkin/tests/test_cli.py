@@ -248,6 +248,15 @@ def test_a_pseudo_map_row_without_allow_pseudo_names_the_flag(tmp_path, capsys, 
     assert "--allow-pseudo" in err and upload_calls == []
 
 
+def test_a_map_row_with_no_smiles_and_no_values_keeps_the_missing_smiles_message_without_the_flag(
+    tmp_path, capsys, upload_calls
+):
+    rc, out, err = _go(tmp_path, capsys, "SPECIES\nCH4\nEND\n", csv_text="CH4,\n")
+    assert rc == 2 and out == ""
+    assert "needs at least name,smiles" in err and "pseudo" not in err
+    assert upload_calls == []
+
+
 def test_a_map_row_with_no_smiles_and_no_values_is_reported_with_its_row(tmp_path, capsys, upload_calls):
     rc, out, err = _go(tmp_path, capsys, "SPECIES\nLUMP\nEND\n", csv_text="LUMP,\n", extra=("--allow-pseudo",))
     assert rc == 2 and out == ""

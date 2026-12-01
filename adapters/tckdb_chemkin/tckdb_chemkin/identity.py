@@ -231,6 +231,15 @@ def _missing_multiplicity_line(item: MissingMultiplicity) -> str:
     )
 
 
+def _mismatch_line(name: str, resolved: str, thermo: str, pseudo: bool) -> str:
+    if pseudo:
+        return (
+            f"  {_plain(name)}: declared as a pseudo species (no structure) in the species map, "
+            f"but the thermo card states the composition {_plain(thermo)}"
+        )
+    return f"  {_plain(name)}: resolved={_plain(resolved)} vs thermo={_plain(thermo)}"
+
+
 class IdentityResolutionError(ValueError):
     """Raised (fail-loud) when identity cannot be resolved for all species.
 
@@ -242,6 +251,8 @@ class IdentityResolutionError(ValueError):
         names no value.
     :param problems: Invalid rows, blocks and comments (see
         :class:`StructureProblem`).
+    :param pseudo_species: Names among ``mismatches`` that the species map declares as pseudo
+        species (no structure): their lines say so.
     :param pseudo_allowed: ``True`` when the run permits pseudo species: the unmapped
         section then says how a pseudo species is declared.
 
@@ -259,6 +270,7 @@ class IdentityResolutionError(ValueError):
         missing_multiplicity: list[MissingMultiplicity] | None = None,
         problems: list[StructureProblem] | None = None,
         pseudo_allowed: bool = False,
+        pseudo_species: Collection[str] = (),
     ) -> None:
         self.unmapped = sorted(unmapped or [])
         self.mismatches = mismatches or {}
@@ -288,7 +300,7 @@ class IdentityResolutionError(ValueError):
                 "\n".join(
                     [f"Formula mismatches (structure vs thermo composition), {len(self.mismatches)}:"]
                     + [
-                        f"  {_plain(name)}: resolved={_plain(res)} vs thermo={_plain(thm)}"
+                        _mismatch_line(name, res, thm, name in pseudo_species)
                         for name, (res, thm) in sorted(self.mismatches.items())
                     ]
                 )
@@ -1128,9 +1140,16 @@ def _pseudo_row(name: str, cells: list[str], charge: int | None, line_no: int, w
     )
 
 
-def _csv_row(name: str, cells: list[str], line_no: int) -> ResolvedSpecies | MissingMultiplicity:
+def _csv_row(
+    name: str, cells: list[str], line_no: int, raw: str, allow_pseudo: bool
+) -> ResolvedSpecies | MissingMultiplicity:
     """One species-map row; raises :class:`StructureValueError` for the first invalid value."""
     where = f"Species {ascii(name)} (species-map row {line_no})"
+    no_smiles = len(cells) < 2 or not cells[1]
+    if no_smiles and not allow_pseudo and not (len(cells) > 3 and cells[2] and cells[3]):
+        # Without --allow-pseudo a row that states no SMILES and not both values is a row with a
+        # SMILES missing, not a pseudo species: it keeps its message.
+        raise StructureValueError(f"Species-map row {line_no} needs at least name,smiles: {ascii(raw)}")
     for position, cell in enumerate(cells[4:], start=5):
         if cell:
             raise StructureValueError(
@@ -1142,7 +1161,7 @@ def _csv_row(name: str, cells: list[str], line_no: int) -> ResolvedSpecies | Mis
         if not re.fullmatch(r"[+-]?[0-9]+", cells[2]):
             raise StructureValueError(f"{where}: charge {ascii(cells[2])} is not a whole number.")
         charge = int(cells[2])
-    if len(cells) < 2 or not cells[1]:
+    if no_smiles:
         return _pseudo_row(name, cells, charge, line_no, where)
     smiles = cells[1]
     if len(cells) > 3 and cells[3]:
@@ -1161,7 +1180,7 @@ def _csv_row(name: str, cells: list[str], line_no: int) -> ResolvedSpecies | Mis
 
 
 def parse_species_map_csv(
-    text: str, problems: list[StructureProblem] | None = None
+    text: str, problems: list[StructureProblem] | None = None, *, allow_pseudo: bool = False
 ) -> dict[str, ResolvedSpecies | MissingMultiplicity | StructureProblem]:
     """Parse a ``name,smiles,charge,multiplicity`` CSV map (charge may be empty).
 
@@ -1180,7 +1199,12 @@ def parse_species_map_csv(
     it must state a whole-number charge and a whole-number multiplicity >= 1, which are checked
     for those two properties only (there is no structure to compare them with). A row with no
     SMILES and no charge or no multiplicity is refused. Whether the run may use a pseudo species
-    is the resolver's decision (``allow_pseudo``), not the parser's.
+    is the resolver's decision (``allow_pseudo``).
+
+    :param allow_pseudo: ``True`` when the run permits pseudo species: a row with no SMILES and
+        a charge or multiplicity missing is then refused with the pseudo-species message. ``False``
+        (the default): such a row is a row with its SMILES missing and gets the message "needs at
+        least name,smiles". A row that states both values is a pseudo row either way.
 
     Every row is checked, whether or not the mechanism uses it, and one invalid
     row does not stop the others from being checked (the first invalid value in
@@ -1227,7 +1251,7 @@ def parse_species_map_csv(
             continue
         rows[name] = line_no
         try:
-            resolved[name] = _csv_row(name, cells, line_no)
+            resolved[name] = _csv_row(name, cells, line_no, raw, allow_pseudo)
         except StructureValueError as exc:
             record(name, line_no, str(exc))
     _hand_over(found, problems)
@@ -1464,6 +1488,7 @@ class IdentityResolver:
                 missing_multiplicity=missing,
                 problems=problems,
                 pseudo_allowed=self.allow_pseudo,
+                pseudo_species={n for n, sp in resolved.items() if sp.molecule_kind == "pseudo"},
             )
 
         return resolved

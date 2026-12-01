@@ -6,8 +6,11 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 ## 0.7.20
 
 A pseudo species no longer gets a charge and a multiplicity from the adapter: the species map states
-them. A pseudo species is sent with the charge and multiplicity of its map row, so its payload and its
-idempotency keys change unless the row states charge 0 and multiplicity 1.
+them. A pseudo species is sent with the charge and multiplicity of its map row, so the payload of every
+record that names it changes unless the row states charge 0 and multiplicity 1. The idempotency key
+changes in the same case where the species is a participant of a reaction or the record's own species
+(thermo, transport), and does not change where it is only a third-body collider, because a collider is
+not part of the reaction key (unchanged).
 
 What 0.7.19 sent, found by running it. With `--allow-pseudo`, a name no source resolved became
 `{"molecule_kind": "pseudo", "smiles": "<name>", "charge": 0, "multiplicity": 1}` on every record that
@@ -21,9 +24,16 @@ What 0.7.20 does:
   `LUMP,,0,2` is sent as `{"molecule_kind": "pseudo", "smiles": "LUMP", "charge": 0, "multiplicity": 2}`.
   The charge must be a whole number and the multiplicity a whole number of at least 1, with the messages
   of any other row. No electron count is checked, because there is no structure.
-- A row with no SMILES and no charge or no multiplicity (`LUMP`, `LUMP,`, `LUMP,,`, `LUMP,,0`,
-  `LUMP,,,2`) is a problem in the collected report: "a row with no SMILES is a pseudo species and must
-  state its charge and multiplicity (name,,charge,multiplicity)." No value is filled in or suggested.
+- With `--allow-pseudo`, a row with no SMILES and no charge or no multiplicity (`LUMP`, `LUMP,`,
+  `LUMP,,`, `LUMP,,0`, `LUMP,,,2`) is a problem in the collected report: "a row with no SMILES is a
+  pseudo species and must state its charge and multiplicity (name,,charge,multiplicity)." No value is
+  filled in or suggested. Without the flag such a row keeps the message of 0.7.19, "needs at least
+  name,smiles", because a user who left a SMILES out is not declaring a pseudo species.
+- A pseudo row's values are sent as written and only checked to be whole numbers (the multiplicity at
+  least 1). A row with the SMILES left out and both values filled in (`CH4,,0,1`) declares a pseudo
+  species; with a thermo card that states a composition, the formula report now says that the species
+  map declares the species pseudo (no structure) and the card states a composition, instead of
+  `resolved= vs thermo=...`.
 - `--allow-pseudo` stays the gate. A pseudo row used by the mechanism without the flag is a problem that
   names the flag. With the flag, a name that has no row stays unmapped (it was sent as a pseudo species
   before), is reported under "Unmapped species" and exits with code 2, and that section adds the line "a
