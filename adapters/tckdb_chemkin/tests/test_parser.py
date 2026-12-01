@@ -1982,6 +1982,157 @@ def test_a_line_that_reads_in_two_ways_with_the_same_result_is_read():
     assert (entry.t_low, entry.t_high, entry.t_common) == (300.0, 3000.0, 1000.0)
 
 
+# --- surface mechanisms are refused, gas-phase mechanisms that share letters with them are not ---
+
+_SURFACE_REFUSAL = "reads gas-phase mechanisms only"
+
+
+def _surface_refused(text, *fragments):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    message = str(exc.value)
+    assert message.isascii()
+    assert _SURFACE_REFUSAL in message, message
+    for fragment in fragments:
+        assert fragment in message, (fragment, message)
+    assert "Unrecognised" not in message and "is not a number" not in message
+    return message
+
+
+_GAS_HEAD = "ELEMENTS\nH O\nEND\nSPECIES\nH2\nO2\nEND\n"
+
+
+@pytest.mark.parametrize(
+    "header, keyword",
+    [
+        ("SITE   SDEN/2.4830E-09/ ! mol/cm^2", "SITE"),
+        ("SITE/SURF0/  SDEN/2.4830E-09/ ! mol/cm^2", "SITE"),
+        ("site/surf0/ sden/2.483e-09/", "SITE"),
+        ("  Site /SURF0/", "SITE"),
+        ("SITE", "SITE"),
+        ("BULK/BULK1/ DENSITY/5.0/", "BULK"),
+        ("bulk", "BULK"),
+    ],
+)
+def test_a_site_or_bulk_section_header_is_refused_at_its_line(header, keyword):
+    text = _GAS_HEAD + header + "\n    X(1)\nEND\nREACTIONS\nEND\n"
+    message = _surface_refused(text, f"starts a {keyword} section of a surface mechanism")
+    assert message.startswith("Line 8:")
+
+
+def test_a_site_section_with_no_reactions_is_refused_not_read_as_an_empty_mechanism():
+    # The shape of a file that held only the sites: it parsed as a mechanism with no reactions.
+    text = (
+        "SITE   SDEN/2.4830E-09/ ! mol/cm^2\n    site(6)\nEND\n\nTHERM ALL\n   298.000  1000.000  3000.000\nEND\n"
+        "REACTIONS KCAL/MOLE MOLES\nEND\n"
+    )
+    _surface_refused(text, "Line 1", "SITE section")
+
+
+def test_a_site_header_inside_a_section_that_has_no_end_is_refused_when_it_states_a_site_density():
+    text = "SPECIES\nH2\nSITE/SURF0/ SDEN/2.4830E-09/\n    X(1)\nEND\n"
+    _surface_refused(text, "Line 3", "SITE section")
+
+
+def test_the_echoed_site_header_is_ascii_and_cut_at_80_characters():
+    message = _surface_refused(_GAS_HEAD + "SITE/SURF\u00e90/ SDEN/2.4830E-09/\n", "Line 8", "SURF\\xe90")
+    assert "..." not in message
+    message = _surface_refused(_GAS_HEAD + "SITE/SURF0/ SDEN/2.4830E-09/ " + "x" * 120 + "\n", "Line 8")
+    assert message.count("x") == 80 - len("SITE/SURF0/ SDEN/2.4830E-09/ ") and "..." in message
+
+
+def test_species_and_text_that_contain_the_letters_of_a_surface_header_still_parse():
+    text = (
+        "! SITE of the reaction, BULK data\n"
+        "ELEMENTS\nH O\nEND ! the SITE\n"
+        "SPECIES\nSITEX\nBULKY\nSITE(6)\nSITE ! a gas species called SITE\nH2\nO2\nEND\n"
+        "REACTIONS\n"
+        "SITEX + H2 = BULKY + H2   1.0E10 0.0 0.0 ! SITE comment\n"
+        "SITE+H2 = SITEX + H2   1.0E10 0.0 0.0\n"
+        "SITE + O2 = SITEX + O2   1.0E10 0.0 0.0\n"
+        "END\n"
+    )
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["SITEX", "BULKY", "SITE(6)", "SITE", "H2", "O2"]
+    assert [r.reactants for r in mech.reactions] == [
+        [(1, "SITEX"), (1, "H2")],
+        [(1, "SITE"), (1, "H2")],
+        [(1, "SITE"), (1, "O2")],
+    ]
+
+
+def test_a_species_named_site_or_bulk_keeps_its_thermo_card_and_its_collider_efficiency():
+    he = [
+        "SITE                    He  1               G   200.000  6000.000 1000.00      1",
+        " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2",
+        "-7.45375000E+02 9.28724000E-01 2.50000000E+00 0.00000000E+00 0.00000000E+00    3",
+        " 0.00000000E+00 0.00000000E+00-7.45375000E+02 9.28724000E-01                   4",
+    ]
+    # In a THERMO section, and in a thermo file that has no header at all.
+    text = "SPECIES\nSITE\nH2\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n" + "\n".join(he) + "\nEND\n"
+    assert set(parse_mechanism(text).thermo) == {"SITE"}
+    assert set(parse_thermo_file("\n".join(he) + "\n")) == {"SITE"}
+    reactions = (
+        "SPECIES\nSITE\nH2\nH\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n"
+        "SITE/2.0/ BULK/3.0/\nEND\n"
+    )
+    assert parse_mechanism(reactions).reactions[0].efficiencies == {"SITE": 2.0, "BULK": 3.0}
+
+
+_SURFACE_REACTIONS = (
+    "ELEMENTS\nH O\nEND\nSPECIES\nH2\nO2\nEND\nREACTIONS KCAL/MOLE MOLES\n"
+    "H2 + O2 = H2 + O2   8.000e-03 0.000 0.000\n"
+)
+
+
+@pytest.mark.parametrize(
+    "aux, keyword",
+    [
+        ("    STICK", "STICK"),
+        ("stick", "STICK"),
+        ("  COV / O*(11) 0 0 -57.500 /", "COV"),
+        ("COV/CO*(14) 0.0 0.0 -7.887/", "COV"),
+        ("MWON", "MWON"),
+        ("   MWOFF", "MWOFF"),
+    ],
+)
+def test_a_surface_reaction_keyword_line_is_refused_at_its_line(aux, keyword):
+    message = _surface_refused(
+        _SURFACE_REACTIONS + aux + "\nEND\n",
+        f"{keyword} is a surface-reaction keyword",
+    )
+    assert message.startswith("Reaction section line 10:")
+
+
+def test_a_surface_keyword_after_other_auxiliary_lines_is_refused_at_its_own_line():
+    text = _SURFACE_REACTIONS + "DUP\n    STICK\nEND\n"
+    _surface_refused(text, "Reaction section line 11", "STICK is a surface-reaction keyword")
+
+
+def test_a_surface_keyword_line_is_ascii_and_cut_at_80_characters():
+    message = _surface_refused(_SURFACE_REACTIONS + "COV / O\u00e9*(11) 0 0 -57.500 /\nEND\n", "Reaction section line 10", "O\\xe9")
+    assert "..." not in message
+    message = _surface_refused(_SURFACE_REACTIONS + "COV / " + "x " * 60 + "/\nEND\n", "Reaction section line 10")
+    assert message.count("x") == (80 - len("COV / ")) // 2 and "..." in message
+
+
+def test_species_and_efficiencies_that_share_letters_with_surface_keywords_still_parse():
+    text = (
+        "ELEMENTS\nH\nEND\nSPECIES\nSTICKY\nCOV2\nSTICK\nCOV\nH\nH2\nEND\n"
+        "REACTIONS\n"
+        "H + H + M = H2 + M   1.0E10 0.0 0.0\n"
+        "STICKY/2.0/ COV2/3.0/\n"
+        "STICK + H = COV   1.0E10 0.0 0.0\n"
+        "STICK/2.0/ COV/3.0/\n"
+        "END\n"
+    )
+    mech = parse_mechanism(text)
+    assert mech.reactions[0].efficiencies == {"STICKY": 2.0, "COV2": 3.0}
+    assert mech.reactions[1].efficiencies == {"STICK": 2.0, "COV": 3.0}
+
+
 # --- the index columns of a coefficient line: a number never runs into them ----------------------
 
 
@@ -2318,6 +2469,140 @@ def test_a_differing_card_after_several_identical_ones_names_the_first_cards_lin
     _unreadable(text, "Thermo section line 15", "'He'", "differs from the card for 'He' on line 3")
 
 
+# --- which lines are the header of a SITE or BULK section --------------------------------------
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "Site mechanism for H2",
+        "Bulk gas mechanism",
+        "SITE mechanism for H2 on Pt",
+        "bulk: gas phase",
+        "Site-specific data",
+        "Site(6) is a surface site",
+        "SITES of the reaction",
+        "BULKY species ahead",
+    ],
+)
+def test_a_title_line_outside_any_section_that_starts_with_site_or_bulk_is_ignored_as_before(title):
+    text = title + "\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "SITE",
+        "Site",
+        "bulk",
+        "BULK  ! the bulk phase",
+        "SITE/SURF0/",
+        "SITE/PT_SURFACE/    SDEN/2.72E-9/",
+        "site/Pt/sden/2.72e-9/",
+        "SITE /SURF0/",
+        "SITE       SDEN/2.72E-9/",
+        "SITE   SDEN/2.4830E-09/ ! mol/cm^2",
+        "Site\tSDEN/2.72E-9/",
+        "BULK/PT_BULK/ DENSITY/2.0/",
+        "BULK /PT_BULK/",
+        "Bulk SDEN/1/",
+    ],
+)
+def test_a_header_form_outside_any_section_is_refused(header):
+    text = header + "\n    X(1)\nEND\n" + _GAS_HEAD
+    _surface_refused(text, "Line 1", "section of a surface mechanism")
+
+
+def test_a_title_line_before_a_site_header_is_ignored_and_the_header_is_refused_at_its_line():
+    text = "Site mechanism for H2\nSITE/SURF0/ SDEN/2.4830E-09/\n"
+    _surface_refused(text, "Line 2", "SITE section")
+
+
+@pytest.mark.parametrize(
+    "header, keyword",
+    [
+        ("SITE/PT/SDEN/2.7E-9/", "SITE"),
+        ("SITE/PT_SURFACE/", "SITE"),
+        ("BULK /PT_BULK/ DENSITY/2.0/", "BULK"),
+        ("bulk/pt_bulk/", "BULK"),
+        ("SITE   SDEN/2.4830E-09/", "SITE"),
+        ("SITE /SURF0/", "SITE"),
+        ("site   sden/2.4830e-09/", "SITE"),
+        ("Site\tsDen/2.4830e-09/", "SITE"),
+        ("SITE/SURF0/SDEN/2.4830E-09/ ! mol/cm^2", "SITE"),
+    ],
+)
+@pytest.mark.parametrize("section", ["SPECIES", "ELEMENTS", "THERMO ALL", "REACTIONS"])
+def test_a_header_inside_a_section_with_no_end_is_refused_in_every_form(section, header, keyword):
+    text = section + "\nH2\n" + header + "\n    X(1)\nEND\n"
+    message = _surface_refused(text, "Line 3", f"starts a {keyword} section of a surface mechanism")
+    assert message.startswith("Line 3:")
+
+
+@pytest.mark.parametrize("density", ["SDEN/2.7E-9/", "sden/2.7e-9/", "Sden /2.7e-9/", "x/SDEN/2.7E-9/"])
+def test_a_site_density_anywhere_on_a_line_that_starts_with_the_keyword_makes_it_a_header_in_any_case(density):
+    # Not a form with `/name/` right after the keyword: only the site density marks this line.
+    _surface_refused("SPECIES\nH2\nSITE  PT  " + density + "\nEND\n", "Line 3", "SITE section")
+
+
+def test_a_word_that_merely_starts_with_sden_is_not_a_site_density():
+    mech = parse_mechanism("SPECIES\nH2\nSITE SDENSITY SDEN2\nO2\nEND\n")
+    assert mech.species_names == ["H2", "SITE", "SDENSITY", "SDEN2", "O2"]
+
+
+@pytest.mark.parametrize("name", ["SITE", "BULK", "site", "Bulk"])
+def test_a_bare_site_or_bulk_alone_on_a_line_inside_a_species_section_is_a_species(name):
+    text = f"SPECIES\nH2\n{name}\nO2\nEND\n"
+    assert parse_mechanism(text).species_names == ["H2", name, "O2"]
+
+
+@pytest.mark.parametrize(
+    "line, expected",
+    [
+        ("SITE/2.0/", {"SITE": 2.0}),
+        ("BULK/3.5/ H2O/6.0/", {"BULK": 3.5, "H2O": 6.0}),
+        ("site/2/", {"site": 2.0}),
+        ("SITE /2.0/ BULK /3.0/", {"SITE": 2.0, "BULK": 3.0}),
+        ("SITE/2.0/ O2/6.0/ OH/.7", {"SITE": 2.0, "O2": 6.0, "OH": 0.7}),
+    ],
+)
+def test_a_name_and_number_line_inside_the_reactions_section_stays_an_efficiency_list(line, expected):
+    text = "SPECIES\nH\nH2\nSITE\nBULK\nO2\nOH\nH2O\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n" + line + "\nEND\n"
+    assert parse_mechanism(text).reactions[0].efficiencies == expected
+
+
+def test_a_site_header_with_a_name_inside_the_reactions_section_is_not_an_efficiency_list():
+    text = "SPECIES\nH\nH2\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\nSITE/PT_SURFACE/\n"
+    _surface_refused(text, "Line 7", "SITE section")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["STICK/2.0/ O2/6.0/ OH/.7", "COV/2.0/", "COV/2.0/ H2O/6.0/", "MWON/2/", "mwoff/1.5/", "STICK / 2.0 /"],
+)
+def test_an_efficiency_list_for_a_species_named_like_a_surface_keyword_is_read_as_the_parser_reads_it(line):
+    text = "SPECIES\nH\nH2\nSTICK\nCOV\nMWON\nMWOFF\nO2\nOH\nH2O\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n" + line + "\nEND\n"
+    assert parse_mechanism(text).reactions[0].efficiencies
+
+
+@pytest.mark.parametrize(
+    "line, keyword",
+    [
+        ("COV/H/", "COV"),
+        ("STICK/H2O/ O2/6.0/", "STICK"),
+        ("COV/H_Pt 0.0 0.0 -6000.0/", "COV"),
+        ("COV / O*(11) 0 0 -57.500 /", "COV"),
+        ("STICK", "STICK"),
+        ("MWON", "MWON"),
+    ],
+)
+def test_a_surface_keyword_whose_value_is_not_a_number_is_a_surface_line(line, keyword):
+    text = _SURFACE_REACTIONS + line + "\nEND\n"
+    _surface_refused(text, f"{keyword} is a surface-reaction keyword")
+
+
 def test_the_first_difference_of_two_cards_ignores_a_phase_letter_that_differs_only_in_case():
     other = _changed_he("9.28724000E-01", "9.28724001E-01")
     other[0] = other[0].replace("G   200", "g   200")
@@ -2325,3 +2610,77 @@ def test_the_first_difference_of_two_cards_ignores_a_phase_letter_that_differs_o
     message = _unreadable(_thermo_text(*_HE_CARD, *other), "'He'", "differs from the card for 'He' on line 3")
     assert "coefficient 7 of the high-temperature range" in message
     assert "phase" not in message
+
+
+# --- a header names its section between slashes; the density is a word of its own -------------------
+
+
+@pytest.mark.parametrize("title", ["Bulk/gas mechanism", "Site/Pt data for H2", "BULK/gas", "site/pt"])
+def test_a_title_line_with_a_slash_but_no_closing_slash_is_not_a_header_outside_a_section(title):
+    text = title + "\n" + _GAS_HEAD + "REACTIONS\nH2 + O2 = H2 + O2 1.0E10 0.0 0.0\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["H2", "O2"] and len(mech.reactions) == 1
+
+
+@pytest.mark.parametrize("header", ["SITE/PT/", "BULK/PT_BULK/", "bulk/b/ extra words", "SITE/PT_SURFACE/ SDEN/2.5E-9/"])
+def test_a_keyword_followed_directly_by_a_name_between_slashes_is_a_header_outside_a_section(header):
+    _surface_refused(header + "\n" + _GAS_HEAD, "Line 1", "section of a surface mechanism")
+
+
+@pytest.mark.parametrize("line", ["SITE SITE-SDEN", "SITE X.SDEN", "SITE PT(SDEN", "SITE PT  (SDEN/2.7E-9/)", "SITE PT-SDEN/1/"])
+def test_a_site_density_word_must_follow_the_start_a_blank_or_a_slash_to_count(line):
+    # `SDEN` after `-`, `(` or `.` is part of another word: the line is species names, not a header.
+    mech = parse_mechanism("SPECIES\nH2\n" + line + "\nO2\nEND\n")
+    assert mech.species_names[0] == "H2" and mech.species_names[-1] == "O2" and "SITE" in mech.species_names
+
+
+@pytest.mark.parametrize("line", ["SITE PT SDEN/2.7E-9/", "SITE PT/SDEN/2.7E-9/", "SITE PT /SDEN/2.7E-9/", "SITE sden/2.7E-9/"])
+def test_a_site_density_word_after_a_blank_or_a_slash_makes_the_line_a_header(line):
+    _surface_refused("SPECIES\nH2\n" + line + "\nEND\n", "Line 3", "SITE section")
+
+
+_REACTIONS_SO_FAR = "SPECIES\nH\nH2\nAR\nEND\nREACTIONS\nH + H + M = H2 + M 1.0E10 0.0 0.0\n"
+
+
+@pytest.mark.parametrize(
+    "line, token",
+    [
+        ("SITE/1.0/ AR/0.7e/", "'0.7e'"),
+        ("BULK/3.5/ AR/1.0.0/", "'1.0.0'"),
+        ("SITE/1e+/", "'1e+'"),
+    ],
+)
+def test_a_malformed_efficiency_list_that_starts_with_a_surface_word_is_reported_as_an_efficiency_error(line, token):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_REACTIONS_SO_FAR + line + "\nEND\n")
+    message = str(exc.value)
+    assert token in message and "is not a number" in message and "Reaction section line 8" in message
+    assert "starts a" not in message and _SURFACE_REFUSAL not in message
+
+
+@pytest.mark.parametrize("line", ["SITE/PT/SDEN/2.7E-9/", "SITE/PT_SURFACE/", "BULK/PT_BULK/ DENSITY/2.0/", "SITE/PT_SURFACE/ SDEN/2.5E-9/"])
+def test_a_header_inside_the_reactions_section_is_still_a_header_where_the_line_is_not_an_efficiency_list(line):
+    _surface_refused(_REACTIONS_SO_FAR + line + "\nEND\n", "Line 8", "section of a surface mechanism")
+
+
+def test_a_site_density_before_any_section_is_a_header_in_lower_case_too():
+    _surface_refused("site sden/1e-9/\n" + _GAS_HEAD, "Line 1", "SITE section")
+    _surface_refused("bulk   Sden/1e-9/\n" + _GAS_HEAD, "Line 1", "BULK section")
+
+
+def test_an_efficiency_shaped_line_is_a_header_inside_a_species_section_that_has_no_end():
+    # The exemption for an efficiency list holds in the REACTIONS section only: in a SPECIES section
+    # `SITE/2.0/` is a `/name/` group after the keyword, so it is read as a header and refused.
+    _surface_refused("SPECIES\nH2\nSITE/2.0/\nO2\nEND\n", "Line 3", "SITE section")
+    _surface_refused("THERMO ALL\nSITE/2.0/ AR/0.7/\nEND\n", "Line 2", "SITE section")
+
+
+def test_a_thermo_file_is_not_checked_for_surface_headers():
+    # A card named SITE whose name field carries the word SDEN, as a header would: with no sections
+    # to open, parse_thermo_file reads it as a card.
+    card = [_first_line(name="SITE SDEN note"), *_coefficient_lines()]
+    assert card[0].upper().startswith("SITE SDEN")
+    thermo = parse_thermo_file("\n".join(card) + "\n")
+    assert list(thermo) == ["SITE"] and thermo["SITE"].composition == {"H": 2}

@@ -682,3 +682,47 @@ def test_a_digit_leading_species_name_imports_in_a_dry_run(tmp_path, capsys, upl
     assert len(upload_calls) == 1
     reaction = upload_calls[0][0][0].kinetics[0]["reaction"]
     assert len(reaction["reactants"]) == 1
+
+
+# --- a surface mechanism is refused with one line --------------------------------------------
+
+_SURFACE_WITH_REACTIONS = (
+    "ELEMENTS\nH O\nEND\nSPECIES\nH2\nO2\nEND\n"
+    "SITE   SDEN/2.4830E-09/ ! mol/cm^2\n    site(6)\nEND\nREACTIONS KCAL/MOLE MOLES\n"
+    "site(6)+H2<=>H2+site(6)   8.000e-03 0.000 0.000\n    STICK\nEND\n"
+)
+
+
+def test_a_surface_mechanism_with_reactions_is_one_input_error_line_naming_its_site_section(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(_SURFACE_WITH_REACTIONS)
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(
+        rc, err, upload_calls, ascii(str(mech)), "Line 8", "starts a SITE section of a surface mechanism",
+        "reads gas-phase mechanisms only",
+    )
+    assert err.startswith("INPUT ERROR: cannot parse the mechanism file")
+
+
+def test_a_mechanism_with_only_a_site_section_is_refused_not_read_as_an_empty_one(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text("SITE   SDEN/2.4830E-09/ ! mol/cm^2\n    site(6)\nEND\nREACTIONS KCAL/MOLE MOLES\nEND\n")
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(rc, err, upload_calls, ascii(str(mech)), "Line 1", "SITE section", "gas-phase mechanisms only")
+    assert "Parsed 0 species" not in err
+
+
+def test_a_surface_keyword_with_no_site_section_is_one_input_error_line_naming_the_reaction_line(tmp_path, capsys, upload_calls):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(
+        "ELEMENTS\nH O\nEND\nSPECIES\nH2\nO2\nEND\nREACTIONS\nH2 + O2 = H2 + O2   8.0e-03 0.0 0.0\n  COV / O*(11) 0 0 -57.5 /\nEND\n"
+    )
+    rc = cli.main([str(mech), "--dry-run"])
+    err = capsys.readouterr().err
+    _assert_one_input_error(
+        rc, err, upload_calls, ascii(str(mech)), "Reaction section line 10", "COV is a surface-reaction keyword",
+        "gas-phase mechanisms only",
+    )
+    assert "is not a number" not in err

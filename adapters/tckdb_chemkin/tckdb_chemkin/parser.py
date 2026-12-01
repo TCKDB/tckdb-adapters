@@ -30,6 +30,7 @@ from .forms import (
     DEFAULT_A_CONC_BASIS,
     DEFAULT_EA_TOKEN,
     KNOWN_AUX_KEYWORDS,
+    SURFACE_AUX_KEYWORDS,
     UNSUPPORTED_AUX_KEYWORDS,
 )
 
@@ -53,6 +54,58 @@ _BLOCK_STARTS = {
 }
 
 _A_CONC_TOKENS = {"MOLES", "MOLECULES"}
+
+# The sections of a surface mechanism (CHEMKIN's surface input): the sites and the bulk phases.
+# A gas-phase mechanism has neither.
+_SURFACE_SECTIONS = frozenset({"SITE", "BULK"})
+# The word ``SDEN`` of a site density (``SDEN/2.4830E-09/``), as a word of its own: at the start of the
+# line or after a blank or a slash (not after ``-``, ``(`` or ``.``), and not the start of a longer word.
+_SITE_DENSITY_RE = re.compile(r"(?<![^\s/])SDEN(?![A-Za-z0-9_])", re.IGNORECASE)
+# A ``/name/`` group: a name between two slashes, as the section name of ``SITE/PT_SURFACE/``.
+_SURFACE_NAME_RE = re.compile(r"/[^/]*/")
+# What may follow the keyword after blanks in a header: a ``/name/`` group or the site density.
+_SURFACE_HEADER_TAIL_RE = re.compile(r"\s+(?:/[^/]*/|SDEN(?![A-Za-z0-9_]))", re.IGNORECASE)
+# A whole line of ``name/value/`` groups whose values are written like numbers (the digits, a point, an
+# exponent letter and signs), whether or not the reader takes them for numbers: the shape of a list of
+# collider efficiencies. A value such as ``PT`` (``SITE/PT/SDEN/2.7E-9/``) is not written like a number.
+_EFFICIENCY_SHAPE_RE = re.compile(r"(?:\s*[^\s/]+\s*/\s*[+-]?[0-9.][0-9.EeDd+\-]*\s*/)+\s*")
+
+
+def _surface_section_keyword(stripped: str, current: str | None) -> str | None:
+    """``SITE`` or ``BULK`` when ``stripped`` (a line without its comment) is the header of that section.
+
+    The first word, up to a blank or a slash and in any case, must be the keyword. Where no
+    section is open the line is a header when the keyword stands alone, or is followed directly
+    by a name between slashes (``SITE/PT_SURFACE/``: a closing slash is required, so ``Bulk/gas
+    mechanism`` is not one), or by blanks and then ``SDEN`` or a ``/name/`` group. Anything else
+    that starts with the word (a title line such as ``Site mechanism for H2``) is not a header and
+    is ignored, as any line outside a section is.
+
+    Inside an open section the keyword alone stays what it was: a species named ``SITE`` in a
+    SPECIES section, or a card, reaction or efficiency list that starts with the name. There a
+    line is a header when the keyword is followed directly by a ``/name/`` group or by blanks and a
+    ``/name/`` group, or when the line states ``SDEN`` (so a header after a section that has no
+    ``END`` is found whatever its form). In a REACTIONS section a line that is a list of
+    efficiencies of species (``SITE/2.0/``, see :func:`_as_efficiency_list`), or has the shape of
+    one (every group ``name/value/`` with a value written like a number, so ``SITE/1.0/ AR/0.7e/``
+    is reported by the efficiency reader as a value that is not a number), is not a header.
+    """
+    word = re.split(r"[\s/]", stripped, maxsplit=1)[0].upper()
+    if word not in _SURFACE_SECTIONS:
+        return None
+    rest = stripped[len(word) :]
+    if not rest.strip():
+        return word if current is None else None
+    named = _SURFACE_NAME_RE.match(rest) is not None or _SURFACE_HEADER_TAIL_RE.match(rest) is not None
+    if current is None:
+        return word if named else None
+    if not (named or _SITE_DENSITY_RE.search(stripped)):
+        return None
+    if current == "REACTIONS" and (
+        _as_efficiency_list(stripped) is not None or _EFFICIENCY_SHAPE_RE.fullmatch(stripped)
+    ):
+        return None
+    return word
 
 
 def _strip_comment(line: str) -> tuple[str, str | None]:
@@ -112,13 +165,22 @@ def _number(tok: str) -> float:
 # ---------------------------------------------------------------------------
 
 
-def _split_blocks(lines: list[str]) -> list[tuple[str, int, list[tuple[int, str]]]]:
+def _split_blocks(
+    lines: list[str], surface_headers: bool = True
+) -> list[tuple[str, int, list[tuple[int, str]]]]:
     """Split raw lines into ``(block_name, header_line_no, body_lines)`` groups.
 
     ``body_lines`` are ``(line_no, code_text)`` pairs with comments stripped,
     excluding the block-start keyword line and the terminating ``END``.
     The block-start keyword line's *remainder* (e.g. header units after
     ``REACTIONS``) is retained as the first body entry.
+
+    A ``SITE`` or ``BULK`` section header (see :func:`_surface_section_keyword` for the forms,
+    which depend on whether a section is open) raises :class:`ChemkinParseError` when
+    ``surface_headers`` is true: the file is a surface mechanism. A bare ``SITE`` or ``BULK`` on a
+    line of its own inside an open SPECIES section stays a species name, as it parses today, and a
+    gas species with that name in a THERMO or REACTIONS section is read as a species. A thermo
+    file has no sections of its own to open, so :func:`parse_thermo_file` turns the check off.
     """
     blocks: list[tuple[str, int, list[tuple[int, str]]]] = []
     current: str | None = None
@@ -140,6 +202,13 @@ def _split_blocks(lines: list[str]) -> list[tuple[str, int, list[tuple[int, str]
             continue
 
         first = stripped.split()[0].upper()
+        if surface_headers:
+            surface = _surface_section_keyword(stripped, current)
+            if surface is not None:
+                raise ChemkinParseError(
+                    f"Line {i}: {_show(stripped)} starts a {surface} section of a surface mechanism; "
+                    "tckdb-chemkin reads gas-phase mechanisms only"
+                )
         if first in _BLOCK_STARTS:
             flush()
             current = _BLOCK_STARTS[first]
@@ -1110,6 +1179,25 @@ def _parse_efficiency_line(text: str) -> dict[str, float]:
     return effs
 
 
+def _as_efficiency_list(text: str) -> dict[str, float] | None:
+    """The efficiencies of a line that is a collider efficiency list, or None when it is not one.
+
+    It is read by :func:`_parse_efficiency_line`, the reader of efficiency lines, so a line is a
+    list exactly when that reader takes it: each value is a number (``COV/H/`` is not a list) and
+    there is at least one entry. A name that holds a blank is no species (``SITE   SDEN/2.4E-9/`` is
+    one name and one value to that reader), so it does not make a list either.
+    """
+    if "/" not in text:
+        return None
+    try:
+        efficiencies = _parse_efficiency_line(text)
+    except _BadNumber:
+        return None
+    if not efficiencies or any(re.search(r"\s", name) for name in efficiencies):
+        return None
+    return efficiencies
+
+
 def _looks_like_reaction(line: str) -> bool:
     return bool(_ARROW_RE.search(line))
 
@@ -1120,7 +1208,7 @@ def _aux_keyword(line: str) -> str | None:
     if not stripped:
         return None
     first = re.split(r"[\s/]", stripped, maxsplit=1)[0].upper()
-    if first in KNOWN_AUX_KEYWORDS or first in UNSUPPORTED_AUX_KEYWORDS:
+    if first in KNOWN_AUX_KEYWORDS or first in UNSUPPORTED_AUX_KEYWORDS or first in SURFACE_AUX_KEYWORDS:
         return first
     return None
 
@@ -1203,6 +1291,11 @@ def _parse_reactions_block(
                 )
 
             kw = _aux_keyword(text)
+            if kw in SURFACE_AUX_KEYWORDS and _as_efficiency_list(text.strip()) is None:
+                raise ChemkinParseError(
+                    f"Reaction section line {no}: {kw} is a surface-reaction keyword; "
+                    f"tckdb-chemkin reads gas-phase mechanisms only -- {_show(text.strip())}"
+                )
             if kw in UNSUPPORTED_AUX_KEYWORDS:
                 current.unsupported_aux.append(text.strip())
                 continue
@@ -1343,7 +1436,7 @@ def parse_thermo_file(text: str) -> dict[str, ThermoEntry]:
     """Parse a standalone ``therm.dat`` NASA-7 file into name -> ThermoEntry."""
     lines = text.splitlines()
     # A therm.dat may or may not have a THERMO header; normalise by wrapping.
-    blocks = _split_blocks(lines)
+    blocks = _split_blocks(lines, surface_headers=False)
     for name, header_no, body in blocks:
         if name == "THERMO":
             return _parse_thermo_block(body, header_no)
