@@ -28,9 +28,10 @@ RDKit drops trailing junk. So is every SMILES TCKDB refuses with ``species_smile
 hydrogens, a charge beyond 118, a wildcard written ``[#0]``; the SMILES RDKit writes for an adjacency list
 is checked too. The SMILES sent must also be the molecule the text states: RDKit's default parse deletes
 some bracket hydrogens with their charge (``C[H+]`` reads as ``C``), so the text and the canonical SMILES
-are both read with every hydrogen atom kept and refused when their element counts (hydrogens included),
-total charge or isotopes differ (an adjacency list is compared with the SMILES written for it, and an
-isotope written as zero is refused, because RDKit reads it as none). A ``MULT=`` in a species comment with no ``SMILES=`` beside it
+are compared atom by atom (element, formal charge, isotope, every hydrogen an atom) and refused when
+they differ; bond orders are not compared (an adjacency list is compared with the SMILES written for it,
+and an isotope written as zero is refused, because RDKit reads it as none). A ``MULT=`` in a species
+comment with no ``SMILES=`` beside it
 resolves nothing; it must equal the multiplicity of the source that does resolve the
 species, and a different value is refused.
 
@@ -411,26 +412,62 @@ def _read_with_hydrogens(text: str) -> Chem.Mol | None:
         return None
 
 
+def _atom_labels(mol: Chem.Mol) -> Counter:
+    """The multiset of ``(element, formal charge, isotope)`` over every atom of ``mol`` with each hydrogen an atom.
+
+    Per atom, not in total: charges that cancel across two atoms are not one atom's charge.
+    Bonds, bond orders and radical electrons are not part of it.
+    """
+    return Counter((a.GetSymbol(), a.GetFormalCharge(), a.GetIsotope()) for a in Chem.AddHs(mol).GetAtoms())
+
+
+def _describe_atoms(labels: Counter) -> str:
+    """``H (charge +2), 2 x H (charge 0)``: the atoms of a multiset, ASCII."""
+    parts = []
+    for (symbol, charge, isotope), count in sorted(labels.items()):
+        text = f"{isotope or ''}{symbol} (charge {charge:+d})" if charge else f"{isotope or ''}{symbol} (charge 0)"
+        parts.append(text if count == 1 else f"{count} x {text}")
+    return ", ".join(parts)
+
+
 def _check_same_molecule(stated: Chem.Mol, sent: str, where: str, subject: str) -> None:
-    """Refuse when the SMILES ``sent`` reads as a different composition than the molecule ``stated``.
+    """Refuse when the SMILES ``sent`` is not the molecule ``stated``, atom by atom.
 
     RDKit's default parse deletes some bracket hydrogens, charge and all, before it
     sanitises, so the canonical SMILES it writes can describe another molecule than the text
-    does. ``sent`` is parsed the way ``stated`` was, hydrogens kept.
+    does. ``stated`` is the molecule the text states with its hydrogens kept as written;
+    ``sent`` is read the way TCKDB reads it (RDKit's default parse). Both are compared as the
+    multiset of ``(element, formal charge, isotope)`` over all their atoms with every hydrogen
+    explicit (:func:`_atom_labels`), because the totals can agree while atoms differ (a charged
+    hydrogen of +2 and one of -2 removed together leave the total charge at 0).
+
+    Bonds are not compared: the check covers atoms, charges, isotopes and hydrogen counts, not
+    bond orders (RDKit writes a dative bond to a hydrogen as a covalent one).
     """
-    read_back = _read_with_hydrogens(sent)
+    read_back = Chem.MolFromSmiles(sent)
     if read_back is None:
         raise StructureValueError(
             f"{where}: RDKit cannot read back the SMILES it writes for {subject}, so that the molecule "
             "it sends cannot be checked against the one stated. The species is not sent."
         )
-    stated_composition = _composition(stated)
-    sent_composition = _composition(read_back)
+    stated_labels = _atom_labels(stated)
+    sent_labels = _atom_labels(read_back)
+    if stated_labels == sent_labels:
+        return
+    stated_composition = _composition(Chem.AddHs(stated))
+    sent_composition = _composition(Chem.AddHs(read_back))
     if stated_composition != sent_composition:
         raise StructureValueError(
             f"{where}: {subject} states {_describe_composition(stated_composition)}, and RDKit reads it as "
             f"{_describe_composition(sent_composition)}, a different molecule. The species is not sent."
         )
+    raise StructureValueError(
+        f"{where}: {subject} states {_describe_composition(stated_composition)}, and RDKit reads it as "
+        f"{_describe_composition(sent_composition)}, but the charges or isotopes on individual atoms differ: "
+        f"the text has {_describe_atoms(stated_labels - sent_labels)} that RDKit's reading does not, and "
+        f"RDKit's reading has {_describe_atoms(sent_labels - stated_labels)} that the text does not. "
+        "The species is not sent."
+    )
 
 
 # The characters a SMILES string may contain. RDKit reads a prefix of its input and
@@ -518,9 +555,9 @@ def _check_tckdb_text(smiles: str, where: str) -> None:
 def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
     """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula.
 
-    Refuses text whose composition (elements with hydrogens, total charge, isotopes) differs from
-    that of the canonical SMILES that would be sent, both read with hydrogen atoms kept
-    (:func:`_check_same_molecule`). Every SMILES the adapter sends passes here.
+    Refuses text whose atoms (element, formal charge, isotope, every hydrogen an atom) differ from
+    those of the canonical SMILES that would be sent (:func:`_check_same_molecule`). Every SMILES
+    the adapter sends passes here.
     """
     _check_smiles_text(smiles, where)
     mol = Chem.MolFromSmiles(smiles)
