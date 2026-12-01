@@ -21,6 +21,10 @@ def _slug(text: str) -> str:
 
 
 def _reaction_key(payload: dict) -> str:
+    """The key of a reaction: one SMILES per participant.
+
+    A species that takes part n times on a side counts n times.
+    """
     reactants = "+".join(
         p["species_entry"]["smiles"] for p in payload["reaction"]["reactants"]
     )

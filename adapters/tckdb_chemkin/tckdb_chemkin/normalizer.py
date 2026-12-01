@@ -12,6 +12,7 @@ Dependency-light: no RDKit, no TCKDB imports (uses the string constants in
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass, field
 
 from .ast import ChebyshevBlock, Mechanism, Reaction
@@ -93,8 +94,10 @@ class NormalizedChebyshev:
 class NormalizedReaction:
     """A reaction with units resolved and its TCKDB model_kind tagged."""
 
-    reactant_names: list[str]
-    product_names: list[str]
+    #: One name per occurrence, in the order written: ``2H2+O2`` is ``["H2", "H2", "O2"]``. TCKDB's
+    #: participant has no coefficient field, so a species that takes part n times is listed n times.
+    reactant_occurrences: list[str]
+    product_occurrences: list[str]
     reversible: bool
     model_kind: str
 
@@ -221,10 +224,13 @@ def normalize_reaction(
     order = rxn.molecularity
     if rxn.is_third_body and not rxn.is_falloff:
         order += 1
+    # Checked before the participants are expanded: a coefficient too large for any A-unit is
+    # refused here and its name is never repeated that many times.
+    a_units = a_units_for(a_basis, order)
 
     out = NormalizedReaction(
-        reactant_names=rxn.reactant_names,
-        product_names=rxn.product_names,
+        reactant_occurrences=rxn.reactant_occurrences,
+        product_occurrences=rxn.product_occurrences,
         reversible=rxn.reversible,
         model_kind=model_kind,
         is_third_body=rxn.is_third_body,
@@ -238,7 +244,7 @@ def normalize_reaction(
 
     # High-pressure / plain Arrhenius on the main line.
     out.a = rxn.a
-    out.a_units = a_units_for(a_basis, order)
+    out.a_units = a_units
     out.n = rxn.n
     out.reported_ea, out.reported_ea_units = _reported_ea(rxn.ea, ea_token)
 
@@ -257,7 +263,7 @@ def normalize_reaction(
                     entry_index=i,
                     pressure_bar=atm_to_bar(p.pressure_atm),
                     a=p.a,
-                    a_units=a_units_for(a_basis, order),
+                    a_units=a_units,
                     n=p.n,
                     ea_kj_mol=_ea_to_kj(p.ea, ea_token),
                 )
@@ -299,14 +305,24 @@ def _is_collapsible_duplicate(rxn: NormalizedReaction) -> bool:
     )
 
 
+def _side_key(names: list[str]) -> tuple:
+    """A side of a reaction as how many times each name occurs, whatever the order."""
+    return tuple(sorted(Counter(names).items()))
+
+
 def _duplicate_key(rxn: NormalizedReaction) -> tuple:
-    """Identity of a DUPLICATE group at the CHEMKIN-name level. Repeated
-    DUPLICATE lines carry the *same* equation text, so the reactant/product
-    name lists plus reversibility identify the group without needing resolved
-    structures."""
+    """Identity of a DUPLICATE group at the CHEMKIN-name level.
+
+    This is TCKDB's identity of a reaction: the reversibility and, for each side, how many
+    times each species occurs. The order the terms are written in does not matter
+    (``A+B<=>C`` and ``B+A<=>C`` are one group), a coefficient and a repeated name are the
+    same (``2OH`` and ``OH+OH``), the two sides are not swapped, and multiples are not merged
+    (``2A=>2B`` and ``A=>B`` are two groups, with different A-units). Repeated DUPLICATE
+    lines carry the same equation, so names are enough and no resolved structure is needed.
+    """
     return (
-        tuple(rxn.reactant_names),
-        tuple(rxn.product_names),
+        _side_key(rxn.reactant_occurrences),
+        _side_key(rxn.product_occurrences),
         rxn.reversible,
     )
 
@@ -357,8 +373,8 @@ def _merge_multi_arrhenius(
         for i, m in enumerate(members, start=1)
     ]
     merged = NormalizedReaction(
-        reactant_names=list(first.reactant_names),
-        product_names=list(first.product_names),
+        reactant_occurrences=list(first.reactant_occurrences),
+        product_occurrences=list(first.product_occurrences),
         reversible=first.reversible,
         model_kind=MODEL_MULTI_ARRHENIUS,
         # Scalar main-line rate intentionally unset for multi_arrhenius.

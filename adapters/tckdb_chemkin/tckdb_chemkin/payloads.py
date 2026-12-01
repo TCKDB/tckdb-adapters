@@ -179,11 +179,15 @@ def build_kinetics_payload(
     Covers every §6 form: modified/plain Arrhenius, a ``multi_arrhenius`` sum
     (a collapsed CHEMKIN ``DUPLICATE`` group), Lindemann/Troe/SRI falloff,
     third-body efficiencies, PLOG, and Chebyshev.
+
+    A participant has no coefficient field, so a species that takes part n times is listed n
+    times, in the order the equation writes it: ``2H2+O2=>2H2O`` sends ``H2, H2, O2`` and
+    ``H2O, H2O``. The third body (``M``, ``(+M)`` or a ``(+X)`` collider) is never a participant.
     """
     reaction = {
         "reversible": rxn.reversible,
-        "reactants": _participants(rxn.reactant_names, resolved),
-        "products": _participants(rxn.product_names, resolved),
+        "reactants": _participants(rxn.reactant_occurrences, resolved),
+        "products": _participants(rxn.product_occurrences, resolved),
     }
     payload: dict = {
         "reaction": reaction,

@@ -163,9 +163,10 @@ taking the fewest digits whose value is not 0 and that leave a declared name (`2
 `1-C4H9`, `01A` is 1 x `A`, and `21.2-C4H6` is 2 x `1.2-C4H6` when that is declared). Only ASCII
 digits are coefficients: a term that starts with another digit is an ordinary name. A prefix of
 value 0 is not taken when choosing the shortest prefix; when no other prefix leaves a declared name,
-the old split applies, so `0H2` is 0 x `H2`. When no remainder is a declared name, the leading
-digits are still split off as the coefficient, as they always were (Cantera and RMG-Py refuse an
-undeclared species), and a term of only digits stays whole. A term that starts with a decimal number
+the leading zeros are split off as a coefficient of 0, which is refused (see below). When no
+remainder is a declared name, the leading digits are still split off as the coefficient, as they
+always were (Cantera and RMG-Py refuse an undeclared species), and a term of only digits stays
+whole. A term that starts with a decimal number
 (`1.5`, `.5`, `10.`, `0.5 O2`, `1.5H2`, `2.5 1.2-C4H6`) is refused, unless the whole term is a
 declared name (`1.2-C4H6`) or the rule above reads it (a species literally named `.5H2` makes
 `1.5H2` 1 x `.5H2`). A spaced coefficient whose joined text is also a declared name (`2 1-C4H9`
@@ -177,7 +178,24 @@ not removed (`2 H2 O` is not `2 H2O`); and where a zero-valued prefix and a long
 leave a declared name, the zero-valued prefix is skipped here (`01A` is 1 x `A` when `A` and `1A`
 are both declared, `02H2` is 2 x `H2` when `H2` and `2H2` are) and taken by Cantera 3.2, which
 reads 0 x `1A` and 0 x `2H2` (RMG-Py was not run for this case). Where only one reading leaves a
-declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2` and `0H2` is 0 x `H2`).
+declared name, Cantera 3.2 agrees (`02H2` is 2 x `H2`). A coefficient of 0 (`0H2`) is refused here,
+where Cantera 3.2 reads it as 0 x `H2`.
+
+A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no
+coefficient field and states a species that takes part n times by listing it n times. Each side of
+a reaction lists one participant per occurrence, in the order written: `2H2 + O2` is sent as
+`H2 + H2 + O2`, and `H + O2 + H` is sent as `H + O2 + H`, never sorted or regrouped. The third body
+(`M`, `(+M)`, a `(+X)` collider) is never a participant. A coefficient of 0, or above 32767 (the
+largest count TCKDB stores for one participant), is refused with the line number.
+
+A DUPLICATE group is the reactions that have the same species the same number of times on each
+side and the same reversibility, whatever the order of the terms: `2OH <=> H2O2` and
+`OH + OH <=> H2O2` are one group, as are `A + B <=> C` and `B + A <=> C`, while `2A => 2B` and
+`A => B`, or `A <=> B` and `B <=> A`, are not. The members of a group that are plain or modified
+Arrhenius rates, with or without a simple `+M` third body, are sent as one multi-Arrhenius
+reaction when they agree on the third body (the same collider efficiencies); PLOG, fall-off and
+Chebyshev duplicates, and members that disagree on the third body, are sent as separate reactions,
+and so is a DUPLICATE line with no partner.
 
 A number on a reaction line (a rate parameter, a value between slashes, a collider efficiency) is
 a plain decimal number in ASCII: an optional sign, digits with an optional decimal point, and an

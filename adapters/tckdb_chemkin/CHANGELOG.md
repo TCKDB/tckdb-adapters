@@ -3,6 +3,49 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.13
+
+A stoichiometric coefficient above 1 is sent as repeated participants. Before, a reaction was
+sent with one participant per term and the coefficient was ignored (`H+O2+H=>HO2` was sent as
+`H`, `O2`, `H`, but `2H2+O2=>2H2O` as one `H2`, one `O2` and one `H2O`) while its A-units
+(`cm6_mol2_s`) stayed those of a termolecular rate. TCKDB's
+participant has no coefficient field and states a species that takes part n times by listing it
+n times, so a reaction sent that way does not match its A-units (which count the reactants as
+written) and does not balance, and is not the reaction the file states.
+
+- Each side of a reaction lists one participant per occurrence, in the order written: `2H2+O2`
+  is sent as `H2`, `H2`, `O2`, and `H+O2+H` as `H`, `O2`, `H`. The order is never sorted or
+  regrouped. The third body (`M`, `(+M)`, a `(+X)` collider) is still never a participant. The
+  A-units, the rate and every other field are unchanged. A reaction whose terms all have
+  coefficient 1 is sent as before, except for the DUPLICATE grouping below.
+- A DUPLICATE group is the reactions that have the same species the same number of times on each
+  side and the same reversibility, whatever the order of the terms. Before, a group was the same
+  names in the same order. So `2OH<=>H2O2` and `OH+OH<=>H2O2` are one group (before, two rows),
+  and so are `A+B<=>C` and `B+A<=>C` (before, two rows). Multiples and swapped sides are not one
+  group: `2A=>2B` and `A=>B` are two reactions, each with its own A-units (before, one
+  `multi_arrhenius` payload with `cm3_mol_s` and `per_s` terms and the participants of the first
+  line only), and `A<=>B` and `B<=>A` are two.
+- A stoichiometric coefficient of 0 (`0H2`, `0 H2`, `00H2`) is refused with the line number and
+  the term, because TCKDB cannot store a participant that takes part 0 times. It used to be read
+  as 0 x `H2` and the reaction was sent with `H2` once, under the A-units of the remaining
+  reactants. A term with a leading zero and a non-zero value (`02H2`) is still 2 x `H2`.
+- A stoichiometric coefficient above 32767 (`A=>32768B`) is refused with the line number and the
+  term, on either side of the reaction, because TCKDB stores the number of times a species takes
+  part in a 16-bit signed integer. It used to be read and the species was sent once, and a
+  coefficient of thousands of digits stopped the run with Python's own conversion error. A
+  reactant coefficient up to 32767 that makes the rate order unsupported (4 and above) is still
+  refused by the rate-order check (`Unsupported rate order`), before any name is repeated.
+- `NormalizedReaction.reactant_names` and `product_names` are now `reactant_occurrences` and
+  `product_occurrences`, one name per occurrence. `Reaction` gains the properties of the same
+  names; its `reactant_names` and `product_names` still list each name once per term.
+- The payload of a reaction with a coefficient above 1 changes, and so does its idempotency
+  key, because the key is built from the participants: TCKDB records a re-upload of such a
+  reaction as a new deposit. The ordinal that tells two rows with one key apart can change for
+  another reaction written with the same species, and DUPLICATE pairs that now collapse change
+  the number of payloads.
+- The package's `test` extra includes `jsonschema`, which the tests use to validate every kinetics
+  payload against the shipped contract.
+
 ## 0.7.12
 
 A reaction term that starts with a digit is read against the declared species. Before, the
