@@ -2033,6 +2033,24 @@ def _finalize_cheb(reaction: Reaction | None, state: dict | None) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _refuse_a_repeated_section(blocks: list[tuple[str, int, list[tuple[int, str]]]]) -> None:
+    """Refuse a second ELEMENTS, SPECIES or REACTIONS section, naming its line and the first one's.
+
+    CHEMKIN concatenates repeated sections, but only the last one was kept here, so the others were
+    lost without a word. Several THERMO sections are merged, as they always were.
+    """
+    first: dict[str, int] = {}
+    for name, header_no, _body in blocks:
+        if name not in ("ELEMENTS", "SPECIES", "REACTIONS"):
+            continue
+        if name in first:
+            raise ChemkinParseError(
+                f"Line {header_no}: a second {name} section (the first starts on line {first[name]}); "
+                f"tckdb-chemkin reads one {name} section"
+            )
+        first[name] = header_no
+
+
 def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     """Parse a CHEMKIN mechanism string into a :class:`Mechanism` AST.
 
@@ -2042,6 +2060,7 @@ def parse_mechanism(text: str, thermo_text: str | None = None) -> Mechanism:
     """
     lines = text.splitlines()
     blocks = _split_blocks(lines)
+    _refuse_a_repeated_section(blocks)
     commented = frozenset(i for i, raw in enumerate(lines, start=1) if "!" in raw)
 
     mech = Mechanism()

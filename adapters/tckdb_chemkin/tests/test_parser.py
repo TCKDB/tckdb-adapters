@@ -3834,3 +3834,45 @@ def test_units_on_the_line_after_a_bare_reactions_line_are_not_read_as_the_heade
 def test_a_reaction_on_the_line_after_a_bare_reactions_line_gets_the_defaults():
     mech = parse_mechanism(_header_text("REACTIONS", "A+B=>C  1.0E+10 0.0 1000.0"))
     assert (mech.ea_units, mech.a_conc_basis) == ("CAL/MOLE", "MOLES")
+
+
+# --- one ELEMENTS, one SPECIES and one REACTIONS section ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text, kind, line, first",
+    [
+        ("SPECIES\nA B\nEND\nSPECIES\nC\nEND\n", "SPECIES", 4, 1),
+        ("SPECIES\nA B\nEND\nREACTIONS\nEND\nSPECIES C\nEND\n", "SPECIES", 6, 1),
+        ("SPECIES\nA B\nEND\nSPEC\nC\nEND\n", "SPECIES", 4, 1),
+        ("ELEMENTS\nH\nEND\nELEMENTS\nO\nEND\n", "ELEMENTS", 4, 1),
+        ("ELEM H\nEND\nSPECIES\nA\nEND\nELEMENTS\nO\nEND\n", "ELEMENTS", 6, 1),
+        ("SPECIES\nA B\nEND\nREACTIONS\nA=>B 1.0 0.0 0.0\nEND\nREACTIONS\nB=>A 1.0 0.0 0.0\nEND\n", "REACTIONS", 7, 4),
+        ("SPECIES\nA B\nEND\nREACTIONS\nA=>B 1.0 0.0 0.0\nEND\nREAC KCAL/MOLE\nEND\n", "REACTIONS", 7, 4),
+    ],
+)
+def test_a_second_elements_species_or_reactions_section_is_refused(text, kind, line, first):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(text)
+    assert str(exc.value) == (
+        f"Line {line}: a second {kind} section (the first starts on line {first}); "
+        f"tckdb-chemkin reads one {kind} section"
+    )
+
+
+def test_several_thermo_sections_are_still_merged():
+    cards = [_first_line(name="He", comp="He  1"), *_coefficient_lines()]
+    more = [_first_line(name="Ar", comp="Ar  1"), *_coefficient_lines()]
+    text = (
+        "SPECIES\nHe Ar\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n" + "\n".join(cards) + "\nEND\n"
+        "THERMO\n" + "\n".join(more) + "\nEND\n"
+    )
+    assert list(parse_mechanism(text).thermo) == ["He", "Ar"]
+
+
+def test_one_section_of_each_kind_in_any_order_is_read():
+    text = "REACTIONS\nA=>B 1.0 0.0 0.0\nEND\nSPECIES\nA B\nEND\nELEMENTS\nH\nEND\n"
+    mech = parse_mechanism(text)
+    assert mech.species_names == ["A", "B"] and mech.elements == ["H"] and len(mech.reactions) == 1
