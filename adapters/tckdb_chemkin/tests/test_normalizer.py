@@ -316,3 +316,11 @@ def test_duplicate_lines_that_differ_only_in_reversibility_are_not_one_group():
     assert len(reactions) == 2
     assert all(r.model_kind != "multi_arrhenius" for r in reactions)
     assert [r.reversible for r in reactions] == [True, False]
+
+
+def test_two_duplicate_lines_of_a_reaction_between_ions_are_one_group():
+    body = "CH+ + O <=> HCO+ + E  1.0E+10 0.0 100.0\nDUP\nCH+ + O <=> HCO+ + E  2.0E+10 0.0 200.0\nDUP\n"
+    (r,) = _norm_rxns("CH CH+ O HCO HCO+ E", body)
+    assert r.model_kind == "multi_arrhenius"
+    assert [e.entry_index for e in r.arrhenius_entries] == [1, 2]
+    assert r.reactant_occurrences == ["CH+", "O"] and r.product_occurrences == ["HCO+", "E"]

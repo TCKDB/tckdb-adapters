@@ -15,6 +15,7 @@ characters is read too (see ``_first_line_layouts``).
 
 from __future__ import annotations
 
+import functools
 import math
 import re
 
@@ -980,7 +981,7 @@ def _parse_thermo_block(
 # ---------------------------------------------------------------------------
 
 _ARROW_RE = re.compile(r"<=>|=>|<=|=")
-_FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+)\s*\)")
+_FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+\+*)\s*\)")
 _SLASH_TOKEN_RE = re.compile(r"[^/]+")
 
 
@@ -1082,10 +1083,103 @@ def _split_term(tok: str, declared: frozenset[str]) -> tuple[int, str]:
     return 1, tok
 
 
+@functools.lru_cache(maxsize=8)
+def _max_plus_in_a_name(declared: frozenset[str]) -> int:
+    """The largest number of ``+`` characters in any declared species name."""
+    return max((name.count("+") for name in declared), default=0)
+
+
+def _empty_term_error(side: str) -> _TermError:
+    return _TermError(
+        f"the side {ascii(side.strip())} has a '+' with no name beside it (at the start or the end of the "
+        "side, or two in a row); a species name that ends in '+' or starts with '+' (an ion) must be "
+        "declared in SPECIES to be read as one name"
+    )
+
+
+def _term_is_declared(term: str, declared: frozenset[str]) -> bool:
+    """True when ``term`` reads as a declared species (with or without a coefficient) or a third body."""
+    try:
+        _coeff, name = _split_term(term, declared)
+    except _TermError:
+        return False
+    return name in declared or name in ("M", "m")
+
+
+def _segment_side(side: str, declared: frozenset[str]) -> list[str]:
+    """The ``+``-separated terms of one side of a reaction, each stripped and non-empty.
+
+    A name may contain ``+`` (``CH+``, ``H3O+``), so a ``+`` is a separator only where the
+    declared names say so. The side is cut at ``+`` characters only. A term is valid when
+    it is non-empty after stripping and :func:`_split_term` reads it as a declared species
+    or ``M`` (a term :func:`_split_term` refuses is not valid). The segmentations into valid
+    terms are counted (up to 2, keeping 2 readings) by dynamic programming over the ``+``
+    positions, a term spanning at most ``q + 1`` of the pieces between them where ``q`` is the
+    largest number of ``+`` in a declared name:
+
+    * exactly one: that one is used;
+    * more than one: the file does not say which is meant, and the side is refused naming two
+      readings;
+    * none: the side is read as it always was, at every ``+``, and undeclared names go on
+      (a ``+`` with no name beside it is refused here rather than dropped).
+
+    When no declared name contains a ``+`` the only reading is the split at every ``+``.
+    """
+    pieces = side.split("+")
+    plain = [piece.strip() for piece in pieces]
+    q = _max_plus_in_a_name(declared)
+    if q > 0 and len(pieces) > 1:
+        count = len(pieces)
+        # ways[j]: the number of segmentations of pieces[:j], capped at 2; readings[j]: up to two of
+        # them as linked lists (previous reading, last term), so no list is copied.
+        ways = [0] * (count + 1)
+        readings: list[list] = [[] for _ in range(count + 1)]
+        ways[0], readings[0] = 1, [None]
+        valid: dict[tuple[int, int], str | None] = {}
+        for j in range(1, count + 1):
+            # The longest term first, so that a reading with an ion name is listed before one without.
+            for i in range(j - 1, max(-1, j - q - 2), -1):
+                if ways[i] == 0:
+                    continue
+                if (i, j) not in valid:
+                    term = "+".join(pieces[i:j]).strip()
+                    valid[(i, j)] = term if term and _term_is_declared(term, declared) else None
+                term = valid[(i, j)]
+                if term is None:
+                    continue
+                ways[j] = min(2, ways[j] + ways[i])
+                for previous in readings[i]:
+                    if len(readings[j]) < 2:
+                        readings[j].append((previous, term))
+        if ways[count] == 1:
+            terms: list[str] = []
+            node = readings[count][0]
+            while node is not None:
+                node, term = node
+                terms.append(term)
+            return terms[::-1]
+        if ways[count] > 1:
+            shown = []
+            for node in readings[count][:2]:
+                terms = []
+                while node is not None:
+                    node, term = node
+                    terms.append(ascii(term))
+                shown.append(" + ".join(terms[::-1]))
+            raise _TermError(
+                f"the side {ascii(side.strip())} can be read in more than one way as declared species "
+                f"({'; '.join(shown)}); the file does not say which is meant"
+            )
+    if len(pieces) > 1 and not all(plain):
+        raise _empty_term_error(side)
+    return [tok for tok in plain if tok]
+
+
 def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple[int, str]]:
     """Split one side of a reaction into ``(coefficient, species)`` pairs.
 
-    Each ``+``-separated term is read by :func:`_split_term` against the declared
+    Each term (see :func:`_segment_side`: a ``+`` separates two terms unless the declared
+    names make it part of one) is read by :func:`_split_term` against the declared
     species names. A bare ``M`` term is left in place here; the caller strips it.
 
     :raises _TermError: when a term has a stoichiometric coefficient of 0 or above
@@ -1094,10 +1188,7 @@ def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple
         takes part more than ``_MAX_COEFFICIENT`` times.
     """
     out: list[tuple[int, str]] = []
-    for term in re.split(r"\+", side):
-        tok = term.strip()
-        if not tok:
-            continue
+    for tok in _segment_side(side, declared):
         coeff, name = _split_term(tok, declared)
         if coeff == 0:
             raise _TermError(

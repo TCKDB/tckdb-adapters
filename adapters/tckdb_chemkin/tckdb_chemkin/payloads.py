@@ -322,7 +322,7 @@ class BuiltPayloads:
     thermo_names: list[str] = field(default_factory=list)
     transport_names: list[str] = field(default_factory=list)
     #: Where each ``kinetics`` payload came from, in the same order, for an error message: the source line and the
-    #: equation as CHEMKIN names the species (for example ``line 5: H+C3H4 <=> CH3+C2H2``).
+    #: equation as CHEMKIN names the species (for example ``line 5: H + C3H4 <=> CH3 + C2H2``).
     kinetics_where: list[str] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
@@ -380,7 +380,7 @@ def build_all_payloads(
         warnings.extend(rxn.warnings)
         arrow = "<=>" if rxn.reversible else "=>"
         equation = (
-            f"{'+'.join(rxn.reactant_occurrences)} {arrow} {'+'.join(rxn.product_occurrences)}"
+            f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
         ).encode("ascii", "backslashreplace").decode("ascii")
         kinetics_where.append(f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation)
         # ``normalized.reactions`` has already collapsed each CHEMKIN

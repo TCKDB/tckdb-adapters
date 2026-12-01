@@ -73,7 +73,7 @@ def _species_key_parts(kind: str, entry: dict, label: str) -> list[str]:
 
 def _reaction_description(number: int, payload: dict, where: str | None) -> str:
     sides = [
-        "+".join(p["species_entry"]["smiles"] for p in payload["reaction"][side])
+        " + ".join(p["species_entry"]["smiles"] for p in payload["reaction"][side])
         for side in ("reactants", "products")
     ]
     text = f"kinetics record {number} ({_plain(sides[0])} -> {_plain(sides[1])})"

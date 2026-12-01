@@ -223,3 +223,9 @@ def test_a_coefficient_before_a_digit_leading_name_is_written_with_a_space():
     w = _declared("1-C4H9 X", "21-C4H9<=>X   1.0 0.0 0.0\nDUPLICATE\n")
     assert len(w) == 1 and "no partner" in w[0]
     assert "'2 1-C4H9 <=> X'" in w[0]
+
+
+def test_a_message_about_a_reaction_between_ions_prints_each_name_whole():
+    w = _declared("CH CH+ O HCO HCO+ E", "CH+ + O <=> HCO+ + E   1.0 0.0 0.0\nDUPLICATE\n")
+    assert len(w) == 1 and "no partner" in w[0]
+    assert "'CH+ + O <=> HCO+ + E'" in w[0]

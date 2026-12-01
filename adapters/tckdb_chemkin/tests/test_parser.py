@@ -2684,3 +2684,129 @@ def test_a_thermo_file_is_not_checked_for_surface_headers():
     assert card[0].upper().startswith("SITE SDEN")
     thermo = parse_thermo_file("\n".join(card) + "\n")
     assert list(thermo) == ["SITE"] and thermo["SITE"].composition == {"H": 2}
+
+
+# --- species names that contain a plus sign (ions) -----------------------------------------------
+
+
+def _ion_terms(species, equation):
+    """The one reaction of ``equation`` over the SPECIES list ``species``, so a test can read its flags too."""
+    text = f"SPECIES\n{species}\nEND\nREACTIONS\n{equation}  1.0 0.0 0.0\nEND\n"
+    return parse_mechanism(text).reactions[0]
+
+
+@pytest.mark.parametrize("equation", ["CH+ + O = HCO+ + E", "CH++O=HCO++E", "CH+ +O=HCO+ +E"])
+def test_a_declared_ion_name_that_ends_in_a_plus_is_one_species(equation):
+    reactants, products = _terms("CH CH+ O HCO HCO+ E", equation)
+    assert reactants == [(1, "CH+"), (1, "O")]
+    assert products == [(1, "HCO+"), (1, "E")]
+
+
+def test_a_plus_between_declared_names_is_a_separator_when_the_ion_reading_does_not_fit():
+    reactants, products = _terms("A A+ B", "A++B=A+B")
+    assert reactants == [(1, "A+"), (1, "B")]
+    assert products == [(1, "A"), (1, "B")]
+
+
+def test_a_coefficient_before_an_ion_name_is_read():
+    reactants, products = _terms("A A+ B", "2A+ + B => A+ + A+ + B")
+    assert reactants == [(2, "A+"), (1, "B")]
+    assert products == [(1, "A+"), (1, "A+"), (1, "B")]
+
+
+def test_a_third_body_beside_an_ion_is_still_a_third_body():
+    rxn = _ion_terms("A A+ E", "A+ + M = A + E + M")
+    assert rxn.is_third_body and not rxn.is_falloff
+    assert rxn.reactants == [(1, "A+")]
+    assert rxn.products == [(1, "A"), (1, "E")]
+
+
+def test_a_falloff_collider_after_an_ion_is_removed_before_the_side_is_read():
+    rxn = _ion_terms("A A+ B", "A+(+M)<=>B(+M)")
+    assert rxn.is_falloff and rxn.falloff_collider == "M"
+    assert rxn.reactants == [(1, "A+")] and rxn.products == [(1, "B")]
+
+
+def test_a_falloff_collider_may_be_an_ion():
+    rxn = _ion_terms("A B C H3O+", "A + B (+H3O+) <=> C (+H3O+)")
+    assert rxn.is_falloff and rxn.falloff_collider == "H3O+"
+    assert rxn.reactants == [(1, "A"), (1, "B")] and rxn.products == [(1, "C")]
+
+
+def test_two_falloff_colliders_are_not_run_together_by_a_trailing_plus():
+    rxn = _ion_terms("A B C", "A (+M) + B <=> C (+M)")
+    assert rxn.falloff_collider == "M" and rxn.reactants == [(1, "A"), (1, "B")]
+    rxn = _ion_terms("A B C", "A(+M)+B<=>C(+M)")
+    assert rxn.falloff_collider == "M" and rxn.reactants == [(1, "A"), (1, "B")]
+
+
+@pytest.mark.parametrize("arrow", ["=", "<=>", "=>"])
+def test_an_arrow_written_right_after_an_ion_name_leaves_the_name_whole(arrow):
+    reactants, products = _terms("A A+ B", f"A+{arrow}B")
+    assert reactants == [(1, "A+")] and products == [(1, "B")]
+
+
+def _ion_refused(species, equation):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        _terms(species, equation)
+    message = str(exc.value)
+    assert message.isascii()
+    return message
+
+
+@pytest.mark.parametrize(
+    "species, equation, side, readings",
+    [
+        ("A A+ B +B", "A++B=>A", "'A++B'", "('A+' + 'B'; 'A' + '+B')"),
+        ("A B A+B", "A+B=>A", "'A+B'", "('A' + 'B'; 'A+B')"),
+    ],
+)
+def test_a_side_that_reads_two_ways_as_declared_species_is_refused(species, equation, side, readings):
+    message = _ion_refused(species, equation)
+    assert message.startswith("Reaction section line 5: the side " + side + " can be read in more than one way")
+    assert readings in message
+    assert "the file does not say which is meant" in message
+    assert f"-- {ascii(equation + '  1.0 0.0 0.0')}" in message
+
+
+@pytest.mark.parametrize(
+    "species, equation",
+    [
+        ("CH O HCO E", "CH+ + O = HCO + E"),
+        ("E AR", "AR+ + E => AR"),
+        ("A B", "A + + B => A"),
+        ("A B", "+A => B"),
+        ("A B", "A + => B"),
+    ],
+)
+def test_a_plus_with_no_species_beside_it_is_refused_not_dropped(species, equation):
+    message = _ion_refused(species, equation)
+    assert message.startswith("Reaction section line 5:")
+    assert "must be declared in SPECIES" in message and "ends in '+'" in message
+    assert f"-- {ascii(equation + '  1.0 0.0 0.0')}" in message
+
+
+def test_an_undeclared_name_beside_a_plus_is_read_as_before_when_no_term_is_empty():
+    reactants, products = _terms("H2 X", "H2+X=>H2")
+    assert reactants == [(1, "H2"), (1, "X")] and products == [(1, "H2")]
+    reactants, _ = _terms("H2 A+", "H2+X=>H2")
+    assert reactants == [(1, "H2"), (1, "X")]
+
+
+@pytest.mark.parametrize("extra", ["", " S0+"])
+def test_a_side_with_hundreds_of_plus_signs_is_read_fast(extra):
+    import time
+
+    names = [f"S{i}" for i in range(301)]
+    equation = "+".join(names) + "=>S0"
+    start = time.perf_counter()
+    reactants, _ = _terms(" ".join(names) + extra, equation)
+    assert time.perf_counter() - start < 2.0
+    assert [name for _, name in reactants] == names
+
+
+def test_a_coefficient_of_zero_before_an_ion_is_still_refused():
+    message = _ion_refused("A A+ B", "0A+ + B => A")
+    assert "stoichiometric coefficient of 0" in message
