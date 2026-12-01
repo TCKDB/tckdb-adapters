@@ -48,7 +48,8 @@ Compared at 0.7.18 and 0.7.19 over 974 SMILES strings (every string in the ident
 list above) at three multiplicities, 2,922 results: 2,884 are identical (same SMILES, charge and
 multiplicity, or refused both times) and the other 38 are the refusals named here (19 strings). A
 fuzz of 12,000 strings with up to three bracket hydrogens each, checked against a graph isomorphism
-of the atoms with their charges and isotopes, found no accepted string whose SMILES differs.
+of the atoms with their charges and isotopes, found no accepted string whose atoms, charges, isotopes or hydrogen counts differ (bond orders were
+not compared).
 
 ## 0.7.18
 
