@@ -1251,7 +1251,8 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
 
     The message says what is wrong, reading the side with the declared names that contain a ``+``
     taken whole (longest first), so that it never names a fragment of a declared ion. A name that
-    is not declared is named as written, with the ``+`` that touches it when that ``+`` has no name
+    is not declared is named without its coefficient (``2 X+`` names ``X+``; a term that cannot be
+    read is named as written), with the ``+`` that touches it when that ``+`` has no name
     after it (``X++B`` has the undeclared name ``X+``); a ``+`` with nothing beside it is placed
     (at the start or the end of the side, or two in a row after a name).
     """
@@ -1262,6 +1263,13 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
     def declared_term(term: str) -> bool:
         found = _candidate(term, declared, [])
         return found is not None and found[0] in (_DECLARED, _AMBIGUOUS)
+
+    def written_name(term: str) -> str:
+        """The species a term names, without its coefficient (``2 X+`` names ``X+``); as written when unreadable."""
+        try:
+            return _split_term(term, declared)[1]
+        except _TermError:
+            return term
 
     # items: (kind, text, glued): kind is "decl", "undecl" or "empty"; glued says that no blank
     # follows the text before the next ``+``.
@@ -1306,11 +1314,11 @@ def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
             previous = text
             if glued and k + 1 < len(items) and items[k + 1][0] == "empty":
                 # `X++B`: the name is `X+`, written as it is, and it is not declared.
-                undeclared.append(text + "+")
+                undeclared.append(written_name(text + "+"))
                 previous = text + "+"
                 k += 1
             elif kind == "undecl":
-                undeclared.append(text)
+                undeclared.append(written_name(text))
             else:
                 recognised.append(text)
         k += 1

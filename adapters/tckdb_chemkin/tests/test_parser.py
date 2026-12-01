@@ -2862,6 +2862,25 @@ def test_a_side_with_no_reading_as_declared_species_and_a_stray_plus_says_so_in_
 
 
 @pytest.mark.parametrize(
+    "equation, undeclared",
+    [
+        ("2 X++B => B", "'X+'"),
+        ("2X++B => B", "'X+'"),
+        ("02 X++B => B", "'X+'"),
+        ("B+2 X++B => B", "'X+'"),
+        ("2 X++2 Y++B => B", "'X+', 'Y+'"),
+        ("3 Y+B+ => B", "'Y', 'B+'"),
+    ],
+)
+def test_an_undeclared_name_is_named_without_its_coefficient(equation, undeclared):
+    message = _ion_refused("A+ B", equation)
+    head = message.split(" -- ")[0]
+    assert f"(not declared: {undeclared})" in head, message
+    assert "'2 X+'" not in message.split("(not declared")[1].split(")")[0]
+    assert "'3 Y'" not in head and "'02 X+'" not in head and "'2X+'" not in head
+
+
+@pytest.mark.parametrize(
     "species, equation, named, not_named",
     [
         # A trailing `+` after a declared ion: the problem is the `+`, not a fragment of the ion.
