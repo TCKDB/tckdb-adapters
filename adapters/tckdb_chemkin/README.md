@@ -85,9 +85,32 @@ and `[ ] ( ) = # $ : / \ @ + - . % < >` (the last two only for a dative bond,
 stray characters would otherwise upload as ethane; an empty SMILES, a space and
 any other character are refused. A wildcard atom (`*`, `[*]`) is refused too: it
 is not a species. An atom-map number (`[CH3:1]`) is accepted. A bracket atom's
-isotope (0 to 65535) and charge (-128 to 127) must fit what RDKit stores; RDKit
+isotope (1 to 65535) and charge (-128 to 127) must fit what RDKit stores; RDKit
 would otherwise wrap `[70000C]` to a different isotope and `[C+300]` to a
-different charge.
+different charge. An isotope written as zero (`[0C]`, `C[0H]`) is refused,
+because RDKit reads it as no isotope and the atom would be sent unlabelled.
+
+The SMILES that is sent must be the molecule the text states. RDKit's default
+reading deletes some bracket hydrogens, and their charge, before it checks the
+structure, so `C[H+]`, `C[H--]`, `C[#1--]`, `C[HH9]`, `C([#1H9])O` and `[H]=C`
+would be sent as `C` or `CO`, and `[Na+].C[H--]` with the charge +1 where the
+text states -1. Two charged hydrogens whose charges cancel (`C([H+2])[H-2]`)
+would be sent as `C` too. The adapter reads the text with every hydrogen atom
+kept as written and reads the SMILES it would send the way TCKDB does, adds
+every hydrogen as an atom to both, and refuses the species when the
+(element, formal charge, isotope) of their atoms are not the same multiset, or
+when the text cannot be read with its hydrogens kept. The comparison is per
+atom, so charges that cancel across two atoms are caught. The message names the
+species and the row, comment or block, states the formula and charge of both
+readings (and, when those agree, the atoms whose charge or isotope differs),
+and ends "The species is not sent."; it does not say which value to write. The
+check compares atoms, charges, isotopes and hydrogen counts, not bond orders
+(`[H]->[Fe]` and `[Fe]<-[H]` are accepted and sent as `[FeH]`). Unpaired
+electrons are not compared: the multiplicity is stated separately and checked
+against the electron count. An RMG dictionary block is checked the same way
+(the built molecule against the SMILES written for it), and an atom line with
+`i0` is refused like `[0C]`. Text that states the atoms RDKit sends (`[H]O[H]`,
+`[H][H]`, `[H+]`, `C[H-]`, `C[2H+]`, `[OH-]`) is accepted and sent as before.
 
 A species-map row has four cells. A non-empty cell after the fourth is refused,
 and the message names the row and the cell position; trailing empty cells

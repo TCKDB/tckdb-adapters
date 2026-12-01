@@ -3,6 +3,54 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.19
+
+The adapter refuses a species when the SMILES it would send is not the molecule the text states. No
+accepted payload changes: every text accepted by 0.7.18 and still accepted is sent as the same
+SMILES, charge and multiplicity, and no idempotency key changes. A species that 0.7.18 sent as another
+molecule is now refused, and a re-import of a file that holds one stops at the identity report.
+
+What 0.7.18 sent, found by running it. RDKit's default reading deletes some bracket hydrogen atoms,
+and their charge, before it checks the structure:
+
+- `C[H+]`, `C[H--]`, `C[H-2]`, `C[#1--]` and `C[H+:1]` were sent as `C` with charge 0.
+- `C[HH9]` and `C[HH1]` were sent as `C`, `C([#1H9])O` as `CO` and `[H]=C` as `C`.
+- `[Na+].C[H--]` was sent as `C.[Na+]` with charge +1, where the text states -1.
+- Charged hydrogens whose charges cancel were sent as the molecule without them: `C([H+2])[H-2]` and
+  `C([H++])[#1--]` as `C`, `S([H+2])([H--])` as `S`, and `S([H+:1])([H:1]).[Pt]([H-2])([#1+])` as
+  `S.[PtH2]`; an RMG CH4 block with `4 H u0 p0 c+2` and `5 H u0 p1 c-2` as smiles `C`, charge 0.
+- `[0C]` was sent as `[C]`: RDKit reads isotope 0 as unset (TCKDB's text check accepts `[0C]` too).
+- In an RMG dictionary block, a CH3 block with `5 H u0 p1 c-2 {1,S}` was sent as smiles `C` with charge
+  -2: the charge was read from the built molecule and the SMILES after the hydrogen was removed.
+- With a CSV charge cell of `1`, `C[H+]` was refused, but the message said the cell "disagrees with
+  the formal charge 0", which pointed at the cell and not at the SMILES.
+
+What is refused now: a SMILES, or an RMG block, whose atoms differ from those of the SMILES RDKit
+writes for it. Both are compared as the multiset of (element, formal charge, isotope) over all atoms
+with every hydrogen an atom (the text read with its hydrogens kept as written, the SMILES sent read
+as TCKDB reads it), per atom and not in total, so charges that cancel across two atoms are caught; a
+SMILES RDKit cannot read with its hydrogens kept; a bracket isotope written as zero (`[0C]`,
+`[0CH4]`, `C[0H]`, `[00C]`); and an RMG atom line with `i0`. The check is in `_read_smiles`, which
+every SMILES passes (species-map rows with or without a multiplicity, comments and the bath-gas
+table), and in the dictionary reader. It runs before the CSV charge is compared, so the message for
+`C[H+]` with a charge cell is the same as without one. It names the species and the row, comment or
+block, states the formula and charge the text states and those of RDKit's reading (and, when those
+agree, the atoms whose charge or isotope differs), and ends "The species is not sent." It does not
+print a SMILES to use. The check compares atoms, charges, isotopes and hydrogen counts, not bond
+orders: `[H]->[Fe]` and `[Fe]<-[H]` are accepted and sent as `[FeH]`, as in 0.7.18. Unpaired
+electrons are not compared (on a metal they depend on where a hydrogen is written: `[H][Fe+]` and
+`[FeH+]`); the multiplicity is stated separately and checked against the electron count. `C[H-]`,
+`C[2H-]`, `C[2H+]`, `[H]O[H]`, `[H][H]`, `[H+]`, `[OH-]`, `[NH4+]` and the other texts that state the
+atoms RDKit sends are accepted and sent as before. TCKDB's own text check is mirrored by `species_smiles.py` and the identity
+key and is unchanged: it still accepts `C[H+]` and `[0C]`, so these refusals are the adapter's.
+
+Compared at 0.7.18 and 0.7.19 over 974 SMILES strings (every string in the identity tests plus the
+list above) at three multiplicities, 2,922 results: 2,884 are identical (same SMILES, charge and
+multiplicity, or refused both times) and the other 38 are the refusals named here (19 strings). A
+fuzz of 12,000 strings with up to three bracket hydrogens each, checked against a graph isomorphism
+of the atoms with their charges and isotopes, found no accepted string whose atoms, charges, isotopes or hydrogen counts differ (bond orders were
+not compared).
+
 ## 0.7.18
 
 Four parts of the parser stop reading a file in a way it does not state. Each statement below about
