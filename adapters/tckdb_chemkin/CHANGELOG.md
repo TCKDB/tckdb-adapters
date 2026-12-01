@@ -6,13 +6,28 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 ## 0.7.21
 
 Seven leftovers of the mechanism parser. Four of them refuse input that 0.7.20 accepted without saying
-what it dropped or guessed (more than one form of a rate, unit words, repeated sections, a SPECIES
-line with `END`); two read input that 0.7.20 refused (the thermo card of an ion, a line of `#` between
-cards), and one changes the text of a message. A mechanism that is accepted by both versions parses to
-the same species, thermo and reactions, so its payloads and idempotency keys do not change, except
-that 0.7.20 declared species named `SPECIES` or `END` where a name list shared a line with the keyword
-or with `END`. A mechanism with a rule line in its THERMO section gains a warning in the payload
-warnings.
+what it dropped or guessed; two read input that 0.7.20 refused (the thermo card of an ion, a line of
+rule characters between cards), and one changes the text of a message.
+
+Newly refused, completely:
+
+- a reaction with `HIGH` (it was sent as a Lindemann rate with the wrong low-pressure limit), and a
+  reaction with `LOW`, `TROE` or `SRI` and no `(+M)` or `(+species)` (the lines were dropped);
+- a reaction with two of `PLOG`, a Chebyshev group and `LOW`, a repeated `LOW`, `TROE` or `SRI`, `TROE`
+  with `SRI`, `TROE` or `SRI` without `LOW`, `PLOG` or a Chebyshev group with a plain `+M`, and `PLOG`
+  with `(+M)`;
+- on the `REACTIONS` line, a second energy word, a second quantity word and any word that is not one of
+  the exact words listed below (so `CAL/MOLECULE`, `KJOULES/KMOL`, `KCALORIES`, `JOULE` and `MOLECS`
+  are refused), and a units line after a bare `REACTIONS`;
+- a second `ELEMENTS`, `SPECIES` or `REACTIONS` section;
+- text after an `END` that shares its line with other words in a SPECIES or ELEMENTS section, on that
+  line and on the lines up to the next section keyword, including an `END` line.
+
+A mechanism that both versions accept parses to the same species, thermo and reactions, so its payloads
+and idempotency keys do not change, with two exceptions: 0.7.20 declared species named `SPECIES` or `END`
+where a name list shared a line with the keyword or with `END`, and a mechanism with a rule line in its
+THERMO section gains a warning in the payload warnings. A one-line `ELEMENTS H C O N END` followed by
+`SPECIES` is read as before.
 
 What 0.7.20 did, found by running it:
 
@@ -27,7 +42,7 @@ What 0.7.20 did, found by running it:
   Lindemann rate with the wrong `k0`. `(+M)` with `PLOG` and no `LOW` was refused later with "has no LOW/
   block".
 - `2 X++B` with `X+` undeclared reported `not declared: '2 X+'`, the coefficient inside the name.
-- A line of `#` between thermo cards made the whole file unreadable.
+- A line of `#` between thermo cards, with no `!` comment above it, made the whole file unreadable.
 - `REACTIONS CAL/MOLE MOLE` gave the energy units `MOLE` and failed during normalisation without a line.
   Two energy words let the last win, and a units line after a bare `REACTIONS` was read as the header.
 - With two SPECIES or two REACTIONS sections only the last was kept.
@@ -49,27 +64,42 @@ What 0.7.21 does:
   `TROE` with `SRI`; `TROE` or `SRI` without `LOW`; `LOW`, `TROE` or `SRI` without `(+M)` or
   `(+species)`; `PLOG` or a Chebyshev group with a plain `+M`; or `PLOG` with `(+M)`. A `(+M)` reaction
   with a Chebyshev group, with `LOW` and `TROE`, or with `LOW` and `SRI` is read as before.
-- The no-reading message names an undeclared species by the species read from the term, without its
-  coefficient (`not declared: 'X+'`), and as written when the term cannot be read. No side is accepted
-  or refused differently.
+- The no-reading message names an undeclared species as written, without a coefficient that a blank
+  separates from it (`2 X+` is `X+`; `2X+` and `13C4H6` keep their digits), and the "two in a row after"
+  fragment names the item the same way. No side is accepted or refused differently.
 - A line made only of `#`, `-`, `=`, `*`, `~` and `_` (and blanks and tabs) is skipped where a card's
   first line is expected: before the first card, between cards, after the last card and among the
-  leading rows before the default temperatures. It is never a continuation of a comment and is refused
-  inside a card. A note, after the one about wrapped comments, lists the lines (at most ten): `Thermo
-  section: 1 line made only of the characters # - = * ~ _ was skipped where a card's first line
-  belongs (line 3)`. It is in the parse warnings and so in the payload warnings.
-- The unit words are read from the `REACTIONS` line only: `MOL`, `MOLE`, `MOLES`, `MOLEC`, `MOLECULE`,
-  `MOLECULES`, the energy units the adapter converts and any word that starts with CHEMKIN's four
-  characters `CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV` or `EVOL` (stored as `CAL/MOLE`, `KCAL/MOLE`,
-  `JOULES/MOLE`, `KJOULES/MOLE`, `KELVINS` or `EVOLTS`; a word the adapter converts is stored as
-  written). A second word of a kind and a word that is neither are refused naming the line, when the
-  file is parsed (an unknown word used to surface when the mechanism was normalised, after the structure
-  report). A units line after a bare `REACTIONS` is an auxiliary line before any reaction.
+  leading rows before the default temperatures. Newly accepted: such a line after a card, after a blank
+  line or before the first card. A rule line that directly follows a `!` comment or a line skipped as
+  its continuation stays part of that chain, as in 0.7.20: it is counted in the note about wrapped
+  comments (`! c`, `=====`, `wraps here` between cards parses as before, with both lines in that note).
+  A rule line elsewhere starts no chain, so the line after it is read as before, and it is refused
+  inside a card. Nothing that 0.7.20 accepted is refused. A note, after the one about wrapped comments,
+  lists the lines skipped by the rule (at most ten): `Thermo section: 1 line made only of the characters
+  # - = * ~ _ was skipped where a card's first line belongs (line 3)`. It is in the parse warnings and
+  so in the payload warnings.
+- The unit words are read from the `REACTIONS` line only, and only these exact words, in either case.
+  Quantity: `MOL`, `MOLE`, `MOLES` (moles) and `MOLEC`, `MOLECULE`, `MOLECULES` (molecules). Energy: the
+  words the adapter converted before (`CAL/MOLE`, `CAL/MOL`, `KCAL/MOLE`, `KCAL/MOL`, `JOULES/MOLE`,
+  `JOULES/MOL`, `JOUL/MOLE`, `KJOULES/MOLE`, `KJOULES/MOL`, `KJOU/MOLE`, `KELVIN`, `KELVINS`, `EVOLTS`,
+  `EVOLT`, stored as written) and CHEMKIN's four-character forms `CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV`
+  and `EVOL` (stored as `CAL/MOLE`, `KCAL/MOLE`, `JOULES/MOLE`, `KJOULES/MOLE`, `KELVINS` and `EVOLTS`).
+  A word that only starts like one of these is refused. The line may hold one word of each kind, in either
+  order; a kind it does not state keeps its default. A second word of a kind and any other word are
+  refused naming the line, when the file is parsed (an unknown word used to surface when the mechanism
+  was normalised, after the structure report). A units line after a bare `REACTIONS` is an auxiliary line
+  before any reaction.
+- A composition count that ends in a point at the edge of its five columns (`E -1.0`) and spills a digit
+  into the next field is reported with a hint that the count of the field before may have run past its
+  columns. What is accepted does not change.
 - A second ELEMENTS, SPECIES or REACTIONS section is refused (`Line 4: a second SPECIES section (the first
   starts on line 1); tckdb-chemkin reads one SPECIES section`). Several THERMO sections are still merged.
 - The names of a SPECIES section are read from the section body, not the raw line, and in SPECIES and
   ELEMENTS a whole-word `END` anywhere on a line closes the section (`SPECIES H2 O2 END`, `ELEMENTS H O
-  END`). Text after `END` on the line is refused. A comment on the line still attaches to a single name.
+  END`). Text after `END` on the line is refused, and so is any text between an `END` that shares its
+  line with other words and the next section keyword (blank lines and comments may stand there); an
+  `END` alone on its line closes the section as before. A comment on the line still attaches to a
+  single name.
 
 ## 0.7.20
 

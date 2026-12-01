@@ -307,9 +307,10 @@ The unit words are read from the `REACTIONS` line itself and from nowhere else. 
 `MOLE` or `MOLES` (concentrations in moles), `MOLEC`, `MOLECULE` or `MOLECULES` (in molecules), or an
 energy word: one of the units the adapter converts (`CAL/MOLE`, `CAL/MOL`, `KCAL/MOLE`, `KCAL/MOL`,
 `JOULES/MOLE`, `JOULES/MOL`, `JOUL/MOLE`, `KJOULES/MOLE`, `KJOULES/MOL`, `KJOU/MOLE`, `KELVIN`,
-`KELVINS`, `EVOLT`, `EVOLTS`) or any word that starts with `CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV` or
-`EVOL`, the four characters CHEMKIN reads (stored as `CAL/MOLE`, `KCAL/MOLE`, `JOULES/MOLE`,
-`KJOULES/MOLE`, `KELVINS` or `EVOLTS`). The line may hold one word of each kind, in either order; a
+`KELVINS`, `EVOLT`, `EVOLTS`, in either case) or one of the four-character forms CHEMKIN reads, exactly
+`CAL/`, `KCAL`, `JOUL`, `KJOU`, `KELV` or `EVOL` (stored as `CAL/MOLE`, `KCAL/MOLE`, `JOULES/MOLE`,
+`KJOULES/MOLE`, `KELVINS` or `EVOLTS`). A word that only starts like one of them (`CAL/MOLECULE`,
+`KJOULES/KMOL`, `KCALORIES`) is refused. The line may hold one word of each kind, in either order; a
 kind it does not state keeps its default (`CAL/MOLE`, `MOLES`). A second word of a kind or a word that
 is none of these is refused with the line. A line after a bare `REACTIONS` is not read as units: it is
 an auxiliary line before any reaction.
@@ -318,7 +319,9 @@ A second `ELEMENTS`, `SPECIES` or `REACTIONS` section is refused, naming its lin
 (CHEMKIN concatenates them, and only the last was kept); several `THERMO` sections are merged. In a
 `SPECIES` or `ELEMENTS` section a whole-word `END` anywhere on a line closes the section (`SPECIES H2 O2
 END`, `ELEMENTS H O END`), the names are read from what follows the keyword and a text after `END` on
-the line is refused.
+the line is refused. After such an `END` (one that shares its line with other words) only blank lines
+and comments may stand before the next section keyword; any other line, an `END` line included, is
+refused. An `END` alone on its line closes the section as before.
 
 A NASA-7 thermo card is four lines, read field by field. Its name is the first token of columns 1 to
 24. RMG's and Arkane's writer moves the other fields of the first line to the right when the name is
@@ -388,11 +391,13 @@ have a card's shape (ending in ` 1`, holding `&`, or digits and letters in colum
 an element).
 
 A line made only of the characters `#`, `-`, `=`, `*`, `~` and `_` (and blanks or tabs), such as a
-row of `#` drawn between cards, is skipped in the same places, whatever the line above it holds. It is
-never read as the continuation of a comment, so it does not extend a chain of them, and inside a card
-it is refused as any other line. A line with any other character (`#### 1`, `+++`, `#a`) is refused as
+row of `#` drawn between cards, is skipped in the same places. One that directly follows a `!` comment or
+a line skipped as its continuation is part of that chain and is counted in the note about wrapped
+comments, as it always was. Any other (after a card, after a blank line, before the first card) is
+skipped by this rule, starts no chain, so the line after it is read as before, and inside a card it is
+refused as any other line. A line with any other character (`#### 1`, `+++`, `#a`) is refused as
 before. A second note, appended after the one about wrapped comments and in the same places, lists the
-skipped lines (at most ten numbers).
+lines skipped by this rule (at most ten numbers).
 
 ## Species TCKDB stores as one
 
