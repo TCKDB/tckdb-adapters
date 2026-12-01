@@ -433,3 +433,159 @@ def test_a_mechanism_without_coefficients_sends_one_participant_per_term(built):
     ]
     got = [(_smiles(p["reaction"]["reactants"]), _smiles(p["reaction"]["products"])) for p in built.kinetics]
     assert got == [([canon(s) for s in r], [canon(s) for s in q]) for r, q in expected]
+
+
+# --- CHEMKIN names that TCKDB stores as one species -----------------------------------------------------------
+
+
+def _named(csv_rows, species, body="", allow_pseudo=False):
+    """Build payloads for a mechanism whose names map to the given CSV rows (``name,smiles,charge,multiplicity``)."""
+    text = f"SPECIES\n{species}\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    csv_map = parse_species_map_csv("name,smiles,charge,multiplicity\n" + csv_rows)
+    resolver = IdentityResolver(csv_map=csv_map, allow_pseudo=allow_pseudo)
+    return build_all_payloads(parse_mechanism(text), resolver, ImportConfig())
+
+
+def _one_species(built):
+    return [w for w in built.warnings if "as one species" in w]
+
+
+def test_two_names_for_one_radical_are_reported_by_label():
+    built = _named("A,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\n", "A B")
+    (warning,) = _one_species(built)
+    assert f"'A' drawn as {canon('C=C(C)[O]')}" in warning
+    assert f"'B' drawn as {canon('[CH2]C(C)=O')}" in warning
+    assert "charge 0" in warning and "multiplicity 2" in warning
+    assert "InChI=1/C3H5O/c1-3(2)4/h1H2,2H3" in warning
+    assert "DUPLICATE" not in warning
+    assert warning.isascii()
+
+
+def test_two_names_with_one_smiles_are_reported():
+    built = _named("A,CCO,0,1\nB,OCC,0,1\n", "A B")
+    (warning,) = _one_species(built)
+    assert "'A'" in warning and "'B'" in warning
+    assert warning.count(f"drawn as {canon('CCO')}") == 2
+    assert "multiplicity 1" in warning
+
+
+def test_each_group_is_one_warning_and_names_all_its_labels():
+    rows = "A,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\nC,[CH2]C=C,0,2\nD,C=C[CH2],0,2\nE,CC=O,0,1\nF,[O][O],0,3\n"
+    warnings = _one_species(_named(rows, "A B C D E F"))
+    assert len(warnings) == 2
+    assert "'A'" in warnings[0] and "'B'" in warnings[0] and "'C'" not in warnings[0]
+    assert "'C'" in warnings[1] and "'D'" in warnings[1]
+    assert not any("'E'" in w or "'F'" in w for w in warnings)
+
+
+def test_a_label_is_echoed_in_ascii():
+    label = "A\u00e9"
+    built = _named(f"{label},C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\n", f"{label} B")
+    (warning,) = _one_species(built)
+    assert warning.isascii()
+    assert ascii(label) in warning
+
+
+# Guards: these hold before and after the change.
+
+
+def test_payload_bodies_keep_each_drawing():
+    built = _named("A,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\n", "A B", "A=>B  1.0E+10 0.0 0.0\n")
+    (p,) = built.kinetics
+    assert _smiles(p["reaction"]["reactants"]) == [canon("C=C(C)[O]")]
+    assert _smiles(p["reaction"]["products"]) == [canon("[CH2]C(C)=O")]
+
+
+def test_triplet_and_singlet_are_not_reported():
+    assert _one_species(_named("S,[CH2],0,1\nT,[CH2],0,3\n", "S T")) == []
+
+
+def test_tautomers_are_not_reported():
+    assert _one_species(_named("A,CC=O,0,1\nB,C=CO,0,1\n", "A B")) == []
+
+
+def test_charge_keeps_species_apart():
+    assert _one_species(_named("A,[CH2-]C=C,-1,1\nB,C=C[CH2+],1,1\n", "A B")) == []
+
+
+def test_pseudo_species_are_not_reported():
+    built = _named("", "A B", allow_pseudo=True)
+    assert _one_species(built) == []
+
+
+def test_a_pseudo_species_whose_label_is_a_smiles_is_not_reported_beside_that_molecule():
+    """The pseudo label ``CO`` parses as methanol; TCKDB reads no structure from a pseudo species."""
+    built = _named("M,CO,0,1\n", "M CO OC", allow_pseudo=True)
+    assert _one_species(built) == []
+
+
+def test_duplicate_lines_naming_two_drawings_stay_two_payloads():
+    rows = "A,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\nH,[H],0,2\nX,CC(C)=O,0,1\n"
+    body = "A+H=>X  1.0E+10 0.0 0.0\nDUP\nB+H=>X  2.0E+10 0.0 0.0\nDUP\n"
+    built = _named(rows, "A B H X", body)
+    assert len(built.kinetics) == 2
+
+
+# --- the wording when the names are not one entry -------------------------------------------------------------
+
+_FILED_TOGETHER = "TCKDB files the thermo and transport records of these names on that species"
+
+
+def test_a_resonance_pair_keeps_the_filed_together_wording():
+    (warning,) = _one_species(_named("A,C=C(C)[O],0,2\nB,[CH2]C(C)=O,0,2\n", "A B"))
+    assert _FILED_TOGETHER in warning
+    assert "separate entries" not in warning
+
+
+def test_identical_drawings_with_isotopes_or_stereo_keep_the_filed_together_wording():
+    for smiles in ("[2H]C", "C/C=C/C"):
+        (warning,) = _one_species(_named(f"A,{smiles},0,1\nB,{smiles},0,1\n", "A B"))
+        assert _FILED_TOGETHER in warning
+        assert "separate entries" not in warning
+
+
+def test_a_cis_and_a_trans_name_are_separate_entries_of_one_species():
+    built = _named("A,C/C=C/C,0,1\nB,C/C=C\\C,0,1\n", "A B")
+    (warning,) = _one_species(built)
+    cis, trans = canon("C/C=C/C"), canon("C/C=C\\C")
+    assert f"'A' drawn as {cis}" in warning
+    assert f"'B' drawn as {trans}" in warning
+    assert "differ in stereo or isotopes" in warning
+    assert "TCKDB keeps those as separate entries of one species" in warning
+    assert "'A' alone" in warning and "'B' alone" in warning
+    assert _FILED_TOGETHER not in warning
+    assert "\\\\" not in warning
+
+
+def test_a_hydrogen_and_a_deuterium_name_are_separate_entries_of_one_species():
+    (warning,) = _one_species(_named("A,C,0,1\nB,[2H]C,0,1\n", "A B"))
+    assert "differ in stereo or isotopes" in warning
+    assert "TCKDB keeps those as separate entries of one species" in warning
+    assert _FILED_TOGETHER not in warning
+
+
+def test_a_mixed_group_is_worded_by_entry():
+    rows = "A,C/C=C/C,0,1\nB,C/C=C/C,0,1\nC,C/C=C\\C,0,1\n"
+    (warning,) = _one_species(_named(rows, "A B C"))
+    assert "'A' and 'B' together" in warning
+    assert "'C' alone" in warning
+    assert "2 entries" in warning
+    assert _FILED_TOGETHER not in warning
+
+
+def test_a_drawing_that_states_stereo_beside_one_that_does_not_may_be_separate_entries():
+    (warning,) = _one_species(_named("A,CC=CC,0,1\nB,C/C=C/C,0,1\n", "A B"))
+    assert "may keep them as separate entries" in warning
+    assert "do not show whether they are one entry" in warning
+    assert "differ in stereo or isotopes" not in warning
+    assert _FILED_TOGETHER not in warning
+
+
+def test_a_backslash_in_a_drawing_is_not_doubled_and_non_ascii_is_escaped():
+    label = "A" + chr(233)
+    built = _named(f"{label},C/C=C\\C,0,1\nB,C/C=C\\C,0,1\n", f"{label} B")
+    (warning,) = _one_species(built)
+    assert "drawn as C/C=C\\C" in warning
+    assert "C\\\\C" not in warning
+    assert warning.isascii()
+    assert ascii(label) in warning
