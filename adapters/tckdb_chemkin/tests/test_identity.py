@@ -1593,6 +1593,15 @@ def test_bonds_listed_the_way_rmg_writes_them_are_accepted():
         assert resolved.smiles == canon(smiles)
 
 
+def test_an_ordinary_rmg_species_still_passes_the_hydrogen_bond_check():
+    # The adjacency-list path shares the check; its hydrogens are atoms joined by single bonds.
+    h_atom = "1 H u1 p0 c0\n"
+    h2 = "1 H u0 p0 c0 {2,S}\n2 H u0 p0 c0 {1,S}\n"
+    for atoms, smiles in ((_CH4_ATOMS, "C"), (_CH3_ATOMS, "[CH3]"), (_ethene("D", "D"), "C=C"), (h_atom, "[H]"), (h2, "[H][H]")):
+        resolved = parse_species_dictionary(_adjlist("OK(1)", atoms))["OK(1)"]
+        assert resolved.smiles == canon(smiles)
+
+
 # === a wildcard atom is not a species ========================================================
 
 
@@ -2606,12 +2615,36 @@ def test_text_that_states_what_rdkit_reads_is_accepted_and_sends_the_same_smiles
     assert _states_what_is_sent(smiles, resolved.smiles)
 
 
-@pytest.mark.parametrize("smiles", ["[H]->[Fe]", "[Fe]<-[H]"])
-def test_bond_orders_are_not_part_of_the_comparison(smiles):
-    # The check compares atoms, charges, isotopes and hydrogen counts. RDKit writes a dative bond to a hydrogen
-    # as a covalent one, and that is not noticed.
+@pytest.mark.parametrize(
+    "smiles, kind, partner, multiplicity",
+    [
+        ("[H]->[Fe]", "dative", "Fe", 2),
+        ("[Fe]<-[H]", "dative", "Fe", 2),
+        ("[H]->[Fe]<-[H]", "dative", "Fe", 1),
+        ("[H]:[Fe]", "aromatic", "Fe", 2),
+        ("[H]->O", "dative", "O", 1),
+    ],
+)
+def test_a_dative_bond_to_a_folded_hydrogen_is_refused(smiles, kind, partner, multiplicity):
+    # RDKit writes a neutral, unlabelled hydrogen of one bond as a hydrogen count, so the bond type is lost.
+    with pytest.raises(ValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=multiplicity)
+    msg = str(exc.value)
+    assert msg == (
+        f"Species 'X': SMILES {ascii(smiles)} states {'an' if kind[0] in 'aeiou' else 'a'} {kind} bond between H and {partner}, and "
+        f"RDKit reads it as a single bond between H and {partner} (it writes the hydrogen as a hydrogen count), "
+        "so the SMILES sent would not state the bond the text states. The species is not sent."
+    )
+    assert msg.isascii() and not _ADVICE.search(msg.lower())
+
+
+@pytest.mark.parametrize("smiles", ["[2H]->[Fe]", "C[H]->[Fe]", "[H-]->[Fe+]", "[H][H]->[Fe]"])
+def test_a_dative_bond_to_a_kept_hydrogen_is_accepted(smiles):
+    # RDKit keeps these hydrogens as atoms (an isotope, a second bond, a charge, a bond to another hydrogen), so
+    # the bond it sends is the bond stated.
     resolved = _first_accepted(smiles)
-    assert resolved is not None and resolved.smiles == "[FeH]"
+    assert resolved is not None
+    assert resolved.smiles == Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
 
 
 def test_cancelling_charges_on_removed_hydrogens_name_the_atoms_that_differ():
