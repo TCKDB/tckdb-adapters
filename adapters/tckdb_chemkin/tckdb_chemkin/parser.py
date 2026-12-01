@@ -1051,10 +1051,12 @@ def _parse_thermo_block(
     to ``notes`` when it is given.
 
     A line made only of the characters ``# - = * ~ _``, blanks and tabs (a rule drawn between the
-    cards) is skipped in the same places, whatever the line before it holds. It is never counted as
-    a continuation of a comment, so it does not extend a chain of them, and inside a card (between
-    its lines 1 and 4) it is refused as any other line. The rule lines are listed in a note of their
-    own, appended after the note about the wrapped comments.
+    cards) is skipped in the same places. One that directly follows a comment line or a skipped
+    continuation is part of that chain and is counted in the note about wrapped comments, as it
+    always was. Any other (after a card, after a blank line, before the first card) is skipped by
+    this rule, starts no chain, so the line after it is read as before, and is listed in a note of its
+    own, appended after the note about the wrapped comments. Inside a card (between its lines 1 and 4)
+    a rule line is refused as any other line.
     """
     rows = [(no, text) for no, text in body if text.strip()]
     skipped: list[int] = []
@@ -1065,22 +1067,24 @@ def _parse_thermo_block(
         """Remove the rows at ``position`` that are a rule line or continue a comment (see the docstring above)."""
         while position < len(rows):
             no, text = rows[position]
-            if _is_rule_line(text):
-                # Never added to ``skipped_set``: a rule line does not extend a comment's continuation chain.
-                ruled.append(no)
-                del rows[position]
-                continue
             before = no - 1
-            if (
+            if not (
                 before == header_no
                 or no in commented
                 or not (before in commented or before in skipped_set)
                 or _could_be_a_card_line(text)
             ):
-                return
-            skipped.append(no)
-            skipped_set.add(no)
-            del rows[position]
+                skipped.append(no)
+                skipped_set.add(no)
+                del rows[position]
+                continue
+            if _is_rule_line(text):
+                # A rule line that does not directly follow a comment or one of its continuations (those are
+                # skipped above, as they always were). It is never added to ``skipped_set``, so it starts no chain.
+                ruled.append(no)
+                del rows[position]
+                continue
+            return
 
     default_common: float | None = None
     found_default = False

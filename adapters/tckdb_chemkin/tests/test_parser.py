@@ -3707,24 +3707,45 @@ def test_rule_lines_in_a_mechanism_reach_the_parse_warnings():
     assert list(mech.thermo) == ["He"] and mech.parse_warnings == [_rule_note(6)]
 
 
-def test_the_rule_note_follows_the_wrap_note_and_each_is_its_own_note():
-    thermo, notes = _read_ruled("! He from the tables,", "fitted over a wide range", "####", *_HE_CARD)
+@pytest.mark.parametrize(
+    "lines, wrapped",
+    [
+        # A rule line that directly follows a comment, or a line skipped as its continuation, is
+        # part of that chain and is counted in the wrap note, as it was before rule lines were read.
+        (["! He from the tables,", "fitted over a wide range", "####"], (4, 5)),
+        (["! c", "####", "prose follows here"], (4, 5)),
+        (["! c", "=====", "wraps here"], (4, 5)),
+        (["! heading", "####"], (4,)),
+        (["! heading", "====", "----", "~~~~"], (4, 5, 6)),
+    ],
+)
+def test_a_rule_line_in_a_chain_of_wrapped_comment_lines_belongs_to_the_chain(lines, wrapped):
+    thermo, notes = _read_ruled(*lines, *_HE_CARD)
     assert list(thermo) == ["He"]
-    assert notes == [_wrap_note(4), _rule_note(5)]
+    assert notes == [_wrap_note(*wrapped)]
 
 
-def test_a_rule_line_does_not_extend_a_comment_continuation_chain():
+def test_a_rule_line_after_a_card_line_that_ends_in_a_comment_is_a_continuation_too():
+    commented = (*_HE_CARD[:3], _HE_CARD[3] + " ! x")
+    thermo, notes = _read_ruled(*commented, "####", _first_line(name="Ar"), *_coefficient_lines())
+    assert list(thermo) == ["He", "Ar"] and notes == [_wrap_note(7)]
+
+
+def test_a_rule_line_after_a_blank_line_or_a_card_is_skipped_by_the_rule_and_starts_no_chain():
+    thermo, notes = _read_ruled("! c", "", "####", *_HE_CARD)
+    assert list(thermo) == ["He"] and notes == [_rule_note(5)]
     from tckdb_chemkin.parser import ChemkinParseError
 
+    # The line after the rule line is not a continuation of anything: it is refused as a first line.
     with pytest.raises(ChemkinParseError) as exc:
-        parse_thermo_file(_thermo_text("! c", "####", "prose follows here", *_HE_CARD))
-    message = str(exc.value)
-    assert message.startswith("Thermo section line 5: ") and "is not the first line of a NASA-7 card" in message
+        parse_thermo_file(_thermo_text(*_HE_CARD, "####", "prose here", _first_line(name="Ar"), *_coefficient_lines()))
+    assert str(exc.value).startswith("Thermo section line 8: ")
 
 
-def test_a_rule_line_after_a_comment_is_a_rule_line_and_not_a_wrapped_comment():
-    thermo, notes = _read_ruled("! heading", "####", *_HE_CARD)
-    assert list(thermo) == ["He"] and notes == [_rule_note(4)]
+def test_the_rule_note_follows_the_wrap_note_and_each_is_its_own_note():
+    thermo, notes = _read_ruled("! heading", "", "####", *_HE_CARD, "====", "! next", "wrapped")
+    assert list(thermo) == ["He"]
+    assert notes == [_wrap_note(12), _rule_note(5, 10)]
 
 
 def test_more_than_ten_rule_lines_are_listed_as_ten_and_a_count():
