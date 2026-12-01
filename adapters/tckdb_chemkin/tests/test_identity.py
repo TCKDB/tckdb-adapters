@@ -1412,6 +1412,29 @@ def test_the_labels_in_use_are_the_mechanism_names_the_species_map_does_not_map(
     assert identity.dictionary_labels_in_use(mech, mapped) == names - {"A", "B"}
 
 
+def test_the_resolver_seeds_a_name_used_only_in_a_reaction_of_a_mechanism_built_by_hand():
+    # The parser refuses such a mechanism; the resolver is a public entry and takes any Mechanism.
+    from tckdb_chemkin.ast import Mechanism, Reaction
+
+    rxn = Reaction(
+        reactants=[(1, "A"), (1, "D")], products=[(1, "B")], reversible=True, a=1.0, n=0.0, ea=0.0,
+        is_falloff=True, falloff_collider="F",
+    )
+    rxn.efficiencies["E"] = 2.0
+    mech = Mechanism(species=[SpeciesDecl(name="A"), SpeciesDecl(name="B")], reactions=[rxn])
+    assert identity._reaction_species_names(mech) == {"A", "D", "B", "E", "F"}
+    csv_map = parse_species_map_csv(
+        "A,[H],0,2\nB,[H][H],0,1\nD,O,0,1\nE,[Ar],0,1\nF,[He],0,1\n"
+    )
+    resolved = IdentityResolver(csv_map=csv_map).resolve_mechanism(mech)
+    assert set(resolved) == {"A", "B", "D", "E", "F"}
+    assert resolved["F"].smiles == "[He]" and resolved["D"].source == "csv"
+    # Without a row for a reaction-only name it is reported as unmapped, as a declared name is.
+    with pytest.raises(identity.IdentityResolutionError) as exc:
+        IdentityResolver(csv_map=parse_species_map_csv("A,[H],0,2\nB,[H][H],0,1\n")).resolve_mechanism(mech)
+    assert set(exc.value.unmapped) == {"D", "E", "F"}
+
+
 def test_a_malformed_block_for_a_name_the_species_map_maps_is_no_problem():
     mech = parse_mechanism("SPECIES\nO2(1)\nEND\n")
     csv_map = parse_species_map_csv("O2(1),O=O,0,3\n")
