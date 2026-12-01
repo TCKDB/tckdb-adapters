@@ -1235,24 +1235,83 @@ _DECLARED, _AMBIGUOUS, _UNDECLARED = 0, 1, 2
 
 
 def _no_reading_error(side: str, declared: frozenset[str]) -> _TermError:
-    """The side has a ``+`` with no name beside it and no reading of it uses only declared species."""
+    """The side has a ``+`` with no name beside it and no reading of it uses only declared species.
+
+    The message says what is wrong, reading the side with the declared names that contain a ``+``
+    taken whole (longest first), so that it never names a fragment of a declared ion. A name that
+    is not declared is named as written, with the ``+`` that touches it when that ``+`` has no name
+    after it (``X++B`` has the undeclared name ``X+``); a ``+`` with nothing beside it is placed
+    (at the start or the end of the side, or two in a row after a name).
+    """
+    pieces = side.split("+")
+    count = len(pieces)
+    q = _max_plus_in_a_name(declared)
+
+    def declared_term(term: str) -> bool:
+        found = _candidate(term, declared, [])
+        return found is not None and found[0] in (_DECLARED, _AMBIGUOUS)
+
+    # items: (kind, text, glued): kind is "decl", "undecl" or "empty"; glued says that no blank
+    # follows the text before the next ``+``.
+    items: list[tuple[str, str, bool]] = []
+    i = 0
+    while i < count:
+        for j in range(min(count, i + q + 1), i + 1, -1):
+            term = "+".join(pieces[i:j]).strip()
+            if term and declared_term(term):
+                items.append(("decl", term, False))
+                i = j
+                break
+        else:
+            text = pieces[i].strip()
+            if not text:
+                items.append(("empty", "", False))
+            else:
+                glued = not pieces[i][-1:].isspace()
+                items.append(("decl" if declared_term(text) else "undecl", text, glued))
+            i += 1
     undeclared: list[str] = []
-    for piece in side.split("+"):
-        if not piece.strip():
-            continue
-        try:
-            _coeff, name = _split_term(piece.strip(), declared)
-        except _TermError:
-            continue
-        if name not in declared and name not in ("M", "m") and name not in undeclared:
-            undeclared.append(name)
-    listed = ""
+    recognised: list[str] = []
+    empties: list[str] = []
+    previous = ""
+    k = 0
+    # the index of the first piece of each item, to place an empty term
+    starts = []
+    position = 0
+    for kind, text, _glued in items:
+        starts.append(position)
+        position += text.count("+") + 1 if kind != "empty" else 1
+    while k < len(items):
+        kind, text, glued = items[k]
+        if kind == "empty":
+            if starts[k] == 0:
+                empties.append("at the start of the side")
+            elif starts[k] == count - 1:
+                empties.append("at the end of the side")
+            else:
+                empties.append(f"two in a row after {ascii(previous)}" if previous else "two in a row")
+        else:
+            previous = text
+            if glued and k + 1 < len(items) and items[k + 1][0] == "empty":
+                # `X++B`: the name is `X+`, written as it is, and it is not declared.
+                undeclared.append(text + "+")
+                previous = text + "+"
+                k += 1
+            elif kind == "undecl":
+                undeclared.append(text)
+            else:
+                recognised.append(text)
+        k += 1
+    parts = []
     if undeclared:
-        listed = " (not declared: " + ", ".join(ascii(name) for name in undeclared[:5]) + (", ..." if len(undeclared) > 5 else "") + ")"
+        parts.append("not declared: " + ", ".join(ascii(name) for name in undeclared[:5]) + (", ..." if len(undeclared) > 5 else ""))
+    if empties:
+        parts.append("a '+' with no name beside it " + ", ".join(empties[:5]))
+    if not parts:
+        parts.append("declared names recognised in it: " + (", ".join(ascii(name) for name in recognised[:5]) or "none"))
     return _TermError(
-        f"no reading of the side {ascii(side.strip())} uses only declared species{listed}, and it has a '+' "
-        "with no name beside it (at the start or the end of the side, or two in a row); a species whose name "
-        "ends in '+' must be declared in SPECIES"
+        f"no reading of the side {ascii(side.strip())} uses only declared species ({'; '.join(parts)}); "
+        "a species whose name ends in '+' must be declared in SPECIES"
     )
 
 

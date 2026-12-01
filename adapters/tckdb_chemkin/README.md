@@ -197,12 +197,17 @@ declared name (with or without a coefficient) or `M`, and a term may span at mos
 most plus-rich declared name has. With `CH` and `CH+` declared, `CH+ + O` and `CH++O` are `CH+` and
 `O`. A side that can be read in more than one way as declared species (`A++B` with `A`, `A+`, `B`
 and `+B` declared, or `A+B` with `A`, `B` and `A+B` declared) is refused, naming two readings, because
-the file does not say which is meant, and so is a side with a term that is itself ambiguous (`2 C+`
-with `C`, `C+` and `2C+` declared), whatever other readings exist. A side with no reading as declared
-species is read at every `+`
-as before, undeclared names included, except that a `+` with no name beside it (`CH+ + O` with `CH+`
-undeclared, a `+` at the start or the end of a side, two in a row) is refused and no longer dropped:
-a name that ends in `+` must be declared in SPECIES. A fall-off collider may end in `+`
+the file does not say which is meant, and so is a side when a full reading of it uses a term that is
+itself ambiguous (`2 C++B` with `C`, `C+`, `2C+`, `+B` and `B` declared); an ambiguous candidate that
+no full reading uses is ignored (`2 C+ + B` with `C`, `C+`, `2C` and `B` declared is 2 x `C+` + `B`).
+A side with no reading as declared species is read at every `+` as before, undeclared names included.
+If it has a `+` with no name beside it (`CH+ + O` with `CH+` undeclared, a `+` at the start or the end
+of a side, two in a row) it is refused and no longer dropped, with one exception: when exactly one
+reading keeps the declared names that contain a `+` whole and every other term is a single piece, that
+reading is used and the other terms are undeclared names, which go on to the identity stage like any
+undeclared species (`UNDECL + A+` and `A++X` with `A+` declared are `UNDECL` and `A+`, and `A+` and
+`X`). This assumes an undeclared name contains no `+`: a name that ends in `+` must be declared in
+SPECIES to be read as one name. A fall-off collider may end in `+`
 (`(+H3O+)`). The arrow is found first, so `A+=B`, `A+<=>B` and `A+=>B` all have `A+` on the left.
 
 A coefficient above 1 is sent as repeated participants, because a TCKDB participant has no

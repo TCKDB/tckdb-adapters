@@ -28,14 +28,23 @@ Species names that contain a `+` (ions):
   `B` and `A+B` declared): the line is refused with `Reaction section line N: the side 'A++B' can be
   read in more than one way as declared species (...)`. A candidate term that is itself ambiguous
   (`2 C+` with `C`, `C+` and `2C+` declared: 2 x `C+` or the species `2C+`) refuses the side with that
-  term's message, whatever other readings exist; it never loses to another reading (`2 C++B` is not
-  2 x `C` + `+B`). No reading: the side is read at every `+` as before, with the changes below. A
-  candidate term refused for a specific reason (`0.5A++B` with `A+` declared: a decimal coefficient)
-  reports that reason.
+  term's message when a full reading of the side uses it (`2 C++B` with `C`, `C+`, `2C+`, `+B` and
+  `B` declared is refused, not read as 2 x `C` + `+B`); a candidate that no full reading uses is
+  ignored (`2 C+ + B` with `C`, `C+`, `2C` and `B` declared is 2 x `C+` + `B`). No reading: the side
+  is read at every `+` as before, with the changes below. A candidate term refused for a specific
+  reason (`0.5A++B` with `A+` declared: a decimal coefficient) reports that reason.
+- When a side has a `+` beside a declared name that ends in `+`, no reading uses only declared
+  species, and exactly one reading keeps the declared names that contain a `+` whole with every other
+  term a single piece, that reading is used and its other terms are undeclared names, which go on to
+  the identity stage like any undeclared species (`UNDECL + A+` is `UNDECL` and `A+`, and `A++X` is
+  `A+` and `X`, with `A+` declared and the other names not). This assumes that an undeclared name
+  contains no `+`: an ion must be declared in SPECIES to be read as one name.
 - Now refused: a `+` with no name beside it (at the start or the end of a side, or two in a row)
   when the declared names give no reading, for example `AR+ + E => AR` with `AR+` undeclared, or
-  `X++B` with `A+` declared and `X` not; the message says that no reading of the side uses only
-  declared species and that a species whose name ends in `+` must be declared in SPECIES. These
+  `X++B` with `A+` declared and `X` not (and no single reading as in the previous item); the message
+  says that no reading of the side uses only declared species, names the undeclared name as written
+  (`'X+'`) or places the stray `+` (at the start or the end of the side, or two in a row after a
+  name), and says that a species whose name ends in `+` must be declared in SPECIES. These
   forms were dropped before (`AR + E => AR`), and the refusal also applies to a file that declares no
   ion at all: `A + + B`, `A + B +`, `+A + B`, `A++B`, and a `+` directly before `(+M)` or before the
   arrow (`A + B + => C`, `A + B +(+M) <=> C`) are refused where 0.7.17 read them as `A + B`.

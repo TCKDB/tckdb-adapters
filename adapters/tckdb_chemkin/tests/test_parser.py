@@ -2820,7 +2820,33 @@ def test_a_side_with_no_reading_as_declared_species_and_a_stray_plus_says_so_in_
     assert message.startswith("Reaction section line 5: no reading of the side 'X++B' uses only declared species")
     assert "a species whose name ends in '+' must be declared in SPECIES" in message
     assert message.isascii() and "\n" not in message
-    assert "(not declared: 'X')" in message
+    assert "(not declared: 'X+')" in message
+    assert "no name beside it" not in message
+
+
+@pytest.mark.parametrize(
+    "species, equation, named, not_named",
+    [
+        # A trailing `+` after a declared ion: the problem is the `+`, not a fragment of the ion.
+        ("A+ B", "A+ + => B", ["at the end of the side"], ["not declared", "'A'"]),
+        ("A+ B", "+ A+ => B", ["at the start of the side"], ["not declared", "'A'"]),
+        ("AB+ C D", "AB+ + + C => D", ["two in a row after 'AB+'"], ["not declared", "'AB'", "'C'"]),
+        # `X+` is the undeclared name, written with its trailing `+`; `A+` is declared and whole.
+        ("A+ B", "X+ + A+ => B", ["(not declared: 'X+')"], ["'X'", "'A'", "no name beside it"]),
+        ("A+ B", "UNDECL + + A+ => B", ["(not declared: 'UNDECL'", "two in a row after 'UNDECL'"], ["'UNDECL+'", "'A'"]),
+        ("A B", "A+ => B", ["(not declared: 'A+')"], ["'A'"]),
+    ],
+)
+def test_the_no_reading_message_names_what_is_wrong_and_no_fragment_of_a_declared_ion(species, equation, named, not_named):
+    message = _ion_refused(species, equation)
+    assert message.startswith("Reaction section line 5: no reading of the side")
+    assert "must be declared in SPECIES" in message and "\n" not in message
+    for text in named:
+        assert text in message, (text, message)
+    # The line echoed after `--` may hold anything; look at the part before it.
+    head = message.split(" -- ")[0]
+    for text in not_named:
+        assert text not in head, (text, message)
 
 
 def test_an_undeclared_name_beside_a_declared_ion_is_read_as_an_undeclared_name_and_the_ion_whole():
@@ -2829,6 +2855,8 @@ def test_an_undeclared_name_beside_a_declared_ion_is_read_as_an_undeclared_name_
     assert reactants == [(1, "UNDECL"), (1, "A+")] and products == [(1, "B")]
     reactants, _ = _terms("A+ B", "A+ + UNDECL => B")
     assert reactants == [(1, "A+"), (1, "UNDECL")]
+    reactants, _ = _terms("A+ B", "A++X => B")
+    assert reactants == [(1, "A+"), (1, "X")]
 
 
 def test_a_stray_plus_beside_an_undeclared_name_is_refused_naming_the_undeclared_name():
