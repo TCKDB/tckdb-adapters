@@ -1677,10 +1677,10 @@ _QUANTITY_WORDS = {
     "MOLECULE": "MOLECULES",
     "MOLECULES": "MOLECULES",
 }
-# CHEMKIN reads the first four characters of an energy word. A word that is not a key of
-# ``EA_TOKEN_TO_KJ_MOL`` but starts with one of these is stored as the key it stands for, because
-# the normalizer knows only those keys.
-_ENERGY_PREFIXES = {
+# The four-character energy words CHEMKIN reads, each stored as the key of ``EA_TOKEN_TO_KJ_MOL`` it
+# stands for, because the normalizer knows only those keys. Only these exact words are read: a longer
+# word that starts like one (``CAL/MOLECULE``, ``KJOULES/KMOL``, ``KCALORIES``) says something else.
+_ENERGY_FORMS = {
     "CAL/": "CAL/MOLE",
     "KCAL": "KCAL/MOLE",
     "JOUL": "JOULES/MOLE",
@@ -1695,8 +1695,8 @@ def _read_unit_words(no: int, remainder: str, line: str) -> tuple[str, str]:
 
     ``remainder`` is what follows the keyword and ``line`` the line, echoed in an error. A word is a
     quantity word (:data:`_QUANTITY_WORDS`) or an energy word: a key of ``EA_TOKEN_TO_KJ_MOL``,
-    stored as written in upper case, or any word that starts with one of the four-character forms of
-    :data:`_ENERGY_PREFIXES`, stored as the key that form stands for. A line may hold one word of
+    stored as written in upper case, or one of the four-character forms of
+    :data:`_ENERGY_FORMS`, stored as the key that form stands for. A line may hold one word of
     each kind; a second word of a kind and a word of neither kind are refused, naming the line. A
     kind the line does not state keeps its default.
     """
@@ -1716,14 +1716,14 @@ def _read_unit_words(no: int, remainder: str, line: str) -> tuple[str, str]:
                 )
             quantity = word
             a_basis = _QUANTITY_WORDS[up]
-        elif up in EA_TOKEN_TO_KJ_MOL or up[:4] in _ENERGY_PREFIXES:
+        elif up in EA_TOKEN_TO_KJ_MOL or up in _ENERGY_FORMS:
             if energy is not None:
                 raise ChemkinParseError(
                     f"{where}the REACTIONS line states two energy units, {ascii(energy)} and {ascii(word)}; "
                     f"tckdb-chemkin does not choose{echo}"
                 )
             energy = word
-            ea_units = up if up in EA_TOKEN_TO_KJ_MOL else _ENERGY_PREFIXES[up[:4]]
+            ea_units = up if up in EA_TOKEN_TO_KJ_MOL else _ENERGY_FORMS[up]
         else:
             raise ChemkinParseError(
                 f"{where}{ascii(word)} on the REACTIONS line is not a unit word (an energy unit such as "

@@ -3786,11 +3786,20 @@ def _header_refused(header):
         ("REACTIONS kcal/mol", ("KCAL/MOL", "MOLES", "cm3_mol_s", "kcal_mol")),
         ("REACTIONS JOULES/MOLE", ("JOULES/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
         ("REACTIONS KJOULES/MOLE", ("KJOULES/MOLE", "MOLES", "cm3_mol_s", "kj_mol")),
-        # CHEMKIN reads the first four characters of an energy word.
-        ("REACTIONS JOULES", ("JOULES/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
+        # Every word the adapter read before 0.7.21, as written.
+        ("REACTIONS CAL/MOL", ("CAL/MOL", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS KCAL/MOL", ("KCAL/MOL", "MOLES", "cm3_mol_s", "kcal_mol")),
+        ("REACTIONS JOULES/MOL", ("JOULES/MOL", "MOLES", "cm3_mol_s", "j_mol")),
+        ("REACTIONS JOUL/MOLE", ("JOUL/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
+        ("REACTIONS KJOULES/MOL", ("KJOULES/MOL", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS KJOU/MOLE", ("KJOU/MOLE", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS KELVIN", ("KELVIN", "MOLES", "cm3_mol_s", "kj_mol")),
+        ("REACTIONS EVOLT", ("EVOLT", "MOLES", "cm3_mol_s", "kj_mol")),
+        # The four-character forms CHEMKIN reads, and no other word that starts with them.
+        ("REACTIONS CAL/", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
         ("REACTIONS KCAL", ("KCAL/MOLE", "MOLES", "cm3_mol_s", "kcal_mol")),
-        ("REACTIONS KCAL/GMOLE", ("KCAL/MOLE", "MOLES", "cm3_mol_s", "kcal_mol")),
-        ("REACTIONS CAL/GMOLE", ("CAL/MOLE", "MOLES", "cm3_mol_s", "cal_mol")),
+        ("REACTIONS JOUL", ("JOULES/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
+        ("REACTIONS joul", ("JOULES/MOLE", "MOLES", "cm3_mol_s", "j_mol")),
         ("REACTIONS KJOU", ("KJOULES/MOLE", "MOLES", "cm3_mol_s", "kj_mol")),
         ("REACTIONS KELVINS", ("KELVINS", "MOLES", "cm3_mol_s", "kj_mol")),
         ("REACTIONS KELV", ("KELVINS", "MOLES", "cm3_mol_s", "kj_mol")),
@@ -3815,6 +3824,17 @@ def test_the_unit_words_of_the_reactions_line_are_read(header, expected):
         ("REACTIONS KCAL/MOLE MOLES FOO", ["'FOO'", "not a unit word"]),
         ("REACTIONS CAL", ["'CAL'", "not a unit word"]),
         ("REACTIONS MOLEX", ["'MOLEX'", "not a unit word"]),
+        # A word that only starts like a unit says something else: per molecule, per kilomole.
+        ("REACTIONS CAL/MOLECULE", ["'CAL/MOLECULE'", "not a unit word"]),
+        ("REACTIONS KJOULES/KMOL", ["'KJOULES/KMOL'", "not a unit word"]),
+        ("REACTIONS KCALORIES", ["'KCALORIES'", "not a unit word"]),
+        ("REACTIONS KCALS", ["'KCALS'", "not a unit word"]),
+        ("REACTIONS JOULE", ["'JOULE'", "not a unit word"]),
+        ("REACTIONS JOULES", ["'JOULES'", "not a unit word"]),
+        ("REACTIONS KCAL/GMOLE", ["'KCAL/GMOLE'", "not a unit word"]),
+        ("REACTIONS MOLECS", ["'MOLECS'", "not a unit word"]),
+        ("REACTIONS MOLES/", ["'MOLES/'", "not a unit word"]),
+        ("REACTIONS KELVINX", ["'KELVINX'", "not a unit word"]),
     ],
 )
 def test_a_reactions_line_with_two_words_of_a_kind_or_an_unknown_word_is_refused_at_that_line(header, fragments):
