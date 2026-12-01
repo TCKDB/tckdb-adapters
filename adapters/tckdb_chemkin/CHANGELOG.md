@@ -3,6 +3,81 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.18
+
+Four parts of the parser stop reading a file in a way it does not state. Each statement below about
+0.7.17 was checked by running it. Payload bodies and idempotency keys do not change for a file that
+is read the same way; a file with ion names (the first item) is now read as written, so its reactions
+change, and a re-import of it is a new deposit. Previously accepted files that are now refused are
+listed under each item. On a set of 4194 distinct `chem*.inp` files, every one that parsed with
+0.7.17 parses with 0.7.18 into the same mechanism, and the 102 that failed fail with the same message.
+
+Species names that contain a `+` (ions):
+
+- 0.7.17 split a side of a reaction at every `+` and dropped the empty terms, so with `CH` and `HCO`
+  declared `CH+ + O = HCO+ + E` was read as `CH + O = HCO + E` with no message, and a fall-off
+  collider such as `(+H3O+)` was not recognised.
+- 0.7.18 cuts a side at `+` characters only where the declared names say so. A term must read as a
+  declared name (with or without a coefficient) or `M`, and may span as many `+` as the most
+  plus-rich declared name has. One reading: it is used (`CH+ + O` and `CH++O` are `CH+` and `O` when
+  `CH+` is declared). Two readings (`A++B` with `A`, `A+`, `B` and `+B` declared, or `A+B` with `A`,
+  `B` and `A+B` declared): the line is refused with `Reaction section line N: the side 'A++B' can be
+  read in more than one way as declared species (...)`. No reading: the side is read at every `+` as
+  before, with one change, below.
+- Now refused: a `+` with no name beside it (at the start or the end of a side, or two in a row)
+  when the declared names give no reading, for example `AR+ + E => AR` with `AR+` undeclared. It used
+  to be dropped (`AR + E => AR`). A file with no declared name that contains a `+` is read as before
+  apart from that refusal.
+- A fall-off collider may end in `+` (`(+H3O+)`).
+- A message that names the participants of a reaction (the kinetics line of a key error, a dry-run
+  description) joins them with ` + ` instead of `+`, because `CH++O` is ambiguous with ions.
+
+A `SITE` or `BULK` header that names no section:
+
+- 0.7.17 refused `SITE/PT_SURFACE/` and `SITE   SDEN/2.4830E-09/` outside any section, but ignored
+  `BULK C(D)/3.52/`, `BULK SI(D) END`, `BULK C(D) SI(D)` with an `END` on a later line,
+  `SITE PT(S)/1/ H(S)`, `SITE PT(S) H(S)` with an `END` on a later line and
+  `SITE PT(S) H(S) SDEN/2.7E-9/`, in any case, and went on to read the file as a gas-phase mechanism
+  (exit code 0).
+- 0.7.18 refuses them as surface sections, with the message of 0.7.15. Outside any section a line
+  that starts with `SITE` or `BULK` is a header when it holds a slash group written like a number,
+  when its last word is `END`, or when the first later line that starts with `END`, a section
+  keyword, `SITE` or `BULK` starts with `END`. A title such as `Site mechanism for Pt/Rh/Al2O3`
+  followed by `ELEMENTS` is still ignored, and inside a section the 0.7.15 rule is unchanged.
+
+Chebyshev blocks:
+
+- 0.7.17 accepted without a message a non-integer `N` or `M` (`CHEB/2.5 2/`), one value on the first
+  `CHEB` line, too few coefficients, extra coefficients (dropped), `N` of 0 and `M` of -1, a missing
+  closing slash, text after the closing slash, `TCHEB` or `PCHEB` with no `CHEB` (the block was
+  dropped and the reaction stayed a plain Arrhenius rate), a `TCHEB` with three values, a minimum
+  above the maximum, a `TCHEB` given twice, and a `CHEB` with no `TCHEB` or `PCHEB`, which it filled
+  with 300-2500 K and 0.001-100 atm.
+- 0.7.18 refuses each of them. Every `TCHEB`, `PCHEB` and `CHEB` line is `KW/ values /` with at least
+  one value and nothing else on the line. `TCHEB` and `PCHEB` hold exactly 2 values with
+  0 < min < max, once per reaction. The first `CHEB` line holds `N` and `M`, whole numbers of at
+  least 1 (`2.` and `2.0` are accepted), and the coefficients number `N` x `M`. `TCHEB`, `PCHEB` and
+  `CHEB` are all required; no range is filled in. An error about one line names it; an error about
+  the block says `Reaction section line <reaction line>:` and names the `CHEB` header line and the
+  counts. Two groups on one line (`TCHEB/ .. / PCHEB/ .. /`) were not read before either (`'2000/' is
+  not a number`) and are refused with a message about the line; no file found writes them.
+
+A THERMO comment wrapped by hand:
+
+- 0.7.17 refused a line that continued a `!` comment onto the next line without a `!` as not the first
+  line of a card.
+- 0.7.18 skips it where a card's first line is expected (before a card, between two cards, among the
+  lines before the default temperatures), when the line above it holds a `!` or was itself skipped
+  (and is not the `THERMO` header), the line holds no `!` of its own, and it has no shape a card line
+  has: no card index, fewer than half numeric tokens, no numbers in columns 46-55 and 56-65, no
+  element in the composition columns, no `&`, not `ALL`. A line after a blank line, after a card line
+  with no comment, or inside a card is refused as before. The skipped lines are one note per THERMO
+  section in `Mechanism.parse_warnings`, reported with the other warnings by the payload builder and
+  for a `--thermo` file. A sentence that ends in a lone `1` to `4`, holds `&`, is mostly numbers or
+  puts an element-like token in columns 25-44 is refused as before, not skipped: of 12 plausible
+  wrapped sentences, 11 are skipped and 1 (ending in ` 1`) refused; of 1188 prose lines of this
+  repository's documentation, 8 have a card line's shape.
+
 ## 0.7.17
 
 The adapter's copy of TCKDB's species identity key now follows TCKDB (commit
