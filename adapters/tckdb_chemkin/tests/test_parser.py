@@ -4181,3 +4181,67 @@ def test_an_undeclared_name_beside_a_declared_ion_gets_the_no_reading_message():
     message = _ion_refused("A+ B", "UNDECL + A+ => B")
     assert message.startswith("Reaction section line 5: no reading of the side 'UNDECL + A+' uses only declared")
     assert "(not declared: 'UNDECL')" in message
+
+
+# --- one fall-off collider per reaction -------------------------------------------------------------------------
+
+
+def _falloff_text(equation):
+    return f"SPECIES\nH O2 HO2 N2 AR\nEND\nREACTIONS\n{equation}  1.0E10 0.0 0.0\n    LOW/1.0 2.0 3.0/\nEND\n"
+
+
+@pytest.mark.parametrize(
+    "equation, names",
+    [
+        ("H+O2(+N2)<=>HO2(+XX)", "'N2' and 'XX'"),
+        ("H+O2(+M)<=>HO2(+XX)", "'M' and 'XX'"),
+        ("H+O2(+N2)<=>HO2(+AR)", "'N2' and 'AR'"),
+        ("H+O2(+N2)<=>HO2(+M)", "'N2' and 'M'"),
+        ("H+O2(+AR)<=>HO2(+ar)", "'AR' and 'ar'"),
+    ],
+)
+def test_a_fall_off_collider_that_differs_between_the_two_sides_is_refused(equation, names):
+    message = _refused(_falloff_text(equation))
+    assert message == (
+        f"Reaction section line 5: the fall-off collider differs between the two sides ({names}); "
+        f"tckdb-chemkin does not choose -- {ascii(equation + '  1.0E10 0.0 0.0')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "equation, side, names",
+    [
+        ("H+O2(+N2)(+XX)<=>HO2(+N2)", "left", "'N2', 'XX'"),
+        ("H+O2(+M)<=>HO2(+N2)(+N2)", "right", "'N2', 'N2'"),
+        ("H(+M)+O2(+M)<=>HO2(+M)", "left", "'M', 'M'"),
+    ],
+)
+def test_a_side_with_more_than_one_fall_off_collider_is_refused(equation, side, names):
+    message = _refused(_falloff_text(equation))
+    assert message == (
+        f"Reaction section line 5: the {side} side states more than one fall-off collider ({names}); "
+        f"tckdb-chemkin does not choose -- {ascii(equation + '  1.0E10 0.0 0.0')}"
+    )
+
+
+@pytest.mark.parametrize(
+    "equation, collider",
+    [
+        ("H+O2(+N2)<=>HO2(+N2)", "N2"),
+        ("H+O2(+M)<=>HO2(+m)", "M"),
+        ("H+O2(+m)<=>HO2(+M)", "m"),
+        ("H+O2(+M)<=>HO2(+M)", "M"),
+        # A group on one side only is read as a fall-off with that collider, as it always was.
+        ("H+O2(+M)<=>HO2", "M"),
+        ("H+O2<=>HO2(+N2)", "N2"),
+    ],
+)
+def test_matching_and_one_sided_fall_off_colliders_are_still_read(equation, collider):
+    rxn = parse_mechanism(_falloff_text(equation)).reactions[0]
+    assert rxn.is_falloff and rxn.falloff_collider == collider
+    assert rxn.reactants == [(1, "H"), (1, "O2")] and rxn.products == [(1, "HO2")]
+
+
+def test_an_undeclared_collider_on_both_sides_is_refused_as_undeclared():
+    message = _refused(_falloff_text("H+O2(+XX)<=>HO2(+XX)"))
+    assert message.startswith("Reaction section line 5: 'XX' is not declared in the SPECIES section; ")

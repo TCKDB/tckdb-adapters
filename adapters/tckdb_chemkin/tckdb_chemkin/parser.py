@@ -1583,6 +1583,11 @@ def _split_side(side: str, declared: frozenset[str] = frozenset()) -> list[tuple
     return out
 
 
+def _collider_key(name: str) -> str:
+    """A fall-off collider as the two sides of a reaction are compared: ``M`` and ``m`` are one, other names are exact."""
+    return "M" if name.upper() == "M" else name
+
+
 def _parse_equation(
     equation: str,
     declared: frozenset[str] = frozenset(),
@@ -1594,14 +1599,8 @@ def _parse_equation(
         falloff_collider)`` with the third-body / falloff markers stripped from
         the species lists.
     """
-    is_falloff = False
-    falloff_collider: str | None = None
-    m = _FALLOFF_RE.search(equation)
-    if m:
-        is_falloff = True
-        falloff_collider = m.group(1).strip()
-        equation = _FALLOFF_RE.sub("", equation)
-
+    # A collider name has no ``=``, so the arrow of the equation with its fall-off groups is the arrow
+    # of the equation as written, and each group belongs to the side it stands on.
     arrow = _ARROW_RE.search(equation)
     if not arrow:
         raise ChemkinParseError(f"No reaction arrow in equation: {ascii(equation)}")
@@ -1609,6 +1608,27 @@ def _parse_equation(
     reversible = token in ("<=>", "=")
     lhs = equation[: arrow.start()]
     rhs = equation[arrow.end() :]
+
+    groups = {
+        "left": [m.group(1).strip() for m in _FALLOFF_RE.finditer(lhs)],
+        "right": [m.group(1).strip() for m in _FALLOFF_RE.finditer(rhs)],
+    }
+    for side, names in groups.items():
+        if len(names) > 1:
+            raise _TermError(
+                f"the {side} side states more than one fall-off collider "
+                f"({', '.join(ascii(name) for name in names)}); tckdb-chemkin does not choose"
+            )
+    left, right = groups["left"], groups["right"]
+    if left and right and _collider_key(left[0]) != _collider_key(right[0]):
+        raise _TermError(
+            f"the fall-off collider differs between the two sides ({ascii(left[0])} and {ascii(right[0])}); "
+            "tckdb-chemkin does not choose"
+        )
+    is_falloff = bool(left or right)
+    falloff_collider: str | None = (left or right or [None])[0]
+    lhs = _FALLOFF_RE.sub("", lhs)
+    rhs = _FALLOFF_RE.sub("", rhs)
 
     reactants = _split_side(lhs, declared)
     products = _split_side(rhs, declared)
