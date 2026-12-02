@@ -389,6 +389,7 @@ def _merge_multi_arrhenius(
         efficiencies=dict(first.efficiencies),
         arrhenius_entries=entries,
         duplicate=True,
+        has_explicit_reverse=any(m.has_explicit_reverse for m in members),
         line_no=first.line_no,
     )
     for m in members:

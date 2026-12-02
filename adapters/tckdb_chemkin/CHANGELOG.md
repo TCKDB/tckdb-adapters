@@ -8,6 +8,15 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
 `tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`). Package code is unchanged.
 
+Payload change: every kinetics record now carries `direction: forward` and the kinetics-level
+`reversible` (`true` for `<=>` and `=`, `false` for `=>`), so a re-upload of a mechanism is a new
+deposit. Nothing else in a record changes: rate parameters, units, species and the reaction's own
+`reversible` are as before.
+
+- A line with a `REV/` reverse rate sends `direction: forward` and no kinetics-level `reversible`. The
+  `REV/` rate is still dropped with the same warning.
+- Requires tckdb-schemas and tckdb-client releases whose kinetics request has `reversible`.
+
 ## 0.7.22
 
 Inputs that 0.7.21 read without saying what it dropped or guessed are refused, and the idempotency key of a
