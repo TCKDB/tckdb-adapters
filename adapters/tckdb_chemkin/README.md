@@ -268,6 +268,7 @@ is refused, naming the undeclared names it finds (`UNDECL + A+` and `A++X` with 
 refused this way); otherwise the names it holds go on to the check below. This assumes an undeclared
 name contains no `+`: a name that ends in `+` must be declared in SPECIES to be read as one name. A fall-off collider may end in `+`
 (`(+H3O+)`). The arrow is found first, so `A+=B`, `A+<=>B` and `A+=>B` all have `A+` on the left.
+The arrows are `=`, `<=>` and `=>`; a reaction line with `<=` is refused, naming the line, and nothing is sent.
 
 A reaction may name only species the SPECIES section declares: a reactant, a product, a named fall-off
 collider (`(+N2)`; `(+M)` and a plain `+M` need no declaration) and a collider on an efficiency line.

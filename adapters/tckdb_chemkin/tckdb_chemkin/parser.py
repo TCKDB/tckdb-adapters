@@ -1233,6 +1233,7 @@ def _skipped_note(numbers: list[int]) -> str:
 # REACTIONS
 # ---------------------------------------------------------------------------
 
+# ``<=`` is matched so that it is refused as an arrow, not read as ``=`` with a species named ``A <``.
 _ARROW_RE = re.compile(r"<=>|=>|<=|=")
 _FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+\+*)\s*\)")
 _SLASH_TOKEN_RE = re.compile(r"[^/]+")
@@ -1605,6 +1606,8 @@ def _parse_equation(
     if not arrow:
         raise ChemkinParseError(f"No reaction arrow in equation: {ascii(equation)}")
     token = arrow.group(0)
+    if token == "<=":
+        raise _TermError("'<=' is not a CHEMKIN arrow (the arrows are '=', '<=>' and '=>')")
     reversible = token in ("<=>", "=")
     lhs = equation[: arrow.start()]
     rhs = equation[arrow.end() :]
