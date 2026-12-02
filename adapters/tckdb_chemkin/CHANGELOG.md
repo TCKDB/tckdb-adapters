@@ -9,9 +9,13 @@ Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
 `tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`). Package code is unchanged.
 
 Payload change: every kinetics record now carries `direction: forward` and the kinetics-level
-`reversible` (`true` for `<=>` and `=`, `false` for `=>`), so a re-upload of a mechanism is a new
-deposit. Nothing else in a record changes: rate parameters, units, species and the reaction's own
-`reversible` are as before.
+`reversible` (`true` for `<=>` and `=`, `false` for `=>`). Nothing else in a record changes: rate
+parameters, units, species and the reaction's own `reversible` are as before.
+
+Idempotency keys do not change: a reaction key is built from the participants, the reaction's
+`reversible` and the model kind, not from the request body. Re-importing a mechanism that an earlier
+version uploaded therefore sends the same key with a different body, which TCKDB answers with
+`409 idempotency_conflict` while it still holds the earlier receipt.
 
 - A line with a `REV/` reverse rate sends `direction: forward` and no kinetics-level `reversible`. The
   `REV/` rate is still dropped with the same warning.

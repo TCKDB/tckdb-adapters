@@ -199,8 +199,7 @@ def build_kinetics_payload(
         # A CHEMKIN line gives the rate of the reaction as written, left to right.
         "direction": "forward",
     }
-    # ``<=>`` and ``=`` state a reverse rate from equilibrium, ``=>`` a one-way rate. An explicit ``REV/``
-    # line states a reverse rate of its own, so the equilibrium statement is not made for that line.
+    # A line with its own ``REV/`` rate states no equilibrium reverse rate, so it states no ``reversible``.
     if not rxn.has_explicit_reverse:
         payload["reversible"] = rxn.reversible
 
