@@ -95,11 +95,15 @@ def _shape(warnings):
 def _without_interpretation(warnings):
     """The warnings minus the one ``kinetics_declarations_interpreted`` the Arkane-stamped fit draws.
 
-    Asserts that exactly one such warning, on ``kinetics[0]``, is present.
+    Asserts that exactly one such warning, on ``kinetics[0]``, is present. The one
+    ``kinetics_reversible_not_stated`` of the fit (no Arkane output beside the document) goes too.
     """
     interpreted = [w for w in warnings if w["code"] == "kinetics_declarations_interpreted"]
     assert [w["field"] for w in interpreted] == ["kinetics[0]"]
-    return [w for w in warnings if w["code"] != "kinetics_declarations_interpreted"]
+    not_stated = [w for w in warnings if w["code"] == "kinetics_reversible_not_stated"]
+    assert [w["field"] for w in not_stated] == ["kinetics[0]"]
+    return [w for w in warnings if w["code"] not in (
+        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated")]
 
 
 def _warning(code, level_source="not_recorded", field="thermo"):

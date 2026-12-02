@@ -44,6 +44,22 @@ of tracked releases.
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
 
+## 0.15.26
+
+Payload change: a kinetics block carries `reversible: true` when the project's Arkane kinetics
+`output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the reaction, so a
+re-upload is a new deposit. The reverse rate itself is not uploaded. Requires a tckdb-schemas release
+whose kinetics block has `reversible`.
+
+- The adapter reads that file for the `k_rev (TST+T)` Arrhenius fit that precedes each reaction's
+  `kinetics(label=...)` block (`tckdb_arc.arkane_kinetics`). `output.yml` names the file nowhere, so it
+  is looked for under the project directory.
+- A reaction with no such fit, a run with no such file, and a reaction `output.yml` states one-way are
+  sent without `reversible`. New warning codes: `kinetics_reversible_read_from_arkane_output` (the
+  value sent, with the file, the field and the fit) and `kinetics_reversible_not_stated` (the
+  omission and its reason).
+- `direction: forward` and the reaction's own `reversible` are as before.
+
 ## 0.15.25
 
 Payload change: a calculation no longer carries `quality: "raw"`. TCKDB removes the calculation
