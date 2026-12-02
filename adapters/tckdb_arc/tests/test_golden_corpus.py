@@ -294,10 +294,9 @@ class TestGoldenCorpus(unittest.TestCase):
 
         # Canonical snapshots make any wire-shape change an explicit review.
         #
-        # All three changed for adapter 0.13.0 / tckdb-schemas 0.130 for one reason: a
-        # Hessian's ``parser_version: "arc-hessian-1"`` is now ``parser: {name:
-        # "arc-hessian", version: "1"}`` (ParserStamp). Putting ARC's one-token stamp
-        # back on exactly those blocks reproduces the previous snapshots checked next.
+        # All three changed for adapter 0.15.25 / tckdb-schemas 0.182 for one reason: a
+        # calculation no longer carries ``quality``. Putting ``quality: "raw"`` back on
+        # every calculation reproduces the previous snapshots checked next.
         self.assertEqual(
             {
                 "computed_species": "c1ebbe3bfba308cda94bbc3573ad7ec675537c042b147e2b3a93e958b00505f4",
@@ -332,6 +331,23 @@ class TestGoldenCorpus(unittest.TestCase):
         species = with_calculation_quality_restored(species)
         reaction = with_calculation_quality_restored(reaction)
         transition_state = with_calculation_quality_restored(transition_state)
+
+        # All three changed for adapter 0.13.0 / tckdb-schemas 0.130 for one reason: a
+        # Hessian's ``parser_version: "arc-hessian-1"`` is now ``parser: {name:
+        # "arc-hessian", version: "1"}`` (ParserStamp). Putting ARC's one-token stamp
+        # back on exactly those blocks reproduces the previous snapshots checked next.
+        self.assertEqual(
+            {
+                "computed_species": "d0ad8d6d09725a442d373ef6c322973f1d1d16d4810eb7b55bf7d92963968496",
+                "computed_reaction": "ec0df68914de1e9c48d1f646f07c128dc146a22e587514ccde0a1d1f746c2e42",
+                "transition_state": "683c8ce1d6030d75fee11825ffdc757fb4b5e33a1250ac4f85ebdbc190be01d7",
+            },
+            {
+                "computed_species": self._canonical_sha256(species),
+                "computed_reaction": self._canonical_sha256(reaction),
+                "transition_state": self._canonical_sha256(transition_state),
+            },
+        )
 
         def with_hessian_parser_version_restored(payload, *, hessians):
             restored = copy.deepcopy(payload)
