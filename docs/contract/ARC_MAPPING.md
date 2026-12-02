@@ -39,6 +39,7 @@ deliberate decision, and each is described in full in its own section.
 | `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. |
 | `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. |
 | `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |
+| `calcs/statmech/kinetics/output.py` (the project's Arkane kinetics output) | Only for a kinetics record's `reversible`: whether Arkane reports a reverse rate for the reaction (see "Kinetics"). `output.yml` does not name the file, so it is looked for under the project directory. |
 | Calculation logs and input decks | Uploaded as artifacts when artifact upload is on. Parsed only as a fallback when no evidence file exists and ARC is importable. |
 | The deck text in `output.yml` 1.3 | `ess_input_options` (per job), `irc_log_input_options`, `conformer_input_options` and `conformer_energy_input_options` are read for the typed level qualifiers (see "Levels of theory"). The log echo of a job (`*_route`, `*_blocks`, `irc_log_routes`, `irc_log_blocks`) is read only to check that a qualifier the deck states is not contradicted. |
 
@@ -371,7 +372,20 @@ and any kinetics built on it are withheld
 - `tunneling` becomes `tunneling_model` as the contract's lowercase token (`eckart`;
   unknown methods `other`).
 - The `note` carries Arkane's comment, ARC's `ts_validation` text and the kinetics run's
-  atom-correction switch. `reversible` is sent as stated.
+  atom-correction switch.
+- The reaction's `reversible` is sent as `output.yml` 1.3 states it (omitted otherwise). The
+  kinetics record's own `reversible` is sent as `true` only when Arkane's kinetics
+  `output.py` holds a reverse rate for the reaction, and is otherwise omitted:
+
+  | Case | Kinetics `reversible` | Sidecar |
+  |---|---|---|
+  | `output.py` has a `k_rev (TST+T)` Arrhenius fit for the reaction's label | `true` | `kinetics_reversible_read_from_arkane_output`, naming the file, the field and the fit |
+  | `output.py` is not found, or has no reverse fit for the label (a supplied rate) | omitted | `kinetics_reversible_not_stated`, reason `arkane_output_not_found` or `no_reverse_rate_for_reaction` |
+  | The reaction states `reversible: false` and `output.py` has a reverse fit | omitted | `kinetics_reversible_not_stated`, reason `reaction_states_one_way` |
+
+  A reaction is not sent as reversible on the strength of ARC's general treatment of
+  reactions. The reverse rate Arkane reports (a table of `Kc`, `k_rev (TST)` and
+  `k_rev (TST+T)`, and an Arrhenius fit of each as a comment line) is not uploaded.
 - Source calculations link the reactants', products' and transition state's energies, the
   TS freq and the IRC.
 
@@ -383,7 +397,7 @@ a string, which `output.yml` documents as stamped by ARC's Arkane kinetics run:
 
 | Field | Sent | Basis |
 |---|---|---|
-| `direction` | `forward` | ARC writes the kinetics run on the reaction as reactants to products and has no reverse fit. |
+| `direction` | `forward` | ARC writes the kinetics run on the reaction as reactants to products; the `kinetics` record of `output.yml` is that forward fit. |
 | `determination` | whole reaction, complete, with a key built from the project, the TS label and a digest of the fit, the levels and the energies in `output.yml` | The `tunneling` stamp. Two different fits of the same energies get different keys. |
 | `applicability` | rate coefficient, elementary coefficient, high-pressure limit, `claim_origin: depositor_interpretation` | ARC's kinetics job is its high-pressure-limit rate calculation. |
 | `phase` | `gas`, only when no level states solvation | Arkane's statistical mechanics is gas phase. Every level is read: the built calculations', the header levels, the levels inside `adaptive_levels` and each participant's own `levels` entry. A level states solvation when it sets `solvent`, `solvation_method` or `solvation_scheme_level`, or when its free-form `args` contain `scrf`, `cpcm`, `smd`, `pcm`, `cosmo`, `solvent` or `solvation` in any letter case. |

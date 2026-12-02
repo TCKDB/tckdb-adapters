@@ -180,6 +180,7 @@ listed before it, and `tckdb_arc.adapter` still exports every name that moved.
 The modules that were already separate:
 
 - `adaptive.py` reads `restart.yml` and `input.yml` for the adaptive-level and IRC-level markers `output.yml` lacks.
+- `arkane_kinetics.py` reads the reverse rate Arkane reports for a reaction in the project's kinetics `output.py`.
 - `arc13.py` reads what `output.yml` schema 1.3 states about levels, programs, routes and isotopes.
 - `evidence.py` reads ARC's parser evidence and the older TCKDB evidence sidecars.
 - `orca_neb.py` reads the converged band of an ORCA NEB run from its log.

@@ -147,6 +147,15 @@ class ArcWarning(CodedEnum):
         "The kinetics direction (forward), pressure dependence (high-pressure limit) and, when sent, phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane kinetics run and are not fields of output.yml.",
     )
 
+    KINETICS_REVERSIBLE_READ_FROM_ARKANE_OUTPUT = (
+        "kinetics_reversible_read_from_arkane_output",
+        "The kinetics record states reversible true because Arkane's kinetics output.py reports a reverse rate (the k_rev (TST+T) fit) for the reaction; the reverse rate itself is not uploaded.",
+    )
+    KINETICS_REVERSIBLE_NOT_STATED = (
+        "kinetics_reversible_not_stated",
+        "The kinetics record states no reversible: the run's Arkane kinetics output.py was not found, it reports no reverse rate for the reaction, or output.yml states the reaction one-way.",
+    )
+
     ONE_ELECTRON_HF_SUBSTITUTION = (
         "one_electron_hf_substitution",
         "A one-electron species' energy was computed at Hartree-Fock in the same basis and is accepted under the correlated level (the kinetics energy level, or the thermo atom-corrections level), because every correlation term vanishes for one electron; for an F12 level the HF energy omits the CABS singles correction (about 0.05 to 0.1 mEh for H).",

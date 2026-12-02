@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any
 
 from tckdb_arc import arc13
+from tckdb_arc.arkane_kinetics import ARKANE_KINETICS_OUTPUT, ReverseRate
 from tckdb_arc.calculations import _CALC_KEY_FREQ, _CALC_KEY_IRC, _CALC_KEY_SP
 from tckdb_arc.geometry import _species_element_symbols
 from tckdb_arc.self_check import _self_check
@@ -270,6 +271,57 @@ def _kinetics_declarations(
                 source_records=records),
             "target_kind": "whole_reaction", "representation_role": "complete"}
     return out
+
+
+def _kinetics_reversible(
+    label: object,
+    *,
+    reaction_stated: object,
+    reverse_rates: Mapping[str, ReverseRate] | None,
+    warnings: list[dict[str, Any]] | None,
+    field: str,
+) -> bool | None:
+    """The kinetics block's ``reversible``: ``True`` only when Arkane's output reports a reverse rate.
+
+    ``reverse_rates`` is what ``tckdb_arc.arkane_kinetics.read_reverse_rates`` found in the run's
+    kinetics ``output.py`` (``None`` when that file is absent or unreadable). A reaction with a
+    ``k_rev (TST+T)`` fit there is reversible, and ``kinetics_reversible_read_from_arkane_output``
+    names the file and the fit. Otherwise nothing is stated (``None``) and
+    ``kinetics_reversible_not_stated`` says why: no output file, no reverse fit for the
+    reaction, or a reaction that output.yml states one-way (``reaction_stated`` is ``False``),
+    which a reverse rate would contradict.
+    """
+    rate = (reverse_rates or {}).get(label) if isinstance(label, str) else None
+    if rate is not None and reaction_stated is not False:
+        if warnings is not None:
+            warnings.append(_self_check(
+                ArcWarning.KINETICS_REVERSIBLE_READ_FROM_ARKANE_OUTPUT.value,
+                "The kinetics record states reversible true: Arkane's kinetics output reports a "
+                "reverse rate for the reaction.",
+                field,
+                {"action": "kinetics_reversible_sent_as_read",
+                 "source_file": ARKANE_KINETICS_OUTPUT.as_posix(),
+                 "source_field": "k_rev (TST+T)",
+                 "reverse_a": rate.a, "reverse_a_units": rate.a_units,
+                 "reverse_n": rate.n, "reverse_ea": rate.ea, "reverse_ea_units": rate.ea_units}))
+        return True
+    if reverse_rates is None:
+        reason = "arkane_output_not_found"
+        detail = "the run's Arkane kinetics output.py was not found"
+    elif rate is None:
+        reason = "no_reverse_rate_for_reaction"
+        detail = "Arkane's kinetics output.py reports no reverse rate for the reaction"
+    else:
+        reason = "reaction_states_one_way"
+        detail = "output.yml states the reaction one-way, which a reported reverse rate contradicts"
+    if warnings is not None:
+        warnings.append(_self_check(
+            ArcWarning.KINETICS_REVERSIBLE_NOT_STATED.value,
+            f"The kinetics record states no reversible: {detail}.",
+            field,
+            {"action": "kinetics_reversible_omitted", "reason": reason,
+             "source_file": ARKANE_KINETICS_OUTPUT.as_posix()}))
+    return None
 
 
 _PRESSURE_DEPENDENCE_WORDS = {"high_pressure_limit": "high-pressure limit"}

@@ -57,6 +57,7 @@ from tckdb_arc.adaptive import (
     detect_adaptive_levels,
     read_restart_info,
 )
+from tckdb_arc.arkane_kinetics import ReverseRate, read_reverse_rates
 from tckdb_arc.warning_codes import ADAPTIVE_LEVEL_NOT_ATTRIBUTABLE, ArcWarning
 from tckdb_arc.config import (
     IMPLEMENTED_ARTIFACT_KINDS,
@@ -327,6 +328,7 @@ from tckdb_arc.kinetics import (  # noqa: F401
     _kinetics_determination_key,
     _KINETICS_FIT_KEYS,
     _kinetics_interpretation_sentence,
+    _kinetics_reversible,
     _KINETICS_ROLE_PRODUCT_ENERGY,
     _KINETICS_ROLE_REACTANT_ENERGY,
     _KINETICS_ROLE_TS_ENERGY,
@@ -605,6 +607,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # ``mock.patch("tckdb_arc.adapter._preflight_sleep")`` still skips the wait.
         _preflight_sleep(seconds)
 
+    def _arkane_reverse_rates(self) -> Mapping[str, ReverseRate] | None:
+        """The reverse fits in the project's Arkane kinetics ``output.py``, read once."""
+        if not self._arkane_reverse_rates_read:
+            self._arkane_reverse_rates_cache = read_reverse_rates(self._project_directory)
+            self._arkane_reverse_rates_read = True
+        return self._arkane_reverse_rates_cache
+
     def _project_label_for(self, output_doc: Mapping[str, Any]) -> Any:
         return output_doc.get("project")
 
@@ -621,6 +630,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # ``adaptive_levels`` runs (see ``tckdb_arc.adaptive``).
         self._input_dict = input_dict
         self._adaptive_levels_checked = False
+        self._arkane_reverse_rates_read = False
+        self._arkane_reverse_rates_cache: Mapping[str, ReverseRate] | None = None
         self._adaptive_levels: AdaptiveLevels | None = None
         self._restart_info: RestartInfo | None = None
         # Payloads land under the active ARC project when ``payload_dir`` is relative.
@@ -2505,6 +2516,15 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 )
                 if declared is not None:
                     kinetics_block["energy_level_of_theory"] = declared
+                stated = reaction_record.get("reversible")
+                reversible = _kinetics_reversible(
+                    reaction_record.get("label"),
+                    reaction_stated=(stated if _is_output_schema_1_3_or_later(output_doc)
+                                     and isinstance(stated, bool) else None),
+                    reverse_rates=self._arkane_reverse_rates(),
+                    warnings=warnings, field=f"kinetics[{len(kinetics_blocks)}]")
+                if reversible is not None:
+                    kinetics_block["reversible"] = reversible
                 declarations = _kinetics_declarations(
                     kinetics_payload, project=output_doc.get("project"),
                     has_workflow_tool=_arc_workflow_tool_release(output_doc) is not None,
