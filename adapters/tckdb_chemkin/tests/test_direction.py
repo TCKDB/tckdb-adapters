@@ -120,9 +120,23 @@ def test_the_kinetics_level_reversible_is_not_stated_for_a_line_with_its_own_rev
     assert "reversible" not in payload
 
 
+def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_level_reversible():
+    built = _build(
+        "SPECIES\nH O2 O OH\nEND\nREACTIONS\n"
+        "H + O2 <=> O + OH  2.0E+14 0.0 16800.0\n    DUP\n    REV / 1.0E+10 0.0 0.0 /\n"
+        "H + O2 <=> O + OH  3.0E+13 0.0 10000.0\n    DUP\n"
+        "END\n",
+        text=True,
+    )
+    (payload,) = built.kinetics
+    assert payload["model_kind"] == "multi_arrhenius"
+    assert payload["direction"] == "forward"
+    assert "reversible" not in payload
+    assert payload["reaction"]["reversible"] is True
+    assert len([w for w in built.warnings if "REV/" in w]) == 1
+
+
 # --- nothing else changed ---------------------------------------------------
-
-
 
 
 @pytest.mark.parametrize("name", ["directions.inp", "mini.inp", "units_kcal.inp"])
