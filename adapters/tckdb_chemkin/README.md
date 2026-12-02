@@ -301,6 +301,15 @@ reaction when they agree on the third body (the same collider efficiencies); PLO
 Chebyshev duplicates, and members that disagree on the third body, are sent as separate reactions,
 and so is a DUPLICATE line with no partner.
 
+Every kinetics record states `direction: forward`: a CHEMKIN line gives the rate of the reaction as
+written, left to right. It also states the kinetics-level `reversible`: `true` for `<=>` and `=`, `false`
+for `=>`, whatever the form of the rate (plain, third body, fall-off, PLOG, Chebyshev, DUPLICATE group).
+The reaction's own `reversible` is sent as before. A reaction written as a direct line and as a `(+M)`
+line is two records, each with its own line's values. A line with a `REV/` reverse rate sends no
+kinetics-level `reversible`, because its reverse rate is stated and does not follow from equilibrium;
+the `REV/` rate itself is not sent, and the import reports it as a warning
+(`Explicit REV/ reverse-rate on reaction (line N) dropped`).
+
 A number on a reaction line (a rate parameter, a value between slashes, a collider efficiency) is
 a plain decimal number in ASCII: an optional sign, digits with an optional decimal point, and an
 optional exponent introduced by `E`, `e`, `D` or `d` (`1.0E+13`, `1.E13`, `1.0D13`). `inf`, `nan`,

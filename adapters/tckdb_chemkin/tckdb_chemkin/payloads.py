@@ -181,6 +181,8 @@ def build_kinetics_payload(
     (a collapsed CHEMKIN ``DUPLICATE`` group), Lindemann/Troe/SRI falloff,
     third-body efficiencies, PLOG, and Chebyshev.
 
+    ``direction`` is ``forward`` on every record and ``reversible`` repeats the arrow of its line.
+
     A participant has no coefficient field, so a species that takes part n times is listed n
     times, in the order the equation writes it: ``2H2+O2=>2H2O`` sends ``H2, H2, O2`` and
     ``H2O, H2O``. The third body (``M``, ``(+M)`` or a ``(+X)`` collider) is never a participant.
@@ -194,7 +196,13 @@ def build_kinetics_payload(
         "reaction": reaction,
         "scientific_origin": config.scientific_origin,
         "model_kind": rxn.model_kind,
+        # A CHEMKIN line gives the rate of the reaction as written, left to right.
+        "direction": "forward",
     }
+    # ``<=>`` and ``=`` state a reverse rate from equilibrium, ``=>`` a one-way rate. An explicit ``REV/``
+    # line states a reverse rate of its own, so the equilibrium statement is not made for that line.
+    if not rxn.has_explicit_reverse:
+        payload["reversible"] = rxn.reversible
 
     # A *simple* third-body reaction (bare ``+M`` collider, no falloff) has a
     # ``[M]`` term on the main line, so its main-line Arrhenius A-units are one
