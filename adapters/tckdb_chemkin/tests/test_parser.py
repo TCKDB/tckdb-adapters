@@ -4300,8 +4300,8 @@ def test_an_undeclared_collider_on_both_sides_is_refused_as_undeclared():
 # --- arrows -------------------------------------------------------------------
 
 
-def _arrow_mechanism(reaction_line, extra=""):
-    return f"SPECIES\nA B\nEND\nREACTIONS\n{reaction_line}\n{extra}END\n"
+def _arrow_mechanism(reaction_line):
+    return f"SPECIES\nA B\nEND\nREACTIONS\n{reaction_line}\nEND\n"
 
 
 @pytest.mark.parametrize(
