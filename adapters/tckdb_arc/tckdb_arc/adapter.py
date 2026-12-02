@@ -4164,7 +4164,6 @@ class TCKDBAdapter(TCKDBUploaderBase):
 
         calc: dict[str, Any] = {
             "type": calc_type,
-            "quality": "raw",
             "software_release": software_release,
             "level_of_theory": level_of_theory,
         }

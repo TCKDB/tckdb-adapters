@@ -300,9 +300,9 @@ class TestGoldenCorpus(unittest.TestCase):
         # back on exactly those blocks reproduces the previous snapshots checked next.
         self.assertEqual(
             {
-                "computed_species": "d0ad8d6d09725a442d373ef6c322973f1d1d16d4810eb7b55bf7d92963968496",
-                "computed_reaction": "ec0df68914de1e9c48d1f646f07c128dc146a22e587514ccde0a1d1f746c2e42",
-                "transition_state": "683c8ce1d6030d75fee11825ffdc757fb4b5e33a1250ac4f85ebdbc190be01d7",
+                "computed_species": "c1ebbe3bfba308cda94bbc3573ad7ec675537c042b147e2b3a93e958b00505f4",
+                "computed_reaction": "4fa4775ffe28a2dc34a264ee2d453f67b2bfb7e216f0bc704862e7b9fa3cdd1e",
+                "transition_state": "97668ba0cd1ae6301e2ff97be930aa856e3f87c6d4435816c61946297fc564b0",
             },
             {
                 "computed_species": self._canonical_sha256(species),
@@ -310,6 +310,28 @@ class TestGoldenCorpus(unittest.TestCase):
                 "transition_state": self._canonical_sha256(transition_state),
             },
         )
+
+        # The snapshots before this one were taken while every calculation carried
+        # ``quality: "raw"``, a field the upload schemas no longer accept.
+        def with_calculation_quality_restored(payload):
+            restored = copy.deepcopy(payload)
+
+            def restore(obj):
+                if isinstance(obj, dict):
+                    if {"type", "level_of_theory", "software_release"} <= obj.keys():
+                        obj["quality"] = "raw"
+                    for value in obj.values():
+                        restore(value)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        restore(item)
+
+            restore(restored)
+            return restored
+
+        species = with_calculation_quality_restored(species)
+        reaction = with_calculation_quality_restored(reaction)
+        transition_state = with_calculation_quality_restored(transition_state)
 
         def with_hessian_parser_version_restored(payload, *, hessians):
             restored = copy.deepcopy(payload)

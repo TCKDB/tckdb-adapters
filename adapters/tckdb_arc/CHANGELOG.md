@@ -42,6 +42,11 @@ of tracked releases.
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
 
+## 0.15.25
+
+Payload change: a calculation no longer carries `quality`, which tckdb-schemas 0.182 removed from the
+upload schemas. Every calculation payload has a new hash, so a re-upload is a new deposit.
+
 ## 0.15.24
 
 Payload change: a kinetics block now declares `energy_level_of_theory` when a one-electron
