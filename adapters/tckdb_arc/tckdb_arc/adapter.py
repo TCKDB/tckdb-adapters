@@ -2518,7 +2518,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     kinetics_block["energy_level_of_theory"] = declared
                 stated = reaction_record.get("reversible")
                 reversible = _kinetics_reversible(
-                    reaction_record.get("label"),
+                    reaction_record.get("label"), kinetics_record=kinetics_payload,
                     reaction_stated=(stated if _is_output_schema_1_3_or_later(output_doc)
                                      and isinstance(stated, bool) else None),
                     reverse_rates=self._arkane_reverse_rates(),

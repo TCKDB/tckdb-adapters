@@ -153,7 +153,7 @@ class ArcWarning(CodedEnum):
     )
     KINETICS_REVERSIBLE_NOT_STATED = (
         "kinetics_reversible_not_stated",
-        "The kinetics record states no reversible: the run's Arkane kinetics output.py was not found, it reports no reverse rate for the reaction, or output.yml states the reaction one-way.",
+        "The kinetics record states no reversible: the fit does not carry ARC's Arkane tunneling stamp, the run's Arkane kinetics output.py was not found, it reports no reverse rate for the reaction, or output.yml states the reaction one-way.",
     )
 
     ONE_ELECTRON_HF_SUBSTITUTION = (

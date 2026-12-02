@@ -47,17 +47,20 @@ of tracked releases.
 ## 0.15.26
 
 Payload change: a kinetics block carries `reversible: true` when the project's Arkane kinetics
-`output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the reaction, so a
-re-upload is a new deposit. The reverse rate itself is not uploaded. Requires a tckdb-schemas release
-whose kinetics block has `reversible`.
+`output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the reaction. The payload
+of such a reaction has a new hash and so a new idempotency key. The reverse rate itself is not
+uploaded. Requires a tckdb-schemas release whose kinetics block has `reversible`.
 
 - The adapter reads that file for the `k_rev (TST+T)` Arrhenius fit that precedes each reaction's
   `kinetics(label=...)` block (`tckdb_arc.arkane_kinetics`). `output.yml` names the file nowhere, so it
-  is looked for under the project directory.
-- A reaction with no such fit, a run with no such file, and a reaction `output.yml` states one-way are
-  sent without `reversible`. New warning codes: `kinetics_reversible_read_from_arkane_output` (the
-  value sent, with the file, the field and the fit) and `kinetics_reversible_not_stated` (the
-  omission and its reason).
+  is looked for under the project directory. Each reaction's lines end at the previous `kinetics(`
+  line of any label, so a block whose label is not read never passes its lines to the next one.
+- The file is read only for a fit that carries ARC's Arkane `tunneling` stamp, the same stamp the
+  direction declaration needs: a fit without it may not be the one the file covers.
+- A reaction with no such fit, a run with no such file, a fit without the stamp, and a reaction
+  `output.yml` states one-way are sent without `reversible`. New warning codes:
+  `kinetics_reversible_read_from_arkane_output` (the value sent, with the file, the field and the fit)
+  and `kinetics_reversible_not_stated` (the omission and its reason).
 - `direction: forward` and the reaction's own `reversible` are as before.
 
 ## 0.15.25
