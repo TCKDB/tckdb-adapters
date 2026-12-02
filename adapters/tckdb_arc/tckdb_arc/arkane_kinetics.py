@@ -1,21 +1,9 @@
-"""Read the reverse rate Arkane reports for a reaction from its kinetics ``output.py``.
+"""Read the reverse rate Arkane reports for a reaction in its kinetics ``output.py``.
 
-ARC runs Arkane's kinetics job in ``<project>/calcs/statmech/kinetics`` (a fresh directory
-each run). For each reaction Arkane appends to ``output.py`` a table of the forward rate, a
-table of the equilibrium constant and the reverse rate, the Arrhenius fits of the reverse rate
-as comment lines, and then the forward fit as a ``kinetics(label=..., kinetics=Arrhenius(...))``
-block::
-
-    # k_rev (TST) = Arrhenius(A=(827.503,'cm^3/(mol*s)'), n=3.26528, Ea=(16.7931,'kJ/mol'), ...
-    # k_rev (TST+T) = Arrhenius(A=(0.862654,'cm^3/(mol*s)'), n=4.09154, Ea=(5.91515,'kJ/mol'), ...
-
-    kinetics(
-        label = 'CHO + CH4 <=> CH2O + CH3',
-        kinetics = Arrhenius(...
-
-The reverse fit that goes with the forward fit ARC reads (tunneling included) is the
-``k_rev (TST+T)`` line. A reaction whose rate was supplied rather than computed has no tables
-and no reverse lines.
+ARC runs the Arkane kinetics job in ``<project>/calcs/statmech/kinetics``. Before each reaction's
+``kinetics(label=..., ...)`` block Arkane writes the comment lines
+``# k_rev (TST+T) = Arrhenius(A=(...), n=..., Ea=(...), ...)``: the reverse-rate fit that goes with the
+forward fit ARC reads. A reaction whose rate was supplied has no such line.
 """
 
 from __future__ import annotations
@@ -29,7 +17,8 @@ from pathlib import Path
 ARKANE_KINETICS_OUTPUT = Path("calcs") / "statmech" / "kinetics" / "output.py"
 
 _NUMBER = r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?"
-_KINETICS_BLOCK = re.compile(r"^kinetics\(\s*label\s*=\s*(['\"])(.*?)\1\s*,", re.MULTILINE)
+_BLOCK_START = re.compile(r"^kinetics\(", re.MULTILINE)
+_BLOCK_LABEL = re.compile(r"kinetics\(\s*label\s*=\s*(['\"])(.*?)\1\s*,")
 _REVERSE_FIT = re.compile(
     rf"^#\s*k_rev \(TST\+T\)\s*=\s*Arrhenius\(\s*A=\(\s*({_NUMBER})\s*,\s*'([^']+)'\s*\)\s*,"
     rf"\s*n=({_NUMBER})\s*,\s*Ea=\(\s*({_NUMBER})\s*,\s*'([^']+)'\s*\)",
@@ -59,19 +48,20 @@ def read_reverse_rates(project_directory: str | Path | None) -> Mapping[str, Rev
         return None
     path = Path(project_directory) / ARKANE_KINETICS_OUTPUT
     try:
-        text = path.read_text(errors="replace")
+        text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return None
     rates: dict[str, ReverseRate] = {}
     seen: set[str] = set()
     previous_start = 0
-    for block in _KINETICS_BLOCK.finditer(text):
-        label = block.group(2)
-        # The reverse lines of a reaction sit between the previous reaction's block and its own.
-        region = text[previous_start:block.start()]
-        previous_start = block.start()
-        if label in seen:
+    for start in _BLOCK_START.finditer(text):
+        # A reaction's reverse lines sit between the previous block of any label and its own block.
+        region = text[previous_start:start.start()]
+        previous_start = start.start()
+        block = _BLOCK_LABEL.match(text, start.start())
+        if block is None or block.group(2) in seen:
             continue
+        label = block.group(2)
         seen.add(label)
         fits = list(_REVERSE_FIT.finditer(region))
         if fits:

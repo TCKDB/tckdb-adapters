@@ -276,23 +276,22 @@ def _kinetics_declarations(
 def _kinetics_reversible(
     label: object,
     *,
+    kinetics_record: Mapping[str, Any],
     reaction_stated: object,
     reverse_rates: Mapping[str, ReverseRate] | None,
     warnings: list[dict[str, Any]] | None,
     field: str,
 ) -> bool | None:
-    """The kinetics block's ``reversible``: ``True`` only when Arkane's output reports a reverse rate.
+    """``True`` when Arkane's ``output.py`` reports a reverse rate for the reaction, else ``None``.
 
-    ``reverse_rates`` is what ``tckdb_arc.arkane_kinetics.read_reverse_rates`` found in the run's
-    kinetics ``output.py`` (``None`` when that file is absent or unreadable). A reaction with a
-    ``k_rev (TST+T)`` fit there is reversible, and ``kinetics_reversible_read_from_arkane_output``
-    names the file and the fit. Otherwise nothing is stated (``None``) and
-    ``kinetics_reversible_not_stated`` says why: no output file, no reverse fit for the
-    reaction, or a reaction that output.yml states one-way (``reaction_stated`` is ``False``),
-    which a reverse rate would contradict.
+    The file is read only for a fit carrying ARC's Arkane ``tunneling`` stamp, and not for a
+    reaction ``output.yml`` states one-way. Each omission reports ``kinetics_reversible_not_stated``
+    with its reason; a ``True`` reports ``kinetics_reversible_read_from_arkane_output``.
     """
+    stamp = kinetics_record.get("tunneling")
+    stamped = isinstance(stamp, str) and bool(stamp.strip())
     rate = (reverse_rates or {}).get(label) if isinstance(label, str) else None
-    if rate is not None and reaction_stated is not False:
+    if stamped and rate is not None and reaction_stated is not False:
         if warnings is not None:
             warnings.append(_self_check(
                 ArcWarning.KINETICS_REVERSIBLE_READ_FROM_ARKANE_OUTPUT.value,
@@ -305,7 +304,10 @@ def _kinetics_reversible(
                  "reverse_a": rate.a, "reverse_a_units": rate.a_units,
                  "reverse_n": rate.n, "reverse_ea": rate.ea, "reverse_ea_units": rate.ea_units}))
         return True
-    if reverse_rates is None:
+    if not stamped:
+        reason = "fit_not_from_arkane_run"
+        detail = "the fit does not carry ARC's Arkane tunneling stamp, so the output.py file is not read for it"
+    elif reverse_rates is None:
         reason = "arkane_output_not_found"
         detail = "the run's Arkane kinetics output.py was not found"
     elif rate is None:

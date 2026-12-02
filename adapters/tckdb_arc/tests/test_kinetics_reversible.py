@@ -70,6 +70,13 @@ def test_the_first_block_of_a_repeated_label_is_the_one_read(tmp_path):
     assert read_reverse_rates(tmp_path)[COMPUTED].a == 9.0
 
 
+def test_reverse_lines_of_a_block_with_an_unreadable_label_are_not_given_to_the_next_label(tmp_path):
+    text = FIXTURE.read_text().replace("label = 'CHO + CH4 <=> CH2O + CH3',", "label = 5,")
+    assert "label = 5," in text
+    _arkane_output(tmp_path, text)
+    assert read_reverse_rates(tmp_path) == {}
+
+
 def test_a_malformed_reverse_line_is_not_a_reverse_rate(tmp_path):
     _arkane_output(tmp_path, FIXTURE.read_text().replace("n=4.09154,", "n=,"))
     assert read_reverse_rates(tmp_path) == {}
@@ -133,11 +140,17 @@ def test_the_reaction_level_reversible_is_what_output_yml_states(tmp_path):
     assert "reversible" not in payload
 
 
-def test_a_fit_without_the_arkane_stamp_still_gets_its_reversible_from_the_output(tmp_path):
+def test_a_fit_without_the_arkane_stamp_is_not_read_from_the_output(tmp_path):
+    """A stale output.py could not have covered a fit that did not come from this Arkane run."""
     _arkane_output(tmp_path)
-    doc = _doc(tunneling=None)
-    doc["reactions"][0]["label"] = COMPUTED
-    payload = _reaction_payload(_adapter(tmp_path), doc, [])
-    (block,) = payload["kinetics"]
-    assert "direction" not in block
-    assert block["reversible"] is True
+    for stamp in (None, "", "  "):
+        doc = _doc(tunneling=stamp)
+        doc["reactions"][0]["label"] = COMPUTED
+        warnings = []
+        payload = _reaction_payload(_adapter(tmp_path), doc, warnings)
+        (block,) = payload["kinetics"]
+        assert "direction" not in block
+        assert "reversible" not in block
+        (warning,) = [w for w in warnings if w["code"].startswith("kinetics_reversible_")]
+        assert warning["code"] == "kinetics_reversible_not_stated"
+        assert warning["context"]["reason"] == "fit_not_from_arkane_run"

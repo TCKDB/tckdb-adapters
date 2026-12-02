@@ -379,7 +379,8 @@ and any kinetics built on it are withheld
 
   | Case | Kinetics `reversible` | Sidecar |
   |---|---|---|
-  | `output.py` has a `k_rev (TST+T)` Arrhenius fit for the reaction's label | `true` | `kinetics_reversible_read_from_arkane_output`, naming the file, the field and the fit |
+  | The fit is stamped and `output.py` has a `k_rev (TST+T)` Arrhenius fit for the reaction's label | `true` | `kinetics_reversible_read_from_arkane_output`, naming the file, the field and the fit |
+  | The fit has no Arkane `tunneling` stamp (the file is not read: it may be left from an earlier run) | omitted | `kinetics_reversible_not_stated`, reason `fit_not_from_arkane_run` |
   | `output.py` is not found, or has no reverse fit for the label (a supplied rate) | omitted | `kinetics_reversible_not_stated`, reason `arkane_output_not_found` or `no_reverse_rate_for_reaction` |
   | The reaction states `reversible: false` and `output.py` has a reverse fit | omitted | `kinetics_reversible_not_stated`, reason `reaction_states_one_way` |
 
