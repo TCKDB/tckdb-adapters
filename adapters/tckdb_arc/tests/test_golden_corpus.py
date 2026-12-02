@@ -294,6 +294,47 @@ class TestGoldenCorpus(unittest.TestCase):
 
         # Canonical snapshots make any wire-shape change an explicit review.
         #
+        # All three changed for adapter 0.15.25 for one reason: a calculation no longer
+        # carries ``quality: "raw"``. Putting the key back on every calculation
+        # reproduces the previous snapshots checked next.
+        self.assertEqual(
+            {
+                "computed_species": "c1ebbe3bfba308cda94bbc3573ad7ec675537c042b147e2b3a93e958b00505f4",
+                "computed_reaction": "4fa4775ffe28a2dc34a264ee2d453f67b2bfb7e216f0bc704862e7b9fa3cdd1e",
+                "transition_state": "97668ba0cd1ae6301e2ff97be930aa856e3f87c6d4435816c61946297fc564b0",
+            },
+            {
+                "computed_species": self._canonical_sha256(species),
+                "computed_reaction": self._canonical_sha256(reaction),
+                "transition_state": self._canonical_sha256(transition_state),
+            },
+        )
+
+        def with_calculation_quality_restored(payload):
+            restored = copy.deepcopy(payload)
+            found = []
+
+            def collect(obj):
+                if isinstance(obj, dict):
+                    if "type" in obj and "software_release" in obj and "level_of_theory" in obj:
+                        found.append(obj)
+                    for value in obj.values():
+                        collect(value)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        collect(item)
+
+            collect(restored)
+            self.assertGreater(len(found), 0)
+            for calculation in found:
+                self.assertNotIn("quality", calculation)
+                calculation["quality"] = "raw"
+            return restored
+
+        species = with_calculation_quality_restored(species)
+        reaction = with_calculation_quality_restored(reaction)
+        transition_state = with_calculation_quality_restored(transition_state)
+
         # All three changed for adapter 0.13.0 / tckdb-schemas 0.130 for one reason: a
         # Hessian's ``parser_version: "arc-hessian-1"`` is now ``parser: {name:
         # "arc-hessian", version: "1"}`` (ParserStamp). Putting ARC's one-token stamp
