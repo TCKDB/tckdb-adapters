@@ -4295,3 +4295,39 @@ def test_the_same_collider_in_two_reactions_and_whole_lists_are_still_read():
 def test_an_undeclared_collider_on_both_sides_is_refused_as_undeclared():
     message = _refused(_falloff_text("H+O2(+XX)<=>HO2(+XX)"))
     assert message.startswith("Reaction section line 5: 'XX' is not declared in the SPECIES section; ")
+
+
+# --- arrows -------------------------------------------------------------------
+
+
+def _arrow_mechanism(reaction_line, extra=""):
+    return f"SPECIES\nA B\nEND\nREACTIONS\n{reaction_line}\n{extra}END\n"
+
+
+@pytest.mark.parametrize(
+    ("arrow", "reversible"),
+    [("<=>", True), ("=", True), ("=>", False)],
+)
+def test_the_three_chemkin_arrows_are_read_as_before(arrow, reversible):
+    (reaction,) = parse_mechanism(_arrow_mechanism(f"A {arrow} B  1.0E+10 0.0 0.0")).reactions
+    assert reaction.reversible is reversible
+    assert reaction.reactants == [(1, "A")] and reaction.products == [(1, "B")]
+
+
+@pytest.mark.parametrize("line", ["A <= B  1.0E+10 0.0 0.0", "A<=B  1.0E+10 0.0 0.0", "A <=B  1.0E+10 0.0 0.0"])
+def test_a_less_than_equals_arrow_is_refused(line):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_arrow_mechanism(line))
+    assert str(exc.value) == (
+        "Reaction section line 5: '<=' is not a CHEMKIN arrow (the arrows are '=', '<=>' and '=>') -- "
+        f"{line!r}"
+    )
+    assert str(exc.value).isascii()
+
+
+def test_a_less_than_equals_in_a_comment_is_not_an_arrow():
+    mech = parse_mechanism(_arrow_mechanism("A <=> B  1.0E+10 0.0 0.0  ! rate for A <= B"))
+    (reaction,) = mech.reactions
+    assert reaction.reversible is True

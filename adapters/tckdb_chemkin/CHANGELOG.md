@@ -14,6 +14,8 @@ Idempotency keys do not change: a reaction key is built from the participants, t
 version uploaded therefore sends the same key with a different body, which TCKDB answers with
 `409 idempotency_conflict` while it still holds the earlier receipt.
 
+- A reaction line whose arrow is `<=` is refused, naming the line. CHEMKIN's arrows are `=`, `<=>` and
+  `=>`; 0.7.22 read `<=` as one-way with the left side as reactants.
 - A line with a `REV/` reverse rate sends `direction: forward` and no kinetics-level `reversible`. The
   `REV/` rate is still dropped with the same warning.
 - Requires tckdb-schemas and tckdb-client releases whose kinetics request has `reversible`.
