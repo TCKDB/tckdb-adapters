@@ -3,6 +3,11 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.24
+
+Tracks TCKDB 56a7d63 (tckdb-schemas 0.183.0, tckdb-client 0.227.0). Requires
+`tckdb-client>=0.227,<0.228` (was `>=0.211,<0.212`). Package code is unchanged.
+
 ## 0.7.23
 
 Payload change: every kinetics record now carries `direction: forward` and the kinetics-level

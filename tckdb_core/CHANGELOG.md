@@ -3,6 +3,12 @@
 Releases are listed newest first. Each `tckdb-arc` release names the core version it needs in its
 own changelog.
 
+## 0.5.24
+
+Tracks TCKDB 56a7d63 (tckdb-schemas 0.183.0, tckdb-client 0.227.0). Requires
+`tckdb-client>=0.227,<0.228` and `tckdb-schemas>=0.183,<0.184` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.183. Package code is unchanged.
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores
