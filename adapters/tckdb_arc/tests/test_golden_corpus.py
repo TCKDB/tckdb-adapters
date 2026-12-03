@@ -294,9 +294,9 @@ class TestGoldenCorpus(unittest.TestCase):
 
         # Canonical snapshots make any wire-shape change an explicit review.
         #
-        # All three changed for adapter 0.15.25 / tckdb-schemas 0.182 for one reason: a
-        # calculation no longer carries ``quality``. Putting ``quality: "raw"`` back on
-        # every calculation reproduces the previous snapshots checked next.
+        # All three changed for adapter 0.15.25 for one reason: a calculation no longer
+        # carries ``quality: "raw"``. Putting the key back on every calculation
+        # reproduces the previous snapshots checked next.
         self.assertEqual(
             {
                 "computed_species": "c1ebbe3bfba308cda94bbc3573ad7ec675537c042b147e2b3a93e958b00505f4",
@@ -310,22 +310,25 @@ class TestGoldenCorpus(unittest.TestCase):
             },
         )
 
-        # The snapshots before this one were taken while every calculation carried
-        # ``quality: "raw"``, a field the upload schemas no longer accept.
         def with_calculation_quality_restored(payload):
             restored = copy.deepcopy(payload)
+            found = []
 
-            def restore(obj):
+            def collect(obj):
                 if isinstance(obj, dict):
-                    if {"type", "level_of_theory", "software_release"} <= obj.keys():
-                        obj["quality"] = "raw"
+                    if "type" in obj and "software_release" in obj and "level_of_theory" in obj:
+                        found.append(obj)
                     for value in obj.values():
-                        restore(value)
+                        collect(value)
                 elif isinstance(obj, list):
                     for item in obj:
-                        restore(item)
+                        collect(item)
 
-            restore(restored)
+            collect(restored)
+            self.assertGreater(len(found), 0)
+            for calculation in found:
+                self.assertNotIn("quality", calculation)
+                calculation["quality"] = "raw"
             return restored
 
         species = with_calculation_quality_restored(species)

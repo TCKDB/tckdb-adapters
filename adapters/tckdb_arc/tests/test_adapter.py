@@ -1864,6 +1864,7 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         primary = payload["conformers"][0]["primary_calculation"]
         self.assertEqual(primary["key"], "opt")
         self.assertEqual(primary["type"], "opt")
+        self.assertNotIn("quality", primary)
         self.assertEqual(primary["level_of_theory"]["method"], "wb97xd")
         self.assertEqual(primary["software_release"]["name"], "gaussian")
         self.assertIn("opt_result", primary)

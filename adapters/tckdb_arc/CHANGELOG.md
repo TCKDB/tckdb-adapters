@@ -13,6 +13,7 @@ of tracked releases.
 
 <!-- tckdb-drift:changelog -->
 - Adapter 0.15.27: tracked TCKDB 56a7d63 (schemas 0.183.0, client 0.227.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
 - Adapter 0.15.20: tracked TCKDB 292e647 (schemas 0.177.1, client 0.210.1); thermo and kinetics payloads change for a one-electron species under an `mrci+davidson` level (see 0.15.20 below).
@@ -64,8 +65,10 @@ uploaded. Requires a tckdb-schemas release whose kinetics block has `reversible`
 
 ## 0.15.25
 
-Payload change: a calculation no longer carries `quality`, which tckdb-schemas 0.182 removed from the
-upload schemas. Every calculation payload has a new hash, so a re-upload is a new deposit.
+Payload change: a calculation no longer carries `quality: "raw"`. TCKDB removes the calculation
+quality field and refuses a payload that sends it with 422; the payload stays valid on the pinned
+`tckdb-schemas`, where the field was optional. Every calculation's hash changes, so a re-upload of
+an earlier run is a new deposit.
 
 ## 0.15.24
 
