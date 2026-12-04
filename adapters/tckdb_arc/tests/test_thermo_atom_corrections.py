@@ -35,6 +35,11 @@ from tckdb_schemas.workflows.computed_species_upload import (
 
 from test_thermo_enthalpy_declaration import _adapter
 
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 FIXTURE = Path(__file__).parent / "fixtures" / "arc_1_2" / "output.yml"
 TARGETS = (("ThermoInBundle", ThermoInBundle), ("BundleThermoIn", BundleThermoIn))
 BOUND_KJ_MOL = 2.0e4
@@ -96,7 +101,7 @@ def _shape(warnings):
 
 
 def test_schema_1_2_is_supported():
-    doc = _doc()
+    doc = _doc(schema_version="1.2")
     assert validate_output_schema(doc) == "1.2"
     # No evidence descriptor: the store falls back instead of refusing the document.
     assert EvidenceStore(None).lookup(doc, "species", "CH4", "freq_hessian").state == "fallback"

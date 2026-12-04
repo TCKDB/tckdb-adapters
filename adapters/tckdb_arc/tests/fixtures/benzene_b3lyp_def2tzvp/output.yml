@@ -288,8 +288,6 @@ species:
   inchi: InChI=1S/C6H6/c1-2-4-6-5-3-1/h1-6H
   inchi_key: UHOVQNZJYSORNB-UHFFFAOYSA-N
   is_ts: false
-  is_cyclic: true
-  internal_rotors: {searched: true, identified: 0, succeeded: 0, failed: 0, not_run: 0}
   label: benzene
   multiplicity: 1
   opt_constraints: []

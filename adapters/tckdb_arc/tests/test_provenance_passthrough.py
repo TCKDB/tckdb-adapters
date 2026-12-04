@@ -33,6 +33,11 @@ from tckdb_schemas.fragments.refs import SoftwareReleaseRef
 
 from test_thermo_enthalpy_declaration import _adapter
 
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 FIXTURE = Path(__file__).parent / "fixtures" / "benzene_b3lyp_def2tzvp"
 ARKANE = {"name": "Arkane", "version": "4.0.0",
           "revision": "e6f47b425c9dc37ee65c072fac46c932aa265603"}

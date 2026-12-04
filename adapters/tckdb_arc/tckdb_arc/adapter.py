@@ -305,6 +305,8 @@ from tckdb_arc.provenance import (  # noqa: F401
     _index_transition_states,
     _is_output_schema_1_0,
     _is_output_schema_1_3_or_later,
+    _is_output_schema_1_4_or_later,
+    _output_schema_at_least,
     _rmg_database_data_revision,
     _RMG_DATABASE_SCHEME_KINDS,
     _scheme_data_revisions,
@@ -401,10 +403,8 @@ from tckdb_arc.calculation_payloads import (  # noqa: F401
 )
 from tckdb_arc.molpro_method import (  # noqa: F401
     REASON_DAVIDSON,
-    REASON_F12_BASIS,
+    REASON_F12B,
     _DAVIDSON_REQUEST,
-    _F12A_BASES,
-    _F12B_BASES,
     _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
     _mrci_command,
     molpro_method_taken,
@@ -698,7 +698,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             self._restart_info = read_restart_info(self._project_directory)
             self._adaptive_levels_checked = True
         detection, restart = self._adaptive_levels, self._restart_info
-        contradictions = output_doc.get("schema_version") == "1.3"
+        contradictions = _is_output_schema_1_3_or_later(output_doc)
         # Schema 1.3 states ``adaptive_levels`` in the header itself: the job types
         # its entries name join those found in the project files, so a job whose
         # level the record does not state is not filled from a run-level header.
@@ -710,14 +710,12 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 sources=("output.yml adaptive_levels",) + (
                     detection.sources if detection is not None else ()),
             )
-        qualifier_notes = _is_output_schema_1_3_or_later(output_doc)
-        if detection is None and restart is None and not contradictions and not qualifier_notes:
-            return output_doc
         marked = dict(output_doc)
         if contradictions:
             marked[_CONTRADICTIONS_KEY] = []
-        if qualifier_notes:
-            marked[_QUALIFIER_NOTES_KEY] = []
+        # Every version records the findings of a deck read or of a Molpro method rename: the rename
+        # is made on a document of any version, so it is reported on any version.
+        marked[_QUALIFIER_NOTES_KEY] = []
         if restart is not None:
             marked[_RESTART_KEY] = restart
         if detection is not None:
@@ -1068,7 +1066,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
             energy_declaration=energy_declaration,
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
-            thermodynamic_target=decide_thermo_target(species_record, conformer_key=conformer_key),
+            thermodynamic_target=decide_thermo_target(
+                species_record, conformer_key=conformer_key,
+                schema_1_3=_is_output_schema_1_3_or_later(output_doc),
+                schema_1_4=_is_output_schema_1_4_or_later(output_doc)),
         )
         # This route has no bundle-level analysis_software_release (the
         # reaction bundle does, and its thermo/statmech inherit it), so the
@@ -1599,6 +1600,18 @@ class TCKDBAdapter(TCKDBUploaderBase):
                             species_record, program=calc["software_release"]["name"], calc_type=calc_type,
                             ess_job_key=job_key, job_input_options=decks).notes,
                         f"screened conformer {conformer_index}")
+                # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it.
+                if alt_additional:
+                    taken = molpro_method_taken(
+                        method=sp_level["method"], program=alt_additional[0]["software_release"]["name"],
+                        calc_type="sp", decks=_level_qualifiers.job_decks(
+                            species_record, calc_type="sp", ess_job_key="conf_sp", job_input_options=sp_decks))
+                    if taken is not None:
+                        _note_level_qualifiers(
+                            output_doc, species_record, "sp",
+                            [_level_qualifiers.QualifierNote(
+                                _W_MOLPRO_METHOD_DECLARED_AS_TAKEN, f"{sp_level['method']} -> {taken[0]}; {taken[1]}")],
+                            f"screened conformer {conformer_index}")
         omitted = len(candidates) - len(blocks)
         if no_isotopes:
             _warn_isotopes_not_stated(
@@ -2883,7 +2896,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
             energy_declaration=energy_declaration,
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
-            thermodynamic_target=decide_thermo_target(species_record, conformer_key=conf_key),
+            thermodynamic_target=decide_thermo_target(
+                species_record, conformer_key=conf_key,
+                schema_1_3=_is_output_schema_1_3_or_later(output_doc),
+                schema_1_4=_is_output_schema_1_4_or_later(output_doc)),
         )
         if thermo_block is not None:
             species_block["thermo"] = thermo_block
@@ -4158,7 +4174,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
 
         # A Molpro single point is declared at the method ARC's parser took its energy for.
         taken = molpro_method_taken(
-            method=level_of_theory["method"], basis=level_of_theory.get("basis"),
+            method=level_of_theory["method"],
             program=str(software_name), calc_type=calc_type,
             decks=_level_qualifiers.job_decks(
                 record, calc_type=calc_type, ess_job_key=ess_job_key, job_input_options=job_input_options))

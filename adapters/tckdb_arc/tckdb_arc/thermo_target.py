@@ -9,19 +9,26 @@ what ARC states about the species' rotors and graph and never from the species' 
   or ``free_rotor``, ``statmech.arkane_rotors_applied`` above zero, or an ``arkane_treatment`` that
   names a rotor treatment): ``equilibrium_ensemble``.
 * ARC identified rotors (``internal_rotors.identified`` above zero) and ``statmech`` used none
-  (``arkane_rotors_applied`` is 0 or ``arkane_treatment`` is ``rrho``; when neither is stated, an
-  empty ``statmech.torsions`` list): ``single_conformer`` naming the conformer the species upload is
-  built from.
+  (``arkane_rotors_applied`` is 0 or ``arkane_treatment`` is ``rrho``): ``single_conformer`` naming
+  the conformer the species upload is built from.
 * ARC searched (``internal_rotors.searched``), identified none, and ``is_cyclic`` is ``false``:
   ``equilibrium_ensemble``.
 * ARC searched, identified none, and ``is_cyclic`` is ``true``: ``single_conformer`` naming that
   conformer.
 
+``is_cyclic`` and ``internal_rotors`` are read from documents of schema 1.4 or later only, and
+``statmech.arkane_rotors_applied`` and ``statmech.arkane_treatment`` from 1.3 or later; a stated
+torsion ``treatment`` is read from any version.
+
 Anything else is a species the output does not let the adapter decide, and its record is refused: a
-missing ``internal_rotors`` or ``searched: false`` (an output older than schema 1.4), a null
+missing ``internal_rotors`` or ``searched: false`` (an output older than schema 1.4 states no rotor
+count; it is decided only when a stated torsion treatment says a rotor was used), a null
 ``is_cyclic`` where the answer needs it, listed rotors whose treatment no field states, or facts that
 contradict each other. A listed torsion is never read as a used one: only a stated ``treatment`` (or
-``arkane_rotors_applied``) says the statistical mechanics used it.
+``arkane_rotors_applied``) says the statistical mechanics used it. An empty
+``statmech.torsions`` list is no statement either: ARC lists a rotor there only once its scan succeeded,
+so it says nothing about the rotors ARC identified, and a species whose rotors are all unlisted is refused
+unless ``arkane_rotors_applied`` or ``arkane_treatment`` says Arkane used none.
 """
 
 from __future__ import annotations
@@ -75,16 +82,21 @@ class ThermoTargetDecision:
     refusal: str | None = None
 
 
-def _stated_facts(species_record: Mapping[str, Any]) -> dict[str, Any]:
-    """The output.yml values the rule reads, each ``None`` when the output does not state it."""
-    rotors = species_record.get("internal_rotors")
+def _stated_facts(
+    species_record: Mapping[str, Any], *, schema_1_3: bool, schema_1_4: bool,
+) -> dict[str, Any]:
+    """The output.yml values the rule reads, each ``None`` when the output does not state it.
+
+    A key is read only from a document of the schema version that states it.
+    """
+    rotors = species_record.get("internal_rotors") if schema_1_4 else None
     rotors = rotors if isinstance(rotors, Mapping) else {}
     statmech = species_record.get("statmech")
     statmech = statmech if isinstance(statmech, Mapping) else {}
     torsions = statmech.get("torsions")
     listed = [t for t in torsions if isinstance(t, Mapping)] if isinstance(torsions, list) else None
     treatments = None if listed is None else [t.get("treatment") for t in listed]
-    is_cyclic = species_record.get("is_cyclic")
+    is_cyclic = species_record.get("is_cyclic") if schema_1_4 else None
     searched = rotors.get("searched")
     return {
         "is_cyclic": is_cyclic if isinstance(is_cyclic, bool) else None,
@@ -95,10 +107,11 @@ def _stated_facts(species_record: Mapping[str, Any]) -> dict[str, Any]:
         "statmech.torsions.treatment": (
             None if treatments is None else
             [t if isinstance(t, str) else None for t in treatments]),
-        "statmech.arkane_rotors_applied": _stated_count(statmech.get("arkane_rotors_applied")),
+        "statmech.arkane_rotors_applied": (
+            _stated_count(statmech.get("arkane_rotors_applied")) if schema_1_3 else None),
         "statmech.arkane_treatment": (
             statmech.get("arkane_treatment")
-            if isinstance(statmech.get("arkane_treatment"), str) else None),
+            if schema_1_3 and isinstance(statmech.get("arkane_treatment"), str) else None),
     }
 
 
@@ -107,15 +120,18 @@ def _stated_text(value: Any) -> str:
 
 
 def decide_thermo_target(
-    species_record: Mapping[str, Any], *, conformer_key: str,
+    species_record: Mapping[str, Any], *, conformer_key: str, schema_1_3: bool = True,
+    schema_1_4: bool = True,
 ) -> ThermoTargetDecision:
     """The ``thermodynamic_target`` for ``species_record``'s thermo record, or the refusal.
 
     ``conformer_key`` is the key, in the same upload, of the conformer the species upload is built
     from (the one the thermo's source calculations belong to); a ``single_conformer`` names it.
+    ``schema_1_3`` and ``schema_1_4`` say whether the document is of that version or later, which
+    decides which keys are read.
     """
     label = str(species_record.get("label") or species_record.get("original_label") or "<unlabeled>")
-    facts = _stated_facts(species_record)
+    facts = _stated_facts(species_record, schema_1_3=schema_1_3, schema_1_4=schema_1_4)
     applied = facts["statmech.arkane_rotors_applied"]
     arkane_treatment = facts["statmech.arkane_treatment"]
     treatments = facts["statmech.torsions.treatment"]
@@ -136,9 +152,6 @@ def decide_thermo_target(
             (applied == 0, "statmech.arkane_rotors_applied is 0"),
             (arkane_treatment == "rrho", "statmech.arkane_treatment is rrho"),
         ) if present]
-    if not used and applied is None and arkane_treatment is None and facts["statmech.torsions"] == 0:
-        # Arkane's own account is not stated; an empty rotor list says ARC passed it no rotor.
-        none_used.append("statmech.torsions is an empty list")
 
     def refuse(why: str) -> ThermoTargetDecision:
         return ThermoTargetDecision(label=label, facts=facts, refusal=why)

@@ -36,7 +36,11 @@ REACTION_BLOCK = {"sBuOH": 0, "nBuOH": 1}
 SHA = "ab" * 32
 
 
-def _doc(version="1.3"):
+# The rotor facts a thermodynamic_target is decided from exist only from 1.4 (see the conftest fixture).
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
+def _doc(version="1.4"):
     doc = yaml.safe_load(FIXTURE.read_text())
     doc["schema_version"] = version
     # The staged logs behind this fixture are other levels' logs, so their observed route lines
@@ -127,9 +131,9 @@ def build_ts(tmp_path, doc):
     return json.loads(outcome.payload_path.read_text()), outcome.warnings
 
 
-def test_the_fixture_is_a_1_3_document_with_the_keys_under_test():
+def test_the_fixture_is_a_1_4_document_with_the_keys_under_test():
     doc = _doc()
-    assert doc["schema_version"] == "1.3"
+    assert doc["schema_version"] == "1.4"
     assert doc["rmg_database"]["path_kind"] == "package"
     sbuoh, nbuoh, nh3 = (_species(doc, label) for label in ("sBuOH", "nBuOH", "NH3"))
     assert sbuoh["statmech"]["arkane_treatment"] == "rrho_1d"

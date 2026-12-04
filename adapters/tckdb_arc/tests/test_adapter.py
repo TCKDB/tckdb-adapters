@@ -125,7 +125,7 @@ def _state_rotor_facts(record):
 def _fake_output_doc():
     """Mimics the top-level fields of output.yml that the adapter reads."""
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.4",
         "project": "test_project",
         "arc_version": "1.2.3",
         "arc_git_commit": "deadbeef",
@@ -3784,6 +3784,7 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
         }
         record["statmech"].update(overrides.pop("statmech", {}))
         record.update(overrides)
+        record["thermo"] = None      # a 1.2 document states no rotor facts, so thermo has no target
         return _state_rotor_facts(record)
 
     def _submit(self, *, doc, record):
@@ -3809,8 +3810,11 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
     def _doc(self):
         # Reuse the FSF doc helper from the FSF test class — ensures
         # the existing FSF wiring keeps working alongside the new
-        # base-fields wiring.
-        return TestComputedSpeciesStatmechFreqScaleFactor._doc_with_fsf()
+        # base-fields wiring. These tests read the statmech of a record before 1.3 (the
+        # treatment is inferred from the rotors sent), so the document is 1.2.
+        doc = TestComputedSpeciesStatmechFreqScaleFactor._doc_with_fsf()
+        doc["schema_version"] = "1.2"
+        return doc
 
     # ---------------- 1: external_symmetry
     def test_external_symmetry_emitted(self):
@@ -3870,7 +3874,7 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
         # Without a statmech subdict, ARC didn't run an RRHO evaluation
         # for this species — the spec forbids fabricating "rrho" in that
         # case. The treatment field must be absent.
-        record = _full_record()
+        record = dict(_full_record(), thermo=None)
         self.assertNotIn("statmech", record)
         _, payload = self._submit(doc=self._doc(), record=record)
         # FSF block still present; no statmech_treatment.
@@ -3965,7 +3969,7 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
     def test_no_treatment_warning_when_nothing_was_inferred(self):
         # No statmech subdict: there was no claim to withhold.
         self.hessian_available = False
-        outcome, payload = self._submit(doc=self._doc(), record=_full_record())
+        outcome, payload = self._submit(doc=self._doc(), record=dict(_full_record(), thermo=None))
         self.assertNotIn("statmech_treatment", payload["statmech"])
         self.assertNotIn("statmech_treatment_not_stated",
                          [w["code"] for w in outcome.warnings])
@@ -4541,6 +4545,7 @@ class TestComputedReactionStatmechBaseFields(unittest.TestCase):
                          "atom_indices": [1, 2, 3, 4], "pivot_atoms": [2, 3]},
                     ],
                 }
+        doc["schema_version"] = "1.2"     # statmech read as before 1.3
         return doc
 
     def _submit(self, *, doc):

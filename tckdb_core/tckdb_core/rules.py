@@ -326,7 +326,11 @@ def kinetics_energy_level_assessment(
     _HF_IGNORED = ("method", *CORRELATION_ONLY_QUALIFIERS)
 
     def _same(a: Mapping[str, Any], b: Mapping[str, Any], *, tolerant: bool, ignore: tuple[str, ...] = ()) -> bool:
-        """``a`` is ``b`` apart from ``spin_treatment`` and ``ignore``; ``tolerant`` lets a qualifier be one-sided."""
+        """``a`` is ``b`` apart from ``spin_treatment`` and ``ignore``; ``tolerant`` lets a qualifier be one-sided.
+
+        With ``tolerant``, ``a`` may name its method more closely than ``b`` (see ``levels_agree``), so a
+        job's level goes first and a requested one second.
+        """
         skip = ("spin_treatment", *ignore)
         a = {k: v for k, v in a.items() if k not in skip}
         b = {k: v for k, v in b.items() if k not in skip}
@@ -357,11 +361,13 @@ def kinetics_energy_level_assessment(
     for index, stated in enumerate(stated_levels):
         if not isinstance(stated, Mapping):
             return KineticsLevelAssessment(None)
-        # A stated level is a requested one and carries no qualifier of its own.
-        if _same(stated, bare, tolerant=True):
+        # A stated level is a requested one and carries no qualifier of its own. The declared level
+        # (``bare``) is a job's, which may name its method more closely (``ccsd(t)-f12b`` for a stated
+        # ``ccsd(t)-f12``), so it goes first: ``levels_agree`` accepts the refinement on its first side only.
+        if _same(bare, stated, tolerant=True):
             continue
         count = stated_counts[index] if index < len(stated_counts) else None
-        if not (_exempt(count, stated) and _same(stated, bare, tolerant=True, ignore=_HF_IGNORED)):
+        if not (_exempt(count, stated) and _same(bare, stated, tolerant=True, ignore=_HF_IGNORED)):
             return KineticsLevelAssessment(None)
 
     open_shell: dict[str, list[str]] = {}

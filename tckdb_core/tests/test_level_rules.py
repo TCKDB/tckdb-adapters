@@ -231,3 +231,63 @@ def test_an_agreeing_pair_can_still_be_two_rows_on_the_server():
     """Why a link-versus-link comparison stays strict: the hash takes every field a level states."""
     stated = {**_BASE, "pno_truncation": "tight"}
     assert levels_agree(stated, _BASE) and level_hash(stated) != level_hash(_BASE)
+
+
+# ---- levels_agree: a method refinement is accepted on the first side only
+
+F12 = {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+
+
+@pytest.mark.parametrize("refined,plain", [("mrci+q", "mrci"), ("mrci-f12+q", "mrci-f12"),
+                                           ("ccsd(t)-f12a", "ccsd(t)-f12"), ("ccsd(t)-f12b", "ccsd(t)-f12")])
+def test_a_refined_method_agrees_with_the_plain_one_it_refines(refined, plain):
+    assert levels_agree({**F12, "method": refined}, {**F12, "method": plain})
+
+
+@pytest.mark.parametrize("refined,plain", [("mrci+q", "mrci"), ("ccsd(t)-f12b", "ccsd(t)-f12")])
+def test_the_refinement_does_not_hold_the_other_way_round(refined, plain):
+    """A stated level that is the refined spelling is not the plain method."""
+    assert not levels_agree({**F12, "method": plain}, {**F12, "method": refined})
+
+
+@pytest.mark.parametrize("a,b", [("ccsd(t)-f12a", "ccsd(t)-f12b"), ("mrci+q", "mrci-f12"),
+                                 ("ccsd(t)-f12b", "mrci"), ("mrci+q", "ccsd(t)-f12")])
+def test_two_refinements_or_an_unrelated_method_are_not_one_level(a, b):
+    assert not levels_agree({**F12, "method": a}, {**F12, "method": b})
+
+
+def test_a_refinement_still_needs_every_other_field_equal():
+    assert not levels_agree({**F12, "method": "ccsd(t)-f12b"}, {"method": "ccsd(t)-f12", "basis": "cc-pvqz-f12"})
+    assert not levels_agree({**F12, "method": "ccsd(t)-f12b"}, {**F12, "dispersion": "d3bj"})
+
+
+def test_a_refinement_is_case_and_space_insensitive_and_a_non_string_method_is_no_refinement():
+    assert levels_agree({**F12, "method": " CCSD(T)-F12b "}, {**F12, "method": "ccsd(t)-f12"})
+    assert not levels_agree({**F12, "method": None}, {**F12, "method": "ccsd(t)-f12"})
+
+
+# ---- the kinetics energy-level declaration follows a refined method (rules.py)
+
+def test_a_refined_job_level_is_declared_for_the_plain_level_the_producer_stated():
+    """The producer states ``ccsd(t)-f12``; the job levels it sent are ``ccsd(t)-f12b``."""
+    from tckdb_core import rules
+
+    refined = {**F12, "method": "ccsd(t)-f12b"}
+    links = [{"calculation_key": "r0_sp", "role": "reactant_energy"},
+             {"calculation_key": "p0_sp", "role": "product_energy"},
+             {"calculation_key": "ts_sp", "role": "ts_energy"}]
+    calculations = {key: {"key": key, "level_of_theory": refined} for key in ("r0_sp", "p0_sp", "ts_sp")}
+    assessment = rules.kinetics_energy_level_assessment(
+        links, calculations=calculations, stated_levels=[F12] * 3, multiplicities={"r0_sp": 1, "p0_sp": 1, "ts_sp": 1})
+    assert {k: v for k, v in assessment.level.items() if k != "spin_treatment"} == refined
+
+
+def test_a_stated_level_that_is_the_refined_spelling_is_not_the_plain_job_level():
+    from tckdb_core import rules
+
+    links = [{"calculation_key": "r0_sp", "role": "reactant_energy"}]
+    calculations = {"r0_sp": {"key": "r0_sp", "level_of_theory": F12}}
+    refined_stated = {**F12, "method": "ccsd(t)-f12b"}
+    assessment = rules.kinetics_energy_level_assessment(
+        links, calculations=calculations, stated_levels=[refined_stated], multiplicities={"r0_sp": 1})
+    assert assessment.level is None

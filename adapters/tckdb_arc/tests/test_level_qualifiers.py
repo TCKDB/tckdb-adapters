@@ -394,6 +394,7 @@ def test_findings_are_reported_once_per_calculation(tmp_path):
 
 def _thermo_doc():
     doc, label = _doc_with_decks(opt=GAUSSIAN_OPT_DKH2, freq=GAUSSIAN_FREQ_DKH2, sp=ORCA_SP_TIGHTPNO)
+    doc["schema_version"] = "1.4"      # the rotor facts the target is decided from are 1.4 keys
     record = state_no_ring_no_rotor(doc["species"][0])
     record["thermo"] = {"h298_kj_mol": -100.0, "s298_j_mol_k": 200.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,

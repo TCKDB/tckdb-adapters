@@ -119,6 +119,7 @@ def _statmech_output_doc():
     doc["freq_scale_factor"] = 0.961
     doc["freq_scale_factor_source"] = "J. Chem. Theory Comput. 2010, 6, 2872"
     doc["freq_level"] = {"method": "wb97xd", "basis": "def2-tzvp", "software": "gaussian"}
+    doc["schema_version"] = "1.2"      # the statmech treatment is inferred from the rotors before 1.3
     return doc
 
 

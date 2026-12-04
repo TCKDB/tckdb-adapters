@@ -60,21 +60,28 @@ Payload changes:
   without it. The reverse rate is not uploaded. New codes `kinetics_reversible_read_from_arkane_output` and
   `kinetics_reversible_not_stated`.
 - Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided from `is_cyclic`,
-  `internal_rotors` (output 1.4) and `statmech.torsions[].treatment`, `statmech.arkane_rotors_applied` and
-  `statmech.arkane_treatment` (output 1.3): a rotor used is `equilibrium_ensemble`; rotors identified and none used,
-  or a ring without rotors, is `single_conformer` naming the species' conformer; no ring and no rotor is
-  `equilibrium_ensemble`. A species whose facts do not decide it (output before 1.4, a null `is_cyclic`, a rotor
-  list without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
-  computed-reaction bundle fails when one participant is. New codes `thermo_target_declared` (the branch and the facts
+  `internal_rotors` (read from output 1.4 documents only) and `statmech.torsions[].treatment` (any version),
+  `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (from 1.3): a rotor used is
+  `equilibrium_ensemble`; rotors identified and none used (`arkane_rotors_applied` 0 or `arkane_treatment` `rrho`;
+  an empty `statmech.torsions` list does not say it), or a ring without rotors, is `single_conformer` naming
+  the species' conformer; no ring and no rotor is `equilibrium_ensemble`. A species whose facts do not decide it
+  (a document before 1.4 whose torsion treatments do not say a rotor was used, a null `is_cyclic`, a rotor list
+  without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
+  computed-reaction bundle fails when one participant is. A 1.3 document whose torsion treatment states a rotor
+  was used is still decided (`equilibrium_ensemble`). New codes `thermo_target_declared` (the branch and the facts
   read) and `thermo_target_not_decidable`. The decision table is in `docs/contract/ARC_MAPPING.md`, "Thermo".
 - Reaction family. A family on TCKDB's list is sent alone; a name off the list is sent with
   `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of `output.yml`, and reported as
   `reaction_family_not_listed` with the closest listed names. A listed name no longer carries the source note `ARC-reported family`.
 - Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the recorded deck requests the
-  Davidson energy, and `ccsd(t)-f12a` or `ccsd(t)-f12b` by the basis, the energy ARC's parser takes; the thermo and
-  kinetics energy levels declared from it follow. New code `molpro_method_declared_as_taken`.
+  Davidson energy, and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
+  whatever the basis: Molpro fills the summary line `CCSD(T)-F12/<basis> energy=` with it); the thermo and
+  kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
+  source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
+  screened-conformer single point as `molpro_method_declared_as_taken`. New code `molpro_method_declared_as_taken`.
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
-- Output 1.4 keys `is_cyclic` and `internal_rotors` are read; output 1.4 is accepted.
+- Output schema 1.4 is accepted by the sweep. A 1.4 document gets every reading a 1.3 one gets (the version
+  checks compare numerically), and `is_cyclic` and `internal_rotors` are read from 1.4 documents only.
 
 ## 0.15.25
 

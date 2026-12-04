@@ -90,7 +90,7 @@ def _note_level_qualifiers(
     """Record what the read of a calculation's deck could not state, for ``_report_adaptive_omissions``.
 
     ``_calculation_payload`` has no warnings sink, so the findings wait in a list on the document the
-    build carries (present on output.yml 1.3 and later); a document without it records nothing. ``ref``
+    build carries (``_with_adaptive_levels`` adds it); a document without it records nothing. ``ref``
     names the calculation when its record has several of one type (``"screened conformer 1"``), so their
     findings stay apart; the record's own calculation has none.
     """

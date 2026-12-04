@@ -65,9 +65,10 @@ def _calcs(payload, calc_type):
 ROUTES = ("computed_species", "conformer")
 
 
-def test_the_samples_are_1_3_documents():
-    for name in ("species_thermo", "reaction_kinetics", "legacy_restart"):
-        assert _load(name)["schema_version"] == "1.3"
+def test_the_samples_are_1_3_documents_but_for_the_one_that_carries_1_4_keys():
+    # species_thermo carries the hand-added 1.4 keys (is_cyclic, internal_rotors), see fixtures/README.md.
+    for name, version in (("species_thermo", "1.4"), ("reaction_kinetics", "1.3"), ("legacy_restart", "1.3")):
+        assert _load(name)["schema_version"] == version
 
 
 @pytest.mark.parametrize("route", ROUTES)

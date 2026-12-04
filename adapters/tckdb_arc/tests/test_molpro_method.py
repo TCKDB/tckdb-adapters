@@ -1,9 +1,11 @@
 """The method a Molpro single point is declared at: the one whose energy ARC's parser took.
 
-ARC's Molpro parser (``parse_e_elect``) prefers the Davidson-corrected MRCI energy and reads the
-``CCSD(T)-F12a`` or ``-F12b`` line by the basis. TCKDB checks a declared ``MRCI+Q`` against the
-Davidson line and ``CCSD(T)-F12a`` against the F12a line. The method is renamed only where
-output.yml states what that rule reads (the job's recorded deck, the level's basis).
+ARC's Molpro parser (``parse_e_elect``) prefers the Davidson-corrected MRCI energy and, for a
+``CCSD(T)-F12`` job, ends on the F12b energy whatever the basis (the summary line
+``CCSD(T)-F12/<basis> energy=`` Molpro fills with the F12b value, or the ``CCSD(T)-F12b`` total-energy
+line). TCKDB checks a declared ``MRCI+Q`` against the Davidson line and ``CCSD(T)-F12b`` against the
+F12b line. A Molpro ``mrci`` or ``mrci-f12`` single point is renamed where the job's recorded deck
+requests the Davidson energy; every Molpro ``ccsd(t)-f12`` single point is renamed ``ccsd(t)-f12b``.
 """
 
 import copy
@@ -38,8 +40,8 @@ MRCI_WITHOUT_REQUEST = MRCI_DECK.replace("E_mrci_Davidson=energd;", "")
 CCSD_DECK = "***,X\nbasis=cc-pVTZ-F12\n{ccsd(t)-f12;}\n"
 
 
-def _taken(method, basis=None, *, program="molpro", calc_type="sp", decks=()):
-    return molpro_method_taken(method=method, basis=basis, program=program, calc_type=calc_type, decks=decks)
+def _taken(method, *, program="molpro", calc_type="sp", decks=()):
+    return molpro_method_taken(method=method, program=program, calc_type=calc_type, decks=decks)
 
 
 # ---------------------------------------------------------------------------
@@ -52,27 +54,21 @@ def _taken(method, basis=None, *, program="molpro", calc_type="sp", decks=()):
     ("mrci-f12", MRCI_F12_DECK, "mrci-f12+q"),
 ])
 def test_a_davidson_request_in_the_deck_declares_the_davidson_method(method, deck, declared):
-    assert _taken(method, "cc-pvtz-f12", decks=[deck]) == (declared, "davidson_energy_requested_by_the_deck")
+    assert _taken(method, decks=[deck]) == (declared, "davidson_energy_requested_by_the_deck")
 
 
 @pytest.mark.parametrize("decks", [
     [], [None], [""], [MRCI_WITHOUT_REQUEST], [MRCI_F12_DECK], [MRCI_DECK, MRCI_WITHOUT_REQUEST],
 ], ids=["no_deck", "null_deck", "empty_deck", "no_davidson_request", "f12_deck_for_plain_mrci", "one_of_two"])
 def test_without_the_decks_statement_mrci_is_left_as_recorded(decks):
-    assert _taken("mrci", "cc-pvtz", decks=decks) is None
+    assert _taken("mrci", decks=decks) is None
 
 
-@pytest.mark.parametrize("basis,declared", [
-    ("cc-pVTZ-F12", "ccsd(t)-f12a"), ("cc-pvdz-f12", "ccsd(t)-f12a"),
-    ("cc-pVQZ-F12", "ccsd(t)-f12b"), ("cc-pv5z-f12", "ccsd(t)-f12b"), ("cc-pv6z-f12", "ccsd(t)-f12b"),
-])
-def test_the_f12_convention_follows_the_stated_basis(basis, declared):
-    assert _taken("ccsd(t)-f12", basis) == (declared, "f12_convention_from_the_stated_basis")
-
-
-@pytest.mark.parametrize("basis", [None, "", "def2-tzvp", "def2-qzvp"])
-def test_an_f12_method_whose_basis_names_no_convention_is_left_as_recorded(basis):
-    assert _taken("ccsd(t)-f12", basis) is None
+@pytest.mark.parametrize("decks", [(), [CCSD_DECK], [None], [MRCI_DECK]], ids=["no_deck", "ccsd_deck", "null_deck", "mrci_deck"])
+def test_every_molpro_f12_single_point_is_declared_f12b(decks):
+    """ARC's parser ends on the F12b energy whatever the basis, so the basis plays no part."""
+    assert _taken("ccsd(t)-f12", decks=decks) == ("ccsd(t)-f12b", "f12b_energy_taken_by_the_parser")
+    assert _taken("CCSD(T)-F12", decks=decks)[0] == "ccsd(t)-f12b"
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -81,7 +77,7 @@ def test_an_f12_method_whose_basis_names_no_convention_is_left_as_recorded(basis
     dict(method="casscf_mrci"), dict(method="mrci-f12+q"), dict(method="dlpno-ccsd(t)-f12"),
 ])
 def test_nothing_else_is_renamed(kwargs):
-    call = dict(method="ccsd(t)-f12", basis="cc-pvtz-f12", program="molpro", calc_type="sp", decks=[MRCI_DECK])
+    call = dict(method="ccsd(t)-f12", program="molpro", calc_type="sp", decks=[MRCI_DECK])
     call.update(kwargs)
     assert molpro_method_taken(**call) is None
 
@@ -137,12 +133,18 @@ def test_mrci_without_a_recorded_deck_keeps_the_recorded_method(tmp_path):
     assert "molpro_method_declared_as_taken" not in _codes(warnings)
 
 
-@pytest.mark.parametrize("basis,declared", [("cc-pvtz-f12", "ccsd(t)-f12a"), ("cc-pvqz-f12", "ccsd(t)-f12b")])
-def test_the_f12_convention_is_declared_on_the_sp_calculation(tmp_path, basis, declared):
+@pytest.mark.parametrize("basis", ["cc-pvtz-f12", "cc-pvqz-f12", "cc-pvdz-f12", "def2-qzvp"])
+def test_f12b_is_declared_on_the_sp_calculation_whatever_the_basis(tmp_path, basis):
     payload, warnings = _build(tmp_path, _molpro_doc("ccsd(t)-f12", basis, CCSD_DECK))
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": declared, "basis": basis}
+    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12b", "basis": basis}
     (note,) = [w for w in warnings if w["code"] == "molpro_method_declared_as_taken"]
-    assert note["context"]["detail"] == f"ccsd(t)-f12 -> {declared}; f12_convention_from_the_stated_basis"
+    assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; f12b_energy_taken_by_the_parser"
+
+
+def test_f12b_is_declared_with_no_recorded_deck_too(tmp_path):
+    payload, warnings = _build(tmp_path, _molpro_doc("ccsd(t)-f12", "cc-pvtz-f12"))
+    assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "ccsd(t)-f12b"
+    assert "molpro_method_declared_as_taken" in _codes(warnings)
 
 
 def test_only_the_sp_calculation_is_renamed(tmp_path):
@@ -162,6 +164,7 @@ def test_a_non_molpro_sp_is_not_renamed(tmp_path):
 
 def _thermo_doc(method, basis, deck):
     doc = _molpro_doc(method, basis, deck)
+    doc["schema_version"] = "1.4"
     record = doc["species"][0]
     record["is_cyclic"] = False
     record["internal_rotors"] = {"searched": True, "identified": 0, "succeeded": 0, "failed": 0, "not_run": 0}
@@ -172,7 +175,7 @@ def _thermo_doc(method, basis, deck):
 
 
 @pytest.mark.parametrize("method,basis,deck,declared", [
-    ("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12a"),
+    ("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12b"),
     ("ccsd(t)-f12", "cc-pvqz-f12", CCSD_DECK, "ccsd(t)-f12b"),
     ("mrci", "cc-pvtz", MRCI_DECK, "mrci+q"),
     ("mrci-f12", "cc-pvtz-f12", MRCI_F12_DECK, "mrci-f12+q"),
@@ -193,7 +196,7 @@ def test_the_thermo_energy_level_is_the_renamed_sp_level_and_the_enthalpy_is_kep
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("refined,plain", [
-    ("mrci+q", "mrci"), ("MRCI-F12+Q", "mrci-f12"), ("ccsd(t)-f12a", "ccsd(t)-f12"), ("ccsd(t)-f12b", "CCSD(T)-F12"),
+    ("mrci+q", "mrci"), ("MRCI-F12+Q", "mrci-f12"), ("ccsd(t)-f12b", "CCSD(T)-F12"),
 ])
 def test_a_refined_method_agrees_with_the_method_it_refines_and_not_the_other_way_round(refined, plain):
     a, b = {"method": refined, "basis": "cc-pvtz-f12"}, {"method": plain, "basis": "cc-pvtz-f12"}
@@ -203,10 +206,113 @@ def test_a_refined_method_agrees_with_the_method_it_refines_and_not_the_other_wa
 
 @pytest.mark.parametrize("a,b", [
     ({"method": "mrci+q", "basis": "x"}, {"method": "mrci-f12", "basis": "x"}),
-    ({"method": "ccsd(t)-f12a", "basis": "x"}, {"method": "ccsd(t)-f12b", "basis": "x"}),
-    ({"method": "ccsd(t)-f12a", "basis": "x"}, {"method": "ccsd(t)", "basis": "x"}),
+    ({"method": "ccsd(t)-f12b", "basis": "x"}, {"method": "ccsd(t)-f12a", "basis": "x"}),
+    ({"method": "ccsd(t)-f12b", "basis": "x"}, {"method": "ccsd(t)", "basis": "x"}),
     ({"method": "mrci+q", "basis": "x"}, {"method": "mrci", "basis": "y"}),
     ({"method": "mrci+q", "basis": "x", "dispersion": "d3"}, {"method": "mrci", "basis": "x"}),
 ])
 def test_a_refinement_does_not_hide_another_difference(a, b):
     assert not levels_agree(a, b)
+
+
+# ---------------------------------------------------------------------------
+# ARC's rule, run on the energy lines of a real Molpro log
+# ---------------------------------------------------------------------------
+
+# The energy lines of TCKDB's Molpro fixture ``backend/tests/fixtures/molpro/ch4_closed_shell/input.out``
+# (TCKDB 8d36d91; a CCSD(T)-F12 single point of CH4 in cc-pVTZ-F12), in the order the log has them, and
+# nothing else of that file. Molpro prints the F12a and the F12b total energies, then a summary line it fills
+# with the F12b one.
+CH4_F12_LOG = """\
+ basis=cc-pvtz-f12
+ !CCSD(T)-F12a total energy           -40.457885930635
+ F12b corrections for ansatz F12/3C(FIX) added to CCSD(T)-F12a energy
+ !CCSD(T)-F12b total energy           -40.454357142403
+ CCSD(T)-F12/cc-pVTZ-F12 energy=    -40.454357142403
+"""
+CH4_F12A, CH4_F12B = -40.457885930635, -40.454357142403
+
+
+def _arc_takes(log):
+    """The F12 branch of ARC's ``parse_e_elect`` (``arc/parser/adapters/molpro.py``), on the lines of ``log``.
+
+    ARC states the basis through a line naming ``vtz``/``vdz`` (``f12a``) or ``vqz`` and above (``f12b``),
+    then searches the log from the end: the ``f12a`` branch takes a ``CCSD(T)-F12a`` or ``CCSD(T)-F12/``
+    line, the ``f12b`` branch a ``CCSD(T)-F12b`` one, and neither flag falls back to any ``CCSD`` line with
+    ``energy=``.
+    """
+    lines = log.splitlines()
+    f12a = f12b = False
+    for line in lines:
+        low = line.lower()
+        if "basis" in low:
+            if "vtz" in low or "vdz" in low:
+                f12a = True
+            elif any(high in low for high in ("vqz", "v5z", "v6z", "v7z", "v8z")):
+                f12b = True
+    for line in reversed(lines):
+        if f12a and ("CCSD(T)-F12a" in line or "CCSD(T)-F12/" in line) and "energy" in line:
+            return float(line.split()[-1])
+        if f12b and "CCSD(T)-F12b" in line and "energy" in line:
+            return float(line.split()[-1])
+        if "CCSD" in line and "energy=" in line:
+            return float(line.split()[-1])
+    return None
+
+
+@pytest.mark.parametrize("basis_line", [" basis=cc-pvtz-f12", " basis=cc-pvdz-f12", " basis=cc-pvqz-f12",
+                                        " basis=cc-pv5z-f12", " basis=def2-qzvp"])
+def test_arcs_rule_ends_on_the_f12b_energy_whatever_the_basis(basis_line):
+    """The convention the declared method names is the one ARC's rule reads: F12b, for every basis."""
+    log = CH4_F12_LOG.replace(" basis=cc-pvtz-f12", basis_line)
+    assert _arc_takes(log) == CH4_F12B != CH4_F12A
+    assert _taken("ccsd(t)-f12", decks=[CCSD_DECK])[0] == "ccsd(t)-f12b"
+
+
+def test_arcs_rule_reads_the_open_shell_summary_line_too():
+    log = " basis=cc-pvtz-f12\n UCCSD(T)-F12/cc-pVTZ-F12 energy=    -39.775626640916\n"
+    assert _arc_takes(log) == -39.775626640916
+
+
+# ---------------------------------------------------------------------------
+# the kinetics energy level follows the rename
+# ---------------------------------------------------------------------------
+
+def test_the_kinetics_energy_level_is_declared_at_the_renamed_f12b_level(tmp_path, pre_1_4_thermo_target):
+    """ARC states the plain ``ccsd(t)-f12``; the sp links are ``ccsd(t)-f12b`` and the kinetics level says so."""
+    import test_level_attribution as attribution
+    from test_adapter import _reaction_output_doc
+
+    doc = _reaction_output_doc()
+    labels = [s["label"] for s in doc["species"]]
+    for record in doc["species"]:
+        record["xyz"] = "C 0.0 0.0 0.0\nH 1.0 0.0 0.0"
+    doc["transition_states"][0]["label"] = "TS0"
+    attribution._restart(
+        tmp_path, [((1, 1), {"sp": attribution.SMALL}), ((2, "inf"), {"sp": attribution.LARGE})],
+        species=[*labels, "TS0"])
+    outcome, payload = attribution._reaction_payload(tmp_path, doc)
+    sp_methods = {c["level_of_theory"]["method"] for s in payload["species"] for c in s["calculations"]
+                  if c["type"] == "sp"}
+    assert "ccsd(t)-f12b" in sp_methods
+    declared = [k.get("energy_level_of_theory") for k in payload["kinetics"]]
+    assert declared and all(level is not None and level["method"] == "ccsd(t)-f12b" for level in declared)
+    assert "molpro_method_declared_as_taken" in {w["code"] for w in outcome.warnings}
+
+
+# ---------------------------------------------------------------------------
+# the rename is reported on every output version
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("version", ["1.0", "1.1", "1.2", "1.3", "1.4"])
+def test_the_rename_is_reported_whatever_the_output_version(tmp_path, version, pre_1_4_thermo_target):
+    import test_level_attribution as attribution
+
+    attribution._restart(tmp_path, [((1, "inf"), {"sp": attribution.SMALL})])
+    record = attribution._full_record()
+    doc = attribution._fake_output_doc()
+    doc["schema_version"] = version
+    outcome, payload = attribution._submit_record(tmp_path, record, doc=doc)
+    assert attribution._levels(payload)["sp"][0] == "ccsd(t)-f12b"
+    notes = [w for w in outcome.warnings if w["code"] == "molpro_method_declared_as_taken"]
+    assert len(notes) == 1 and notes[0]["context"]["detail"].startswith("ccsd(t)-f12 -> ccsd(t)-f12b")

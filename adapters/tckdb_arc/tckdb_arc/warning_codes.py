@@ -51,7 +51,7 @@ class ArcWarning(CodedEnum):
     )
     MOLPRO_METHOD_DECLARED_AS_TAKEN = (
         "molpro_method_declared_as_taken",
-        "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q, ccsd(t)-f12a or ccsd(t)-f12b) rather than the method string ARC recorded, because output.yml states the deck request or the basis that rule reads.",
+        "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q or ccsd(t)-f12b) rather than the method string ARC recorded: the recorded deck requests the Davidson energy, or ARC's parser ends on the F12b energy, which the adapter knows from ARC's source and output.yml does not state.",
     )
     LEVEL_METHOD_IS_COMPOUND = (
         "level_method_is_compound",

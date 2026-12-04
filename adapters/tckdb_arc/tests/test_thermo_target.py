@@ -79,10 +79,6 @@ BRANCHES = [
         SINGLE, "rotors_identified_none_used",
         id="rotors_identified_treatment_rrho"),
     pytest.param(
-        _species(internal_rotors=_rotors(1), statmech={"torsions": []}),
-        SINGLE, "rotors_identified_none_used",
-        id="rotors_identified_and_an_empty_rotor_list"),
-    pytest.param(
         _species(internal_rotors=_rotors(0), statmech={"arkane_rotors_applied": 0, "arkane_treatment": "rrho",
                                                        "torsions": []}),
         ENSEMBLE, "no_rotor_no_ring",
@@ -164,6 +160,12 @@ REFUSALS = [
         "statmech.arkane_rotors_applied is not stated, statmech.arkane_treatment is not stated and no "
         "statmech.torsions treatment is stated as hindered_rotor or free_rotor",
         id="rotors_identified_and_statmech_is_null"),
+    pytest.param(
+        _species(internal_rotors=_rotors(1), statmech={"torsions": []}),
+        "ARC identified 1 rotor(s) but output.yml does not state whether the statistical mechanics used any: "
+        "statmech.arkane_rotors_applied is not stated, statmech.arkane_treatment is not stated and no "
+        "statmech.torsions treatment is stated as hindered_rotor or free_rotor",
+        id="an_empty_rotor_list_is_not_read_as_none_used"),
     pytest.param(
         _species(internal_rotors=_rotors(2), statmech={"arkane_treatment": "rrao", "torsions": _torsions(None)}),
         "ARC identified 2 rotor(s) but output.yml does not state whether the statistical mechanics used any: "

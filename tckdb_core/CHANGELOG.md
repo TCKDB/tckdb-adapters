@@ -9,20 +9,25 @@ Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
 `tckdb-client>=0.238,<0.239` and `tckdb-schemas>=0.192,<0.193` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.192.
 
-New modules, which no existing code path calls (the change to `levels_agree` below is the only change to an
-existing function):
+New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
+functions in `level_rules` and `rules`:
 
 - `reaction_family`: `reaction_family_fields(family, source_note)` returns the `reaction_family`,
   `reaction_family_source_note` and `reaction_family_not_listed` fields of a reaction block. The flag is set
   only for a name absent from the list `tckdb-schemas` ships (`find_canonical_reaction_family`), never for a
   listed one; an unlisted name without a note raises `ValueError`. `is_listed_reaction_family` and
   `suggested_reaction_families` expose the same list.
-- `level_rules.levels_agree`: a method that names a Molpro energy line more closely (`mrci+q`, `mrci-f12+q`,
-  `ccsd(t)-f12a`, `ccsd(t)-f12b`) agrees with the method it refines (`mrci`, `mrci-f12`, `ccsd(t)-f12`) when
-  it is the first argument; it does not agree the other way round, and any other difference is still one.
 - `thermo_target`: `thermodynamic_target(kind, conformer_key=..., conformer_group_ref=..., declared_by=...)`
   builds the `thermodynamic_target` block every thermo record must state (TCKDB 0.187.0) and refuses a block
   `tckdb-schemas`' own rule refuses.
+- `level_rules.levels_agree` (an existing function): a method that names a Molpro energy line more closely
+  (`mrci+q`, `mrci-f12+q`, `ccsd(t)-f12a`, `ccsd(t)-f12b`; new `METHOD_REFINEMENTS`) agrees with the method it
+  refines (`mrci`, `mrci-f12`, `ccsd(t)-f12`) when it is the first argument; it does not agree the other way
+  round, and any other difference is still one. A pair that agreed before agrees now; a pair that disagreed can
+  now agree only in that one direction.
+- `rules.kinetics_energy_level_assessment` (an existing function) compares each stated level with the declared
+  one as `levels_agree(declared, stated)`, so a job level that names a refined method (`ccsd(t)-f12b`) is
+  declared for a producer that stated the plain `ccsd(t)-f12`. The stated level is the second argument.
 
 ## 0.5.23
 

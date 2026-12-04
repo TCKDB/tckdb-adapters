@@ -22,13 +22,14 @@ This page records only how ARC's output is fitted to it.
 
 ### Exceptions to rules 1 and 3
 
-Two values are sent although the output being read does not state them. Each was a
+Three values are sent although the output being read does not state them. Each was a
 deliberate decision, and each is described in full in its own section.
 
 | Value | When | How it is marked |
 |---|---|---|
 | `enthalpy_reference_kind: formation_298k` | Output before 1.2, which records no atom-correction switch, when the heuristic checks under "Thermo" pass. | Not marked in the payload or the sidecar. A stripped enthalpy is reported; a kept one is not. |
 | The opt level on an IRC calculation | The output states no IRC level. | `irc_level_assumed_opt_level` in the sidecar; nothing in the payload. |
+| The method of a Molpro single point: `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` | Every Molpro `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy, which `output.yml` does not say: the adapter knows it from ARC's source); an `mrci` / `mrci-f12` one whose recorded deck requests the Davidson energy. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. |
 
 ## What is read
 
@@ -157,13 +158,19 @@ contract defines the climbing-image flag for NEB.
 - A Molpro single point is declared at the method ARC's parser took its energy for, because TCKDB checks the
   energy against the line the declared method names. `mrci` or `mrci-f12` becomes `mrci+q` or `mrci-f12+q` when
   the recorded deck of the sp job (`ess_input_options.sp`) holds the MRCI command and `E_mrci_Davidson=energd`
-  (ARC's parser takes the Davidson-corrected value before the plain one). `ccsd(t)-f12` becomes `ccsd(t)-f12a`
-  when the level's basis names `vtz` or `vdz`, and `ccsd(t)-f12b` for `vqz`, `v5z`, `v6z`, `v7z` or `v8z` (ARC's rule,
-  `parse_e_elect` of its Molpro parser). Any other case, a deck missing, an sp that is not Molpro's, a
-  multireference method with a reference stage (`casscf_mrci`), keeps the method as ARC recorded it. The
+  (ARC's parser takes the Davidson-corrected value before the plain one). `ccsd(t)-f12` becomes `ccsd(t)-f12b`
+  for every basis: ARC's `parse_e_elect` takes, searching the log from the end, the summary line
+  `CCSD(T)-F12/<basis> energy=` (for a `vtz` or `vdz` basis) or the `CCSD(T)-F12b` total-energy line (for `vqz` and
+  above, and as the fallback), and Molpro fills the summary line with the F12b energy. ARC's own test
+  (`parser_test.py`, methylamine) asserts that value, and it is the F12b one on TCKDB's Molpro fixtures. The
+  rename is the adapter's knowledge of that parser, which `output.yml` does not state, so it is one of the
+  "Exceptions to rules 1 and 3". Any other case, a deck missing for `mrci`, an sp that is not Molpro's, a
+  multireference method with a reference stage (`casscf_mrci`, left as recorded: TCKDB cannot check its energy),
+  keeps the method as ARC recorded it. The
   renamed method is the sp calculation's and the thermo and kinetics energy level declared from it; ARC's own stated
-  level stays the plain method and agrees with it (`levels_agree`). Each rename is reported as
-  `molpro_method_declared_as_taken`.
+  level stays the plain method and agrees with it (`levels_agree`, first argument the job's level). Each rename is
+  reported as `molpro_method_declared_as_taken` on every output version, a kept screened-conformer single point
+  included.
 - No level carries `keywords`; TCKDB removed that field. The typed qualifiers that replaced
   it (`pno_truncation`, `ri_approximation`, `relativistic_hamiltonian`, `core_treatment`) are
   stated on a calculation's level, and only there, when the input-deck text ARC recorded for
@@ -270,8 +277,8 @@ TCKDB requires every thermo block to state `thermodynamic_target`: `equilibrium_
 target names the conformer the species upload is built from (`<key>_conf0` in a reaction bundle).
 
 Facts read: `is_cyclic` and `internal_rotors` (`searched`, `identified`, `succeeded`) of the species
-record (output 1.4), and `statmech.torsions[].treatment`, `statmech.arkane_rotors_applied` and
-`statmech.arkane_treatment` (output 1.3). A rotor ARC lists is not a rotor the statistical
+record, from documents of schema 1.4 or later only, and `statmech.torsions[].treatment`
+(any version), `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (from 1.3 only). A rotor ARC lists is not a rotor the statistical
 mechanics used: only a stated treatment of `hindered_rotor` or `free_rotor`, an
 `arkane_rotors_applied` above zero, or an `arkane_treatment` of `rrho_1d`, `rrho_nd` or
 `rrho_1d_nd` says so.
@@ -279,16 +286,17 @@ mechanics used: only a stated treatment of `hindered_rotor` or `free_rotor`, an
 | Facts | Target | Branch in the sidecar |
 |---|---|---|
 | The statistical mechanics used a rotor (any of the three signs above) | `equilibrium_ensemble` | `rotor_used` |
-| ARC identified rotors, and none was used (`arkane_rotors_applied` is 0, `arkane_treatment` is `rrho`, or with neither stated `statmech.torsions` is an empty list) | `single_conformer` | `rotors_identified_none_used` |
+| ARC identified rotors, and none was used (`arkane_rotors_applied` is 0 or `arkane_treatment` is `rrho`; an empty `statmech.torsions` list is not a statement) | `single_conformer` | `rotors_identified_none_used` |
 | ARC searched, identified none, `is_cyclic` is `false` | `equilibrium_ensemble` | `no_rotor_no_ring` |
 | ARC searched, identified none, `is_cyclic` is `true` | `single_conformer` | `ring_no_rotor` |
 
 Anything else refuses the species with `thermo_target_not_decidable`, a message that names the
 species and the missing or contradicting fact, and no payload is written. A computed-reaction bundle
-fails when any participant with thermo does. The refused cases: no `internal_rotors` (output older than
-1.4); `internal_rotors.searched` false or no `identified` count; no rotor identified and `is_cyclic`
+fails when any participant with thermo does. The refused cases: no `internal_rotors` (a document older than 1.4 states none, so it is decided
+only when a stated torsion `treatment` of `hindered_rotor` or `free_rotor` says a rotor was used, which
+gives `equilibrium_ensemble` from any version); `internal_rotors.searched` false or no `identified` count; no rotor identified and `is_cyclic`
 null; rotors identified and no field stating whether any was used (a listed torsion with a null
-treatment, a null `statmech`, an unrecognised `arkane_treatment`); and facts that contradict each
+treatment, an empty or null `statmech.torsions`, a null `statmech`, an unrecognised `arkane_treatment`); and facts that contradict each
 other (a rotor treatment beside `arkane_rotors_applied` 0 or `rrho`, or a rotor used though
 `identified` is 0). A species without a thermo block needs none of this.
 

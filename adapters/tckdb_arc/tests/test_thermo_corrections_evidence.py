@@ -35,6 +35,11 @@ from test_adapter import (
 )
 from test_provenance_passthrough import FIXTURE, _adapter, _benzene, _submit
 
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 CODE = "bac_correction_omitted_components_incomplete"
 BONDED = ("C", "H", "H", "H", "H")
 
