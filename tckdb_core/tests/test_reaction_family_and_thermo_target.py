@@ -36,32 +36,81 @@ def test_a_listed_name_is_sent_as_given_and_never_flagged():
         _accepted(fields)
 
 
-@pytest.mark.parametrize("spelling", ["h_abstraction", "H Abstraction", "H-Abstraction", "  H_Abstraction  "])
-def test_a_spelling_the_server_reads_as_listed_is_not_flagged(spelling):
+@pytest.mark.parametrize("spelling,listed", [
+    ("h_abstraction", "H_Abstraction"), ("H Abstraction", "H_Abstraction"),
+    ("H-Abstraction", "H_Abstraction"), ("  H_Abstraction  ", "H_Abstraction"),
+    ("INTRA H MIGRATION", "intra_H_migration"),
+])
+def test_a_spelling_the_server_reads_as_listed_is_sent_as_the_listed_name_without_the_flag(spelling, listed):
     fields = reaction_family.reaction_family_fields(spelling, "note")
-    assert "reaction_family_not_listed" not in fields
-    assert fields["reaction_family"] == spelling.strip()
+    assert fields == {"reaction_family": listed, "reaction_family_source_note": "note"}
     _accepted(fields)
+    assert reaction_family.classify_reaction_family(spelling).canonical == listed
 
 
-@pytest.mark.parametrize("name", [NEAR_UNLISTED, FAR_UNLISTED])
-def test_an_unlisted_name_is_sent_flagged_with_its_note(name):
-    fields = reaction_family.reaction_family_fields(name, "reported by the producer")
+def test_a_name_near_nothing_is_sent_flagged_with_its_note():
+    fields = reaction_family.reaction_family_fields(FAR_UNLISTED, "reported by the producer")
     assert fields == {
-        "reaction_family": name,
+        "reaction_family": FAR_UNLISTED,
         "reaction_family_source_note": "reported by the producer",
         "reaction_family_not_listed": True,
     }
-    assert not reaction_family.is_listed_reaction_family(name)
+    assert not reaction_family.is_listed_reaction_family(FAR_UNLISTED)
     _accepted(fields)
 
 
+@pytest.mark.parametrize("name", [NEAR_UNLISTED, "H_Abstract", "H_Abstracton"])
+def test_a_near_match_states_no_family_field_at_all(name):
+    """No name, no note and no flag: the flag would skip TCKDB's near-match check, and without it the name is a 422."""
+    assert reaction_family.reaction_family_fields(name, "reported by the producer") == {}
+
+
 def test_the_flag_is_what_lets_a_near_name_through():
-    fields = reaction_family.reaction_family_fields(NEAR_UNLISTED, "note")
     assert reaction_family.suggested_reaction_families(NEAR_UNLISTED)[0] == "R_Recombination"
-    without_flag = {k: v for k, v in fields.items() if k != "reaction_family_not_listed"}
     with pytest.raises(ValidationError, match="but is close to: R_Recombination"):
-        _accepted(without_flag)
+        _accepted({"reaction_family": NEAR_UNLISTED, "reaction_family_source_note": "note"})
+
+
+def test_a_listed_name_classifies_as_listed_with_no_suggestions():
+    for name in ("H_Abstraction", "h abstraction", "  intra_H_migration "):
+        status = reaction_family.classify_reaction_family(name)
+        assert status.kind is reaction_family.ReactionFamilyKind.LISTED
+        assert status.suggestions == ()
+
+
+def test_a_near_match_classifies_with_the_names_tckdb_suggests():
+    status = reaction_family.classify_reaction_family("H_Abstract")
+    assert status.kind is reaction_family.ReactionFamilyKind.NEAR_MATCH
+    assert status.suggestions == ("H_Abstraction", "F_Abstraction")
+
+
+def test_a_name_near_nothing_classifies_as_not_listed():
+    status = reaction_family.classify_reaction_family(FAR_UNLISTED)
+    assert status.kind is reaction_family.ReactionFamilyKind.NOT_LISTED
+    assert status.suggestions == ()
+
+
+@pytest.mark.parametrize("name", [None, "", "   ", 3])
+def test_no_name_classifies_as_absent(name):
+    assert reaction_family.classify_reaction_family(name).kind is reaction_family.ReactionFamilyKind.ABSENT
+
+
+@pytest.mark.parametrize("name", [
+    "H_Abstraction", "h abstraction", "H_Abstract", "H_Abstracton", "Disproportionaton", NEAR_UNLISTED,
+    FAR_UNLISTED, "Made_Up_Family", "Radical_Addition", "intra_H_migratoin", "1,2_Insertion", "zzz",
+])
+def test_a_near_match_is_exactly_what_the_server_refuses_without_the_flag(name):
+    """The criterion is TCKDB's: refused with reaction_family_near_match when not listed and suggestions exist."""
+    status = reaction_family.classify_reaction_family(name)
+    try:
+        check_reaction_family_statement(name, "a note", False)
+    except ValidationError as error:
+        (detail,) = error.errors()
+        assert detail["ctx"]["error"].code == "reaction_family_near_match"
+        assert status.kind is reaction_family.ReactionFamilyKind.NEAR_MATCH
+        assert list(status.suggestions) == detail["ctx"]["error"].context["suggested_families"]
+    else:
+        assert status.kind in (reaction_family.ReactionFamilyKind.LISTED, reaction_family.ReactionFamilyKind.NOT_LISTED)
 
 
 def test_an_unlisted_name_without_a_note_is_refused_here_as_the_server_refuses_it():

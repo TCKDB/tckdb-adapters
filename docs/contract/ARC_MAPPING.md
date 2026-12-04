@@ -468,17 +468,25 @@ not sent, because ARC states none of them.
 standalone transition state. The name is checked against the list `tckdb-schemas` ships (the list TCKDB
 validates with; `tckdb_core.reaction_family`):
 
-- A listed name (case, spaces, hyphens and underscores are ignored, as TCKDB ignores them) is sent as ARC
-  states it, stripped, with no source note and no `reaction_family_not_listed`.
-- An unlisted name is sent as stated with `reaction_family_not_listed: true` and a
-  `reaction_family_source_note` saying it is the name `output.yml` states
-  (`reactions[].family`, with `family_source` when stated). The sidecar reports
-  `reaction_family_not_listed` with the listed names TCKDB would suggest, because a name close to a listed one
-  may be a spelling to check. A near-match is sent as stated with the flag, never rewritten to the suggestion.
+- A listed name (case, spaces, hyphens and underscores are ignored, as TCKDB ignores them) is sent as the
+  listed name (`find_canonical_reaction_family`), so `h abstraction` goes as `H_Abstraction`, with no source
+  note and no `reaction_family_not_listed`.
+- A name that is not listed but for which TCKDB's suggestion function
+  (`tckdb_schemas.reaction_family.suggest_reaction_families`) returns names is a near match, the criterion
+  TCKDB's `reaction_family_near_match` refusal uses. The adapter sends no `reaction_family`, no
+  `reaction_family_source_note` and no `reaction_family_not_listed` for it, uploads the rest of the
+  reaction, and the sidecar reports `reaction_family_near_match_omitted` with the reaction, the name as
+  `output.yml` states it and the suggestions. `reaction_family_not_listed: true` is a person's deliberate way
+  out for a genuinely new family and skips the near-match check, so it is not set for a name that may be a
+  misspelling; the name is not rewritten to a suggestion either. The decision is
+  `tckdb_core.reaction_family.classify_reaction_family`.
+- A name that is not listed and near no listed name is sent as stated with `reaction_family_not_listed: true`
+  and a `reaction_family_source_note` saying it is the name `output.yml` states (`reactions[].family`, with
+  `family_source` when stated). The sidecar reports `reaction_family_not_listed`.
 - A blank or absent family sends none of the three fields.
 
-The flag is never set for a listed name. Every family in the repository's fixtures (`H_Abstraction`,
-`intra_H_migration`, `R_Recombination`) is listed; none is a near match.
+The flag is never set for a listed name or a near match. Every family in the repository's fixtures
+(`H_Abstraction`, `intra_H_migration`, `R_Recombination`) is listed.
 
 ## Transition states
 

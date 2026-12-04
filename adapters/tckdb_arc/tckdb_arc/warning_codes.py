@@ -300,7 +300,11 @@ class ArcWarning(CodedEnum):
     )
     REACTION_FAMILY_NOT_LISTED = (
         "reaction_family_not_listed",
-        "The reaction family ARC states is not on TCKDB's list of reaction families, so it is sent with reaction_family_not_listed true and a source note; the sidecar entry names the listed families closest to it.",
+        "The reaction family ARC states is not on TCKDB's list of reaction families and is close to none of them, so it is sent with reaction_family_not_listed true and a source note.",
+    )
+    REACTION_FAMILY_NEAR_MATCH_OMITTED = (
+        "reaction_family_near_match_omitted",
+        "The reaction family ARC states is not on TCKDB's list of reaction families but is close to listed ones (TCKDB would refuse it as a near match), so no reaction_family, source note or not-listed flag is sent for it; the rest of the reaction is uploaded and the sidecar entry names the suggestions.",
     )
     REACTION_SPECIES_LABELS_CONTRADICTED = (
         "reaction_species_labels_contradicted",

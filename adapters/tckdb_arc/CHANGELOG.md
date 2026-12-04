@@ -70,9 +70,14 @@ Payload changes:
   computed-reaction bundle fails when one participant is. A 1.3 document whose torsion treatment states a rotor
   was used is still decided (`equilibrium_ensemble`). New codes `thermo_target_declared` (the branch and the facts
   read) and `thermo_target_not_decidable`. The decision table is in `docs/contract/ARC_MAPPING.md`, "Thermo".
-- Reaction family. A family on TCKDB's list is sent alone; a name off the list is sent with
-  `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of `output.yml`, and reported as
-  `reaction_family_not_listed` with the closest listed names. A listed name no longer carries the source note `ARC-reported family`.
+- Reaction family. A family on TCKDB's list is sent alone, as the listed name (a spelling variant such as
+  `h abstraction` goes as `H_Abstraction`). A name that is not listed but for which TCKDB's suggestion function
+  returns names (a near match, the criterion of `reaction_family_near_match`) sends no `reaction_family`, no
+  source note and no `reaction_family_not_listed`; the rest of the reaction is uploaded and the new code
+  `reaction_family_near_match_omitted` reports the reaction, the name and the suggestions. Only a name near no
+  listed name is sent with `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of
+  `output.yml`, reported as `reaction_family_not_listed`. A listed name no longer carries the source note
+  `ARC-reported family`.
 - Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the recorded deck requests the
   Davidson energy, and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
   whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which Molpro fills with it); the thermo and

@@ -12,11 +12,15 @@ Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
 functions in `level_rules` and `rules`:
 
-- `reaction_family`: `reaction_family_fields(family, source_note)` returns the `reaction_family`,
-  `reaction_family_source_note` and `reaction_family_not_listed` fields of a reaction block. The flag is set
-  only for a name absent from the list `tckdb-schemas` ships (`find_canonical_reaction_family`), never for a
-  listed one; an unlisted name without a note raises `ValueError`. `is_listed_reaction_family` and
-  `suggested_reaction_families` expose the same list.
+- `reaction_family`: `classify_reaction_family(name)` sorts a name as TCKDB does, as a `ReactionFamilyStatus`
+  whose `kind` is `ReactionFamilyKind.ABSENT`, `LISTED` (with the listed spelling in `canonical`), `NEAR_MATCH`
+  (not listed and `suggest_reaction_families` returns names, the criterion of `reaction_family_near_match`;
+  the names are in `suggestions`) or `NOT_LISTED`. `reaction_family_fields(family, source_note)` returns the
+  `reaction_family`, `reaction_family_source_note` and `reaction_family_not_listed` fields of a reaction block:
+  a listed name (any spelling TCKDB reads as listed) as its listed name; a `NOT_LISTED` name with the flag and
+  its note (raises `ValueError` without a note); nothing for a near match, because the flag would skip the check
+  that exists to catch a misspelling and without it TCKDB refuses the name. The flag is never set for a listed
+  name or a near match. `is_listed_reaction_family` and `suggested_reaction_families` expose the same list.
 - `thermo_target`: `thermodynamic_target(kind, conformer_key=..., conformer_group_ref=..., declared_by=...)`
   builds the `thermodynamic_target` block every thermo record must state (TCKDB 0.187.0) and refuses a block
   `tckdb-schemas`' own rule refuses.
