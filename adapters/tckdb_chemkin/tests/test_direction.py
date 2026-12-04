@@ -124,6 +124,13 @@ def test_the_kinetics_level_reversible_is_not_stated_for_a_line_with_its_own_rev
     assert "reversible" not in payload
 
 
+def test_a_rev_line_with_zero_parameters_states_no_reversible_either():
+    """Any ``REV/`` line is a stated reverse rate, whatever its values: the importer does not read them."""
+    payload = _one("H + O2 <=> O + OH  2.0E+14 0.0 16800.0\n    REV / 0.0 0.0 0.0 /")
+    assert payload["direction"] == "forward"
+    assert "reversible" not in payload
+
+
 def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_level_reversible():
     built = _build(
         "SPECIES\nH O2 O OH\nEND\nREACTIONS\n"
@@ -166,6 +173,7 @@ def test_payloads_differ_from_the_0_7_22_ones_only_by_the_intended_keys(name):
         assert {"direction", "reversible"}.isdisjoint(before)
         assert "reversible" in before["reaction"]
         expected_added = {"direction"}
+        assert payload["direction"] == "forward"
         if "reversible" in payload:
             expected_added.add("reversible")
             assert payload["reversible"] is before["reaction"]["reversible"]

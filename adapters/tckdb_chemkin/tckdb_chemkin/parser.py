@@ -544,8 +544,8 @@ def _read_first_line(
     line of a NASA-7 card is refused, naming everything that is missing or unreadable: the
     composition (columns 25-44 and 74-78, see :func:`_read_composition`) must not be empty and
     every field must be well formed, column 45 must hold an ASCII letter (``G``, ``L`` or ``S``,
-    in either case, are the phases the payload maps; any other letter is read and the payload
-    leaves the phase undeclared) or a blank (some writers leave it blank), and the low and
+    in either case, are gas, liquid and solid; any other letter is read and states no phase) or a
+    blank (some writers leave it blank; the thermo of such a card is not sent), and the low and
     high temperature must be numbers in their own fields, columns 46-55 and 56-65. The
     common temperature is the number in columns 66-73, or in columns 66-75 when columns
     74-78 hold no element symbol (some writers write it across column 73); it may be blank,

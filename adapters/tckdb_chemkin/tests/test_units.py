@@ -1,12 +1,18 @@
 """Every rate a kinetics payload carries states its units: the Chebyshev fits and every A factor.
 
 TCKDB's CHEMKIN export lists a ``kinetics_units_assumed`` gap for each record that leaves a unit out: a Chebyshev
-record without a top-level ``a_units`` (the fit has no unit field of its own), a plain, third-body or PLOG record
-without ``a_units``, a ``multi_arrhenius`` term or a PLOG entry with neither its own ``a_units`` nor the record's,
-and a fall-off record without ``falloff.low_a_units``. :func:`missing_unit_fields` is that rule.
+record without a top-level ``a_units`` (the fit has no unit field of its own), a plain or third-body record without
+``a_units``, and a ``multi_arrhenius`` term or a PLOG entry with neither its own ``a_units`` nor the record's.
+:func:`missing_unit_fields` is at least as strict as that rule: it also names a fall-off record without
+``falloff.low_a_units`` (the backend leaves such a rate out of the file as a refusal, not as a units gap) and a PLOG
+record whose main-line ``a`` has no ``a_units`` (the backend does not read it).
+``test_the_backend_review_finds_no_units_gap`` runs the built payloads through the backend's own ``review_rate``.
 """
 
+import os
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -75,6 +81,105 @@ def missing_unit_fields(payload):
     if "falloff" in payload and payload["falloff"].get("low_a_units") is None:
         missing.append("falloff.low_a_units")
     return missing
+
+
+# --- the backend's own review of a rate ---------------------------------------------------------------------------
+
+
+class _Read(SimpleNamespace):
+    """A read-model stand-in: a field the payload does not state reads as ``None``."""
+
+    def __getattr__(self, name):
+        return None
+
+
+def _as_read(value):
+    if isinstance(value, dict):
+        return _Read(**{k: _as_read(v) for k, v in value.items()})
+    if isinstance(value, list):
+        return [_as_read(v) for v in value]
+    return value
+
+
+def _backend_review():
+    """``(KineticsUploadRequest, review_rate)`` from ``TCKDB_BACKEND_PATH`` (skip when it is not importable).
+
+    ``review_rate`` lives in a services module that imports sqlalchemy, boto3 and others, which the minimal fetch
+    of ``tools/fetch_tckdb_backend.sh`` does not hold, so a missing module skips the test and never fails it.
+    """
+    backend = os.environ.get("TCKDB_BACKEND_PATH")
+    if not backend:
+        pytest.skip("set TCKDB_BACKEND_PATH to a TCKDB backend/ directory to run the backend's review_rate")
+    sys.path.insert(0, backend)
+    try:
+        from app.schemas.workflows.kinetics_upload import KineticsUploadRequest
+        from app.services.scientific_read.mechanism_plan import review_rate
+    except ImportError as exc:
+        pytest.skip(f"the backend's mechanism_plan is not importable from {backend}: {exc}")
+    finally:
+        sys.path.remove(backend)
+    return KineticsUploadRequest, review_rate
+
+
+def _review(payload, request_model, review_rate):
+    """The backend's verdict on one payload, as the export reads it back (every species has an entry)."""
+    k = _as_read(request_model.model_validate(payload).model_dump())
+    for efficiency in k.third_body_efficiencies or []:
+        efficiency.collider_species_id = 1
+    sides = SimpleNamespace(consumes=tuple(range(len(k.reaction.reactants))), produces=tuple(range(100, 100 + len(k.reaction.products))))
+    species = SimpleNamespace(
+        names_by_ref={ref: "X" for ref in (*sides.consumes, *sides.produces)}, colliders={1: ["X"]}
+    )
+    return review_rate(SimpleNamespace(sides=sides, kinetics=k), species)
+
+
+def _backend_fixture_inputs():
+    """The input files of the backend's formic acid model, when the backend checkout holds its tests."""
+    backend = os.environ.get("TCKDB_BACKEND_PATH")
+    fixtures = Path(backend or ".") / "tests" / "integration" / "fixtures" / "rmg_formic_acid_wu2026"
+    if not (fixtures / "chem_annotated.inp").is_file():
+        return None
+    return fixtures
+
+
+@pytest.mark.parametrize("name", ["mini.inp", "directions.inp", "units_kcal.inp"])
+def test_the_backend_review_finds_no_units_gap(name):
+    """TCKDB's ``review_rate`` assumes no unit for any record built from the fixtures (and no rate is left out)."""
+    request_model, review_rate = _backend_review()
+    built = _build_file(name)
+    assert built.kinetics
+    verdicts = [_review(p, request_model, review_rate) for p in built.kinetics]
+    assert [v.assumptions for v in verdicts] == [[]] * len(built.kinetics)
+    assert [v.reasons for v in verdicts] == [[]] * len(built.kinetics)
+
+
+def test_the_backend_review_assumes_a_unit_for_a_record_without_one():
+    """The comparison above sees a missing unit: the same payloads without ``a_units`` are assumptions there."""
+    request_model, review_rate = _backend_review()
+    (cheb,) = _build_text("H2+O2<=>OH+OH  1.0 0.0 0.0\n" + _CHEB).kinetics
+    assert _review(cheb, request_model, review_rate).assumptions == []
+    del cheb["a_units"]
+    assert len(_review(cheb, request_model, review_rate).assumptions) == 1
+
+
+def test_the_backend_review_finds_no_units_gap_in_the_formic_acid_model():
+    request_model, review_rate = _backend_review()
+    fixtures = _backend_fixture_inputs()
+    if fixtures is None:
+        pytest.skip("the backend checkout holds no tests/integration/fixtures/rmg_formic_acid_wu2026")
+    from tckdb_chemkin.identity import dictionary_labels_in_use
+
+    mech = parse_mechanism((fixtures / "chem_annotated.inp").read_text())
+    resolver = IdentityResolver()
+    resolver.rmg_dict = parse_species_dictionary(
+        (fixtures / "species_dictionary.txt").read_text(),
+        problems=resolver.problems,
+        names=dictionary_labels_in_use(mech, resolver.csv_map),
+    )
+    built = build_all_payloads(mech, resolver, ImportConfig())
+    assert len(built.kinetics) > 2000
+    gaps = [_review(p, request_model, review_rate).assumptions for p in built.kinetics]
+    assert [g for g in gaps if g] == []
 
 
 def test_the_rule_names_a_missing_unit():

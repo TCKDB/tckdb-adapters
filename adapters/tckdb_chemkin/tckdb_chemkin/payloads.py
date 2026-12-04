@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
 from .ast import Mechanism, ThermoEntry, TransportEntry
 from .duplicates import duplicate_flag_warnings
 from .forms import MODEL_CHEBYSHEV
@@ -74,16 +76,25 @@ def _nasa_payload(entry: ThermoEntry) -> dict:
     return payload
 
 
-def thermo_withheld_reason(entry: ThermoEntry) -> str | None:
-    """Why a card's thermo is not sent, or ``None`` when it is (the card is gas phase).
+#: The phase letter of a card -> the phase the payload states; a blank or another letter states none.
+_PHASES = {"G": "gas", "L": "liquid", "S": "solid"}
 
-    TCKDB requires ``thermodynamic_target`` on every thermo block, and accepts ``declared_by: chemkin_format``
-    only on a gas-phase NASA-7 record: the CHEMKIN format defines that polynomial as the standard ideal-gas
-    ensemble. For any other card the file states no target, and none is made up here, so the block is not sent.
+#: The CHEMKIN format defines a NASA-7 polynomial as the standard ideal-gas ensemble.
+_THERMO_TARGET = {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+
+
+def thermo_withheld_reason(entry: ThermoEntry) -> str | None:
+    """Why a card's thermo is not sent, or ``None`` when it is.
+
+    TCKDB requires ``thermodynamic_target`` on every thermo block and accepts ``declared_by: chemkin_format``
+    only on a gas-phase NASA-7 record (``tckdb_schemas.thermo_declarations.thermo_declaration_error``, the rule
+    TCKDB runs on the upload). The file states no target for any other card, and none is made up here, so the
+    block is not sent.
     """
-    letter = entry.phase.upper()
-    if letter == "G":
+    candidate = {"phase": _PHASES.get(entry.phase.upper()), "nasa": True, "thermodynamic_target": _THERMO_TARGET}
+    if thermo_declaration_error(candidate) is None:
         return None
+    letter = entry.phase.upper()
     if letter == "L":
         stated = "phase liquid"
     elif letter == "S":
@@ -127,11 +138,7 @@ def build_thermo_payload(
         "nasa": _nasa_payload(entry),
         "tmin_k": entry.t_low,
         "tmax_k": entry.t_high,
-        # The CHEMKIN format defines a NASA-7 polynomial as the standard ideal-gas ensemble.
-        "thermodynamic_target": {
-            "kind": "equilibrium_ensemble",
-            "declared_by": "chemkin_format",
-        },
+        "thermodynamic_target": dict(_THERMO_TARGET),
     }
     if config.literature:
         payload["literature"] = config.literature
@@ -305,8 +312,7 @@ def build_kinetics_payload(
 
     if rxn.chebyshev is not None:
         c = rxn.chebyshev
-        # The fit's coefficients are log10 k in the units of the REACTIONS header; the schema has no unit field on
-        # the fit, so they are the record's ``a_units`` (the placeholder main line above is not sent).
+        # The fit has no unit field; its coefficients are read in the record's ``a_units``.
         payload["a_units"] = rxn.a_units
         payload["chebyshev"] = {
             "n_temperature": c.n_temperature,

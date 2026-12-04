@@ -40,9 +40,14 @@ def _reaction_identity(payload: dict) -> str:
     ``reversible`` and the model.
 
     The reaction block carries no ``reversible``; the kinetics record states it, or leaves it out (a line with its
-    own ``REV/`` rate), which is null here. A species that takes part n times on a side counts n times. A reaction that sends third-body efficiencies
-    also names each collider the same way, in the order sent (the efficiency values stay out, as the rates do).
-    The text is JSON, so two different reactions cannot serialise alike.
+    own ``REV/`` rate), which is null here. A species that takes part n times on a side counts n times. A reaction
+    that sends third-body efficiencies also names each collider the same way, in the order sent (the efficiency
+    values stay out, as the rates do). The text is JSON, so two different reactions cannot serialise alike.
+
+    For a line without ``REV/`` the text is the one tckdb-chemkin 0.7.22 built, but the ordinal that follows it
+    counts only the records with the same text. A line with ``REV/`` has the text with ``reversible`` null, so a
+    later record of the same participants and model kind is counted without it: its ordinal can drop by one and
+    its key then equals the one 0.7.22 gave the ``REV/`` record.
     """
 
     def side(participants: list[dict]) -> list[list]:

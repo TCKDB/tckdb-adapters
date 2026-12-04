@@ -245,7 +245,8 @@ def test_the_key_of_a_line_that_states_its_arrow_is_built_from_the_kinetics_leve
     """The reaction block carries no ``reversible``, so the key reads the kinetics record's own.
 
     The identity text of a line without ``REV/`` is the text tckdb-chemkin 0.7.22 built from the reaction-level
-    flag (which equalled the arrow), so those keys are the 0.7.22 keys.
+    flag (which equalled the arrow). Its key is the 0.7.22 key when no earlier record of the same participants
+    and model kind has ``REV/``; otherwise the ordinal moves (see the next test).
     """
     for arrow, literal in (("=>", "false"), ("<=>", "true"), ("=", "true")):
         built, make_key, digest = _arrow_keys(f"A{arrow}B  1.0 0.0 0.0\n")
@@ -269,6 +270,19 @@ def test_a_line_with_its_own_reverse_rate_is_keyed_as_not_stated_and_apart_from_
         make_key("m", "kinetics", digest(_ONE_PLAIN % "null"), "0"),
         make_key("m", "kinetics", digest(_ONE_PLAIN % "true"), "0"),
     ]
+
+
+def test_a_line_after_a_rev_line_takes_the_key_0_7_22_gave_the_rev_line():
+    """Counted on the record's own ``reversible``, the plain line after a ``REV/`` line is the first of its text.
+
+    0.7.22 keyed the two lines ``...:0`` (the ``REV/`` line) and ``...:1``. Now the ``REV/`` line has its own text
+    and the plain line is ``...:0`` of the 0.7.22 text, the key 0.7.22 gave the ``REV/`` line.
+    """
+    body = "A<=>B  1.0 0.0 0.0\n    REV / 2.0 0.0 0.0 /\nA<=>B  3.0 0.0 0.0\n"
+    built, make_key, digest = _arrow_keys(body)
+    results = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
+    assert results[1].key == make_key("m", "kinetics", digest(_ONE_PLAIN % "true"), "0")
+    assert results[0].key == make_key("m", "kinetics", digest(_ONE_PLAIN % "null"), "0")
 
 
 def test_a_pseudo_participant_changes_the_key_with_its_stated_values():

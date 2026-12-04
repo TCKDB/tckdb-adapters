@@ -248,7 +248,10 @@ def _only_thermo_warnings(built):
 
 def test_every_gas_thermo_block_declares_the_target():
     """Every block sent carries ``thermodynamic_target`` (TCKDB refuses a thermo block without it)."""
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
     mech, thermo = _thermo_payloads_with_phase_letter("G")
+    assert [thermo_declaration_error(p) for p in thermo] == [None] * 9
     assert len(thermo) == len(mech.thermo) == 9
     assert [p["thermodynamic_target"] for p in thermo] == [
         {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
@@ -265,9 +268,12 @@ def test_thermo_from_a_separate_library_file_declares_the_target_too():
     resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
     built = build_all_payloads(mech, resolver, ImportConfig())
     assert len(built.thermo) == 9
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
     for p in built.thermo:
         assert p["phase"] == "gas"
         assert p["thermodynamic_target"] == {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+        assert thermo_declaration_error(p) is None
     assert _only_thermo_warnings(built) == []
 
 
@@ -318,11 +324,30 @@ def test_thermo_payloads_validate_against_the_shipped_schema(built):
 
     validator = jsonschema.Draft202012Validator(json_schema("ThermoUploadRequest"))
     assert len(built.thermo) == 9
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
     for p in built.thermo:
         validator.validate(p)
+        assert thermo_declaration_error(p) is None
     without = {k: v for k, v in built.thermo[0].items() if k != "thermodynamic_target"}
     with pytest.raises(jsonschema.ValidationError, match="thermodynamic_target"):
         validator.validate(without)
+
+
+@pytest.mark.parametrize("letter", ["L", "S", " ", "X"])
+def test_a_withheld_card_is_one_the_shipped_rule_refuses_with_the_target(letter):
+    """The card is withheld exactly when TCKDB's own rule refuses the chemkin_format target on it."""
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
+    mech, _ = _thermo_payloads_with_phase_letter(letter)
+    phase = {"L": "liquid", "S": "solid"}.get(letter)
+    error = thermo_declaration_error(
+        {"phase": phase, "nasa": {}, "thermodynamic_target": {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}}
+    )
+    assert error is not None and error[0] == "thermo_declared_by_record_incoherent"
+    from tckdb_chemkin.payloads import thermo_withheld_reason
+
+    assert all(thermo_withheld_reason(e) is not None for e in mech.thermo.values())
 
 
 def test_build_thermo_payload_refuses_a_card_that_is_not_gas_phase():
