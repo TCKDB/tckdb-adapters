@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .ast import ChebyshevBlock, Mechanism, Reaction
+from .warning_codes import ChemkinWarning, coded
 from .forms import (
     EA_TOKEN_TO_KJ_MOL,
     EA_TOKEN_TO_TCKDB_UNIT,
@@ -274,17 +275,19 @@ def normalize_reaction(
 
     if rxn.rev is not None:
         out.has_explicit_reverse = True
-        out.warnings.append(
+        out.warnings.append(coded(
+            ChemkinWarning.EXPLICIT_REVERSE_RATE_DROPPED,
             f"Explicit REV/ reverse-rate on reaction (line {rxn.line_no}) "
             "dropped; TCKDB has no reverse-linkage field yet "
-            "(spec section 6.7)."
-        )
+            "(spec section 6.7).",
+        ))
 
     for aux in rxn.unsupported_aux:
-        out.warnings.append(
+        out.warnings.append(coded(
+            ChemkinWarning.UNSUPPORTED_AUX_SKIPPED,
             f"Unsupported aux construct on reaction (line {rxn.line_no}): "
-            f"{aux!r} -- skipped (spec section 2 out-of-scope)."
-        )
+            f"{aux!r} -- skipped (spec section 2 out-of-scope).",
+        ))
 
     return out
 
@@ -437,14 +440,15 @@ def _collapse_duplicates(
                 str(m.line_no) for m in members if m.line_no is not None
             )
             for m in members:
-                m.warnings.append(
+                m.warnings.append(coded(
+                    ChemkinWarning.DUPLICATE_GROUP_NOT_COLLAPSED,
                     "CHEMKIN DUPLICATE group NOT collapsed to multi_arrhenius: "
                     "members disagree on third-body context (is_third_body / "
                     "collider / efficiencies differ across the duplicate lines"
                     + (f" {lines}" if lines else "")
                     + "); kept as separate rates to avoid discarding per-line "
-                    "efficiencies."
-                )
+                    "efficiencies.",
+                ))
             out.extend(members)
             continue
         out.append(_merge_multi_arrhenius(members))

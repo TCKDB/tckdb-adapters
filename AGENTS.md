@@ -140,7 +140,10 @@ generated pages with it (a change to a core code regenerates every adapter's pag
 `adapters/tckdb_arc/tests/test_warning_registry.py` fails on a stale page, an unregistered code or a
 registered code nothing emits.
 
-Each adapter has its own registry, its own page and its own registry test. ARC's page is
+Each adapter has its own registry, its own page and its own registry test. `tckdb-chemkin` does not use
+the core, so its registry (`adapters/tckdb_chemkin/tckdb_chemkin/warning_codes.py`, `ChemkinWarning`, with its own
+copy of the `CodedEnum` base and `coded()`, which writes `[<code>] <message>`) lists no core codes on its page,
+`docs/contract/CHEMKIN_WARNING_CODES.md`. A chemkin warning is emitted through `coded(ChemkinWarning.X, ...)`. ARC's page is
 `docs/contract/WARNING_CODES.md`, a name that READMEs and tests already use; a new adapter's
 is `docs/contract/<TOOL>_WARNING_CODES.md`. Its package defines `DOC_RELATIVE_PATH` and a
 `render_markdown()` that returns the page's text, and `tools/gen_warning_codes.py` gets

@@ -243,7 +243,7 @@ def test_lowercase_gas_letter_is_gas_too():
 
 
 def _only_thermo_warnings(built):
-    return [w for w in built.warnings if w.startswith("Thermo of species")]
+    return [w for w in built.warnings if w.startswith("[thermo_not_sent_not_gas_phase] ")]
 
 
 def test_every_gas_thermo_block_declares_the_target():
@@ -282,7 +282,6 @@ def test_thermo_from_a_separate_library_file_declares_the_target_too():
     [
         ("L", "phase liquid"),
         ("S", "phase solid"),
-        (" ", "no phase"),
         ("X", "the phase letter 'X', which is not G, L or S"),
     ],
 )
@@ -299,10 +298,67 @@ def test_a_card_that_is_not_gas_phase_is_not_sent_and_is_reported(letter, stated
     warnings = _only_thermo_warnings(built)
     assert len(warnings) == 9
     assert warnings[0] == (
-        "Thermo of species 'H' not sent: TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record "
+        "[thermo_not_sent_not_gas_phase] Thermo of species 'H' not sent: TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record "
         f"only when the record is gas phase, and this card states {stated}."
     )
     assert all(w.isascii() for w in warnings)
+
+
+def _built_with_phase(letter, **phases):
+    mech, _ = _thermo_payloads_with_phase_letter(letter)
+    for name, phase in phases.items():
+        mech.thermo[name].phase = phase
+    resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
+    return build_all_payloads(mech, resolver, ImportConfig())
+
+
+def _blank_phase_warnings(built):
+    return [w for w in built.warnings if w.startswith("[thermo_blank_phase_read_as_gas] ")]
+
+
+def test_a_card_with_a_blank_phase_column_is_read_as_gas_and_sent_with_the_chemkin_target():
+    built = _built_with_phase(" ")
+    assert built.thermo_names == ["H", "H2", "O", "O2", "OH", "H2O", "CH3", "CH4", "AR"]
+    assert len(built.thermo) == 9 and built.thermo_withheld == []
+    for payload in built.thermo:
+        assert payload["phase"] == "gas"
+        assert payload["thermodynamic_target"] == {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+    assert _only_thermo_warnings(built) == []
+
+
+def test_blank_phase_cards_are_reported_in_one_warning_for_the_import_not_one_per_card():
+    built = _built_with_phase(" ")
+    assert _blank_phase_warnings(built) == [
+        "[thermo_blank_phase_read_as_gas] 9 thermo cards ('H', 'H2', 'O', 'O2', 'OH', ...) have a blank phase "
+        "column and were read as gas phase, sent with phase gas and the equilibrium_ensemble thermodynamic "
+        "target declared by the CHEMKIN format."
+    ]
+    assert _blank_phase_warnings(built)[0].isascii()
+
+
+def test_one_blank_card_among_gas_cards_is_named_in_a_singular_warning():
+    built = _built_with_phase("G", H2O=" ")
+    assert _blank_phase_warnings(built) == [
+        "[thermo_blank_phase_read_as_gas] 1 thermo card ('H2O') has a blank phase column and was read as gas "
+        "phase, sent with phase gas and the equilibrium_ensemble thermodynamic target declared by the CHEMKIN "
+        "format."
+    ]
+    assert len(built.thermo) == 9
+
+
+def test_cards_with_a_stated_gas_phase_draw_no_blank_phase_warning():
+    assert _blank_phase_warnings(_built_with_phase("G")) == []
+    assert _blank_phase_warnings(_built_with_phase("g")) == []
+
+
+def test_liquid_and_solid_cards_are_withheld_beside_blank_ones_and_listed_for_the_run_report():
+    built = _built_with_phase(" ", H2O="L", CH4="S", AR="X")
+    assert [name for name, _ in built.thermo_withheld] == ["H2O", "CH4", "AR"]
+    assert built.thermo_withheld == [("H2O", "L"), ("CH4", "S"), ("AR", "X")]
+    assert len(built.thermo) == 6
+    assert len(_only_thermo_warnings(built)) == 3
+    (blank,) = _blank_phase_warnings(built)
+    assert blank.startswith("[thermo_blank_phase_read_as_gas] 6 thermo cards ('H', 'H2', 'O', 'O2', 'OH', ...) ")
 
 
 def test_only_the_non_gas_cards_of_a_mechanism_are_withheld():
@@ -313,7 +369,7 @@ def test_only_the_non_gas_cards_of_a_mechanism_are_withheld():
     assert "H2O" not in built.thermo_names and len(built.thermo) == len(built.thermo_names) == 8
     assert all("thermodynamic_target" in p for p in built.thermo)
     assert _only_thermo_warnings(built) == [
-        "Thermo of species 'H2O' not sent: TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record "
+        "[thermo_not_sent_not_gas_phase] Thermo of species 'H2O' not sent: TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record "
         "only when the record is gas phase, and this card states phase liquid."
     ]
 
@@ -334,7 +390,7 @@ def test_thermo_payloads_validate_against_the_shipped_schema(built):
         validator.validate(without)
 
 
-@pytest.mark.parametrize("letter", ["L", "S", " ", "X"])
+@pytest.mark.parametrize("letter", ["L", "S", "X"])
 def test_a_withheld_card_is_one_the_shipped_rule_refuses_with_the_target(letter):
     """The card is withheld exactly when TCKDB's own rule refuses the chemkin_format target on it."""
     from tckdb_schemas.thermo_declarations import thermo_declaration_error
@@ -731,6 +787,7 @@ def test_a_comment_wrapped_in_the_thermo_section_is_reported_in_the_payload_warn
     mech = parse_mechanism(text)
     built = build_all_payloads(mech, IdentityResolver(allow_pseudo=True), ImportConfig(scientific_origin="experimental"))
     assert mech.parse_warnings and mech.parse_warnings[0] in built.warnings
+    assert mech.parse_warnings[0].startswith("[thermo_comment_continuation_skipped] ")
     assert "continuation of the comment and skipped (line 7)" in mech.parse_warnings[0]
 
 
@@ -748,6 +805,6 @@ def test_a_rule_line_in_the_thermo_section_is_reported_in_the_payload_warnings()
     (note,) = mech.parse_warnings
     assert note in built.warnings
     assert note == (
-        "Thermo section: 1 line made only of the characters # - = * ~ _ was skipped where a card's first line "
+        "[thermo_rule_lines_skipped] Thermo section: 1 line made only of the characters # - = * ~ _ was skipped where a card's first line "
         "belongs (line 6)"
     )

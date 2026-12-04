@@ -374,8 +374,8 @@ after the name), and is also read in the standard columns; if only one of the tw
 first line, that one is taken, and if both are and they differ, the line is refused as ambiguous.
 
 A first line must hold a composition, a phase column that is blank or holds an ASCII letter (`G`,
-`L` and `S`, in either case, are read as gas, liquid and solid; any other letter is read as no
-phase), and a low and a high temperature in their own fields. The
+`L` and `S`, in either case, are read as gas, liquid and solid; a blank is read as gas, reported once per
+import; any other letter is read as no phase), and a low and a high temperature in their own fields. The
 composition is four fields of five columns (columns 25-44), and a fifth in columns 74-78 when a
 letter starts there. A field is blank, or an element symbol of one or two letters in its first two
 columns and a whole-number count in its last three, in any position there (`3`, `3.`, `3.0`); a field
@@ -423,9 +423,20 @@ in a thermo error is cut at 80 characters.
 Every thermo block states `thermodynamic_target: {"kind": "equilibrium_ensemble", "declared_by":
 "chemkin_format"}`, whether the card is in the mechanism file or in a separate `--thermo` file. TCKDB accepts
 `declared_by: chemkin_format` only for a gas-phase NASA-7 record, which the format defines as the standard
-ideal-gas ensemble. A card whose phase is liquid, solid, a letter other than `G`, `L` and `S`, or blank is
-therefore not sent: the file states no target for it, and the import reports it as a warning
-(`Thermo of species 'X' not sent: ...`). The species keeps its kinetics and its transport record.
+ideal-gas ensemble. A card whose phase column is `G` (either case) or blank is read as gas phase and sent
+with `phase: gas`; the blank-phase cards of an import are reported in one warning,
+`thermo_blank_phase_read_as_gas`, which says how many there were. A card whose phase is `L`, `S` or any other
+letter is not sent: the file states no target for it. Each is a `thermo_not_sent_not_gas_phase` warning
+(`Thermo of species 'X' not sent: ...`), and the run report lists them (`Thermo cards not sent`, and
+`thermo_withheld` with `--json`). The species keeps its kinetics and its transport record.
+
+## Warning codes
+
+Every warning of an import is the text `[<code>] <message>` (a `WARN:` line on the command line, an entry of
+`warnings` with `--json`, `BuiltPayloads.warnings` and the upload report). The codes are registered in
+`tckdb_chemkin.warning_codes.ChemkinWarning` and listed, with their meaning, in
+[`docs/contract/CHEMKIN_WARNING_CODES.md`](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/contract/CHEMKIN_WARNING_CODES.md). The package keeps its own registry because it does
+not depend on `tckdb-adapters-core`.
 
 A `!` comment that was wrapped by hand onto a line with no `!` of its own is skipped, in one place
 only: where a card's first line is expected (before a card, between two cards, or before the default

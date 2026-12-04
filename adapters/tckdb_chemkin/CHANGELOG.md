@@ -28,13 +28,25 @@ every record; a thermo payload of a gas card does not.
   `falloff.low_a_units`). On the RMG formic acid model (3002 reactions, 2986 kinetics records) 1674 records,
   all Chebyshev, had no unit; none has one missing now. TCKDB's export listed one `kinetics_units_assumed`
   gap for each of those 1674.
-- A thermo card whose phase is liquid, solid, a letter other than `G`, `L` and `S`, or blank is not sent, and
-  the import reports it as a warning (`Thermo of species 'X' not sent: ...`). TCKDB requires
-  `thermodynamic_target` on every thermo block and accepts `declared_by: chemkin_format` only for a gas-phase
-  NASA-7 record; 0.7.22 sent such a card without a target, which TCKDB refuses (422
-  `thermo_target_required`). Every block that is sent carries
+- Every thermo block carries `thermodynamic_target`, which TCKDB requires (422 `thermo_target_required`) and
+  accepts as `declared_by: chemkin_format` only for a gas-phase NASA-7 record. A card whose phase column is
+  `G` (either case) or blank is read as gas phase and sent with `"phase": "gas"` and
   `{"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}`, a card from a separate `--thermo`
-  file included. `build_thermo_payload` raises `ValueError` for a card that is not gas phase.
+  file included; 0.7.22 sent a blank-phase card with no phase and no target. The import reports the blank-phase
+  cards in one warning per import, `thermo_blank_phase_read_as_gas`, which says how many cards were read as gas
+  (not one warning per card). A card whose phase is `L`, `S` or any other letter is not sent: the file states
+  no target for it. Each such card is a `thermo_not_sent_not_gas_phase` warning, and the run report lists them
+  (a `Thermo cards not sent` block in the text summary, `thermo_withheld` in `--json`). The species keeps its
+  kinetics and transport. `build_thermo_payload` raises `ValueError` for a card that is not gas phase.
+- Warning codes. The warnings of an import are registered in `tckdb_chemkin.warning_codes.ChemkinWarning`, and
+  each warning text starts with its code, `[<code>] <message>`: `thermo_not_sent_not_gas_phase`,
+  `thermo_blank_phase_read_as_gas`, `thermo_comment_continuation_skipped`, `thermo_rule_lines_skipped`,
+  `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
+  `duplicate_group_not_collapsed`, `duplicate_marker_without_partner`, `undeclared_repeat` and
+  `species_stored_as_one`. The message after the code is the text 0.7.22 printed. A reader that matched a
+  warning by its first words matches the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
+  test fails when it is stale. The registry is inside this package: it does not depend on
+  `tckdb-adapters-core`.
 - A reaction line whose arrow is `<=` is refused, naming the line. CHEMKIN's arrows are `=`, `<=>` and
   `=>`; 0.7.22 read `<=` as one-way with the left side as reactants.
 - The README states what TCKDB does with an imported mechanism: it has no calculations, is reference tier
@@ -49,6 +61,9 @@ so the ordinal of a later record with the same participants and model kind no lo
 ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while the `REV/` record has a new
 key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
 `REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key.
+
+There is no compatibility shim for records deposited by 0.7.22: the adapter does not rebuild 0.7.22's key
+for any record, so the keys above are the only ones it sends.
 
 What an operator sees on a re-import. TCKDB 8d36d91 keeps a receipt for each successful write, under
 (user, method, endpoint, key) with a hash of the body, for 30 days; the same key with another body is 409

@@ -121,6 +121,10 @@ def _print_summary(args: argparse.Namespace, mech, payloads, summary: dict) -> N
         print(f"Payloads: {payloads.counts()}")
         for w in payloads.warnings:
             print(f"  WARN: {w}")
+        if payloads.thermo_withheld:
+            print(f"Thermo cards not sent ({len(payloads.thermo_withheld)}; phase is not gas):")
+            for name, phase in payloads.thermo_withheld:
+                print(f"  {ascii(name)} (phase {ascii(phase)})")
         if "upload" in summary:
             print(f"Upload: {summary['upload']}")
 
@@ -187,6 +191,7 @@ def _run(args: argparse.Namespace, notes: list[str]) -> int:
     summary = {
         "counts": payloads.counts(),
         "warnings": payloads.warnings,
+        "thermo_withheld": [{"species": name, "phase": phase} for name, phase in payloads.thermo_withheld],
     }
 
     if args.upload or args.dry_run:

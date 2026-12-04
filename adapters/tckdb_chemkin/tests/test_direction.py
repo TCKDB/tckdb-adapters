@@ -6,6 +6,7 @@ whichever way it is written.
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -108,7 +109,7 @@ def test_an_explicit_reverse_rate_is_dropped_with_a_warning_as_before(directions
     """``REV/`` is a warning, not a refusal: the forward record is sent and the reverse rate is not."""
     rev_warnings = [w for w in directions.warnings if "REV/" in w]
     assert rev_warnings == [
-        "Explicit REV/ reverse-rate on reaction (line 51) dropped; TCKDB has no reverse-linkage field "
+        "[explicit_reverse_rate_dropped] Explicit REV/ reverse-rate on reaction (line 51) dropped; TCKDB has no reverse-linkage field "
         "yet (spec section 6.7)."
     ]
     payload = directions.kinetics[10]
@@ -154,7 +155,8 @@ def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_
 def test_payloads_differ_from_the_0_7_22_ones_only_by_the_intended_keys(name):
     """``kinetics_payloads_golden.json`` holds the payloads tckdb-chemkin 0.7.22 built from these files.
 
-    A payload differs from its 0.7.22 one in exactly four ways, and in nothing else:
+    A payload differs from its 0.7.22 one in exactly four ways, and in nothing else (a warning differs only by
+    the ``[<code>] `` it now starts with):
 
     * ``direction: "forward"`` is added to every record;
     * the kinetics-level ``reversible`` is added, except to a line with its own ``REV/`` rate;
@@ -165,7 +167,8 @@ def test_payloads_differ_from_the_0_7_22_ones_only_by_the_intended_keys(name):
     built = _build(name)
     assert built.kinetics
     assert built.kinetics_where == golden["kinetics_where"]
-    assert built.warnings == golden["warnings"]
+    assert [re.sub(r"^\[[a-z_]+\] ", "", w) for w in built.warnings] == golden["warnings"]
+    assert all(re.match(r"\[[a-z_]+\] ", w) for w in built.warnings)
     assert len(built.kinetics) == len(golden["kinetics"])
     without_reversible = [p for p in built.kinetics if "reversible" not in p]
     assert len(without_reversible) == len([w for w in built.warnings if "REV/" in w])

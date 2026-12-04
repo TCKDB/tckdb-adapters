@@ -3300,7 +3300,7 @@ def test_a_chebyshev_message_is_ascii_whatever_the_line_holds():
 # --- a comment that is wrapped by hand onto lines with no '!' of their own -----------------------------
 
 _WRAP_NOTE = (
-    "Thermo section: {count} line{s} after a '!' comment, with no '!' of {own} own and not the shape of "
+    "[thermo_comment_continuation_skipped] Thermo section: {count} line{s} after a '!' comment, with no '!' of {own} own and not the shape of "
     "a card line, {were} read as {a}continuation{s} of the comment and skipped ({where})"
 )
 
@@ -3676,7 +3676,7 @@ def test_a_third_body_reaction_with_efficiencies_is_still_read():
 # --- a line of rule characters where a card's first line belongs ----------------------------------
 
 _RULE_NOTE = (
-    "Thermo section: {count} line{s} made only of the characters # - = * ~ _ {were} skipped where a card's "
+    "[thermo_rule_lines_skipped] Thermo section: {count} line{s} made only of the characters # - = * ~ _ {were} skipped where a card's "
     "first line belongs ({where})"
 )
 

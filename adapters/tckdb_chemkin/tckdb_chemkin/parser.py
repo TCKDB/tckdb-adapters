@@ -19,6 +19,7 @@ import functools
 import math
 import re
 
+from .warning_codes import ChemkinWarning, coded
 from .ast import (
     ChebyshevBlock,
     Mechanism,
@@ -1208,10 +1209,11 @@ def _ruled_note(numbers: list[int]) -> str:
     shown = ", ".join(str(n) for n in numbers[:10])
     if len(numbers) > 10:
         shown += f", and {len(numbers) - 10} more"
-    return (
+    return coded(
+        ChemkinWarning.THERMO_RULE_LINES_SKIPPED,
         f"Thermo section: {len(numbers)} line{'s' if many else ''} made only of the characters # - = * ~ _ "
         f"{'were' if many else 'was'} skipped where a card's first line belongs "
-        f"({'lines' if many else 'line'} {shown})"
+        f"({'lines' if many else 'line'} {shown})",
     )
 
 
@@ -1221,11 +1223,12 @@ def _skipped_note(numbers: list[int]) -> str:
     shown = ", ".join(str(n) for n in numbers[:10])
     if len(numbers) > 10:
         shown += f", and {len(numbers) - 10} more"
-    return (
+    return coded(
+        ChemkinWarning.THERMO_COMMENT_CONTINUATION_SKIPPED,
         f"Thermo section: {len(numbers)} line{'s' if many else ''} after a '!' comment, with no '!' of "
         f"{'their' if many else 'its'} own and not the shape of a card line, {'were' if many else 'was'} read as "
         f"{'' if many else 'a '}continuation{'s' if many else ''} of the comment and skipped "
-        f"({'lines' if many else 'line'} {shown})"
+        f"({'lines' if many else 'line'} {shown})",
     )
 
 

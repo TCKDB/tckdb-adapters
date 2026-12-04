@@ -3,8 +3,10 @@
 
 Each adapter has one document, listed in ``DOCUMENTS``. The ARC adapter's is
 ``docs/contract/WARNING_CODES.md``, from ``tckdb_arc.warning_codes.ArcWarning`` and
-``tckdb_core.warning_codes.CoreWarning``. ``adapters/tckdb_arc/tests/test_warning_registry.py`` fails
-when the committed document differs from what this writes::
+``tckdb_core.warning_codes.CoreWarning``. The CHEMKIN adapter's is
+``docs/contract/CHEMKIN_WARNING_CODES.md``, from ``tckdb_chemkin.warning_codes.ChemkinWarning``. Each
+adapter's ``tests/test_warning_registry.py`` fails when its committed document differs from what this
+writes; every adapter listed here must be installed to run this tool::
 
     python tools/gen_warning_codes.py          # rewrite the documents
     python tools/gen_warning_codes.py --check  # exit 1 when one is stale
@@ -15,12 +17,14 @@ import sys
 from pathlib import Path
 
 from tckdb_arc import warning_codes as arc_warning_codes
+from tckdb_chemkin import warning_codes as chemkin_warning_codes
 
 REPO = Path(__file__).resolve().parents[1]
 
 #: One ``(path relative to the repository root, render function)`` pair per adapter.
 DOCUMENTS = (
     (arc_warning_codes.DOC_RELATIVE_PATH, arc_warning_codes.render_markdown),
+    (chemkin_warning_codes.DOC_RELATIVE_PATH, chemkin_warning_codes.render_markdown),
 )
 
 
