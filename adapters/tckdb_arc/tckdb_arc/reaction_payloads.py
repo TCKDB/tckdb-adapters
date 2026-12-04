@@ -388,7 +388,7 @@ def _reaction_family_fields(
         return reaction_family_fields(name)
     if status.kind is ReactionFamilyKind.NEAR_MATCH:
         message = (
-            f"reaction {reaction_record.get('label')!r}: the reaction family {name!r} stated by ARC's output.yml "
+            f"reaction {ascii(reaction_record.get('label'))}: the reaction family {ascii(name)} stated by ARC's output.yml "
             "is not on TCKDB's list of reaction families but is close to "
             f"{', '.join(status.suggestions)}, so no reaction family is sent for it; the rest of the "
             "reaction is uploaded.")
@@ -404,7 +404,7 @@ def _reaction_family_fields(
     note += f", family_source: {source})" if isinstance(source, str) and source.strip() else ")"
     fields = reaction_family_fields(name, note)
     message = (
-        f"The reaction family {name!r} stated by ARC's output.yml is not on TCKDB's list of reaction "
+        f"The reaction family {ascii(name)} stated by ARC's output.yml is not on TCKDB's list of reaction "
         "families and is close to none of them, so it is sent with reaction_family_not_listed true and a "
         "source note.")
     logger.warning("TCKDB %s: %s", _W_REACTION_FAMILY_NOT_LISTED, message)

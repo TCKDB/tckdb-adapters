@@ -468,9 +468,10 @@ not sent, because ARC states none of them.
 standalone transition state. The name is checked against the list `tckdb-schemas` ships (the list TCKDB
 validates with; `tckdb_core.reaction_family`):
 
-- A listed name (case, spaces, hyphens and underscores are ignored, as TCKDB ignores them) is sent as the
-  listed name (`find_canonical_reaction_family`), so `h abstraction` goes as `H_Abstraction`, with no source
-  note and no `reaction_family_not_listed`.
+- A listed name is sent as the listed name (`find_canonical_reaction_family`), with no source note and no
+  `reaction_family_not_listed`. TCKDB reads a name as listed when it matches a listed name or one of its
+  aliases once case, spaces, hyphens and underscores are ignored, so `h abstraction` goes as `H_Abstraction`
+  and the alias `Surface_Proton_Reduction_Beta` as `Surface_Proton_Electron_Reduction_Beta`.
 - A name that is not listed but for which TCKDB's suggestion function
   (`tckdb_schemas.reaction_family.suggest_reaction_families`) returns names is a near match, the criterion
   TCKDB's `reaction_family_near_match` refusal uses. The adapter sends no `reaction_family`, no

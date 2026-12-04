@@ -17,7 +17,7 @@ functions in `level_rules` and `rules`:
   (not listed and `suggest_reaction_families` returns names, the criterion of `reaction_family_near_match`;
   the names are in `suggestions`) or `NOT_LISTED`. `reaction_family_fields(family, source_note)` returns the
   `reaction_family`, `reaction_family_source_note` and `reaction_family_not_listed` fields of a reaction block:
-  a listed name (any spelling TCKDB reads as listed) as its listed name; a `NOT_LISTED` name with the flag and
+  a listed name (any spelling or alias TCKDB reads as listed) as its listed name; a `NOT_LISTED` name with the flag and
   its note (raises `ValueError` without a note); nothing for a near match, because the flag would skip the check
   that exists to catch a misspelling and without it TCKDB refuses the name. The flag is never set for a listed
   name or a near match. `is_listed_reaction_family` and `suggested_reaction_families` expose the same list.

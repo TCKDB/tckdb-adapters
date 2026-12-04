@@ -34,6 +34,7 @@ def test_a_listed_name_is_sent_alone(name):
 
 @pytest.mark.parametrize("name,listed", [
     (" H_Abstraction ", "H_Abstraction"), ("h abstraction", "H_Abstraction"),
+    ("Surface_Proton_Reduction_Beta", "Surface_Proton_Electron_Reduction_Beta"),
     ("H-Abstraction", "H_Abstraction"), ("INTRA_H_MIGRATION", "intra_H_migration")])
 def test_a_spelling_variant_of_a_listed_name_is_sent_as_the_listed_name_without_the_flag(name, listed):
     warnings = []
@@ -77,6 +78,22 @@ def test_a_near_match_sends_no_family_field_and_reports_the_names_it_is_near():
     assert "'CHO + CH4 <=> CH2O + CH3'" in warning["message"]
     assert "'H_Abstract'" in warning["message"]
     assert "H_Abstraction, F_Abstraction" in warning["message"]
+
+
+def test_the_messages_escape_a_non_ascii_family_name_and_reaction_label():
+    near = []
+    _reaction_family_fields(
+        {"label": "H + CH4 \u2192 H2 + CH3", "family": "H_Abstract\u00e9"}, warnings=near)
+    (warning,) = near
+    assert warning["code"] == "reaction_family_near_match_omitted"
+    assert warning["message"].isascii()
+    assert "'H + CH4 \\u2192 H2 + CH3'" in warning["message"] and "'H_Abstract\\xe9'" in warning["message"]
+    assert "H_Abstraction" in warning["message"]
+    far = []
+    _reaction_family_fields({"family": "Famille invent\u00e9e"}, warnings=far)
+    (warning,) = far
+    assert warning["code"] == "reaction_family_not_listed"
+    assert warning["message"].isascii() and "'Famille invent\\xe9e'" in warning["message"]
 
 
 def test_a_far_off_name_is_flagged_and_carries_its_note():

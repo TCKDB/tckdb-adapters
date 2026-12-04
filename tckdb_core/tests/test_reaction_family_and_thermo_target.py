@@ -40,6 +40,7 @@ def test_a_listed_name_is_sent_as_given_and_never_flagged():
     ("h_abstraction", "H_Abstraction"), ("H Abstraction", "H_Abstraction"),
     ("H-Abstraction", "H_Abstraction"), ("  H_Abstraction  ", "H_Abstraction"),
     ("INTRA H MIGRATION", "intra_H_migration"),
+    ("Surface_Proton_Reduction_Beta", "Surface_Proton_Electron_Reduction_Beta"),
 ])
 def test_a_spelling_the_server_reads_as_listed_is_sent_as_the_listed_name_without_the_flag(spelling, listed):
     fields = reaction_family.reaction_family_fields(spelling, "note")

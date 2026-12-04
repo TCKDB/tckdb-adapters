@@ -12,8 +12,8 @@ check, so an adapter that sets it for every unlisted name would pass a misspelt 
 :func:`classify_reaction_family` sorts a name the way TCKDB's own check does: listed, a near match
 (TCKDB's suggestion function returns at least one name, the criterion of the refusal), or listed
 nowhere and near nothing. :func:`reaction_family_fields` returns the fields for one name: a listed
-name as it stands, a name near nothing with the flag and its note, and nothing for a near match
-(no name, no note, no flag; the producer reports it). The list is the one ``tckdb-schemas`` ships;
+name as its listed spelling, a name near nothing with the flag and its note, and nothing for a near match
+(no name, no note, no flag). It reports nothing itself: a producer classifies first and reports the omission. The list is the one ``tckdb-schemas`` ships;
 it is not copied here.
 """
 
@@ -99,8 +99,9 @@ def reaction_family_fields(family: Any, source_note: Any = None) -> dict[str, An
     that TCKDB reads as listed becomes the listed name), with the note when one is given. A name that is not listed and
     near nothing is sent with ``reaction_family_not_listed: true`` and its note. A near match
     states no field at all (a flag would skip the check meant to catch the misspelling, and no flag
-    is a refusal); :func:`classify_reaction_family` says which names those are. The flag is never
-    set for a listed name or a near match.
+    is a refusal); :func:`classify_reaction_family` says which names those are. This function does not
+    report the omission: the caller classifies the name first and reports a near match (the ARC adapter
+    emits ``reaction_family_near_match_omitted``). The flag is never set for a listed name or a near match.
 
     :raises ValueError: ``family`` is not listed and no ``source_note`` says where it came from
         (TCKDB refuses depositor text without one).

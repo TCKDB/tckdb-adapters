@@ -71,7 +71,8 @@ Payload changes:
   was used is still decided (`equilibrium_ensemble`). New codes `thermo_target_declared` (the branch and the facts
   read) and `thermo_target_not_decidable`. The decision table is in `docs/contract/ARC_MAPPING.md`, "Thermo".
 - Reaction family. A family on TCKDB's list is sent alone, as the listed name (a spelling variant such as
-  `h abstraction` goes as `H_Abstraction`). A name that is not listed but for which TCKDB's suggestion function
+  `h abstraction` goes as `H_Abstraction`, and an alias TCKDB maps, `Surface_Proton_Reduction_Beta`, as
+  `Surface_Proton_Electron_Reduction_Beta`). A name that is not listed but for which TCKDB's suggestion function
   returns names (a near match, the criterion of `reaction_family_near_match`) sends no `reaction_family`, no
   source note and no `reaction_family_not_listed`; the rest of the reaction is uploaded and the new code
   `reaction_family_near_match_omitted` reports the reaction, the name and the suggestions. Only a name near no
