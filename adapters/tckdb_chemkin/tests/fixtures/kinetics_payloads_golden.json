@@ -1,0 +1,1226 @@
+{
+ "directions.inp": {
+  "kinetics": [
+   {
+    "a": 200000000000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "arrhenius",
+    "n": 0.0,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 16800.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 50000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "modified_arrhenius",
+    "n": 2.67,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 6290.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 1500000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "modified_arrhenius",
+    "n": 1.14,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "O"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reversible": false
+    },
+    "reported_ea": 100.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 100000000000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "arrhenius",
+    "n": 0.0,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "C"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[CH3]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 0.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 1.27e+16,
+    "a_units": "cm3_mol_s",
+    "falloff": {
+     "low_a": 2.477e+33,
+     "low_a_units": "cm6_mol2_s",
+     "low_ea_kj_mol": 10.208960000000001,
+     "low_n": -4.76,
+     "troe_alpha": 0.783,
+     "troe_t1": 2941.0,
+     "troe_t2": 6964.0,
+     "troe_t3": 74.0
+    },
+    "model_kind": "troe",
+    "n": -0.63,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "C"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[CH3]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 383.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "third_body_efficiencies": [
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "[H][H]"
+      },
+      "efficiency": 2.0
+     },
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "O"
+      },
+      "efficiency": 6.0
+     },
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "[Ar]"
+      },
+      "efficiency": 0.7
+     }
+    ],
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "arrhenius_entries": [
+     {
+      "a": 10000000000000.0,
+      "a_units": "cm3_mol_s",
+      "entry_index": 1,
+      "n": 0.0,
+      "reported_ea": 500.0,
+      "reported_ea_units": "cal_mol"
+     },
+     {
+      "a": 3000000000000.0,
+      "a_units": "cm3_mol_s",
+      "entry_index": 2,
+      "n": 0.0,
+      "reported_ea": 700.0,
+      "reported_ea_units": "cal_mol"
+     }
+    ],
+    "model_kind": "multi_arrhenius",
+    "note": "CHEMKIN DUPLICATE group collapsed to a multi_arrhenius sum of 2 modified-Arrhenius terms.",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[CH3]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "O"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "C"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reversible": false
+    },
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "arrhenius_entries": [
+     {
+      "a": 200000000.0,
+      "a_units": "cm3_mol_s",
+      "entry_index": 1,
+      "n": 1.51,
+      "reported_ea": 3430.0,
+      "reported_ea_units": "cal_mol"
+     },
+     {
+      "a": 100000000.0,
+      "a_units": "cm3_mol_s",
+      "entry_index": 2,
+      "n": 1.6,
+      "reported_ea": 3700.0,
+      "reported_ea_units": "cal_mol"
+     }
+    ],
+    "model_kind": "multi_arrhenius",
+    "note": "CHEMKIN DUPLICATE group collapsed to a multi_arrhenius sum of 2 modified-Arrhenius terms.",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "O"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 660000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "plog",
+    "n": 1.62,
+    "plog_entries": [
+     {
+      "a": 600000000.0,
+      "a_units": "cm3_mol_s",
+      "ea_kj_mol": 45.187200000000004,
+      "entry_index": 1,
+      "n": 1.6,
+      "pressure_bar": 0.101325
+     },
+     {
+      "a": 660000000.0,
+      "a_units": "cm3_mol_s",
+      "ea_kj_mol": 45.35456,
+      "entry_index": 2,
+      "n": 1.62,
+      "pressure_bar": 1.01325
+     }
+    ],
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[CH3]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "C"
+       }
+      }
+     ],
+     "reversible": false
+    },
+    "reported_ea": 10840.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "chebyshev": {
+     "coefficients": [
+      [
+       10.0,
+       0.2,
+       0.03
+      ],
+      [
+       0.4,
+       0.05,
+       0.006
+      ],
+      [
+       0.07,
+       0.008,
+       0.0009
+      ]
+     ],
+     "n_pressure": 3,
+     "n_temperature": 3,
+     "pmax_bar": 101.325,
+     "pmin_bar": 0.010132500000000001,
+     "tmax_k": 2500.0,
+     "tmin_k": 300.0
+    },
+    "model_kind": "chebyshev",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 1.2e+17,
+    "a_units": "cm6_mol2_s",
+    "is_third_body": true,
+    "model_kind": "modified_arrhenius",
+    "n": -1.0,
+    "note": "Third-body (+M) reaction imported from CHEMKIN.",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 0.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "third_body_efficiencies": [
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "[H][H]"
+      },
+      "efficiency": 2.4
+     },
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "O"
+      },
+      "efficiency": 15.4
+     },
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "[Ar]"
+      },
+      "efficiency": 0.83
+     }
+    ],
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 2.2e+22,
+    "a_units": "cm6_mol2_s",
+    "is_third_body": true,
+    "model_kind": "modified_arrhenius",
+    "n": -2.0,
+    "note": "Third-body (+M) reaction imported from CHEMKIN.",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "O"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 0.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   }
+  ],
+  "kinetics_where": [
+   "line 14: H + O2 <=> O + OH",
+   "line 16: O + H2 <=> H + OH",
+   "line 18: OH + OH => O + H2O",
+   "line 20: CH3 + H <=> CH4",
+   "line 21: CH3 + H <=> CH4",
+   "line 26: CH4 + OH => CH3 + H2O",
+   "line 31: OH + H2 <=> H + H2O",
+   "line 36: H + CH4 => CH3 + H2",
+   "line 40: H2 + O2 <=> OH + OH",
+   "line 48: O + O <=> O2",
+   "line 51: H + OH <=> H2O"
+  ],
+  "warnings": [
+   "Explicit REV/ reverse-rate on reaction (line 51) dropped; TCKDB has no reverse-linkage field yet (spec section 6.7)."
+  ]
+ },
+ "mini.inp": {
+  "kinetics": [
+   {
+    "a": 200000000000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "arrhenius",
+    "n": 0.0,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 16800.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 1.27e+16,
+    "a_units": "cm3_mol_s",
+    "falloff": {
+     "low_a": 2.477e+33,
+     "low_a_units": "cm6_mol2_s",
+     "low_ea_kj_mol": 10.208960000000001,
+     "low_n": -4.76,
+     "troe_alpha": 0.783,
+     "troe_t1": 2941.0,
+     "troe_t2": 6964.0,
+     "troe_t3": 74.0
+    },
+    "model_kind": "troe",
+    "n": -0.63,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "C"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[CH3]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 383.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "third_body_efficiencies": [
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "[H][H]"
+      },
+      "efficiency": 2.0
+     },
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "O"
+      },
+      "efficiency": 6.0
+     },
+     {
+      "collider": {
+       "charge": 0,
+       "molecule_kind": "molecule",
+       "multiplicity": 1,
+       "smiles": "[Ar]"
+      },
+      "efficiency": 0.7
+     }
+    ],
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 216000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "plog",
+    "n": 1.51,
+    "plog_entries": [
+     {
+      "a": 100000000.0,
+      "a_units": "cm3_mol_s",
+      "ea_kj_mol": 13.3888,
+      "entry_index": 1,
+      "n": 1.4,
+      "pressure_bar": 0.101325
+     },
+     {
+      "a": 216000000.0,
+      "a_units": "cm3_mol_s",
+      "ea_kj_mol": 14.35112,
+      "entry_index": 2,
+      "n": 1.51,
+      "pressure_bar": 1.01325
+     },
+     {
+      "a": 500000000.0,
+      "a_units": "cm3_mol_s",
+      "ea_kj_mol": 15.4808,
+      "entry_index": 3,
+      "n": 1.6,
+      "pressure_bar": 10.1325
+     }
+    ],
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "O"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 3430.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "chebyshev": {
+     "coefficients": [
+      [
+       10.0,
+       0.2,
+       0.03
+      ],
+      [
+       0.4,
+       0.05,
+       0.006
+      ],
+      [
+       0.07,
+       0.008,
+       0.0009
+      ]
+     ],
+     "n_pressure": 3,
+     "n_temperature": 3,
+     "pmax_bar": 101.325,
+     "pmin_bar": 0.010132500000000001,
+     "tmax_k": 2500.0,
+     "tmin_k": 300.0
+    },
+    "model_kind": "chebyshev",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 1.2e+17,
+    "a_units": "cm6_mol2_s",
+    "is_third_body": true,
+    "model_kind": "modified_arrhenius",
+    "n": -1.0,
+    "note": "Third-body (+M) reaction imported from CHEMKIN.",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      }
+     ],
+     "reversible": false
+    },
+    "reported_ea": 0.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "arrhenius_entries": [
+     {
+      "a": 10000000000000.0,
+      "a_units": "cm3_mol_s",
+      "entry_index": 1,
+      "n": 0.0,
+      "reported_ea": 500.0,
+      "reported_ea_units": "cal_mol"
+     },
+     {
+      "a": 3000000000000.0,
+      "a_units": "cm3_mol_s",
+      "entry_index": 2,
+      "n": 0.0,
+      "reported_ea": 700.0,
+      "reported_ea_units": "cal_mol"
+     }
+    ],
+    "model_kind": "multi_arrhenius",
+    "note": "CHEMKIN DUPLICATE group collapsed to a multi_arrhenius sum of 2 modified-Arrhenius terms.",
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O][O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   },
+   {
+    "a": 1000000000000.0,
+    "a_units": "cm3_mol_s",
+    "model_kind": "arrhenius",
+    "n": 0.0,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 3,
+        "smiles": "[O]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[OH]"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 1000.0,
+    "reported_ea_units": "cal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   }
+  ],
+  "kinetics_where": [
+   "line 14: H + O2 <=> O + OH",
+   "line 16: CH3 + H <=> CH4",
+   "line 21: OH + H2 <=> H + H2O",
+   "line 26: H2 + O2 <=> OH + OH",
+   "line 34: O + O => O2",
+   "line 36: O + OH <=> O2 + H",
+   "line 41: H + OH <=> O + H2"
+  ],
+  "warnings": [
+   "CHEMKIN reaction 'H + O2 <=> O + OH' is written 3 times (lines 14, 36, 38) but line(s) 14 carry no DUPLICATE; the repeats are undeclared (Cantera refuses such a model). Imported as written.",
+   "Unsupported aux construct on reaction (line 41): 'LT / 1.0 2.0 /' -- skipped (spec section 2 out-of-scope)."
+  ]
+ },
+ "units_kcal.inp": {
+  "kinetics": [
+   {
+    "a": 5e-11,
+    "a_units": "cm3_molecule_s",
+    "model_kind": "arrhenius",
+    "n": 0.0,
+    "reaction": {
+     "products": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[CH3]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "[H][H]"
+       }
+      }
+     ],
+     "reactants": [
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 2,
+        "smiles": "[H]"
+       }
+      },
+      {
+       "species_entry": {
+        "charge": 0,
+        "molecule_kind": "molecule",
+        "multiplicity": 1,
+        "smiles": "C"
+       }
+      }
+     ],
+     "reversible": true
+    },
+    "reported_ea": 12.0,
+    "reported_ea_units": "kcal_mol",
+    "scientific_origin": "experimental",
+    "workflow_tool_release": {
+     "name": "Mech",
+     "version": "1"
+    }
+   }
+  ],
+  "kinetics_where": [
+   "line 10: H + CH4 <=> CH3 + H2"
+  ],
+  "warnings": []
+ }
+}

@@ -12,8 +12,8 @@ share the identity part of a key, together with its multiplicity and charge, and
 the key always ends in a digest of the record's own CHEMKIN label, so a species'
 key depends only on the mechanism id, the record kind, its own identity and its
 own label. A reaction is named by the identity key, charge and multiplicity of
-each participant in the order sent, and by ``reversible`` and ``model_kind``;
-reactions with one name are told apart by an ordinal.
+each participant in the order sent, and by the record's own ``reversible`` (``true``, ``false``, or null when the
+line states none) and ``model_kind``; reactions with one name are told apart by an ordinal.
 
 Every key is computed before the first request. A key that two records share, or
 one longer than the client's limit, stops the run with a ``ValueError`` that names
@@ -36,11 +36,18 @@ def _digest(text: str) -> str:
 
 
 def _reaction_identity(payload: dict) -> str:
-    """What names a reaction: each participant's (basis, charge, multiplicity) in the order sent, and the model.
+    """What names a reaction: each participant's (basis, charge, multiplicity) in the order sent, the record's own
+    ``reversible`` and the model.
 
-    A species that takes part n times on a side counts n times. A reaction that sends third-body efficiencies
-    also names each collider the same way, in the order sent (the efficiency values stay out, as the rates do).
-    The text is JSON, so two different reactions cannot serialise alike.
+    The reaction block carries no ``reversible``; the kinetics record states it, or leaves it out (a line with its
+    own ``REV/`` rate), which is null here. A species that takes part n times on a side counts n times. A reaction
+    that sends third-body efficiencies also names each collider the same way, in the order sent (the efficiency
+    values stay out, as the rates do). The text is JSON, so two different reactions cannot serialise alike.
+
+    For a line without ``REV/`` the text is the one tckdb-chemkin 0.7.22 built, but the ordinal that follows it
+    counts only the records with the same text. A line with ``REV/`` has the text with ``reversible`` null, so a
+    later record of the same participants and model kind is counted without it: its ordinal can drop by one and
+    its key then equals the one 0.7.22 gave the ``REV/`` record.
     """
 
     def side(participants: list[dict]) -> list[list]:
@@ -53,7 +60,7 @@ def _reaction_identity(payload: dict) -> str:
     identity = {
         "reactants": side(reaction["reactants"]),
         "products": side(reaction["products"]),
-        "reversible": bool(reaction.get("reversible")),
+        "reversible": payload.get("reversible"),
         "model_kind": payload.get("model_kind", ""),
     }
     efficiencies = payload.get("third_body_efficiencies")

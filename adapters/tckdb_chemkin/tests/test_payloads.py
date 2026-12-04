@@ -53,7 +53,8 @@ def test_arrhenius_payload(built):
     assert p["a_units"] == "cm3_mol_s"
     assert p["reported_ea"] == pytest.approx(16800.0)
     assert p["reported_ea_units"] == "cal_mol"
-    assert p["reaction"]["reversible"] is True
+    assert p["reversible"] is True
+    assert "reversible" not in p["reaction"]
     assert p["scientific_origin"] == "experimental"
     assert p["workflow_tool_release"] == {"name": "MiniMech", "version": "1.0"}
 
@@ -118,7 +119,8 @@ def test_simple_third_body_payload(built):
     assert p["model_kind"] == "modified_arrhenius"
     assert p["a_units"] == "cm6_mol2_s"
     assert p["is_third_body"] is True
-    assert p["reaction"]["reversible"] is False
+    assert p["reversible"] is False
+    assert "reversible" not in p["reaction"]
     assert "third-body" in p.get("note", "").lower()
 
 
@@ -240,28 +242,122 @@ def test_lowercase_gas_letter_is_gas_too():
     assert all(p["phase"] == "gas" and "thermodynamic_target" in p for p in thermo)
 
 
-@pytest.mark.parametrize("letter, phase", [("L", "liquid"), ("S", "solid")])
-def test_liquid_and_solid_declare_the_phase_and_no_target(letter, phase):
-    _, thermo = _thermo_payloads_with_phase_letter(letter)
-    assert thermo
-    for p in thermo:
-        assert p["phase"] == phase
-        assert "thermodynamic_target" not in p
+def _only_thermo_warnings(built):
+    return [w for w in built.warnings if w.startswith("Thermo of species")]
 
 
-def test_blank_phase_letter_stays_undeclared():
-    mech, thermo = _thermo_payloads_with_phase_letter(" ")
-    assert all(e.phase == "" for e in mech.thermo.values())
-    for p in thermo:
-        assert p["phase"] is None
-        assert "thermodynamic_target" not in p
+def test_every_gas_thermo_block_declares_the_target():
+    """Every block sent carries ``thermodynamic_target`` (TCKDB refuses a thermo block without it)."""
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
+    mech, thermo = _thermo_payloads_with_phase_letter("G")
+    assert [thermo_declaration_error(p) for p in thermo] == [None] * 9
+    assert len(thermo) == len(mech.thermo) == 9
+    assert [p["thermodynamic_target"] for p in thermo] == [
+        {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+    ] * 9
 
 
-def test_unknown_phase_letter_stays_undeclared():
-    _, thermo = _thermo_payloads_with_phase_letter("X")
-    for p in thermo:
-        assert p["phase"] is None
-        assert "thermodynamic_target" not in p
+def test_thermo_from_a_separate_library_file_declares_the_target_too():
+    """``therm.dat`` is read by ``parse_thermo_file`` and merged into the mechanism; its cards are sent as any other."""
+    from tckdb_chemkin.parser import parse_thermo_file
+
+    mech = parse_mechanism(read("mini.inp"))
+    assert mech.thermo == {}
+    mech.thermo.update(parse_thermo_file(read("therm.dat")))
+    resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
+    built = build_all_payloads(mech, resolver, ImportConfig())
+    assert len(built.thermo) == 9
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
+    for p in built.thermo:
+        assert p["phase"] == "gas"
+        assert p["thermodynamic_target"] == {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+        assert thermo_declaration_error(p) is None
+    assert _only_thermo_warnings(built) == []
+
+
+@pytest.mark.parametrize(
+    ("letter", "stated"),
+    [
+        ("L", "phase liquid"),
+        ("S", "phase solid"),
+        (" ", "no phase"),
+        ("X", "the phase letter 'X', which is not G, L or S"),
+    ],
+)
+def test_a_card_that_is_not_gas_phase_is_not_sent_and_is_reported(letter, stated):
+    """TCKDB takes ``declared_by: chemkin_format`` only for a gas-phase NASA-7 record. Any other target would be
+    the importer's own statement, so the block is withheld and reported (the species keeps its kinetics)."""
+    mech, _ = _thermo_payloads_with_phase_letter(letter)
+    resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
+    built = build_all_payloads(mech, resolver, ImportConfig())
+    assert len(mech.thermo) == 9
+    assert built.thermo == [] and built.thermo_names == []
+    assert built.counts()["thermo"] == 0
+    assert len(built.kinetics) == 7
+    warnings = _only_thermo_warnings(built)
+    assert len(warnings) == 9
+    assert warnings[0] == (
+        "Thermo of species 'H' not sent: TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record "
+        f"only when the record is gas phase, and this card states {stated}."
+    )
+    assert all(w.isascii() for w in warnings)
+
+
+def test_only_the_non_gas_cards_of_a_mechanism_are_withheld():
+    mech, _ = _thermo_payloads_with_phase_letter("G")
+    mech.thermo["H2O"].phase = "L"
+    resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
+    built = build_all_payloads(mech, resolver, ImportConfig())
+    assert "H2O" not in built.thermo_names and len(built.thermo) == len(built.thermo_names) == 8
+    assert all("thermodynamic_target" in p for p in built.thermo)
+    assert _only_thermo_warnings(built) == [
+        "Thermo of species 'H2O' not sent: TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record "
+        "only when the record is gas phase, and this card states phase liquid."
+    ]
+
+
+def test_thermo_payloads_validate_against_the_shipped_schema(built):
+    jsonschema = pytest.importorskip("jsonschema")
+    from tckdb_schemas.contract import json_schema
+
+    validator = jsonschema.Draft202012Validator(json_schema("ThermoUploadRequest"))
+    assert len(built.thermo) == 9
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
+    for p in built.thermo:
+        validator.validate(p)
+        assert thermo_declaration_error(p) is None
+    without = {k: v for k, v in built.thermo[0].items() if k != "thermodynamic_target"}
+    with pytest.raises(jsonschema.ValidationError, match="thermodynamic_target"):
+        validator.validate(without)
+
+
+@pytest.mark.parametrize("letter", ["L", "S", " ", "X"])
+def test_a_withheld_card_is_one_the_shipped_rule_refuses_with_the_target(letter):
+    """The card is withheld exactly when TCKDB's own rule refuses the chemkin_format target on it."""
+    from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
+    mech, _ = _thermo_payloads_with_phase_letter(letter)
+    phase = {"L": "liquid", "S": "solid"}.get(letter)
+    error = thermo_declaration_error(
+        {"phase": phase, "nasa": {}, "thermodynamic_target": {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}}
+    )
+    assert error is not None and error[0] == "thermo_declared_by_record_incoherent"
+    from tckdb_chemkin.payloads import thermo_withheld_reason
+
+    assert all(thermo_withheld_reason(e) is not None for e in mech.thermo.values())
+
+
+def test_build_thermo_payload_refuses_a_card_that_is_not_gas_phase():
+    from tckdb_chemkin.payloads import build_thermo_payload
+
+    mech, _ = _thermo_payloads_with_phase_letter("L")
+    resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
+    species = resolver.resolve_mechanism(mech)["H"]
+    with pytest.raises(ValueError, match="Thermo of species 'H' cannot be built: .* this card states phase liquid"):
+        build_thermo_payload(mech.thermo["H"], species, ImportConfig())
 
 
 # --- stoichiometric coefficients: one participant per occurrence ---------------------------------

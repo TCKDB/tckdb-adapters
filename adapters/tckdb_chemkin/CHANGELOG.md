@@ -6,7 +6,57 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 ## 0.7.23
 
 Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
-`tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`). Package code is unchanged.
+`tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.192,<0.193` (now a direct
+dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
+
+Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in
+every record; a thermo payload of a gas card does not.
+
+- `reaction.reversible` is no longer sent. TCKDB refuses it in the reaction block of `/uploads/kinetics`
+  (422, an unknown field): a reaction is one reaction whichever way it is written.
+- Every kinetics record states `direction: "forward"` (a CHEMKIN line gives the rate of the reaction as
+  written) and the kinetics-level `reversible`: `true` for `<=>` and `=`, `false` for `=>`, for every form of
+  the rate (plain, third body, fall-off, PLOG, Chebyshev, DUPLICATE group). A direct line and a `(+M)` line
+  of one reaction stay two records.
+- A line with a `REV/` reverse rate sends `direction: "forward"` and no `reversible`, because its reverse
+  rate is stated and does not follow from equilibrium. The `REV/` rate is still dropped, with the same
+  warning. TCKDB's CHEMKIN export writes `<=>` for a record that states no `reversible` and lists a
+  `kinetics_reversible` gap for it.
+- A Chebyshev record states `a_units`, from the `REACTIONS` line (default `MOLES`): the fit has no unit
+  field of its own, and TCKDB reads its coefficients in the record's `a_units`. Every other form already
+  stated its units (`a_units`, `arrhenius_entries[].a_units`, `plog_entries[].a_units`,
+  `falloff.low_a_units`). On the RMG formic acid model (3002 reactions, 2986 kinetics records) 1674 records,
+  all Chebyshev, had no unit; none has one missing now. TCKDB's export listed one `kinetics_units_assumed`
+  gap for each of those 1674.
+- A thermo card whose phase is liquid, solid, a letter other than `G`, `L` and `S`, or blank is not sent, and
+  the import reports it as a warning (`Thermo of species 'X' not sent: ...`). TCKDB requires
+  `thermodynamic_target` on every thermo block and accepts `declared_by: chemkin_format` only for a gas-phase
+  NASA-7 record; 0.7.22 sent such a card without a target, which TCKDB refuses (422
+  `thermo_target_required`). Every block that is sent carries
+  `{"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}`, a card from a separate `--thermo`
+  file included. `build_thermo_payload` raises `ValueError` for a card that is not gas phase.
+- A reaction line whose arrow is `<=` is refused, naming the line. CHEMKIN's arrows are `=`, `<=>` and
+  `=>`; 0.7.22 read `<=` as one-way with the left side as reactants.
+- The README states what TCKDB does with an imported mechanism: it has no calculations, is reference tier
+  and cannot be approved, and TCKDB's default (approved-only) CHEMKIN export of it answers 422
+  `export_no_species_entry`, naming `min_review_status`, not an empty file.
+
+Idempotency keys: a kinetics key is built from the participants, the record's own `reversible` (`true`,
+`false`, or null when the line states none) and the model kind; 0.7.22 read the reaction's `reversible`,
+which is no longer sent. A record without `REV/` has the key text 0.7.22 built, because the reaction's flag
+equalled the arrow, and a thermo key does not change. A line with `REV/` has its own text (`reversible` null),
+so the ordinal of a later record with the same participants and model kind no longer counts it: that record's
+ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while the `REV/` record has a new
+key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
+`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key.
+
+What an operator sees on a re-import. TCKDB 8d36d91 keeps a receipt for each successful write, under
+(user, method, endpoint, key) with a hash of the body, for 30 days; the same key with another body is 409
+`idempotency_conflict`. A kinetics body of 0.7.22 carries `reaction.reversible`, which a TCKDB at
+tckdb-schemas 0.185 or later refuses (422), so that TCKDB holds no receipt for it and the re-import is accepted.
+Where 0.7.22 deposited to an older TCKDB that was upgraded afterwards, its receipts remain for up to 30 days:
+there the same key with the new body is 409, and a shifted key (above) can meet the receipt of a different
+record. A new `--mechanism-id` makes every key new, so every record is a new deposit.
 
 ## 0.7.22
 
