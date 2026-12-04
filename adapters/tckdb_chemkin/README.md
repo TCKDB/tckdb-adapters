@@ -58,7 +58,9 @@ without the flag a row with no SMILES and a value missing keeps the message "nee
 name,smiles".
 
 At TCKDB (schemas 0.192), a pseudo species is stored as sent on every route that resolves a species; its
-SMILES is a label that is never parsed.
+SMILES is a label that is never parsed. A label with whitespace, `~`, `*` or `[#0]` is refused
+(`species_smiles_invalid`), and so is one equal to a stored molecule's SMILES at the same charge and multiplicity
+(`species_kind_conflict`).
 
 The adapter never derives a multiplicity from a SMILES, because one structure
 can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
@@ -307,7 +309,7 @@ for `=>`, whatever the form of the rate (plain, third body, fall-off, PLOG, Cheb
 The reaction block carries no `reversible`: TCKDB refuses it there, because a reaction is one reaction
 whichever way it is written. A reaction written as a direct line and as a `(+M)`
 line is two records, each with its own line's values. A line with a `REV/` reverse rate sends no
-kinetics-level `reversible`, because its reverse rate is stated and does not follow from equilibrium (TCKDB's
+kinetics-level `reversible` (whatever the `REV/` values, `REV / 0 0 0 /` included), because its reverse rate is stated and does not follow from equilibrium (TCKDB's
 CHEMKIN export then writes `<=>` and lists a `kinetics_reversible` gap for it);
 the `REV/` rate itself is not sent, and the import reports it as a warning
 (`Explicit REV/ reverse-rate on reaction (line N) dropped`).
@@ -504,8 +506,8 @@ release that ships that module), as `PYTHONPATH` does above. `tools/fetch_tckdb_
 `PYTHONPATH`, or install `tckdb-schemas` from that commit.
 
 Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
-the `ci.yml` job yet, because the TCKDB revision the repository pins has no `identity_key` module; it
-joins that job when the pin reaches that commit. The drift workflow runs it.
+the `ci.yml` chemkin job. The pinned TCKDB revision has the `identity_key` module
+(`backend/app/chemistry/identity_key.py`), so it can join that job. The drift workflow runs it.
 
 ## Idempotency keys
 
@@ -520,8 +522,9 @@ digest covers the identity key, charge and multiplicity of each participant in t
 own `reversible` (`true`, `false`, or null for a line with a `REV/` rate, which states none), the model kind and, for a reaction that sends third-body efficiencies, the identity key, charge and
 multiplicity of each collider in the order sent (the efficiency values are not part of it, as the rates are
 not). A named fall-off collider (`(+N2)`) is not part of it. A reaction without efficiencies has no collider
-part. The ordinal counts the records with the same participants, direction and rate form in
-file order, so reordering such records changes their keys.
+part. The ordinal counts the records with the same participants, `reversible`, model kind and colliders in
+file order, so reordering such records changes their keys. A line with a `REV/` rate has no `reversible`, so it
+is counted apart from the lines of the same participants that state one.
 
 Redrawing a species under the same label keeps its key while its body changes, which TCKDB answers as a
 conflict, not as a new deposit.
@@ -537,14 +540,16 @@ depend on Python's hash seed.
 A mechanism import has no calculations behind it: a record has no optimisation, frequency or energy
 calculation and no output file, only the numbers the file states. TCKDB files such a record as
 reference tier: it is stored and readable, and it can never be approved (an approval request answers
-409 `reference_record_not_approvable`), selected or released.
+409 `reference_record_not_approvable`). An export or a selection returns it only when the request lowers
+`min_review_status`.
 
 TCKDB's CHEMKIN export takes records at or above `min_review_status`, which is `approved` unless the
 request sets another. A mechanism that was only imported has no approved record, so its default export is
 not an empty file: when no species of the export has a thermo record at or above the floor, TCKDB answers
 422 `export_no_species_entry`, with `min_review_status` and `species_with_thermo_below_floor` in the
-error's context. To export an imported mechanism, set `min_review_status` lower (`not_reviewed` is the
-lowest rank), for example `TCKDBClient.export_chemkin(seed, min_review_status="not_reviewed")`.
+error's context. The floors run `approved`, `under_review`, `not_reviewed`, `deprecated`, `rejected`, and a
+new record starts as `not_reviewed`, so an export of it names that floor or one further down that list, for example
+`TCKDBClient.export_chemkin(seed, min_review_status="not_reviewed")`.
 
 ## Python API
 

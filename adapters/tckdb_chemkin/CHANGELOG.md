@@ -6,7 +6,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 ## 0.7.23
 
 Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
-`tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`).
+`tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.192,<0.193` (now a direct
+dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 
 Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in
 every record; a thermo payload of a gas card does not.
@@ -42,12 +43,20 @@ every record; a thermo payload of a gas card does not.
 
 Idempotency keys: a kinetics key is built from the participants, the record's own `reversible` (`true`,
 `false`, or null when the line states none) and the model kind; 0.7.22 read the reaction's `reversible`,
-which is no longer sent. For a line without `REV/` the key is the one 0.7.22 built, because the reaction's
-flag equalled the arrow. Re-importing a mechanism that 0.7.22 uploaded therefore sends the same key with a
-different body for each of those records, which TCKDB answers with `409 idempotency_conflict` while it still
-holds the earlier receipt. A record of a line with a `REV/` rate has a new key (its `reversible` is null),
-and the ordinal of a record counts only the records that share its `reversible`. A thermo key does not
-change, and a thermo card that is no longer sent has none.
+which is no longer sent. A record without `REV/` has the key text 0.7.22 built, because the reaction's flag
+equalled the arrow, and a thermo key does not change. A line with `REV/` has its own text (`reversible` null),
+so the ordinal of a later record with the same participants and model kind no longer counts it: that record's
+ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while the `REV/` record has a new
+key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
+`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key.
+
+What an operator sees on a re-import. TCKDB 8d36d91 keeps a receipt for each successful write, under
+(user, method, endpoint, key) with a hash of the body, for 30 days; the same key with another body is 409
+`idempotency_conflict`. A kinetics body of 0.7.22 carries `reaction.reversible`, which a TCKDB at
+tckdb-schemas 0.185 or later refuses (422), so that TCKDB holds no receipt for it and the re-import is accepted.
+Where 0.7.22 deposited to an older TCKDB that was upgraded afterwards, its receipts remain for up to 30 days:
+there the same key with the new body is 409, and a shifted key (above) can meet the receipt of a different
+record. A new `--mechanism-id` makes every key new, so every record is a new deposit.
 
 ## 0.7.22
 
