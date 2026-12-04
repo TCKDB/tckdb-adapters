@@ -11,8 +11,8 @@ The repository's *shape* is not written down here. It comes from the tool's own 
   its flags name;
 - each package's ``pyproject.toml`` is the REAL one with only its TCKDB bounds, core floor and
   version replaced, so the comment lines inside the dependency arrays, the extras and the
-  markers the real files have are what the rewrite is tested against (the CHEMKIN adapter has
-  no tckdb-schemas bound, the ARC adapter requires the core);
+  markers the real files have are what the rewrite is tested against (the ARC adapter requires
+  the core);
 - each package's ``CHANGELOG.md`` is the real preamble (for the marker style, the marker with the
   real lines already under it) and the real newest release section, with that section's heading
   set to the synthetic version.
