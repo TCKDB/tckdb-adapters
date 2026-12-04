@@ -49,6 +49,10 @@ class ArcWarning(CodedEnum):
         "level_qualifiers_deck_not_read",
         "A job's recorded deck was not read for typed level qualifiers because its shape does not match the job's program, it holds several jobs, or it is a Gaussian route with a ! comment; the calculation's level states none.",
     )
+    MOLPRO_METHOD_DECLARED_AS_TAKEN = (
+        "molpro_method_declared_as_taken",
+        "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q, ccsd(t)-f12a or ccsd(t)-f12b) rather than the method string ARC recorded, because output.yml states the deck request or the basis that rule reads.",
+    )
     LEVEL_METHOD_IS_COMPOUND = (
         "level_method_is_compound",
         "A level's method contains '//' (two levels of theory), so the level is not sent and the calculation is not built.",
@@ -129,6 +133,16 @@ class ArcWarning(CodedEnum):
     THERMO_REFERENCE_PRESSURE_NOT_STATED = (
         "thermo_reference_pressure_not_stated",
         "The standard-state pressure of the entropies is not recorded or unusable, so reference_pressure_bar is omitted, never defaulted.",
+    )
+
+    # --- thermo: target ------------------------------------------------------------------
+    THERMO_TARGET_DECLARED = (
+        "thermo_target_declared",
+        "A thermo record's thermodynamic_target is declared from the rotor and ring facts output.yml states; the sidecar entry names the branch taken and the facts read.",
+    )
+    THERMO_TARGET_NOT_DECIDABLE = (
+        "thermo_target_not_decidable",
+        "The facts output.yml states do not let the adapter decide a species' thermodynamic_target (a missing internal_rotors or is_cyclic, rotors whose use by the statistical mechanics is not stated, or contradicting facts), so the species is not uploaded.",
     )
 
     # --- kinetics energy level ----------------------------------------------------------
@@ -283,6 +297,10 @@ class ArcWarning(CodedEnum):
     REACTION_STOICHIOMETRY_NOT_STATED = (
         "reaction_stoichiometry_not_stated",
         "A reaction's collapsed (sorted, de-duplicated) participant labels are not atom-balanced and no stoichiometry is stated, so the reaction is not uploaded.",
+    )
+    REACTION_FAMILY_NOT_LISTED = (
+        "reaction_family_not_listed",
+        "The reaction family ARC states is not on TCKDB's list of reaction families, so it is sent with reaction_family_not_listed true and a source note; the sidecar entry names the listed families closest to it.",
     )
     REACTION_SPECIES_LABELS_CONTRADICTED = (
         "reaction_species_labels_contradicted",

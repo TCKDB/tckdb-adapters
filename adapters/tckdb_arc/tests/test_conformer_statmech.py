@@ -49,6 +49,8 @@ def _benzene_with(tmp_path, *, torsions=(), rejected=(), evidence=True):
         (tmp_path / "output" / "parser_evidence.json").unlink()
     record["statmech"]["torsions"] = [dict(t) for t in torsions]
     record["statmech"]["rejected_torsions"] = [dict(t) for t in rejected]
+    # ARC identified every rotor it lists, treated or rejected (output 1.4 ``internal_rotors``).
+    record["internal_rotors"]["identified"] = len(torsions) + len(rejected)
     return doc, record
 
 

@@ -399,6 +399,32 @@ from tckdb_arc.calculation_payloads import (  # noqa: F401
     _W_TS_REACTION_COORDINATE_NOT_DESIGNATED,
     _withhold_unlabelled_point_geometries,
 )
+from tckdb_arc.molpro_method import (  # noqa: F401
+    REASON_DAVIDSON,
+    REASON_F12_BASIS,
+    _DAVIDSON_REQUEST,
+    _F12A_BASES,
+    _F12B_BASES,
+    _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
+    _mrci_command,
+    molpro_method_taken,
+)
+from tckdb_arc.thermo_target import (  # noqa: F401
+    _ROTOR_ARKANE_TREATMENTS,
+    _ROTOR_TREATMENTS,
+    _stated_count,
+    _stated_facts,
+    _stated_text,
+    _W_THERMO_TARGET_DECLARED,
+    _W_THERMO_TARGET_NOT_DECIDABLE,
+    attach_thermo_target,
+    BRANCH_NO_ROTOR_NO_RING,
+    BRANCH_RING_NO_ROTOR,
+    BRANCH_ROTOR_USED,
+    BRANCH_ROTORS_NOT_USED,
+    decide_thermo_target,
+    ThermoTargetDecision,
+)
 from tckdb_arc.thermo_payloads import (  # noqa: F401
     _APPLIED_CORRECTION_COMPONENT_FIELDS,
     _ATOM_PARAM_APPLICATIONS,
@@ -486,6 +512,8 @@ from tckdb_arc.reaction_payloads import (  # noqa: F401
     _TS_ATOM_MAP_NOTE,
     _W_ATOM_MAP_TS_ORDER_NOT_STATED,
     _W_REACTION_SPECIES_LABELS_CONTRADICTED,
+    _W_REACTION_FAMILY_NOT_LISTED,
+    _reaction_family_fields,
     _W_REACTION_STOICHIOMETRY_NOT_STATED,
     _W_REACTION_TS_ATOM_MAP_NOT_SENT,
     _warn_atom_map_not_sent,
@@ -726,6 +754,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
             ArcWarning.LEVEL_QUALIFIERS_DECK_NOT_READ.value: (
                 "The recorded input deck of the {kind} calculation of {label!r}{where} was not read for "
                 "typed level qualifiers ({detail}); its level of theory states none."),
+            _W_MOLPRO_METHOD_DECLARED_AS_TAKEN: (
+                "The {kind} calculation of {label!r}{where} is sent with the Molpro method ARC's parser took "
+                "its energy for ({detail}), not the method string ARC recorded."),
             ArcWarning.LEVEL_QUALIFIERS_CONFLICTING.value: (
                 "A typed level qualifier is left out of the level of theory of the {kind} calculation "
                 "of {label!r}{where}: {detail}."),
@@ -737,7 +768,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 kind=kind, label=label, detail=detail, where=f" ({ref})" if ref else "")
             logger.warning("TCKDB %s: %s", code, message)
             if warnings is not None:
-                context = {"action": "level_qualifier_not_sent", "label": label, "detail": detail}
+                context = {
+                    "action": ("method_declared_as_taken" if code == _W_MOLPRO_METHOD_DECLARED_AS_TAKEN
+                               else "level_qualifier_not_sent"),
+                    "label": label, "detail": detail}
                 if ref:
                     context["calculation"] = ref
                 warnings.append(_self_check(code, message, f"{kind}.level_of_theory", context))
@@ -1034,6 +1068,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             energy_declaration=energy_declaration,
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
+            thermodynamic_target=decide_thermo_target(species_record, conformer_key=conformer_key),
         )
         # This route has no bundle-level analysis_software_release (the
         # reaction bundle does, and its thermo/statmech inherit it), so the
@@ -1948,6 +1983,17 @@ class TCKDBAdapter(TCKDBUploaderBase):
             # (NEB → ``neb_log``, GSM → ``gsm_log``); other (kind, role)
             # combinations look up in the static map.
             path_value = None
+            if kind == "output_log" and calc_role == _CALC_KEY_IRC:
+                # An IRC calculation spans ARC's IRC logs (one per direction): each is one of its
+                # output logs.
+                for log_path in species_record.get("irc_logs") or []:
+                    if not isinstance(log_path, str) or not log_path:
+                        continue
+                    artifact = self._read_artifact_file(
+                        log_path, calc_role=calc_role, kind=kind, label=species_record.get("label"))
+                    if artifact is not None and artifact not in artifacts:
+                        artifacts.append(artifact)
+                continue
             if kind == "output_log":
                 record_field = _resolve_log_field(calc_role, species_record)
                 if calc_role == _CALC_KEY_SCAN:
@@ -2550,13 +2596,6 @@ class TCKDBAdapter(TCKDBUploaderBase):
             "reactant_keys": reactant_keys,
             "product_keys": product_keys,
         }
-        # Output 1.3 states ``reversible`` per reaction (arc/output.py
-        # ``_get_reversible``: True for ``<=>``, False for ``=>``, null for any
-        # other arrow), and a stated bool is sent as stated. Otherwise (before
-        # 1.3, or null) it is omitted, so the schema's default (True) applies.
-        if (_is_output_schema_1_3_or_later(output_doc)
-                and isinstance(reaction_record.get("reversible"), bool)):
-            bundle["reversible"] = reaction_record["reversible"]
         if ts_block is not None:
             bundle["transition_state"] = ts_block
         if atom_map_block is not None:
@@ -2572,15 +2611,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # any new calc-emit site automatically gets the right shape.
         _flatten_all_reaction_calcs(bundle)
 
-        family = reaction_record.get("family")
-        if family:
-            bundle["reaction_family"] = str(family)
-            # The server validates against a canonical-family list and
-            # demands a source_note when the supplied name is unknown.
-            # We don't have that list at the producer, so always tag
-            # the source — a no-op for canonical names, a safety net
-            # for non-canonical ones.
-            bundle["reaction_family_source_note"] = "ARC-reported family"
+        bundle.update(_reaction_family_fields(
+            reaction_record, warnings=warnings, field="reaction_family"))
 
         workflow_tool = _arc_workflow_tool_release(output_doc)
         if workflow_tool is not None:
@@ -2851,6 +2883,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             energy_declaration=energy_declaration,
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
+            thermodynamic_target=decide_thermo_target(species_record, conformer_key=conf_key),
         )
         if thermo_block is not None:
             species_block["thermo"] = thermo_block
@@ -3616,7 +3649,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             "reaction": self._build_ts_reaction_upload(
                 reaction_record=reaction_record,
                 species_index=species_index,
-                schema_1_3=_is_output_schema_1_3_or_later(output_doc),
+                warnings=warnings,
             ),
             "charge": ts_block["charge"],
             "multiplicity": ts_block["multiplicity"],
@@ -3687,7 +3720,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         *,
         reaction_record: Mapping[str, Any],
         species_index: Mapping[str, Mapping[str, Any]],
-        schema_1_3: bool = False,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Build the embedded ``TSReactionUpload`` for a standalone TS upload.
 
@@ -3697,15 +3730,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         loud failure the computed-reaction path uses — so a TS is never
         uploaded with an incomplete reaction description.
 
-        ``reversible`` is required by the schema (no default). Output 1.3
-        states it per reaction (``True`` for the ``<=>`` arrow, ``False`` for
-        ``=>``, ``null`` when the arrow is unknown), and a stated bool is sent as
-        stated. Otherwise (a document before 1.3, or a ``null``) this sends True
-        (the same default the computed-reaction schema applies). Kept by
-        maintainer decision (adapter 0.6.0): refusing would block every
-        standalone TS upload whose reaction does not state it. TCKDB issue
-        https://github.com/TCKDB/TCKDB/issues/583 asks the transition-state
-        route to default it like the computed-reaction route does.
+        The reaction states no ``reversible`` (TCKDB refuses it on a reaction); the family fields come from
+        :func:`_reaction_family_fields`.
         """
         reactant_labels = list(reaction_record.get("reactant_labels") or [])
         product_labels = list(reaction_record.get("product_labels") or [])
@@ -3734,26 +3760,12 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 )
             return participants
 
-        stated_reversible = reaction_record.get("reversible") if schema_1_3 else None
         reaction: dict[str, Any] = {
-            "reversible": stated_reversible if isinstance(stated_reversible, bool) else True,
             "reactants": _participants(reactant_labels, "reactant"),
             "products": _participants(product_labels, "product"),
         }
-        family = reaction_record.get("family")
-        # Mirror the backend's ``normalize_optional_text``: a
-        # whitespace-only family would pass a plain truthy gate, ship with
-        # the source note, then normalize to None server-side and 422
-        # (source_note without a family). Gate on the stripped value so a
-        # blank family is omitted entirely, like the backend treats it.
-        if family is not None and str(family).strip():
-            reaction["reaction_family"] = str(family).strip()
-            # The server validates the family against its canonical list
-            # and demands a source_note for non-canonical names. We don't
-            # have that list at the producer, so always tag the source —
-            # a no-op for canonical names, a safety net otherwise. Mirrors
-            # the computed-reaction path.
-            reaction["reaction_family_source_note"] = "ARC-reported family"
+        reaction.update(_reaction_family_fields(
+            reaction_record, warnings=warnings, field="reaction.reaction_family"))
         return reaction
 
     # ------------------------------------------------------------------
@@ -4143,6 +4155,23 @@ class TCKDBAdapter(TCKDBUploaderBase):
         level_of_theory.update(job_qualifiers.values)
         if job_qualifiers.notes and qualifier_note_ref is not None:
             _note_level_qualifiers(output_doc, record, calc_type, job_qualifiers.notes, qualifier_note_ref)
+
+        # A Molpro single point is declared at the method ARC's parser took its energy for.
+        taken = molpro_method_taken(
+            method=level_of_theory["method"], basis=level_of_theory.get("basis"),
+            program=str(software_name), calc_type=calc_type,
+            decks=_level_qualifiers.job_decks(
+                record, calc_type=calc_type, ess_job_key=ess_job_key, job_input_options=job_input_options))
+        if taken is not None:
+            declared, reason = taken
+            if qualifier_note_ref is not None:
+                _note_level_qualifiers(
+                    output_doc, record, calc_type,
+                    [_level_qualifiers.QualifierNote(
+                        _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
+                        f"{level_of_theory['method']} -> {declared}; {reason}")],
+                    qualifier_note_ref)
+            level_of_theory["method"] = declared
 
         # These are the references recorded from the actual freq/SP inputs.
         # ARC's stability verdict describes the opt job's wavefunction, so it

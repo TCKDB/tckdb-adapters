@@ -12,6 +12,7 @@ import copy
 import pytest
 
 from _contract import contract_validate
+from _thermo_facts import state_no_ring_no_rotor
 from _input_options import (
     GAUSSIAN_COMPOSITE_DKH2, GAUSSIAN_FREQ, GAUSSIAN_FREQ_DKH2, GAUSSIAN_IRC_FORWARD, GAUSSIAN_IRC_FORWARD_DKH2,
     GAUSSIAN_IRC_REVERSE, GAUSSIAN_IRC_REVERSE_DKH2, GAUSSIAN_OPT, GAUSSIAN_OPT_DKH2, GAUSSIAN_SP,
@@ -393,7 +394,7 @@ def test_findings_are_reported_once_per_calculation(tmp_path):
 
 def _thermo_doc():
     doc, label = _doc_with_decks(opt=GAUSSIAN_OPT_DKH2, freq=GAUSSIAN_FREQ_DKH2, sp=ORCA_SP_TIGHTPNO)
-    record = doc["species"][0]
+    record = state_no_ring_no_rotor(doc["species"][0])
     record["thermo"] = {"h298_kj_mol": -100.0, "s298_j_mol_k": 200.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,
                         "atom_corrections_level": SP_LVL}

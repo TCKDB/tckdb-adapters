@@ -16,6 +16,8 @@ species:
     charge: 0
     multiplicity: 1
     is_ts: false
+    is_cyclic: false
+    internal_rotors: {searched: true, identified: 0, succeeded: 0, failed: 0, not_run: 0}
     converged: true
     xyz: |-
       H 0.00000000 0.00000000 0.00000000

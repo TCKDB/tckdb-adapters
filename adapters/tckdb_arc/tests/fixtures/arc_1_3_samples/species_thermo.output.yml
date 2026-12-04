@@ -191,6 +191,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 2, succeeded: 2, failed: 0, not_run: 0}
   label: iC3H7
   levels:
     composite: null
@@ -535,6 +537,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 2, succeeded: 2, failed: 0, not_run: 0}
   label: nC3H7
   levels:
     composite: null

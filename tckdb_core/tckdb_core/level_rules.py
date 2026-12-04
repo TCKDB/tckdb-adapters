@@ -223,6 +223,23 @@ LEVEL_QUALIFIERS = (*METHOD_QUALIFIERS, "core_treatment")
 CORRELATION_ONLY_QUALIFIERS = ("pno_truncation", "core_treatment")
 
 
+#: A Molpro single point's method spelled for the energy line TCKDB reads, and the method a producer
+#: states for it before naming that line (the Davidson correction, or the F12 convention).
+METHOD_REFINEMENTS = {
+    "mrci+q": "mrci",
+    "mrci-f12+q": "mrci-f12",
+    "ccsd(t)-f12a": "ccsd(t)-f12",
+    "ccsd(t)-f12b": "ccsd(t)-f12",
+}
+
+
+def _refines(refined: Any, stated: Any) -> bool:
+    """Whether ``refined`` is a :data:`METHOD_REFINEMENTS` spelling of the method ``stated``."""
+    if not isinstance(refined, str) or not isinstance(stated, str):
+        return False
+    return METHOD_REFINEMENTS.get(refined.strip().lower()) == stated.strip().lower()
+
+
 def levels_agree(
     a: Mapping[str, Any],
     b: Mapping[str, Any],
@@ -236,10 +253,19 @@ def levels_agree(
     are two levels. Use it to compare a level a job ran at (which carries the qualifiers its deck states) with a
     level a producer only requested; two levels that both come from jobs are compared strictly, because TCKDB
     resolves a level to a row by every field it states.
+
+    ``a`` may also name its ``method`` more closely than ``b`` does, in one of the :data:`METHOD_REFINEMENTS`
+    (``mrci+q`` where ``b`` states ``mrci``): the level a calculation is sent at names the energy line it was
+    read from, and the level the producer stated before the line was named is still that level. It does not
+    hold the other way round: a stated level that is the refined spelling is not the plain method.
     """
     skip = {*ignore, *LEVEL_QUALIFIERS}
-    if {k: v for k, v in a.items() if k not in skip} != {k: v for k, v in b.items() if k not in skip}:
-        return False
+    a_rest = {k: v for k, v in a.items() if k not in skip}
+    b_rest = {k: v for k, v in b.items() if k not in skip}
+    if a_rest != b_rest:
+        if not (_refines(a_rest.get("method"), b_rest.get("method"))
+                and {**a_rest, "method": None} == {**b_rest, "method": None}):
+            return False
     for name in LEVEL_QUALIFIERS:
         left, right = _enum_value(a.get(name)), _enum_value(b.get(name))
         if left is not None and right is not None and left != right:

@@ -1,0 +1,240 @@
+"""The ``thermodynamic_target`` of a species' thermo record, decided from facts ``output.yml`` states.
+
+TCKDB asks every thermo record what its values describe: the thermally equilibrated ensemble of the
+species' conformers (``equilibrium_ensemble``), or one conformer (``single_conformer``, named by the
+``conformer_key`` of a conformer of the same upload). It never decides which. The adapter does, from
+what ARC states about the species' rotors and graph and never from the species' SMILES or geometry:
+
+* ``statmech`` used a rotor (a ``statmech.torsions`` entry whose ``treatment`` is ``hindered_rotor``
+  or ``free_rotor``, ``statmech.arkane_rotors_applied`` above zero, or an ``arkane_treatment`` that
+  names a rotor treatment): ``equilibrium_ensemble``.
+* ARC identified rotors (``internal_rotors.identified`` above zero) and ``statmech`` used none
+  (``arkane_rotors_applied`` is 0 or ``arkane_treatment`` is ``rrho``; when neither is stated, an
+  empty ``statmech.torsions`` list): ``single_conformer`` naming the conformer the species upload is
+  built from.
+* ARC searched (``internal_rotors.searched``), identified none, and ``is_cyclic`` is ``false``:
+  ``equilibrium_ensemble``.
+* ARC searched, identified none, and ``is_cyclic`` is ``true``: ``single_conformer`` naming that
+  conformer.
+
+Anything else is a species the output does not let the adapter decide, and its record is refused: a
+missing ``internal_rotors`` or ``searched: false`` (an output older than schema 1.4), a null
+``is_cyclic`` where the answer needs it, listed rotors whose treatment no field states, or facts that
+contradict each other. A listed torsion is never read as a used one: only a stated ``treatment`` (or
+``arkane_rotors_applied``) says the statistical mechanics used it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from tckdb_core.thermo_target import EQUILIBRIUM_ENSEMBLE, SINGLE_CONFORMER, thermodynamic_target
+
+from tckdb_arc._logging import get_logger
+from tckdb_arc.self_check import _self_check
+from tckdb_arc.warning_codes import ArcWarning
+
+logger = get_logger()
+
+_W_THERMO_TARGET_DECLARED = ArcWarning.THERMO_TARGET_DECLARED.value
+_W_THERMO_TARGET_NOT_DECIDABLE = ArcWarning.THERMO_TARGET_NOT_DECIDABLE.value
+
+#: ``statmech.torsions[].treatment`` values that say Arkane treated the rotor as a mode.
+_ROTOR_TREATMENTS = frozenset({"hindered_rotor", "free_rotor"})
+#: ``statmech.arkane_treatment`` values that name at least one rotor mode.
+_ROTOR_ARKANE_TREATMENTS = frozenset({"rrho_1d", "rrho_nd", "rrho_1d_nd"})
+
+BRANCH_ROTOR_USED = "rotor_used"
+BRANCH_ROTORS_NOT_USED = "rotors_identified_none_used"
+BRANCH_NO_ROTOR_NO_RING = "no_rotor_no_ring"
+BRANCH_RING_NO_ROTOR = "ring_no_rotor"
+
+
+def _stated_count(value: Any) -> int | None:
+    """``value`` when it is a non-negative integer (a bool is not one), else ``None``."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+@dataclass(frozen=True)
+class ThermoTargetDecision:
+    """What the facts say a species' thermo record states, or why they say nothing.
+
+    ``target`` is the ``thermodynamic_target`` block; it is ``None`` exactly when ``refusal`` holds
+    the reason. ``facts`` are the output.yml values the decision read, as the sidecar records them.
+    """
+
+    label: str
+    facts: Mapping[str, Any] = field(default_factory=dict)
+    target: dict[str, str] | None = None
+    branch: str | None = None
+    reason: str | None = None
+    refusal: str | None = None
+
+
+def _stated_facts(species_record: Mapping[str, Any]) -> dict[str, Any]:
+    """The output.yml values the rule reads, each ``None`` when the output does not state it."""
+    rotors = species_record.get("internal_rotors")
+    rotors = rotors if isinstance(rotors, Mapping) else {}
+    statmech = species_record.get("statmech")
+    statmech = statmech if isinstance(statmech, Mapping) else {}
+    torsions = statmech.get("torsions")
+    listed = [t for t in torsions if isinstance(t, Mapping)] if isinstance(torsions, list) else None
+    treatments = None if listed is None else [t.get("treatment") for t in listed]
+    is_cyclic = species_record.get("is_cyclic")
+    searched = rotors.get("searched")
+    return {
+        "is_cyclic": is_cyclic if isinstance(is_cyclic, bool) else None,
+        "internal_rotors.searched": searched if isinstance(searched, bool) else None,
+        "internal_rotors.identified": _stated_count(rotors.get("identified")),
+        "internal_rotors.succeeded": _stated_count(rotors.get("succeeded")),
+        "statmech.torsions": None if listed is None else len(listed),
+        "statmech.torsions.treatment": (
+            None if treatments is None else
+            [t if isinstance(t, str) else None for t in treatments]),
+        "statmech.arkane_rotors_applied": _stated_count(statmech.get("arkane_rotors_applied")),
+        "statmech.arkane_treatment": (
+            statmech.get("arkane_treatment")
+            if isinstance(statmech.get("arkane_treatment"), str) else None),
+    }
+
+
+def _stated_text(value: Any) -> str:
+    return "not stated" if value is None else str(value)
+
+
+def decide_thermo_target(
+    species_record: Mapping[str, Any], *, conformer_key: str,
+) -> ThermoTargetDecision:
+    """The ``thermodynamic_target`` for ``species_record``'s thermo record, or the refusal.
+
+    ``conformer_key`` is the key, in the same upload, of the conformer the species upload is built
+    from (the one the thermo's source calculations belong to); a ``single_conformer`` names it.
+    """
+    label = str(species_record.get("label") or species_record.get("original_label") or "<unlabeled>")
+    facts = _stated_facts(species_record)
+    applied = facts["statmech.arkane_rotors_applied"]
+    arkane_treatment = facts["statmech.arkane_treatment"]
+    treatments = facts["statmech.torsions.treatment"]
+    identified = facts["internal_rotors.identified"]
+    searched = facts["internal_rotors.searched"]
+
+    used = [
+        text for present, text in (
+            (applied is not None and applied > 0,
+             f"statmech.arkane_rotors_applied is {applied}"),
+            (arkane_treatment in _ROTOR_ARKANE_TREATMENTS,
+             f"statmech.arkane_treatment is {arkane_treatment}"),
+            (treatments is not None and any(t in _ROTOR_TREATMENTS for t in treatments),
+             "a statmech.torsions entry has a hindered_rotor or free_rotor treatment"),
+        ) if present]
+    none_used = [
+        text for present, text in (
+            (applied == 0, "statmech.arkane_rotors_applied is 0"),
+            (arkane_treatment == "rrho", "statmech.arkane_treatment is rrho"),
+        ) if present]
+    if not used and applied is None and arkane_treatment is None and facts["statmech.torsions"] == 0:
+        # Arkane's own account is not stated; an empty rotor list says ARC passed it no rotor.
+        none_used.append("statmech.torsions is an empty list")
+
+    def refuse(why: str) -> ThermoTargetDecision:
+        return ThermoTargetDecision(label=label, facts=facts, refusal=why)
+
+    if used and none_used:
+        return refuse(
+            "output.yml contradicts itself about whether the statistical mechanics used a rotor ("
+            + "; ".join(used) + ", but " + "; ".join(none_used) + ")")
+    if used and identified == 0:
+        return refuse(
+            "output.yml states that ARC identified no rotor (internal_rotors.identified is 0) and "
+            "that the statistical mechanics used one (" + "; ".join(used) + ")")
+
+    def declare(kind: str, branch: str, reason: str, *, conformer: bool) -> ThermoTargetDecision:
+        target = thermodynamic_target(kind, conformer_key=conformer_key if conformer else None)
+        return ThermoTargetDecision(
+            label=label, facts=facts, target=target, branch=branch, reason=reason)
+
+    if used:
+        return declare(EQUILIBRIUM_ENSEMBLE, BRANCH_ROTOR_USED, "; ".join(used), conformer=False)
+
+    if searched is not True:
+        if facts["internal_rotors.searched"] is False:
+            return refuse(
+                "output.yml states internal_rotors.searched is false, so ARC records no rotor "
+                "search for this species and the rule has no rotor count to read")
+        return refuse(
+            "output.yml states no internal_rotors (a species record of schema 1.4 or later has "
+            "it), and no statmech.torsions treatment or statmech.arkane_rotors_applied says a "
+            "rotor was used")
+    if identified is None:
+        return refuse(
+            "output.yml states internal_rotors.searched is true but no internal_rotors.identified "
+            "count")
+
+    if identified > 0:
+        if none_used:
+            return declare(
+                SINGLE_CONFORMER, BRANCH_ROTORS_NOT_USED,
+                f"ARC identified {identified} rotor(s) and " + "; ".join(none_used),
+                conformer=True)
+        return refuse(
+            f"ARC identified {identified} rotor(s) but output.yml does not state whether the "
+            "statistical mechanics used any: statmech.arkane_rotors_applied is "
+            f"{_stated_text(applied)}, statmech.arkane_treatment is {_stated_text(arkane_treatment)} and "
+            "no statmech.torsions treatment is stated as hindered_rotor or free_rotor")
+
+    is_cyclic = facts["is_cyclic"]
+    if is_cyclic is True:
+        return declare(
+            SINGLE_CONFORMER, BRANCH_RING_NO_ROTOR,
+            "ARC searched, identified no rotor, and is_cyclic is true", conformer=True)
+    if is_cyclic is False:
+        return declare(
+            EQUILIBRIUM_ENSEMBLE, BRANCH_NO_ROTOR_NO_RING,
+            "ARC searched, identified no rotor, and is_cyclic is false", conformer=False)
+    return refuse(
+        "ARC identified no rotor but output.yml states no is_cyclic (null or absent), so it "
+        "does not say whether the species has a ring")
+
+
+def attach_thermo_target(
+    thermo_block: dict[str, Any],
+    decision: ThermoTargetDecision,
+    *,
+    warnings: list[dict[str, Any]] | None,
+    warning_field: str,
+) -> None:
+    """Put ``decision``'s target on ``thermo_block`` and report it, or refuse the species.
+
+    :raises ValueError: the decision is a refusal. The refusal is appended to ``warnings`` first,
+        and the message starts with its registered code so a sweep that reports only the exception
+        text names it.
+    """
+    field_name = f"{warning_field}.thermodynamic_target"
+    if decision.target is None:
+        message = (
+            f"[{_W_THERMO_TARGET_NOT_DECIDABLE}] species {decision.label!r}: its "
+            f"thermodynamic_target cannot be decided: {decision.refusal}; the species is not "
+            "uploaded.")
+        logger.warning("TCKDB %s: %s", _W_THERMO_TARGET_NOT_DECIDABLE, message)
+        if warnings is not None:
+            warnings.append(_self_check(
+                _W_THERMO_TARGET_NOT_DECIDABLE, message, field_name,
+                {"action": "species_not_uploaded", "label": decision.label, **decision.facts}))
+        raise ValueError(message)
+    thermo_block["thermodynamic_target"] = dict(decision.target)
+    if warnings is not None:
+        context: dict[str, Any] = {
+            "action": "thermo_target_declared", "label": decision.label,
+            "kind": decision.target["kind"], "branch": decision.branch, **decision.facts}
+        if "conformer_key" in decision.target:
+            context["conformer_key"] = decision.target["conformer_key"]
+        warnings.append(_self_check(
+            _W_THERMO_TARGET_DECLARED,
+            f"thermodynamic_target of species {decision.label!r} is {decision.target['kind']}: "
+            f"{decision.reason}. The kind is the depositor's declaration from the facts output.yml "
+            "states, not a value ARC writes.",
+            field_name, context))

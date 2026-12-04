@@ -126,18 +126,16 @@ def test_a_reverse_rate_beside_a_reaction_output_yml_states_one_way_is_not_sent_
     _arkane_output(tmp_path)
     payload, block, found = _build(tmp_path, reversible=False)
     assert "reversible" not in block
-    assert payload["reversible"] is False
+    assert "reversible" not in payload
     (warning,) = found
     assert warning["context"]["reason"] == "reaction_states_one_way"
 
 
-def test_the_reaction_level_reversible_is_what_output_yml_states(tmp_path):
+def test_no_reaction_level_reversible_is_sent_whatever_output_yml_states(tmp_path):
     _arkane_output(tmp_path)
-    for stated in (True, False):
+    for stated in (True, False, None):
         payload, _, _ = _build(tmp_path, reversible=stated)
-        assert payload["reversible"] is stated
-    payload, _, _ = _build(tmp_path)
-    assert "reversible" not in payload
+        assert "reversible" not in payload
 
 
 def test_a_fit_without_the_arkane_stamp_is_not_read_from_the_output(tmp_path):

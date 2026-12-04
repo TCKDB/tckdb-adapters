@@ -163,10 +163,10 @@ def _ts(tmp_path, doc):
     return json.loads(outcome.payload_path.read_text()), outcome.warnings
 
 
-def test_the_sample_reaction_states_reversibility_and_the_kinetics_provenance(tmp_path):
+def test_the_sample_reaction_states_the_kinetics_provenance(tmp_path):
     doc = _load("reaction_kinetics")
     payload, _ = _reaction(tmp_path, doc)
-    assert payload["reversible"] is True
+    assert "reversible" not in payload
     (kinetics,) = payload["kinetics"]
     from tckdb_arc.adapter import _kinetics_interpretation_sentence
     assert kinetics["note"].splitlines() == [
@@ -195,7 +195,7 @@ def test_the_sample_ts_frequencies_keep_the_ess_order_and_arcs_reaction_coordina
     assert [m["frequency_cm1"] for m in freq["freq_result"]["modes"]] == expected
     assert [m["mode_index"] for m in freq["freq_result"]["modes"]] == list(range(1, 25))
     assert freq["freq_result"]["reaction_coordinate_mode_index"] == 1
-    assert standalone["reaction"]["reversible"] is True
+    assert "reversible" not in standalone["reaction"]
 
 
 def test_a_ts_whose_normal_mode_check_did_not_establish_the_mode_is_still_uploaded_when_it_has_one_imaginary_mode(

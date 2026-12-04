@@ -51,9 +51,8 @@ ARC or RMG conventions are not.
   `adapters/tckdb_arc/tckdb_arc/kinetics.py`: `claim_origin: depositor_interpretation`, a closing
   sentence in the kinetics `note`, and the `kinetics_declarations_interpreted` warning.
   Sending a new interpretation is the repository owner's decision. Ask before adding one.
-- The ARC adapter has three documented exceptions to the two rules above: `formation_298k`
-  for pre-1.2 output under the heuristic checks, `reversible: true` on a standalone
-  transition state whose reaction states none, and the opt level on an IRC calculation
+- The ARC adapter has two documented exceptions to the two rules above: `formation_298k`
+  for pre-1.2 output under the heuristic checks, and the opt level on an IRC calculation
   (`irc_level_assumed_opt_level`). `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not
@@ -237,3 +236,16 @@ version bump changes its request body (not its idempotency keys).
   only as agreeing (`level_rules.levels_agree`). The token table is in
   `docs/contract/ARC_MAPPING.md`, "Levels of theory"; it must not state more than TCKDB's own
   parsers read.
+- **The `thermodynamic_target` is decided from output facts, never from SMILES or geometry.**
+  `adapters/tckdb_arc/tckdb_arc/thermo_target.py` reads `is_cyclic`, `internal_rotors` and the
+  statmech treatment keys, declares the target with the branch it came from, and refuses the
+  species (`thermo_target_not_decidable`) when those facts do not decide it. A listed rotor is not
+  a used one. Do not add a default.
+- **`reaction_family_not_listed` is set only for a name absent from the list `tckdb-schemas`
+  ships**, with a source note saying where the name came from. It is never set unconditionally
+  (`tckdb_core.reaction_family`).
+- **No reaction-level `reversible`.** TCKDB refuses it on a reaction. A kinetics record states its
+  own, from Arkane's `output.py` (`tckdb_arc.arkane_kinetics`).
+- **A Molpro single point is declared at the method ARC's parser took its energy for**
+  (`tckdb_arc/molpro_method.py`): `mrci+q`, `mrci-f12+q`, `ccsd(t)-f12a` or `ccsd(t)-f12b`, only where
+  the recorded deck or the stated basis says what that rule reads.

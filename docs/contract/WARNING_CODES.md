@@ -25,6 +25,7 @@ and the sidecar carries the server's own warnings beside these.
 | `primary_opt_placeholder_no_opt_job` | An sp or freq log is exported but no optimisation job, so the primary optimisation is a placeholder at the header level. |
 | `level_qualifiers_conflicting` | A typed level qualifier is left out of a calculation's level because the job's deck states two values for it or a negation contradicts it, the log's echo of the job states another value, a numeric threshold overrides the PNO preset, or the decks of an IRC pair disagree. |
 | `level_qualifiers_deck_not_read` | A job's recorded deck was not read for typed level qualifiers because its shape does not match the job's program, it holds several jobs, or it is a Gaussian route with a ! comment; the calculation's level states none. |
+| `molpro_method_declared_as_taken` | A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q, ccsd(t)-f12a or ccsd(t)-f12b) rather than the method string ARC recorded, because output.yml states the deck request or the basis that rule reads. |
 | `level_method_is_compound` | A level's method contains '//' (two levels of theory), so the level is not sent and the calculation is not built. |
 | `opt_level_adaptive_not_attributable` | Under adaptive levels the optimisation level cannot be attributed to this record, so the calculation is omitted. |
 | `freq_level_adaptive_not_attributable` | Under adaptive levels the frequency level cannot be attributed to this record, so the calculation is omitted. |
@@ -44,6 +45,8 @@ and the sidecar carries the server's own warnings beside these.
 | `enthalpy_formation_unverifiable_light_species` | A light species' raw energy is small enough to pass the magnitude guard, so its enthalpy cannot be verified without the flag. |
 | `enthalpy_adaptive_levels_unverifiable` | Under adaptive levels the energy level behind the enthalpies cannot be verified, so they are stripped. |
 | `thermo_reference_pressure_not_stated` | The standard-state pressure of the entropies is not recorded or unusable, so reference_pressure_bar is omitted, never defaulted. |
+| `thermo_target_declared` | A thermo record's thermodynamic_target is declared from the rotor and ring facts output.yml states; the sidecar entry names the branch taken and the facts read. |
+| `thermo_target_not_decidable` | The facts output.yml states do not let the adapter decide a species' thermodynamic_target (a missing internal_rotors or is_cyclic, rotors whose use by the statistical mechanics is not stated, or contradicting facts), so the species is not uploaded. |
 | `kinetics_energy_level_spin_mixed` | The open-shell participants' energies were computed with different spin treatments (unrestricted and restricted-open), which TCKDB refuses for a declared kinetics level, so none is declared. |
 | `kinetics_energy_level_qualifiers_differ` | The participants' energy levels differ only in a typed level qualifier (pno_truncation, ri_approximation, relativistic_hamiltonian or core_treatment) that their job decks state on some and not on others, which TCKDB resolves as different levels, so none is declared. |
 | `kinetics_declarations_interpreted` | The kinetics direction (forward), pressure dependence (high-pressure limit) and, when sent, phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane kinetics run and are not fields of output.yml. |
@@ -78,6 +81,7 @@ and the sidecar carries the server's own warnings beside these.
 | `reaction_atom_map_ts_order_not_stated` | A reactant-to-product atom map is stated but the TS atom order is not, so no atom_map is sent. |
 | `reaction_ts_atom_map_not_sent` | No atom_map was sent for a reaction's transition state; TCKDB will report reaction_atom_map_absent. |
 | `reaction_stoichiometry_not_stated` | A reaction's collapsed (sorted, de-duplicated) participant labels are not atom-balanced and no stoichiometry is stated, so the reaction is not uploaded. |
+| `reaction_family_not_listed` | The reaction family ARC states is not on TCKDB's list of reaction families, so it is sent with reaction_family_not_listed true and a source note; the sidecar entry names the listed families closest to it. |
 | `reaction_species_labels_contradicted` | The reaction's stated species labels contradict its reactant or product labels, so the reaction is not uploaded. |
 
 ## Shared upload code (`CoreWarning`)

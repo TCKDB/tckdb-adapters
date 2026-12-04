@@ -1248,6 +1248,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 3, succeeded: 2, failed: 1, not_run: 0}
   label: sBuOH
   levels:
     composite: null

@@ -46,22 +46,35 @@ of tracked releases.
 
 ## 0.15.26
 
-Payload change: a kinetics block carries `reversible: true` when the project's Arkane kinetics
-`output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the reaction. The payload
-of such a reaction has a new hash and so a new idempotency key. The reverse rate itself is not
-uploaded. Requires a tckdb-schemas release whose kinetics block has `reversible`.
+Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Every payload below changes, so each has a new hash and a re-upload of an earlier run is a new deposit.
 
-- The adapter reads that file for the `k_rev (TST+T)` Arrhenius fit that precedes each reaction's
-  `kinetics(label=...)` block (`tckdb_arc.arkane_kinetics`). `output.yml` names the file nowhere, so it
-  is looked for under the project directory. Each reaction's lines end at the previous `kinetics(`
-  line of any label, so a block whose label is not read never passes its lines to the next one.
-- The file is read only for a fit that carries ARC's Arkane `tunneling` stamp, the same stamp the
-  direction declaration needs: a fit without it may not be the one the file covers.
-- A reaction with no such fit, a run with no such file, a fit without the stamp, and a reaction
-  `output.yml` states one-way are sent without `reversible`. New warning codes:
-  `kinetics_reversible_read_from_arkane_output` (the value sent, with the file, the field and the fit)
-  and `kinetics_reversible_not_stated` (the omission and its reason).
-- `direction: forward` and the reaction's own `reversible` are as before.
+Payload changes:
+
+- Reversibility. No reaction block carries `reversible` any more (computed-reaction bundle and standalone
+  transition state); `direction: forward` stays. A kinetics block carries `reversible: true` when the
+  project's Arkane kinetics `output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the
+  reaction (`tckdb_arc.arkane_kinetics`). `output.yml` names the file nowhere, so it is looked for under the project
+  directory. The file is read only for a fit that carries ARC's Arkane `tunneling` stamp. A reaction with no
+  such fit, a run with no such file, a fit without the stamp, and a reaction `output.yml` states one-way are sent
+  without it. The reverse rate is not uploaded. New codes `kinetics_reversible_read_from_arkane_output` and
+  `kinetics_reversible_not_stated`.
+- Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided from `is_cyclic`,
+  `internal_rotors` (output 1.4) and `statmech.torsions[].treatment`, `statmech.arkane_rotors_applied` and
+  `statmech.arkane_treatment` (output 1.3): a rotor used is `equilibrium_ensemble`; rotors identified and none used,
+  or a ring without rotors, is `single_conformer` naming the species' conformer; no ring and no rotor is
+  `equilibrium_ensemble`. A species whose facts do not decide it (output before 1.4, a null `is_cyclic`, a rotor
+  list without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
+  computed-reaction bundle fails when one participant is. New codes `thermo_target_declared` (the branch and the facts
+  read) and `thermo_target_not_decidable`. The decision table is in `docs/contract/ARC_MAPPING.md`, "Thermo".
+- Reaction family. A family on TCKDB's list is sent alone; a name off the list is sent with
+  `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of `output.yml`, and reported as
+  `reaction_family_not_listed` with the closest listed names. A listed name no longer carries the source note `ARC-reported family`.
+- Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the recorded deck requests the
+  Davidson energy, and `ccsd(t)-f12a` or `ccsd(t)-f12b` by the basis, the energy ARC's parser takes; the thermo and
+  kinetics energy levels declared from it follow. New code `molpro_method_declared_as_taken`.
+- Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
+- Output 1.4 keys `is_cyclic` and `internal_rotors` are read; output 1.4 is accepted.
 
 ## 0.15.25
 

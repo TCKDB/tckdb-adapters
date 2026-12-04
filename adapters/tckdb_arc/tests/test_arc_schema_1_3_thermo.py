@@ -304,7 +304,10 @@ def test_before_1_3_a_torsion_without_a_treatment_is_dropped_and_the_treatment_i
     """The same record relabelled 1.2: ARC's rotor list, not Arkane's output, decides, and a rotor without a
     recognised treatment is omitted."""
     doc = _doc("1.2")
-    torsions = _species(doc, "nBuOH")["statmech"]["torsions"]
+    statmech = _species(doc, "nBuOH")["statmech"]
+    # A 1.2 document states no Arkane rotor count or treatment.
+    del statmech["arkane_rotors_applied"], statmech["arkane_treatment"]
+    torsions = statmech["torsions"]
     torsions[0]["treatment"] = "hindered_rotor"
     with mock.patch.object(adapter_module.TCKDBAdapter, "_freq_hessian_available", return_value=True):
         built = build(tmp_path, route, doc, "nBuOH")
@@ -322,6 +325,9 @@ def test_an_unrecorded_arkane_treatment_is_not_inferred_from_the_rotor_list(tmp_
     statmech["arkane_rotors_applied"] = None
     for torsion in statmech["torsions"]:
         torsion["treatment"] = None
+    # With nothing recorded about the rotors the statistical mechanics used, sBuOH's thermodynamic
+    # target is undecidable (tests/test_thermo_target.py), so this test reads its statmech without thermo.
+    _species(doc, "sBuOH")["thermo"] = None
     built = build(tmp_path, route, doc, "sBuOH")
     assert "statmech_treatment" not in built.statmech
     assert len(built.torsions()) == 2
@@ -360,7 +366,13 @@ def test_an_unrecognised_arkane_treatment_is_not_sent(tmp_path):
 @pytest.mark.parametrize("treatment", ["rrho", "rrho_1d", "rrho_nd", "rrho_1d_nd"])
 def test_every_treatment_arc_can_state_is_sent_as_stated(tmp_path, treatment):
     doc = _doc()
-    _species(doc, "sBuOH")["statmech"]["arkane_treatment"] = treatment
+    statmech = _species(doc, "sBuOH")["statmech"]
+    statmech["arkane_treatment"] = treatment
+    if treatment == "rrho":
+        # Arkane applied no rotor mode, so none of the rotors listed had a treatment.
+        statmech["arkane_rotors_applied"] = 0
+        for torsion in statmech["torsions"]:
+            torsion["treatment"] = None
     built = build(tmp_path, "computed_species", doc, "sBuOH")
     assert built.statmech["statmech_treatment"] == treatment
 
@@ -455,46 +467,32 @@ def test_the_kinetics_keys_are_not_read_before_1_3(tmp_path):
     assert payload["kinetics"][0]["note"].splitlines() == [
         "Fitted by Arkane over 300-3000 K.",
         adapter_module._kinetics_interpretation_sentence(payload["kinetics"][0])]
-    assert "reversible" not in payload  # the schema default applies; 1.3 states it (below)
+    assert "reversible" not in payload  # a reaction-level flag is never sent (below)
 
 
-@pytest.mark.parametrize("stated,expected", [(True, True), (False, False)])
-def test_a_stated_reversibility_is_sent_on_the_reaction_bundle(tmp_path, stated, expected):
+@pytest.mark.parametrize("stated", [True, False, None])
+def test_the_reaction_bundle_never_carries_the_reactions_reversibility(tmp_path, stated):
+    """TCKDB refuses a reaction-level ``reversible``; 1.3 states it per reaction, and it is not sent there."""
     doc = _doc()
     doc["reactions"][0]["reversible"] = stated
-    payload, _ = build_reaction(tmp_path, doc)
-    assert payload["reversible"] is expected
-
-
-def test_an_unknown_arrow_leaves_the_schema_default_on_the_reaction_bundle(tmp_path):
-    from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUploadRequest
-    doc = _doc()
-    doc["reactions"][0]["reversible"] = None
-    payload, _ = build_reaction(tmp_path, doc)
-    assert ComputedReactionUploadRequest.model_fields["reversible"].default is True
-    assert "reversible" not in payload
-
-
-def test_the_bundle_does_not_read_reversible_before_1_3(tmp_path):
-    doc = _doc("1.2")
-    doc["reactions"][0]["reversible"] = False
     payload, _ = build_reaction(tmp_path, doc)
     assert "reversible" not in payload
 
 
-@pytest.mark.parametrize("stated,expected", [(True, True), (False, False), (None, True)])
-def test_the_standalone_ts_route_sends_a_stated_reversibility(tmp_path, stated, expected):
+@pytest.mark.parametrize("stated", [True, False, None])
+def test_the_standalone_ts_route_never_carries_the_reactions_reversibility(tmp_path, stated):
     doc = _doc()
     doc["reactions"][0]["reversible"] = stated
     payload, _ = build_ts(tmp_path, doc)
-    assert payload["reaction"]["reversible"] is expected
+    assert "reversible" not in payload["reaction"]
 
 
-def test_the_standalone_ts_route_keeps_true_before_1_3(tmp_path):
+@pytest.mark.parametrize("builder", [build_reaction, build_ts])
+def test_no_reversibility_is_sent_before_1_3_either(tmp_path, builder):
     doc = _doc("1.2")
     doc["reactions"][0]["reversible"] = False
-    payload, _ = build_ts(tmp_path, doc)
-    assert payload["reaction"]["reversible"] is True
+    payload, _ = builder(tmp_path, doc)
+    assert "reversible" not in payload.get("reaction", payload)
 
 
 def test_the_reference_temperature_is_sent_with_the_unnormalised_pre_exponential_factor(tmp_path):

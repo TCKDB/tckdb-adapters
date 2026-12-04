@@ -88,6 +88,23 @@ def _conflict_detail(fields: Sequence[str], why: str) -> QualifierNote:
     return QualifierNote(_CODE_CONFLICTING, f"{', '.join(fields)}: {why}")
 
 
+def job_decks(
+    record: Mapping[str, Any], *, calc_type: str, ess_job_key: str, job_input_options: Any = AUTO_JOB_OPTIONS,
+) -> list[Any]:
+    """The deck text(s) of the job behind a calculation, as :func:`read_job_qualifiers` reads them.
+
+    Empty for a record before 1.3, for an opt, freq or sp run under another job's kind, and for
+    every other calculation (ARC records no deck for them).
+    """
+    if not arc13.has_levels(record):
+        return []
+    if job_input_options is AUTO_JOB_OPTIONS:
+        if calc_type == ess_job_key and calc_type in ("opt", "freq", "sp"):
+            return [arc13.input_options_for(record, calc_type)]
+        return []
+    return list(job_input_options)
+
+
 def read_job_qualifiers(
     record: Mapping[str, Any],
     *,

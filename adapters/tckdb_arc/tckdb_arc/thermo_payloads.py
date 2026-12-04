@@ -33,6 +33,7 @@ from tckdb_arc.thermo import (
     _W_ENTHALPY_ATOM_CORRECTIONS_LEVEL_MISMATCH,
 )
 from tckdb_arc.provenance import _RMG_DATABASE_SCHEME_KINDS
+from tckdb_arc.thermo_target import ThermoTargetDecision, attach_thermo_target
 from tckdb_arc._logging import get_logger
 
 from tckdb_arc.core_aliases import _build_nasa_block, _build_thermo_points
@@ -535,13 +536,13 @@ _THERMO_FIELDS_BY_TARGET: dict[str, frozenset[str]] = {
         "h298_kj_mol", "s298_j_mol_k", "tmin_k", "tmax_k",
         "nasa", "points", "source_calculations",
         "enthalpy_reference_kind", "reference_pressure_bar",
-        "energy_level_of_theory",
+        "energy_level_of_theory", "thermodynamic_target",
     }),
     "BundleThermoIn": frozenset({
         "h298_kj_mol", "s298_j_mol_k", "tmin_k", "tmax_k",
         "nasa", "points", "source_calculations",
         "enthalpy_reference_kind", "reference_pressure_bar",
-        "energy_level_of_theory",
+        "energy_level_of_theory", "thermodynamic_target",
     }),
 }
 
@@ -718,6 +719,7 @@ def _build_thermo_block(
     energy_declaration: tuple[str, Mapping[str, Any]] | None = None,
     legacy_cp_data: bool = False,
     electron_count: int | None = None,
+    thermodynamic_target: ThermoTargetDecision | Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Build a ``target_model``-shaped thermo dict from ``output.yml`` thermo data.
 
@@ -770,6 +772,11 @@ def _build_thermo_block(
     a wavefunction or multireference ``atom_corrections_level`` that otherwise equals its
     energy level keeps its enthalpy (``_one_electron_hf_substitution``) and is reported as
     ``one_electron_hf_substitution``; every other level mismatch is refused as before.
+
+    ``thermodynamic_target`` is what the block states about its values (see
+    :mod:`tckdb_arc.thermo_target`). A :class:`ThermoTargetDecision` is attached once the block is
+    kept, and a decision that is a refusal raises ``ValueError`` then (a block that is dropped needs
+    no target, so it never refuses its species); a mapping is stated as it is. ``None`` states none.
 
     ``calc_keys_by_role`` maps roles to the actual bundle-local keys.
     Both roots accept source links; reaction participants use their own
@@ -927,6 +934,12 @@ def _build_thermo_block(
         if shared_refusal is not None:
             refusals.append((*shared_refusal, {}))
             keep = False
+    if keep and thermodynamic_target is not None:
+        if isinstance(thermodynamic_target, ThermoTargetDecision):
+            attach_thermo_target(
+                block, thermodynamic_target, warnings=warnings, warning_field=warning_field)
+        else:
+            block["thermodynamic_target"] = dict(thermodynamic_target)
     action = "thermo_enthalpy_omitted" if keep else "thermo_omitted"
     for code, message, extra_context in refusals:
         logger.warning(

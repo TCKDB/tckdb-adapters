@@ -269,6 +269,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 3, succeeded: 2, failed: 1, not_run: 0}
   label: sBuOH
   levels:
     composite: null
@@ -1655,6 +1657,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 2, succeeded: 2, failed: 0, not_run: 0}
   label: nBuOH
   levels:
     composite: null
@@ -1939,6 +1943,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 0, succeeded: 0, failed: 0, not_run: 0}
   label: NH3
   levels:
     composite: null
