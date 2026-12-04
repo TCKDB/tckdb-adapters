@@ -12,6 +12,7 @@ import copy
 import pytest
 
 from _contract import contract_validate
+from _thermo_facts import state_no_ring_no_rotor
 from _input_options import (
     GAUSSIAN_COMPOSITE_DKH2, GAUSSIAN_FREQ, GAUSSIAN_FREQ_DKH2, GAUSSIAN_IRC_FORWARD, GAUSSIAN_IRC_FORWARD_DKH2,
     GAUSSIAN_IRC_REVERSE, GAUSSIAN_IRC_REVERSE_DKH2, GAUSSIAN_OPT, GAUSSIAN_OPT_DKH2, GAUSSIAN_SP,
@@ -393,7 +394,8 @@ def test_findings_are_reported_once_per_calculation(tmp_path):
 
 def _thermo_doc():
     doc, label = _doc_with_decks(opt=GAUSSIAN_OPT_DKH2, freq=GAUSSIAN_FREQ_DKH2, sp=ORCA_SP_TIGHTPNO)
-    record = doc["species"][0]
+    doc["schema_version"] = "1.4"      # the rotor facts the target is decided from are 1.4 keys
+    record = state_no_ring_no_rotor(doc["species"][0])
     record["thermo"] = {"h298_kj_mol": -100.0, "s298_j_mol_k": 200.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,
                         "atom_corrections_level": SP_LVL}
@@ -588,3 +590,29 @@ def test_a_finding_is_not_reported_for_a_conformer_that_is_not_kept(tmp_path):
     assert [c["key"] for c in payload["conformers"]] == ["c0"]
     assert "geometry_isotopes_not_stated" in _codes(warnings)
     assert not _finding(warnings, "level_qualifiers_conflicting")
+
+
+# ---------------------------------------------------------------- Molpro method rename of a screened conformer
+
+def test_a_kept_molpro_conformer_single_point_is_renamed_and_reported_once_with_its_conformer(tmp_path):
+    doc = _project(tmp_path)
+    record = _record(doc, "nC3H7")
+    sp_level = {"method": "CCSD(T)-F12", "basis": "cc-pvtz-f12"}
+    record["conformer_energy_level"] = sp_level
+    doc["conformer_sp_level"] = {**sp_level, "software": "molpro"}
+    overlay_decks(record, opt=GAUSSIAN_OPT, freq=GAUSSIAN_FREQ, sp=GAUSSIAN_SP,
+                  conformers=[GAUSSIAN_OPT, GAUSSIAN_OPT, None], conformer_energies=[None, None, None])
+    payload, warnings = _build_species(tmp_path, doc, "nC3H7")
+    alt = payload["conformers"][1]
+    (sp,) = alt["additional_calculations"]
+    assert sp["level_of_theory"]["method"] == "ccsd(t)-f12b"
+    (note,) = _finding(warnings, "molpro_method_declared_as_taken")
+    assert note["context"]["calculation"].startswith("screened conformer ")
+    assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; f12b_energy_taken_by_the_parser"
+    assert note["field"] == "sp.level_of_theory"
+
+
+def test_a_conformer_single_point_that_is_not_molpros_is_not_reported_as_renamed(tmp_path):
+    doc = _conformer_sp_doc(tmp_path, ORCA_SP_DLPNO_TIGHTPNO)
+    _, warnings = _build_species(tmp_path, doc, "nC3H7")
+    assert not _finding(warnings, "molpro_method_declared_as_taken")

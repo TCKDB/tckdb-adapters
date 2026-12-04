@@ -22,6 +22,7 @@ import pytest
 import yaml
 
 from _contract import contract_validate
+from _thermo_facts import state_no_ring_no_rotor
 from test_adapter import _reaction_output_doc
 from tckdb_arc import adapter as adapter_module
 from tckdb_arc.adapter import TCKDBAdapter
@@ -232,7 +233,7 @@ def test_a_record_with_no_opt_job_gets_a_marked_placeholder_opt_at_the_header_le
     origin = opt["parameters_json"]["tckdb_origin"]
     assert origin["origin_detail"] == "placeholder_primary_opt_no_opt_job"
     assert "opt_result" not in opt or set(opt["opt_result"]) <= {"converged"}      # nothing invented
-    assert calcs["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert calcs["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12b", "basis": "cc-pvtz-f12"}
     assert calcs["sp"]["software_release"]["name"] == "molpro"
     assert "primary_opt_placeholder_no_opt_job" in _codes(warnings)
     # the conformer route files the same placeholder
@@ -287,7 +288,8 @@ def test_sp_energy_read_from_the_opt_log_is_marked_reused_and_pairs_with_the_opt
 
 def test_thermo_energy_level_is_the_records_own_under_adaptive_levels(tmp_path):
     doc = _doc13(adaptive=True)
-    record = doc["species"][0]
+    doc["schema_version"] = "1.4"      # the rotor facts the target is decided from are 1.4 keys
+    record = state_no_ring_no_rotor(doc["species"][0])
     record["thermo"] = {"h298_kj_mol": -100.0, "s298_j_mol_k": 200.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,
                         "atom_corrections_level": SP_LVL}
@@ -587,7 +589,7 @@ def test_conformer_single_point_level_gets_its_own_sp_calculation(tmp_path):
                if c["key"].startswith("alt"))
     assert "opt_result" not in alt["primary_calculation"]
     (sp,) = alt["additional_calculations"]
-    assert sp["type"] == "sp" and sp["level_of_theory"] == sp_level
+    assert sp["type"] == "sp" and sp["level_of_theory"] == {**sp_level, "method": "ccsd(t)-f12b"}
     assert sp["software_release"]["name"] == "molpro"
     assert sp["sp_result"] == {"electronic_energy_hartree": pytest.approx(-307143.0 / E_H_KJ_MOL, rel=1e-7)}
     assert sp["depends_on"] == [{"parent_calculation_key": "alt0_opt", "role": "single_point_on"}]
@@ -756,7 +758,7 @@ def test_composite_role_links_thermo_and_statmech_and_the_energy_level_is_the_co
 
 def test_composite_role_links_the_thermo_block_too(tmp_path):
     doc = _project(tmp_path)
-    record = _record(doc, "SO2OO")
+    record = state_no_ring_no_rotor(_record(doc, "SO2OO"))
     record["thermo"] = {"h298_kj_mol": -300.0, "s298_j_mol_k": 300.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,
                         "atom_corrections_level": {"method": "cbs-qb3"}}
@@ -981,7 +983,7 @@ def test_coarse_opt_does_not_inherit_the_opt_route(tmp_path):
 @pytest.mark.parametrize("name", ["species_thermo", "reaction_kinetics", "legacy_restart"])
 def test_samples_are_1_3_and_the_missing_sidecar_falls_back(tmp_path, name):
     doc = _sample(name)
-    assert doc["schema_version"] == "1.3"
+    assert doc["schema_version"] == ("1.4" if name == "species_thermo" else "1.3")
     # the descriptor names a parser_evidence.json that is not shipped: the evidence store falls back
     store = EvidenceStore(tmp_path)
     assert store.lookup(doc, "species", doc["species"][0]["label"], "freq_hessian").state == "fallback"

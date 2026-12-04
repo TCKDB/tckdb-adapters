@@ -35,9 +35,16 @@ from tckdb_schemas.workflows.computed_species_upload import (
 
 from test_thermo_enthalpy_declaration import _adapter
 
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 FIXTURE = Path(__file__).parent / "fixtures" / "arc_1_2" / "output.yml"
 TARGETS = (("ThermoInBundle", ThermoInBundle), ("BundleThermoIn", BundleThermoIn))
 BOUND_KJ_MOL = 2.0e4
+#: The target ARC's output 1.4 facts give the fixture's species (no ring, no rotor).
+EQUILIBRIUM_TARGET = {"kind": "equilibrium_ensemble"}
 
 
 def _doc(**overrides):
@@ -59,7 +66,8 @@ def _submit(tmp_path, doc, record):
     assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
     # An atom's primary is its sp (tckdb-schemas 0.59): it draws no placeholder-opt warning.
     assert not any("placeholder" in w["code"] for w in outcome.warnings)
-    return payload.get("thermo"), outcome.warnings
+    # The target the block states is reported beside the enthalpy findings; these tests read the latter.
+    return payload.get("thermo"), [w for w in outcome.warnings if w["code"] != "thermo_target_declared"]
 
 
 def _expected_stripped(thermo):
@@ -73,6 +81,7 @@ def _expected_stripped(thermo):
             for p in thermo["thermo_points"]
         ],
         "reference_pressure_bar": 1.01325,
+        "thermodynamic_target": EQUILIBRIUM_TARGET,
     }
 
 
@@ -92,7 +101,7 @@ def _shape(warnings):
 
 
 def test_schema_1_2_is_supported():
-    doc = _doc()
+    doc = _doc(schema_version="1.2")
     assert validate_output_schema(doc) == "1.2"
     # No evidence descriptor: the store falls back instead of refusing the document.
     assert EvidenceStore(None).lookup(doc, "species", "CH4", "freq_hessian").state == "fallback"
@@ -143,7 +152,7 @@ def test_flag_catches_what_the_magnitude_guard_misses(label):
     thermo = _species(_doc(), label)["thermo"]
     assert abs(thermo["h298_kj_mol"]) < BOUND_KJ_MOL
     thermo["atom_corrections_applied"] = None
-    block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle")
+    block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle", thermodynamic_target=EQUILIBRIUM_TARGET)
     # Without the flag the magnitude guard cannot catch these; given no
     # composition (element_symbols), the interim light-species rule is off too.
     assert block["enthalpy_reference_kind"] == "formation_298k"
@@ -162,7 +171,7 @@ def test_unknown_flag_with_formation_magnitude_is_declared():
     thermo = _species(_doc(), "CH4")["thermo"]
     thermo.update(atom_corrections_applied=None, bond_corrections_applied=None,
                   atom_corrections_level=None)
-    block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle")
+    block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle", thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block["enthalpy_reference_kind"] == "formation_298k"
     assert block["h298_kj_mol"] == -74.6
 
@@ -173,7 +182,7 @@ def test_legacy_record_without_flags_uses_the_magnitude_guard():
         del thermo[key]
     warnings = []
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                warnings=warnings)
+                                warnings=warnings, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo)
     assert _shape(warnings) == [_warning("enthalpy_not_formation_magnitude")]
 
@@ -198,7 +207,7 @@ def test_level_spelling_variants_match(energy_level, corrections_level):
     thermo = _species(_doc(), "CH4")["thermo"]
     thermo["atom_corrections_level"] = corrections_level
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                energy_level=energy_level)
+                                energy_level=energy_level, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block["enthalpy_reference_kind"] == "formation_298k"
 
 
@@ -217,7 +226,7 @@ def test_level_mismatch_or_missing_level_strips(corrections_level):
     warnings = []
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
                                 warnings=warnings,
-                                energy_level={"method": "wB97X-D", "basis": "def2-TZVP"})
+                                energy_level={"method": "wB97X-D", "basis": "def2-TZVP"}, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo)
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_level_mismatch")]
 
@@ -235,7 +244,7 @@ def test_levels_arc_keeps_distinct_mismatch(energy_level, corrections_level):
     thermo["atom_corrections_level"] = corrections_level
     warnings = []
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                warnings=warnings, energy_level=energy_level)
+                                warnings=warnings, energy_level=energy_level, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo)
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_level_mismatch")]
 
@@ -244,7 +253,7 @@ def test_corrections_applied_with_unknown_energy_level_strips():
     thermo = _species(_doc(), "CH4")["thermo"]
     warnings = []
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                warnings=warnings, energy_level=None)
+                                warnings=warnings, energy_level=None, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo)
     assert "an unrecorded level" in warnings[0]["message"]
 
@@ -277,7 +286,8 @@ def test_stripped_blocks_validate_for_both_roots(label, target, model):
     doc = _doc(sp_level={"method": "apfd", "basis": "def2svp"})
     thermo = _species(doc, label)["thermo"]
     block = _build_thermo_block(thermo, calc_keys_by_role={"opt": "r0_opt"}, target_model=target,
-                                energy_level=_thermo_energy_level(doc))
+                                energy_level=_thermo_energy_level(doc),
+                                thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo) | {
         "source_calculations": [{"calculation_key": "r0_opt", "role": "opt"}]}
     assert enthalpy_reference_error(block) is None
@@ -290,7 +300,7 @@ def test_reaction_participant_warning_carries_its_field(tmp_path):
     warnings = []
     block = _build_thermo_block(record["thermo"], calc_keys_by_role={}, target_model="BundleThermoIn",
                                 warnings=warnings, warning_field="species[r0_CH4].thermo",
-                                energy_level=_thermo_energy_level(doc))
+                                energy_level=_thermo_energy_level(doc), thermodynamic_target=EQUILIBRIUM_TARGET)
     assert "h298_kj_mol" not in block
     assert _shape(warnings) == [
         _warning("enthalpy_atom_corrections_not_applied", field="species[r0_CH4].thermo")]
@@ -301,7 +311,7 @@ def test_nothing_left_after_stripping_omits_the_block():
     block = _build_thermo_block(
         {"h298_kj_mol": -1306.5, "atom_corrections_applied": False,
          "thermo_points": [{"temperature_k": 300.0, "h_kj_mol": -1306.5, "g_kj_mol": -1340.9}]},
-        calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings)
+        calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block is None
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_not_applied", action="thermo_omitted")]
 
@@ -310,8 +320,10 @@ def test_entropy_free_stripped_block_keeps_cp_without_pressure():
     block = _build_thermo_block(
         {"h298_kj_mol": -1306.5, "atom_corrections_applied": False,
          "thermo_points": [{"temperature_k": 300.0, "cp_j_mol_k": 20.8, "h_kj_mol": -1306.5}]},
-        calc_keys_by_role={}, target_model="ThermoInBundle")
-    assert block == {"points": [{"temperature_k": 300.0, "cp_j_mol_k": 20.8}]}
+        calc_keys_by_role={}, target_model="ThermoInBundle",
+        thermodynamic_target={"kind": "equilibrium_ensemble"})
+    assert block == {"points": [{"temperature_k": 300.0, "cp_j_mol_k": 20.8}],
+                     "thermodynamic_target": {"kind": "equilibrium_ensemble"}}
     contract_validate(ThermoInBundle, block)
 
 
@@ -320,7 +332,7 @@ def test_bond_correction_flag_does_not_gate_enthalpy():
     thermo = _species(_doc(), "CH4")["thermo"]
     thermo["bond_corrections_applied"] = True
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                energy_level=_thermo_energy_level(_doc()))
+                                energy_level=_thermo_energy_level(_doc()), thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block["enthalpy_reference_kind"] == "formation_298k"
 
 
@@ -336,7 +348,7 @@ def test_non_finite_enthalpy_is_stripped(mutate):
     mutate(thermo)
     warnings = []
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                warnings=warnings)
+                                warnings=warnings, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo)
     _assert_stripped_block_is_valid(block)
     assert _shape(warnings) == [_warning("enthalpy_not_finite")]
@@ -370,7 +382,7 @@ def test_matching_level_with_dispersion_or_solvation_field_is_unverifiable(
     thermo["atom_corrections_level"] = corrections_level
     warnings = []
     block = _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle",
-                                warnings=warnings, energy_level=energy_level)
+                                warnings=warnings, energy_level=energy_level, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert block == _expected_stripped(thermo)
     _assert_stripped_block_is_valid(block)
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_level_unverifiable")]
@@ -385,7 +397,7 @@ def test_dispersion_field_is_part_of_the_effective_method():
     thermo["atom_corrections_level"] = {"method": "b3lyp", "basis": "def2tzvp"}
     warnings = []
     _build_thermo_block(thermo, calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings,
-                        energy_level={"method": "b3lyp", "basis": "def2tzvp", "dispersion": "gd3bj"})
+                        energy_level={"method": "b3lyp", "basis": "def2tzvp", "dispersion": "gd3bj"}, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_level_mismatch")]
     assert "b3lyp + gd3bj/def2tzvp" in warnings[0]["message"]
 

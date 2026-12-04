@@ -41,6 +41,11 @@ from test_adapter import (
     _reaction_record,
 )
 
+# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
+# thermodynamic_target cannot be decided from it; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 TARGETS = (("ThermoInBundle", ThermoInBundle), ("BundleThermoIn", BundleThermoIn))
 NASA = {
@@ -50,6 +55,9 @@ NASA = {
                   "coeffs": [3.5, 1e-3, -2e-7, 1e-11, -3e-15, -28500.0, 5.0]},
 }
 
+
+#: What a thermo block states about its values when the species has no ring and no rotor (output 1.4 facts).
+EQUILIBRIUM_TARGET = {"kind": "equilibrium_ensemble"}
 
 # The standard-state pressure current ARC records (RMG's 1 atm, in Pa).
 P_ATM_PA = 101325.0
@@ -63,7 +71,7 @@ def _build(record, target="ThermoInBundle", **kwargs):
     """
     if isinstance(record, dict):
         record = {"standard_state_pressure_pa": P_ATM_PA, **record}
-    return _build_thermo_block(record, calc_keys_by_role={}, target_model=target, **kwargs)
+    return _build_thermo_block(record, calc_keys_by_role={}, target_model=target, **kwargs, thermodynamic_target=EQUILIBRIUM_TARGET)
 
 
 def _thermo_blocks(obj):
@@ -165,7 +173,7 @@ def test_unstated_pressure_is_omitted_never_defaulted(record, reason, target, mo
     # entropy included) is still sent, and the omission is reported.
     warnings = []
     block = _build_thermo_block(record, calc_keys_by_role={}, target_model=target,
-                                warnings=warnings)
+                                warnings=warnings, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert "reference_pressure_bar" not in block
     assert block.get("s298_j_mol_k") == record.get("s298_j_mol_k")
     assert [{k: w[k] for k in ("code", "field", "context")} for w in warnings] == [
@@ -186,7 +194,7 @@ def test_no_pressure_warning_without_entropy_content():
     warnings = []
     block = _build_thermo_block(
         {"thermo_points": [{"temperature_k": 300.0, "cp_j_mol_k": 33.6}]},
-        calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings)
+        calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings, thermodynamic_target=EQUILIBRIUM_TARGET)
     assert "reference_pressure_bar" not in block
     assert warnings == []
 
@@ -195,8 +203,8 @@ def test_pressure_warning_follows_enthalpy_refusals():
     warnings = []
     block = _build_thermo_block(
         {"h298_kj_mol": -235.1 - 106_330.0, "s298_j_mol_k": 186.3},
-        calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings)
-    assert block == {"s298_j_mol_k": 186.3}
+        calc_keys_by_role={}, target_model="ThermoInBundle", warnings=warnings, thermodynamic_target=EQUILIBRIUM_TARGET)
+    assert block == {"s298_j_mol_k": 186.3, "thermodynamic_target": EQUILIBRIUM_TARGET}
     assert [w["code"] for w in warnings] == [
         "enthalpy_not_formation_magnitude", "thermo_reference_pressure_not_stated"]
 
@@ -212,9 +220,14 @@ def test_species_bundle_without_recorded_pressure_surfaces_the_omission(tmp_path
     assert "reference_pressure_bar" not in payload["thermo"]
     assert payload["thermo"]["s298_j_mol_k"] == record["thermo"]["s298_j_mol_k"]
     assert payload["thermo"]["enthalpy_reference_kind"] == "formation_298k"
-    assert [{k: w[k] for k in ("code", "field", "context")} for w in outcome.warnings] == [
+    assert [{k: w[k] for k in ("code", "field", "context")} for w in _enthalpy_findings(outcome.warnings)] == [
         _pressure_warning("not_recorded")]
     assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
+
+
+def _enthalpy_findings(warnings):
+    """The findings about the enthalpy and its standard state, without the declared-target report."""
+    return [w for w in warnings if w["code"] != "thermo_target_declared"]
 
 
 def _adapter(tmp_path, *, upload=False, client=None, mode="all"):
@@ -232,6 +245,8 @@ def _reaction_doc_with_thermo():
     doc = _reaction_output_doc()
     for sp in doc["species"]:
         sp["thermo"] = copy.deepcopy(_full_record()["thermo"])
+        sp["is_cyclic"] = False
+        sp["internal_rotors"] = {"searched": True, "identified": 0, "succeeded": 0, "failed": 0, "not_run": 0}
     return doc
 
 
@@ -352,7 +367,10 @@ def test_refused_reaction_thermo_is_omitted_and_never_sent(tmp_path, refused_dec
     # The reaction's Arkane-stamped kinetics fit also reports its interpreted declarations.
     interpreted = [w for w in producer if w["code"] == "kinetics_declarations_interpreted"]
     assert [w["field"] for w in interpreted] == ["kinetics[0]"]
-    producer_thermo = [w for w in producer if w["code"] != "kinetics_declarations_interpreted"]
+    not_stated = [w for w in producer if w["code"] == "kinetics_reversible_not_stated"]
+    assert [w["field"] for w in not_stated] == ["kinetics[0]"]
+    producer_thermo = [w for w in producer if w["code"] not in (
+        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated")]
     assert [w["field"] for w in producer_thermo] == [f"species[{key}].thermo" for key in species_keys]
     assert {w["code"] for w in producer_thermo} == {"enthalpy_reference_kind_unrecognized"}
     # Producer findings precede the server's, and both reach the sidecar.
@@ -427,10 +445,11 @@ def test_uncorrected_species_thermo_enthalpy_is_stripped_and_surfaced(tmp_path):
         "source_calculations": payload["thermo"]["source_calculations"],
         "reference_pressure_bar": 1.01325,
         "energy_level_of_theory": {"method": "wb97xd", "basis": "def2-tzvp"},
+        "thermodynamic_target": EQUILIBRIUM_TARGET,
     }
     assert payload["thermo"]["source_calculations"]
     assert enthalpy_reference_error(payload["thermo"]) is None
-    [warning] = outcome.warnings
+    [warning] = _enthalpy_findings(outcome.warnings)
     assert {k: warning[k] for k in ("code", "field", "context")} == _magnitude_warning()
     assert "atom-energy corrections" in warning["message"]
     assert "20000 kJ/mol" in warning["message"]
@@ -447,7 +466,8 @@ def test_uncorrected_species_thermo_enthalpy_is_stripped_and_surfaced(tmp_path):
 ], ids=["h298", "point_h", "nasa_only"])
 def test_uncorrected_enthalpy_is_refused_from_every_source(record, remaining):
     warnings = []
-    assert _build(record, warnings=warnings) == remaining
+    assert _build(record, warnings=warnings) == (
+        None if remaining is None else {**remaining, "thermodynamic_target": EQUILIBRIUM_TARGET})
     action = "thermo_omitted" if remaining is None else "thermo_enthalpy_omitted"
     assert [{k: w[k] for k in ("code", "field", "context")} for w in warnings] == [
         _magnitude_warning(action=action)]

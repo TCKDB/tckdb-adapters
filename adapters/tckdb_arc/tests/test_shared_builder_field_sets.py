@@ -119,6 +119,7 @@ def _statmech_output_doc():
     doc["freq_scale_factor"] = 0.961
     doc["freq_scale_factor_source"] = "J. Chem. Theory Comput. 2010, 6, 2872"
     doc["freq_level"] = {"method": "wb97xd", "basis": "def2-tzvp", "software": "gaussian"}
+    doc["schema_version"] = "1.2"      # the statmech treatment is inferred from the rotors before 1.3
     return doc
 
 
@@ -185,8 +186,7 @@ class TestBuilderOutputValidatesAgainstItsOwnTargetModel(unittest.TestCase):
         block = _build_thermo_block(
             _THERMO_RECORD,
             calc_keys_by_role={"opt": "opt", "freq": "freq", "sp": "sp"},
-            target_model="ThermoInBundle",
-        )
+            target_model="ThermoInBundle", thermodynamic_target={"kind": "equilibrium_ensemble"})
         self.assertIsNotNone(block)
         self.assertIn("source_calculations", block, "fixture should exercise this field")
         contract_validate(ThermoInBundle, block)  # must not raise
@@ -196,8 +196,7 @@ class TestBuilderOutputValidatesAgainstItsOwnTargetModel(unittest.TestCase):
         block = _build_thermo_block(
             _THERMO_RECORD,
             calc_keys_by_role={"opt": "r0_opt", "freq": "r0_freq", "sp": "r0_sp"},
-            target_model="BundleThermoIn",
-        )
+            target_model="BundleThermoIn", thermodynamic_target={"kind": "equilibrium_ensemble"})
         self.assertIsNotNone(block)
         self.assertEqual(
             [entry["calculation_key"] for entry in block["source_calculations"]],
@@ -256,8 +255,7 @@ class TestCurrentThermoRootParity(unittest.TestCase):
             block = _build_thermo_block(
                 _THERMO_RECORD,
                 calc_keys_by_role={"opt": "r0_opt", "freq": "r0_freq", "sp": "r0_sp"},
-                target_model=target,
-            )
+                target_model=target, thermodynamic_target={"kind": "equilibrium_ensemble"})
             result = contract_validate(model, block)
             self.assertEqual(len(result.source_calculations), 3)
 

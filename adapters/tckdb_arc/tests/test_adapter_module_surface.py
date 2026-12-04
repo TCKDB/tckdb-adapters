@@ -259,6 +259,7 @@ PATCHED_NAMES = {
     "TCKDBAdapter": {"adapter"},
     "_THERMO_ENTHALPY_REFERENCE_KIND": {"thermo_payloads"},
     "_calc_prefix_for_actor": {"adapter"},
+    "decide_thermo_target": {"adapter"},
     "logger": {"adapter"},
     "_preflight_sleep": {"adapter"},
     "_read_gsm_node_outputs": {"adapter"},

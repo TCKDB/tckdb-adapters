@@ -52,9 +52,10 @@ ARC or RMG conventions are not.
   sentence in the kinetics `note`, and the `kinetics_declarations_interpreted` warning.
   Sending a new interpretation is the repository owner's decision. Ask before adding one.
 - The ARC adapter has three documented exceptions to the two rules above: `formation_298k`
-  for pre-1.2 output under the heuristic checks, `reversible: true` on a standalone
-  transition state whose reaction states none, and the opt level on an IRC calculation
-  (`irc_level_assumed_opt_level`). `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
+  for pre-1.2 output under the heuristic checks, the opt level on an IRC calculation
+  (`irc_level_assumed_opt_level`), and the method of a Molpro single point (`ccsd(t)-f12b`,
+  `mrci+q`), which the adapter names from its knowledge of ARC's parser and reports as
+  `molpro_method_declared_as_taken`. `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not
   copied into an adapter.
@@ -237,3 +238,18 @@ version bump changes its request body (not its idempotency keys).
   only as agreeing (`level_rules.levels_agree`). The token table is in
   `docs/contract/ARC_MAPPING.md`, "Levels of theory"; it must not state more than TCKDB's own
   parsers read.
+- **The `thermodynamic_target` is decided from output facts, never from SMILES or geometry.**
+  `adapters/tckdb_arc/tckdb_arc/thermo_target.py` reads `is_cyclic`, `internal_rotors` and the
+  statmech treatment keys (`is_cyclic` and `internal_rotors` from output 1.4 documents only),
+  declares the target with the branch it came from, and refuses the species
+  (`thermo_target_not_decidable`) when those facts do not decide it. A listed rotor is not a used
+  one, and an empty `statmech.torsions` list is not a statement. Do not add a default.
+- **`reaction_family_not_listed` is set only for a name absent from the list `tckdb-schemas`
+  ships**, with a source note saying where the name came from. It is never set unconditionally
+  (`tckdb_core.reaction_family`).
+- **No reaction-level `reversible`.** TCKDB refuses it on a reaction. A kinetics record states its
+  own, from Arkane's `output.py` (`tckdb_arc.arkane_kinetics`).
+- **A Molpro single point is declared at the method ARC's parser took its energy for**
+  (`tckdb_arc/molpro_method.py`): `ccsd(t)-f12b` for every `ccsd(t)-f12` (ARC's parser ends on the
+  F12b energy whatever the basis), `mrci+q` or `mrci-f12+q` where the recorded deck requests the
+  Davidson energy. It is one of the three documented exceptions above.

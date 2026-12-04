@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 import yaml
 
+from _thermo_facts import state_no_ring_no_rotor
 from tckdb_arc.adapter import (
     _build_applied_energy_corrections,
     _correction_records_from_record,
@@ -33,6 +34,11 @@ from test_adapter import (
     _StubResponse,
 )
 from test_provenance_passthrough import FIXTURE, _adapter, _benzene, _submit
+
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
 
 CODE = "bac_correction_omitted_components_incomplete"
 BONDED = ("C", "H", "H", "H", "H")
@@ -349,6 +355,7 @@ def test_reaction_species_thermo_note_for_omitted_bac(tmp_path):
     for sp in doc["species"]:
         sp["applied_energy_corrections"] = [_aec_record(), _componentless_pbac()]
         sp["thermo"] = {"h298_kj_mol": -10.0, "s298_j_mol_k": 200.0}
+        state_no_ring_no_rotor(sp)
     outcome, payload = _reaction_submit(tmp_path, doc)
     for sp in payload["species"]:
         if "thermo" in sp:

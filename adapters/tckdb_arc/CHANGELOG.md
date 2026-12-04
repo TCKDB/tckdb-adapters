@@ -44,6 +44,45 @@ of tracked releases.
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
 
+## 0.15.26
+
+Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Every payload below changes, so each has a new hash and a re-upload of an earlier run is a new deposit.
+
+Payload changes:
+
+- Reversibility. No reaction block carries `reversible` any more (computed-reaction bundle and standalone
+  transition state); `direction: forward` stays. A kinetics block carries `reversible: true` when the
+  project's Arkane kinetics `output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the
+  reaction (`tckdb_arc.arkane_kinetics`). `output.yml` names the file nowhere, so it is looked for under the project
+  directory. The file is read only for a fit that carries ARC's Arkane `tunneling` stamp. A reaction with no
+  such fit, a run with no such file, a fit without the stamp, and a reaction `output.yml` states one-way are sent
+  without it. The reverse rate is not uploaded. New codes `kinetics_reversible_read_from_arkane_output` and
+  `kinetics_reversible_not_stated`.
+- Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided from `is_cyclic`,
+  `internal_rotors` (read from output 1.4 documents only) and `statmech.torsions[].treatment` (any version),
+  `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (from 1.3): a rotor used is
+  `equilibrium_ensemble`; rotors identified and none used (`arkane_rotors_applied` 0 or `arkane_treatment` `rrho`;
+  an empty `statmech.torsions` list does not say it), or a ring without rotors, is `single_conformer` naming
+  the species' conformer; no ring and no rotor is `equilibrium_ensemble`. A species whose facts do not decide it
+  (a document before 1.4 whose torsion treatments do not say a rotor was used, a null `is_cyclic`, a rotor list
+  without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
+  computed-reaction bundle fails when one participant is. A 1.3 document whose torsion treatment states a rotor
+  was used is still decided (`equilibrium_ensemble`). New codes `thermo_target_declared` (the branch and the facts
+  read) and `thermo_target_not_decidable`. The decision table is in `docs/contract/ARC_MAPPING.md`, "Thermo".
+- Reaction family. A family on TCKDB's list is sent alone; a name off the list is sent with
+  `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of `output.yml`, and reported as
+  `reaction_family_not_listed` with the closest listed names. A listed name no longer carries the source note `ARC-reported family`.
+- Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the recorded deck requests the
+  Davidson energy, and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
+  whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which Molpro fills with it); the thermo and
+  kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
+  source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
+  screened-conformer single point as `molpro_method_declared_as_taken`. New code `molpro_method_declared_as_taken`.
+- Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
+- Output schema 1.4 is accepted by the sweep. A 1.4 document gets every reading a 1.3 one gets (the version
+  checks compare numerically), and `is_cyclic` and `internal_rotors` are read from 1.4 documents only.
+
 ## 0.15.25
 
 Payload change: a calculation no longer carries `quality: "raw"`. TCKDB removes the calculation

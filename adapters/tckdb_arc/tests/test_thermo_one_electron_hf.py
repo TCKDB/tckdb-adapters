@@ -21,6 +21,11 @@ from tckdb_schemas.workflows.computed_species_upload import ThermoInBundle
 
 from _contract import contract_validate
 
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 FIXTURE = Path(__file__).parent / "fixtures" / "arc_1_2" / "output.yml"
 CODE = "one_electron_hf_substitution"
 MISMATCH = "enthalpy_atom_corrections_level_mismatch"
@@ -41,7 +46,8 @@ def _build(energy_level, corrections_level, electron_count, target="BundleThermo
     warnings = []
     block = _build_thermo_block(
         _thermo(corrections_level), calc_keys_by_role={}, target_model=target, warnings=warnings,
-        energy_level=energy_level, electron_count=electron_count)
+        energy_level=energy_level, electron_count=electron_count,
+        thermodynamic_target={"kind": "equilibrium_ensemble"})
     return block, warnings
 
 

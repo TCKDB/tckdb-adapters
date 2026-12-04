@@ -27,6 +27,11 @@ from test_adapter import _fake_output_doc, _full_record, _reaction_output_doc, _
 from test_provenance_passthrough import _benzene, _calculations, _submit
 from test_thermo_enthalpy_declaration import _adapter, _reaction_doc_with_thermo
 
+# These tests read a document of an older output schema (or one with no rotor facts), from which a
+# thermodynamic_target cannot be decided; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 
 def _stability(verdict="stable", **extra):
     return {"verdict": verdict, "internal_instability": verdict == "internal_instability",

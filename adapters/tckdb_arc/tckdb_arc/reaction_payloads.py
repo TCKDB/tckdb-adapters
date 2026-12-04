@@ -8,6 +8,12 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tckdb_core.reaction_family import (
+    is_listed_reaction_family,
+    reaction_family_fields,
+    suggested_reaction_families,
+)
+
 from tckdb_arc.warning_codes import ArcWarning
 from tckdb_arc.self_check import _self_check
 from tckdb_arc.geometry import _xyz_element_symbols
@@ -20,6 +26,7 @@ logger = get_logger()
 _W_ATOM_MAP_TS_ORDER_NOT_STATED = ArcWarning.ATOM_MAP_TS_ORDER_NOT_STATED.value
 _W_REACTION_STOICHIOMETRY_NOT_STATED = ArcWarning.REACTION_STOICHIOMETRY_NOT_STATED.value
 _W_REACTION_SPECIES_LABELS_CONTRADICTED = ArcWarning.REACTION_SPECIES_LABELS_CONTRADICTED.value
+_W_REACTION_FAMILY_NOT_LISTED = ArcWarning.REACTION_FAMILY_NOT_LISTED.value
 
 
 def _with_stated_participants(
@@ -352,3 +359,43 @@ def _tckdb_reaction_atom_map(
         "participants": entries,
         "note": _TS_ATOM_MAP_NOTE.format(endpoint=endpoint),
     }
+
+
+def _reaction_family_fields(
+    reaction_record: Mapping[str, Any],
+    *,
+    warnings: list[dict[str, Any]] | None = None,
+    field: str = "reaction_family",
+) -> dict[str, Any]:
+    """The ``reaction_family`` fields of a reaction block for ARC's ``reactions[].family``.
+
+    A name on TCKDB's list of reaction families is sent as it stands, with no note. A name off the
+    list is sent with ``reaction_family_not_listed: true`` and a ``reaction_family_source_note``
+    that says it is the family ``output.yml`` states (and its ``family_source`` when the output
+    states one); each such name is reported as ``reaction_family_not_listed``, with the listed names
+    TCKDB would suggest for it, because a name close to a listed one may be a spelling the
+    producer should check. A blank or absent family sends none of the fields.
+    """
+    family = reaction_record.get("family")
+    if not isinstance(family, str) or not family.strip():
+        return {}
+    name = family.strip()
+    if is_listed_reaction_family(name):
+        return reaction_family_fields(name)
+    source = reaction_record.get("family_source")
+    note = "reaction family name as ARC's output.yml states it (reactions[].family"
+    note += f", family_source: {source})" if isinstance(source, str) and source.strip() else ")"
+    fields = reaction_family_fields(name, note)
+    suggestions = suggested_reaction_families(name)
+    message = (
+        f"The reaction family {name!r} stated by ARC's output.yml is not on TCKDB's list of reaction "
+        "families, so it is sent with reaction_family_not_listed true and a source note"
+        + (f"; the listed names closest to it are {', '.join(suggestions)}." if suggestions else "."))
+    logger.warning("TCKDB %s: %s", _W_REACTION_FAMILY_NOT_LISTED, message)
+    if warnings is not None:
+        warnings.append(_self_check(
+            _W_REACTION_FAMILY_NOT_LISTED, message, field,
+            {"action": "reaction_family_not_listed_sent", "reaction_family": name,
+             "suggested_families": suggestions,
+             "family_source": source if isinstance(source, str) else None}))
+    return fields

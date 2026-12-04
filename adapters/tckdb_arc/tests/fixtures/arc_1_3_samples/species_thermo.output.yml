@@ -55,7 +55,7 @@ rmg_database:
   quantum_corrections_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   version: 4.0.0
 scan_level: null
-schema_version: '1.3'
+schema_version: '1.4'
 sp_level:
   basis: 3-21g
   method: uhf
@@ -191,6 +191,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 2, succeeded: 2, failed: 0, not_run: 0}
   label: iC3H7
   levels:
     composite: null
@@ -535,6 +537,8 @@ species:
   irc_endpoint_direction: null
   irc_endpoint_of: null
   is_ts: false
+  is_cyclic: false
+  internal_rotors: {searched: true, identified: 2, succeeded: 2, failed: 0, not_run: 0}
   label: nC3H7
   levels:
     composite: null

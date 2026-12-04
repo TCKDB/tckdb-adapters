@@ -5,6 +5,12 @@ rich species and TS, extended by `generate.py` here, and validate against
 Arkane provenance and the RMG-database identity are patched exactly as that test file patches
 them, except that NH3's point group is C3v so its geometry classifies as a symmetric top.
 
+**Hand-edited after ARC wrote it.** The checked-in `output.yml` is no longer the writer's own output: the two
+output 1.4 species keys `is_cyclic` and `internal_rotors` were added by hand, and the two butanols carry `unresolved_torsions` entries for the rotors ARC counts and the fixture does not list, and `schema_version` (and the
+evidence sidecar's `output_schema_version`) was relabelled `1.4` for them. It is not a 1.3 document and it is not
+validated against ARC's 1.3 JSON schema as it stands; regenerating it from ARC would drop the edits. See `../README.md`.
+
+
 What it covers that `../arc_1_3_samples` does not:
 
 - sBuOH: complete Petersson BAC, hindered and free rotors that Arkane kept (`rrho_1d`), a
