@@ -53,6 +53,8 @@ Three rules shape every adapter here.
 | Level-of-theory identity, as TCKDB hashes it | `tckdb_core.level_rules` |
 | The typed level qualifiers an ORCA or Gaussian input deck states | `tckdb_core.deck_qualifiers` |
 | NASA polynomials and thermo point tables | `tckdb_core.thermo_numerics` |
+| The `reaction_family` fields of a reaction block (the `reaction_family_not_listed` flag, set per name) | `tckdb_core.reaction_family` |
+| The `thermodynamic_target` block of a thermo record | `tckdb_core.thermo_target` |
 | RMG and Arkane unit strings | `tckdb_core.rmg_units` |
 | Elements, formulas, xyz text, isotopes | `tckdb_core.composition`, `xyz`, `isotopes` |
 | Bundle-local keys | `tckdb_core.keys` |

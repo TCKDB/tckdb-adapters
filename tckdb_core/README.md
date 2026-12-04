@@ -33,6 +33,8 @@ TCKDB contract, and **nothing that reads a producer's output format**.
 | `adapter_warnings` | `AdapterWarning` and `WarningSink`: the sidecar's warning dict shape, with the producer tag as a parameter. |
 | `warning_codes` | `CodedEnum` (a code string plus a one-line description), `CoreWarning` (the codes this package emits) and `registry()`. A producer defines its own codes the same way. |
 | `thermo_numerics` | `build_nasa_block`, `build_thermo_points`, `nasa_h298_kj_mol`: NASA-7 and Cp/H/S/G point shaping from neutral mappings. |
+| `reaction_family` | `reaction_family_fields(family, source_note)`: the `reaction_family`, `reaction_family_source_note` and `reaction_family_not_listed` fields of a reaction block, the flag set only for a name absent from the list `tckdb-schemas` ships; `is_listed_reaction_family`, `suggested_reaction_families`. |
+| `thermo_target` | `thermodynamic_target(kind, ...)`: the block every thermo record must state (`equilibrium_ensemble`, or `single_conformer` naming `conformer_key` or `conformer_group_ref`), checked with TCKDB's own rule. Which kind a record states is the producer's decision. |
 | `rmg_units` | RMG kinetics-unit strings to TCKDB's `ArrheniusAUnits` / `ActivationEnergyUnits` (`a_units_to_tckdb`, `ea_units_to_tckdb`). |
 | `reaction_flatten` | `flatten_result_fields` / `flatten_all_reaction_calcs`: wrapped `opt_result`/`freq_result`/`sp_result` to the computed-reaction route's flat fields, with the completeness guard. |
 | `composition` | Element symbols from an xyz string or a formula, a formula string, the single-atom test. |
