@@ -111,6 +111,14 @@ jobs:
         # TCKDB's CI.
         run: pytest -q
 
+      - name: Check the generated warning-code pages
+        # tools/gen_warning_codes.py imports every adapter it lists, so this job (the only one that
+        # installs the ARC adapter, the core and the CHEMKIN adapter together) runs it. The ARC and
+        # CHEMKIN registry tests read the generator's source; this step is what runs it.
+        run: |
+          pip install -e ../../tckdb_core -e ../tckdb_arc
+          python ../../tools/gen_warning_codes.py --check
+
   tckdb-qcschema:
     name: tckdb-qcschema
     runs-on: ubuntu-latest

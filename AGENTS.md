@@ -247,9 +247,12 @@ version bump changes its request body (not its idempotency keys).
   declares the target with the branch it came from, and refuses the species
   (`thermo_target_not_decidable`) when those facts do not decide it. A listed rotor is not a used
   one, and an empty `statmech.torsions` list is not a statement. Do not add a default.
-- **`reaction_family_not_listed` is set only for a name absent from the list `tckdb-schemas`
-  ships**, with a source note saying where the name came from. It is never set unconditionally
-  (`tckdb_core.reaction_family`).
+- **`reaction_family_not_listed` is set only for a name that is absent from the list `tckdb-schemas`
+  ships and near no listed name**, with a source note saying where the name came from. It is never set
+  unconditionally, because it skips TCKDB's near-match check. A name TCKDB reads as listed (any spelling or
+  alias it maps) is sent as the listed name. A near match (not listed, and `suggest_reaction_families`
+  returns names) is omitted with the `reaction_family_near_match_omitted` warning: no `reaction_family`, no
+  note, no flag (`tckdb_core.reaction_family.classify_reaction_family`).
 - **No reaction-level `reversible`.** TCKDB refuses it on a reaction. A kinetics record states its
   own, from Arkane's `output.py` (`tckdb_arc.arkane_kinetics`).
 - **A Molpro single point is declared at the method ARC's parser took its energy for**

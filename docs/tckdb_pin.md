@@ -8,7 +8,7 @@ how the scheduled workflow moves it, and what a person must still do when it mov
 | Place | Holds |
 |---|---|
 | `tckdb-pin.toml` | The TCKDB repository URL, the commit `sha`, and the subdirectories of the two packages. CI reads it at run time, so no workflow file contains a commit. |
-| `pyproject.toml` of `tckdb_core`, `tckdb_arc`, `tckdb_chemkin` and `tckdb_qcschema` | The `tckdb-schemas` and `tckdb-client` bounds, each one minor release line (`>=X.Y,<X.(Y+1)`). A package states only the ones it depends on; every package now states both. |
+| `pyproject.toml` of `tckdb_core`, `tckdb_arc`, `tckdb_chemkin` and `tckdb_qcschema` | The `tckdb-schemas` and `tckdb-client` bounds, each one minor release line (`>=X.Y,<X.(Y+1)`). A package states only the ones it depends on; every package states both. |
 | `tckdb_core/tckdb_core/testing/contract.py` | `TARGET_SCHEMAS_LINE`, the `tckdb-schemas` line the test suites target. It exists once. The core's and the ARC adapter's `test_contract_pin.py` fail when the installed `tckdb-schemas` or their own `pyproject.toml` bound disagrees with it. `tckdb-chemkin` and `tckdb-qcschema` do not depend on the core, so their `tests/test_contract_pin.py` check the bounds each one states (`tckdb-client` and `tckdb-schemas`) against the installed packages. `tools/tests/test_pin_lines.py` checks that every package states the core's lines, `tckdb-client` bounds included. |
 | `README.md`, `adapters/tckdb_arc/README.md` | The install lines and the sentences that name the tested versions. |
 

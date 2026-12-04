@@ -1,6 +1,7 @@
 """The warning-code registry, the generated ``WARNING_CODES.md`` and the shape of what is emitted."""
 
 import ast
+import importlib.util
 import json
 import re
 import warnings
@@ -89,10 +90,18 @@ def test_the_generated_document_is_current():
 def test_the_generator_lists_the_arc_document():
     """A forgotten ``DOCUMENTS`` entry would leave the page unchecked and unregenerated.
 
-    The generator's source is read, not imported: importing it needs every listed adapter installed, and this
-    suite runs with the ARC adapter and the core only.
+    The generator imports every adapter it lists, so it is imported (and ``DOCUMENTS`` compared) when the CHEMKIN
+    adapter is importable too; in an environment with the ARC adapter and the core only its source is read
+    instead. CI runs ``python tools/gen_warning_codes.py --check`` in the job that installs all three.
     """
-    source = (REPO / "tools" / "gen_warning_codes.py").read_text()
+    path = REPO / "tools" / "gen_warning_codes.py"
+    if importlib.util.find_spec("tckdb_chemkin") is not None:
+        spec = importlib.util.spec_from_file_location("gen_warning_codes", path)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        assert (warning_codes.DOC_RELATIVE_PATH, warning_codes.render_markdown) in generator.DOCUMENTS
+        return
+    source = path.read_text()
     assert "(arc_warning_codes.DOC_RELATIVE_PATH, arc_warning_codes.render_markdown)" in source
     assert "from tckdb_arc import warning_codes as arc_warning_codes" in source
 
