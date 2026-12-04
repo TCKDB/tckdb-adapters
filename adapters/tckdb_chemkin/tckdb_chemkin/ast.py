@@ -39,7 +39,8 @@ class ThermoEntry:
         card is kept as written (negative for a cation); it is no atom.
     :param phase: Phase character from column 45: an ASCII letter, as written (``G``, ``L`` and ``S``, in either
         case, are gas, liquid and solid; any other letter is kept and states no phase), or empty when the
-        card leaves the column blank. Only a gas card has its thermo sent.
+        card leaves the column blank or holds only whitespace there (a tab included). An empty phase is read as
+        gas, as ``G`` is; only a gas card has its thermo sent.
     :param t_low: Lower temperature bound (K).
     :param t_high: Upper temperature bound (K).
     :param t_common: Common / mid switch temperature (K): the card's own, or the default temperature line's.

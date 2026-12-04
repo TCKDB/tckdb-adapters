@@ -1193,6 +1193,12 @@ def test_a_card_with_a_blank_phase_column_is_read_with_an_empty_phase():
     assert entry.coeffs_low[6] == 8.69848317
 
 
+def test_a_tab_in_the_phase_column_is_a_blank_phase():
+    card = [_HE_CARD[0][:44] + "\t" + _HE_CARD[0][45:], *_HE_CARD[1:]]
+    assert card[0][44] == "\t"
+    assert parse_thermo_file(_thermo_text(*card))["He"].phase == ""
+
+
 def test_a_card_with_a_fifth_number_on_line_4_and_a_digit_before_the_index_is_read():
     entry = parse_thermo_file(_thermo_text(*_KONNOV_INDEX_31))["C4H71-3OH"]
     assert entry.composition == {"C": 4, "H": 8, "O": 1}
@@ -2528,6 +2534,30 @@ def test_duplicate_cards_whose_phase_letters_differ_only_in_case_are_the_same_ca
     assert other[0] != _HE_CARD[0]
     thermo = parse_thermo_file(_thermo_text(*_HE_CARD, *other))
     assert list(thermo) == ["He"] and thermo["He"].line_no == 3
+
+
+def test_a_g_card_and_an_otherwise_identical_blank_phase_card_are_the_same_card():
+    """The payload maps both to gas, so neither order is a difference."""
+    blank = [_HE_CARD[0].replace("G   200", "    200"), *_HE_CARD[1:]]
+    assert blank[0] != _HE_CARD[0] and "G" not in blank[0][44:45]
+    for first, second in ((_HE_CARD, blank), (blank, _HE_CARD)):
+        thermo = parse_thermo_file(_thermo_text(*first, *second))
+        assert list(thermo) == ["He"] and thermo["He"].line_no == 3
+
+
+def test_a_g_card_and_a_liquid_card_of_one_species_are_still_refused():
+    liquid = [_HE_CARD[0].replace("G   200", "L   200"), *_HE_CARD[1:]]
+    message = _unreadable(
+        _thermo_text(*_HE_CARD, *liquid), "'He'", "differs from the card for 'He' on line 3"
+    )
+    assert "phase: 'G' on line 3, 'L' on line 7" in message
+
+
+def test_a_blank_phase_card_and_a_liquid_card_of_one_species_are_still_refused():
+    blank = [_HE_CARD[0].replace("G   200", "    200"), *_HE_CARD[1:]]
+    liquid = [_HE_CARD[0].replace("G   200", "L   200"), *_HE_CARD[1:]]
+    message = _unreadable(_thermo_text(*blank, *liquid), "'He'", "differs from the card for 'He' on line 3")
+    assert "phase: '' on line 3, 'L' on line 7" in message
 
 
 def test_a_differing_card_after_several_identical_ones_names_the_first_cards_line():

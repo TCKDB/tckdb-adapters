@@ -50,31 +50,115 @@ def test_the_registry_is_well_formed():
         assert type(member.value) is str
 
 
-def test_every_registered_code_is_emitted_somewhere_in_the_adapter():
-    """No dead entries: each member is passed to ``coded`` by some module of the package."""
-    emitted = set()
-    for _, tree in _sources():
+def _coded_calls():
+    """``(module name, Call)`` for every call of ``coded`` in the package."""
+    for path, tree in _sources():
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "coded":
-                code = node.args[0]
-                if isinstance(code, ast.Attribute) and isinstance(code.value, ast.Name) and code.value.id == "ChemkinWarning":
-                    emitted.add(code.attr)
+                yield path.name, node
+
+
+def _code_argument(call):
+    """The node passed as ``coded``'s ``code``, positionally or by keyword."""
+    if call.args:
+        return call.args[0]
+    for keyword in call.keywords:
+        if keyword.arg == "code":
+            return keyword.value
+    return None
+
+
+def _member_name(code):
+    """``X`` for the node ``ChemkinWarning.X``, else ``None``."""
+    if isinstance(code, ast.Attribute) and isinstance(code.value, ast.Name) and code.value.id == "ChemkinWarning":
+        return code.attr
+    return None
+
+
+def test_the_code_of_a_call_is_read_whether_it_is_positional_or_a_keyword():
+    for source in ("coded(ChemkinWarning.UNDECLARED_REPEAT, 'm')",
+                   "coded(code=ChemkinWarning.UNDECLARED_REPEAT, message='m')",
+                   "coded(message='m', code=ChemkinWarning.UNDECLARED_REPEAT)"):
+        call = ast.parse(source, mode="eval").body
+        assert _member_name(_code_argument(call)) == "UNDECLARED_REPEAT", source
+
+
+def test_every_registered_code_is_emitted_somewhere_in_the_adapter():
+    """No dead entries: each member is passed to ``coded`` by some module of the package."""
+    emitted = {_member_name(_code_argument(call)) for _, call in _coded_calls()}
     registered = {member.name for member in ChemkinWarning}
     assert registered - emitted == set(), f"registered but never emitted: {sorted(registered - emitted)}"
 
 
 def test_every_emission_names_a_registered_member():
-    calls = []
-    for path, tree in _sources():
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "coded":
-                calls.append((path.name, node))
+    calls = list(_coded_calls())
     assert len(calls) >= len(ChemkinWarning)
     for name, call in calls:
-        code = call.args[0]
-        ok = (isinstance(code, ast.Attribute) and isinstance(code.value, ast.Name)
-              and code.value.id == "ChemkinWarning" and code.attr in ChemkinWarning.__members__)
-        assert ok, f"{name} line {call.lineno}: the code is not a ChemkinWarning member"
+        member = _member_name(_code_argument(call))
+        assert member in ChemkinWarning.__members__, f"{name} line {call.lineno}: the code is not a ChemkinWarning member"
+
+
+#: The names a warning list is held under in the package: ``warnings`` (a local list, ``BuiltPayloads``,
+#: ``NormalizedReaction``), ``parse_warnings`` (``Mechanism``) and, in the parser only, the ``notes`` parameter
+#: that ``Mechanism.parse_warnings`` is passed as. The ``notes`` of ``cli.py`` (lines printed to stderr) and of
+#: ``payloads.py`` (the notes column of a result row) are not warnings.
+WARNING_LISTS = {"warnings", "parse_warnings"}
+NOTES_ARE_WARNINGS_IN = {"parser.py"}
+
+#: Functions that return coded warning text (a string) or a list of it; each is checked below.
+CODED_TEXT_HELPERS = {"_orphan_message", "_ruled_note", "_skipped_note"}
+CODED_LIST_HELPERS = {"duplicate_flag_warnings", "one_species_warnings"}
+
+
+def _receiver_name(call):
+    receiver = call.func.value
+    if isinstance(receiver, ast.Name):
+        return receiver.id
+    if isinstance(receiver, ast.Attribute):
+        return receiver.attr
+    return None
+
+
+def _is_coded_text(node):
+    """Whether ``node`` is a ``coded(...)`` call, a known helper's result or a pass-through of a warning list."""
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+        return node.func.id == "coded" or node.func.id in CODED_TEXT_HELPERS | CODED_LIST_HELPERS
+    # ``rxn.warnings``, ``m.warnings``, ``mech.parse_warnings``: lists whose members were checked where they were added.
+    return isinstance(node, ast.Attribute) and node.attr in WARNING_LISTS
+
+
+def _warning_sink_calls():
+    for path, tree in _sources():
+        sinks = WARNING_LISTS | ({"notes"} if path.name in NOTES_ARE_WARNINGS_IN else set())
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in ("append", "extend") and _receiver_name(node) in sinks):
+                yield path.name, node
+
+
+def test_every_warning_added_to_a_warning_list_is_coded_text():
+    """An uncoded ``warnings.append("text")``, or a hand-built ``f"[{code}] text"``, is not caught by a run."""
+    calls = list(_warning_sink_calls())
+    assert len(calls) >= 12, "the scan found too few warning sinks; the receiver names changed"
+    for name, call in calls:
+        assert call.args and _is_coded_text(call.args[0]), (
+            f"{name} line {call.lineno}: a warning is added that is not coded(...), a known helper or a warning list")
+
+
+def test_the_helpers_that_return_coded_text_return_nothing_else():
+    functions = {node.name: node for _, tree in _sources() for node in ast.walk(tree)
+                 if isinstance(node, ast.FunctionDef) and node.name in CODED_TEXT_HELPERS | CODED_LIST_HELPERS}
+    assert set(functions) == CODED_TEXT_HELPERS | CODED_LIST_HELPERS
+    for name in CODED_TEXT_HELPERS:
+        returns = [n for n in ast.walk(functions[name]) if isinstance(n, ast.Return)]
+        assert returns, name
+        for node in returns:
+            assert (isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == "coded"), f"{name} line {node.lineno} returns text that is not coded(...)"
+    # The list helpers build their list only through the checked sinks above (``warnings``).
+    for name in CODED_LIST_HELPERS:
+        assert any(isinstance(n, ast.Return) and isinstance(n.value, ast.Name) and n.value.id == "warnings"
+                   for n in ast.walk(functions[name])), name
 
 
 def test_no_module_writes_a_code_prefix_by_hand():

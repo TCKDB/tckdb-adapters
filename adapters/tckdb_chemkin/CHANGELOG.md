@@ -30,7 +30,7 @@ every record; a thermo payload of a gas card does not.
   gap for each of those 1674.
 - Every thermo block carries `thermodynamic_target`, which TCKDB requires (422 `thermo_target_required`) and
   accepts as `declared_by: chemkin_format` only for a gas-phase NASA-7 record. A card whose phase column is
-  `G` (either case) or blank is read as gas phase and sent with `"phase": "gas"` and
+  `G` (either case) or blank (empty or only whitespace, a tab included) is read as gas phase and sent with `"phase": "gas"` and
   `{"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}`, a card from a separate `--thermo`
   file included; 0.7.22 sent a blank-phase card with no phase and no target. The import reports the blank-phase
   cards in one warning per import, `thermo_blank_phase_read_as_gas`, which says how many cards were read as gas
@@ -38,13 +38,17 @@ every record; a thermo payload of a gas card does not.
   no target for it. Each such card is a `thermo_not_sent_not_gas_phase` warning, and the run report lists them
   (a `Thermo cards not sent` block in the text summary, `thermo_withheld` in `--json`). The species keeps its
   kinetics and transport. `build_thermo_payload` raises `ValueError` for a card that is not gas phase.
+- Two cards for one species must state the same thing, and the phase is compared as the payload maps it: a
+  `G` card and an otherwise identical blank-phase card agree (both are gas); a `G` card and an `L` card are
+  still refused.
 - Warning codes. The warnings of an import are registered in `tckdb_chemkin.warning_codes.ChemkinWarning`, and
   each warning text starts with its code, `[<code>] <message>`: `thermo_not_sent_not_gas_phase`,
   `thermo_blank_phase_read_as_gas`, `thermo_comment_continuation_skipped`, `thermo_rule_lines_skipped`,
   `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
   `duplicate_group_not_collapsed`, `duplicate_marker_without_partner`, `undeclared_repeat` and
-  `species_stored_as_one`. The message after the code is the text 0.7.22 printed. A reader that matched a
-  warning by its first words matches the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
+  `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
+  `thermo_not_sent_not_gas_phase` and `thermo_blank_phase_read_as_gas`, which are new in this release. A reader that matched a warning by its first words matches
+  the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
   test fails when it is stale. The registry is inside this package: it does not depend on
   `tckdb-adapters-core`.
 - A reaction line whose arrow is `<=` is refused, naming the line. CHEMKIN's arrows are `=`, `<=>` and
@@ -72,6 +76,12 @@ tckdb-schemas 0.185 or later refuses (422), so that TCKDB holds no receipt for i
 Where 0.7.22 deposited to an older TCKDB that was upgraded afterwards, its receipts remain for up to 30 days:
 there the same key with the new body is 409, and a shifted key (above) can meet the receipt of a different
 record. A new `--mechanism-id` makes every key new, so every record is a new deposit.
+
+A thermo key does not change, but the body of a thermo record of a blank-phase card does: 0.7.22 sent it
+with no phase and no target, now it states `phase: gas` and the equilibrium-ensemble target. A re-import of
+such a card within TCKDB's receipt window therefore meets 409 `idempotency_conflict` for it where an
+earlier TCKDB accepted the 0.7.22 body (one that did not yet require `thermodynamic_target`) and still holds
+its receipt. Only a `G` card's thermo record is unchanged.
 
 ## 0.7.22
 

@@ -373,7 +373,7 @@ implies (80 columns plus the name length minus 16, ending in the index `1`, with
 after the name), and is also read in the standard columns; if only one of the two readings is a
 first line, that one is taken, and if both are and they differ, the line is refused as ambiguous.
 
-A first line must hold a composition, a phase column that is blank or holds an ASCII letter (`G`,
+A first line must hold a composition, a phase column that is blank (empty or only whitespace, a tab included) or holds an ASCII letter (`G`,
 `L` and `S`, in either case, are read as gas, liquid and solid; a blank is read as gas, reported once per
 import; any other letter is read as no phase), and a low and a high temperature in their own fields. The
 composition is four fields of five columns (columns 25-44), and a fifth in columns 74-78 when a
@@ -413,7 +413,7 @@ numbers, or when a later line of the card carries the index of the position it h
 carries index 2, 3 or 4 where a card starts is refused as a sign of an extra line in the card before
 it. A stray line that
 looks like a coefficient line, in a card whose lines carry no indices, is read as the coefficient
-line it stands in for. Two cards for one species must agree (phase letters without regard to case),
+line it stands in for. Two cards for one species must agree (phase columns as the payload maps them: without regard to case, and a blank is gas, so a `G` card and a blank-phase card agree),
 and the message names the first value that differs and the line of each card, the first card's line
 for the first. Every number is read by the same number grammar as the
 reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a number
@@ -423,7 +423,7 @@ in a thermo error is cut at 80 characters.
 Every thermo block states `thermodynamic_target: {"kind": "equilibrium_ensemble", "declared_by":
 "chemkin_format"}`, whether the card is in the mechanism file or in a separate `--thermo` file. TCKDB accepts
 `declared_by: chemkin_format` only for a gas-phase NASA-7 record, which the format defines as the standard
-ideal-gas ensemble. A card whose phase column is `G` (either case) or blank is read as gas phase and sent
+ideal-gas ensemble. A card whose phase column is `G` (either case) or blank (empty or only whitespace) is read as gas phase and sent
 with `phase: gas`; the blank-phase cards of an import are reported in one warning,
 `thermo_blank_phase_read_as_gas`, which says how many there were. A card whose phase is `L`, `S` or any other
 letter is not sent: the file states no target for it. Each is a `thermo_not_sent_not_gas_phase` warning
