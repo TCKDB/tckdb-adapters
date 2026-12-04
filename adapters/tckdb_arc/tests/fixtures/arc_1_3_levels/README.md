@@ -4,6 +4,12 @@ programs, conformers, IRC endpoints, composite job, isotopes and routes. `genera
 regenerates `output.yml`, `parser_evidence.json` and the GSM files under `calcs/` from an ARC
 worktree at that commit (it needs ARC's `arc/testing` logs; see its docstring).
 
+**Hand-edited after ARC wrote it.** The checked-in `output.yml` is no longer the writer's own output: the two
+output 1.4 species keys `is_cyclic` and `internal_rotors` were added by hand, with an `unresolved_torsions` entry for the sBuOH rotor ARC counts and the fixture does not list, and `schema_version` (and the
+evidence sidecar's `output_schema_version`) was relabelled `1.4` for them. It is not a 1.3 document and it is not
+validated against ARC's 1.3 JSON schema as it stands; regenerating it from ARC would drop the edits. See `../README.md`.
+
+
 What the document holds:
 
 * header `adaptive_levels` with two species at different levels (`iC3H7` b3lyp/6-31g,

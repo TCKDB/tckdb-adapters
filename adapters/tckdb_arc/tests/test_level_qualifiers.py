@@ -590,3 +590,29 @@ def test_a_finding_is_not_reported_for_a_conformer_that_is_not_kept(tmp_path):
     assert [c["key"] for c in payload["conformers"]] == ["c0"]
     assert "geometry_isotopes_not_stated" in _codes(warnings)
     assert not _finding(warnings, "level_qualifiers_conflicting")
+
+
+# ---------------------------------------------------------------- Molpro method rename of a screened conformer
+
+def test_a_kept_molpro_conformer_single_point_is_renamed_and_reported_once_with_its_conformer(tmp_path):
+    doc = _project(tmp_path)
+    record = _record(doc, "nC3H7")
+    sp_level = {"method": "CCSD(T)-F12", "basis": "cc-pvtz-f12"}
+    record["conformer_energy_level"] = sp_level
+    doc["conformer_sp_level"] = {**sp_level, "software": "molpro"}
+    overlay_decks(record, opt=GAUSSIAN_OPT, freq=GAUSSIAN_FREQ, sp=GAUSSIAN_SP,
+                  conformers=[GAUSSIAN_OPT, GAUSSIAN_OPT, None], conformer_energies=[None, None, None])
+    payload, warnings = _build_species(tmp_path, doc, "nC3H7")
+    alt = payload["conformers"][1]
+    (sp,) = alt["additional_calculations"]
+    assert sp["level_of_theory"]["method"] == "ccsd(t)-f12b"
+    (note,) = _finding(warnings, "molpro_method_declared_as_taken")
+    assert note["context"]["calculation"].startswith("screened conformer ")
+    assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; f12b_energy_taken_by_the_parser"
+    assert note["field"] == "sp.level_of_theory"
+
+
+def test_a_conformer_single_point_that_is_not_molpros_is_not_reported_as_renamed(tmp_path):
+    doc = _conformer_sp_doc(tmp_path, ORCA_SP_DLPNO_TIGHTPNO)
+    _, warnings = _build_species(tmp_path, doc, "nC3H7")
+    assert not _finding(warnings, "molpro_method_declared_as_taken")

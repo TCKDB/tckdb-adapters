@@ -24,6 +24,7 @@ from tckdb_core.testing.contract_hook import (  # noqa: E402  (needs the sys.pat
 )
 
 from _contract import ROUTE_SCHEMAS  # noqa: E402
+from _thermo_facts import pre_1_4_target_stand_in  # noqa: E402
 from tckdb_arc import adapter as adapter_module  # noqa: E402
 
 # Every TCKDBAdapter method that returns a whole upload request, and the
@@ -55,18 +56,9 @@ def pre_1_4_thermo_target(monkeypatch):
     The rotor facts a ``thermodynamic_target`` is decided from exist only from output.yml 1.4, so a
     species whose rotors were all rejected has no decidable target in a 1.2 or 1.3 document and the
     adapter refuses it (``test_thermo_target.py`` tests that). A test whose subject is something else
-    in such a document uses this fixture: a refusal becomes an ``equilibrium_ensemble`` block, and a
-    decided target is left as it is.
+    in such a document uses this fixture. The stand-in is narrow (``_thermo_facts.pre_1_4_target_stand_in``):
+    only a call for a document older than 1.4 whose refusal is the missing rotor facts becomes an
+    ``equilibrium_ensemble`` block; every other call gets the real decision.
     """
-    real = adapter_module.decide_thermo_target
-
-    def decide(species_record, **kwargs):
-        decision = real(species_record, **kwargs)
-        if decision.target is None:
-            return adapter_module.ThermoTargetDecision(
-                label=decision.label, facts=decision.facts,
-                target={"kind": "equilibrium_ensemble"}, branch="test_stand_in",
-                reason="stand-in for a target an older document cannot state")
-        return decision
-
-    monkeypatch.setattr(adapter_module, "decide_thermo_target", decide)
+    monkeypatch.setattr(
+        adapter_module, "decide_thermo_target", pre_1_4_target_stand_in(adapter_module.decide_thermo_target))

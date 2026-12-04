@@ -120,8 +120,7 @@ def _stated_text(value: Any) -> str:
 
 
 def decide_thermo_target(
-    species_record: Mapping[str, Any], *, conformer_key: str, schema_1_3: bool = True,
-    schema_1_4: bool = True,
+    species_record: Mapping[str, Any], *, conformer_key: str, schema_1_3: bool, schema_1_4: bool,
 ) -> ThermoTargetDecision:
     """The ``thermodynamic_target`` for ``species_record``'s thermo record, or the refusal.
 

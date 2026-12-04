@@ -1,9 +1,9 @@
 """The method a Molpro single point is declared at: the one whose energy ARC's parser took.
 
 ARC's Molpro parser (``parse_e_elect``) prefers the Davidson-corrected MRCI energy and, for a
-``CCSD(T)-F12`` job, ends on the F12b energy whatever the basis (the summary line
-``CCSD(T)-F12/<basis> energy=`` Molpro fills with the F12b value, or the ``CCSD(T)-F12b`` total-energy
-line). TCKDB checks a declared ``MRCI+Q`` against the Davidson line and ``CCSD(T)-F12b`` against the
+``CCSD(T)-F12`` job, ends on the F12b energy whatever the basis: it scans the log from the end and reaches the
+summary line ``CCSD(T)-F12/<basis> energy=`` first (through its ``vtz``/``vdz`` branch or its generic
+``CCSD`` / ``energy=`` fallback), and Molpro fills that line with the F12b value. TCKDB checks a declared ``MRCI+Q`` against the Davidson line and ``CCSD(T)-F12b`` against the
 F12b line. A Molpro ``mrci`` or ``mrci-f12`` single point is renamed where the job's recorded deck
 requests the Davidson energy; every Molpro ``ccsd(t)-f12`` single point is renamed ``ccsd(t)-f12b``.
 """
@@ -234,39 +234,102 @@ CH4_F12A, CH4_F12B = -40.457885930635, -40.454357142403
 
 
 def _arc_takes(log):
-    """The F12 branch of ARC's ``parse_e_elect`` (``arc/parser/adapters/molpro.py``), on the lines of ``log``.
+    """ARC's ``parse_e_elect`` (``arc/parser/adapters/molpro.py`` at ARC main), transcribed, on the text of a log.
 
-    ARC states the basis through a line naming ``vtz``/``vdz`` (``f12a``) or ``vqz`` and above (``f12b``),
-    then searches the log from the end: the ``f12a`` branch takes a ``CCSD(T)-F12a`` or ``CCSD(T)-F12/``
-    line, the ``f12b`` branch a ``CCSD(T)-F12b`` one, and neither flag falls back to any ``CCSD`` line with
-    ``energy=``.
+    The body is ARC's, statement for statement. What differs is the frame: ARC reads the lines from a file and
+    returns the energy times ``E_h_kJmol`` (kJ/mol); this returns the energy in hartree.
     """
-    lines = log.splitlines()
-    f12a = f12b = False
+    lines = log.splitlines(keepends=True)
+    f12, f12a, f12b, mrci = False, False, False, False
     for line in lines:
-        low = line.lower()
-        if "basis" in low:
-            if "vtz" in low or "vdz" in low:
+        if 'basis' in line.lower():
+            if 'vtz' in line.lower() or 'vdz' in line.lower():
                 f12a = True
-            elif any(high in low for high in ("vqz", "v5z", "v6z", "v7z", "v8z")):
+            elif any(high_basis in line.lower() for high_basis in ['vqz', 'v5z', 'v6z', 'v7z', 'v8z']):
                 f12b = True
-    for line in reversed(lines):
-        if f12a and ("CCSD(T)-F12a" in line or "CCSD(T)-F12/" in line) and "energy" in line:
-            return float(line.split()[-1])
-        if f12b and "CCSD(T)-F12b" in line and "energy" in line:
-            return float(line.split()[-1])
-        if "CCSD" in line and "energy=" in line:
-            return float(line.split()[-1])
-    return None
+        if 'ccsd' in line.lower() and 'f12' in line.lower():
+            f12 = True
+        if 'mrci' in line.lower():
+            mrci = True
+            f12a, f12b = False, False  # MRCI takes precedence
+
+    energy = None
+    for line in reversed(lines):  # Search from end to get final energy
+        if f12 and f12a and ('CCSD(T)-F12a' in line or 'CCSD(T)-F12/' in line) and 'energy' in line:
+            try:
+                energy = float(line.split()[-1])
+                break
+            except (ValueError, IndexError):
+                continue
+
+        elif f12 and f12b and 'CCSD(T)-F12b' in line and 'energy' in line:
+            try:
+                energy = float(line.split()[-1])
+                break
+            except (ValueError, IndexError):
+                continue
+
+        elif mrci:
+            if '(Davidson, relaxed reference)' in line:
+                try:
+                    energy = float(line.split()[3])
+                    break
+                except (ValueError, IndexError):
+                    continue
+            if 'MRCI' in line and 'MULTI' in line and 'HF-SCF' in line:
+                try:
+                    idx = lines.index(line)
+                    if idx + 1 < len(lines):
+                        energy_line = lines[idx + 1].split()
+                        if energy_line:
+                            energy = float(energy_line[0])
+                            break
+                except (ValueError, IndexError):
+                    continue
+
+        # Fallback to common energy patterns
+        if '!RHF STATE  1.1 Energy' in line:
+            try:
+                energy = float(line.split()[-1])
+                break
+            except (ValueError, IndexError):
+                continue
+
+        if 'Total energy:' in line:
+            try:
+                energy = float(line.split()[-1])
+                break
+            except (ValueError, IndexError):
+                continue
+
+        if 'CCSD' in line and 'energy=' in line:
+            try:
+                energy = float(line.split()[-1])
+                break
+            except (ValueError, IndexError):
+                continue
+    return energy
 
 
 @pytest.mark.parametrize("basis_line", [" basis=cc-pvtz-f12", " basis=cc-pvdz-f12", " basis=cc-pvqz-f12",
                                         " basis=cc-pv5z-f12", " basis=def2-qzvp"])
 def test_arcs_rule_ends_on_the_f12b_energy_whatever_the_basis(basis_line):
-    """The convention the declared method names is the one ARC's rule reads: F12b, for every basis."""
+    """Whatever the basis, ARC scans from the end and reaches the summary line first, which Molpro fills with F12b.
+
+    The summary line ``CCSD(T)-F12/<basis> energy=`` is the first match for the ``vtz``/``vdz`` branch and, for a
+    ``vqz`` or larger basis (or none), for the generic ``CCSD`` / ``energy=`` fallback: the ``CCSD(T)-F12b`` total
+    line, further up the log, is never reached.
+    """
     log = CH4_F12_LOG.replace(" basis=cc-pvtz-f12", basis_line)
     assert _arc_takes(log) == CH4_F12B != CH4_F12A
     assert _taken("ccsd(t)-f12", decks=[CCSD_DECK])[0] == "ccsd(t)-f12b"
+
+
+@pytest.mark.parametrize("basis_line", [" basis=cc-pvtz-f12", " basis=cc-pvqz-f12"])
+def test_arcs_rule_takes_the_summary_line_and_not_the_f12b_total_line(basis_line):
+    """The F12b total line is further up the log than the summary line: with the summary line altered, it is what is taken."""
+    log = CH4_F12_LOG.replace(" basis=cc-pvtz-f12", basis_line).replace("energy=    -40.454357142403", "energy=    -1.0")
+    assert _arc_takes(log) == -1.0
 
 
 def test_arcs_rule_reads_the_open_shell_summary_line_too():

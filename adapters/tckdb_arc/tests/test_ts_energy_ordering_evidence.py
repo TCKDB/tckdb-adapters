@@ -36,6 +36,11 @@ from test_arc_1_3_reactions import _adapter
 from tckdb_arc.adapter import TCKDBAdapter, _ts_energy_ordering_validation_evidence
 from tckdb_arc.config import TCKDBConfig
 
+# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
+# thermodynamic_target cannot be decided from it; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 
 CODE = "ts_energy_ordering_evidence_not_sent"

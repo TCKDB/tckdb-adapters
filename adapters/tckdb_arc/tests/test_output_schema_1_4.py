@@ -34,9 +34,9 @@ FIXTURE = Path(__file__).parent / "fixtures" / "arc_1_3_thermo"
 
 @pytest.mark.parametrize("version,at_least_1_3,at_least_1_4", [
     ("1.0", False, False), ("1.2", False, False), ("1.3", True, False), ("1.4", True, True),
-    ("1.10", True, True), ("2.0", True, True), (None, False, False), ("one", False, False), (1.4, False, False),
+    ("1.10", True, True), ("2.0", False, False), ("0.9", False, False), (None, False, False), ("one", False, False), (1.4, False, False),
 ])
-def test_a_version_comparison_is_numeric_and_a_malformed_version_is_the_oldest(version, at_least_1_3, at_least_1_4):
+def test_a_version_comparison_is_numeric_within_major_1_and_a_malformed_version_is_the_oldest(version, at_least_1_3, at_least_1_4):
     doc = {"schema_version": version}
     assert _is_output_schema_1_3_or_later(doc) is at_least_1_3
     assert _is_output_schema_1_4_or_later(doc) is at_least_1_4
@@ -102,27 +102,20 @@ def _sweep(tmp_path, version):
             continue
         body = json.loads(path.read_text())
         if isinstance(body, dict) and "species_entry" in body:
-            payloads[body["species_entry"].get("label") or path.name] = body
+            payloads[path.name.split(".")[0]] = body
     return payloads
 
 
 def test_a_1_4_document_goes_through_the_sweep_and_its_thermo_carries_the_target(tmp_path):
     payloads = _sweep(tmp_path, "1.4")
-    targets = {}
-    for body in payloads.values():
-        thermo = body.get("thermo")
-        if thermo:
-            targets[body["conformers"][0]["key"]] = thermo["thermodynamic_target"]
-    assert targets, "no thermo block was built"
-    kinds = {t["kind"] for t in targets.values()}
-    assert kinds <= {"equilibrium_ensemble", "single_conformer"}
-    # nBuOH: every rotor was rejected, so one conformer is the thermo's target; sBuOH used rotors; NH3 has none
-    by_label = {}
-    for label, body in payloads.items():
-        if body.get("thermo"):
-            by_label[label] = body["thermo"]["thermodynamic_target"]
-    assert any(t["kind"] == "single_conformer" and t["conformer_key"] for t in by_label.values())
-    assert any(t["kind"] == "equilibrium_ensemble" for t in by_label.values())
+    assert sorted(payloads) == ["NH3", "nBuOH", "sBuOH"]
+    target = {label: body["thermo"]["thermodynamic_target"] for label, body in payloads.items()}
+    # sBuOH: Arkane applied rotors; NH3: no rotor, no ring; nBuOH: ARC found four rotors and Arkane used none,
+    # so the thermo is that of the one conformer the upload carries
+    assert target["sBuOH"] == {"kind": "equilibrium_ensemble"}
+    assert target["NH3"] == {"kind": "equilibrium_ensemble"}
+    nbuoh_conformers = [c["key"] for c in payloads["nBuOH"]["conformers"]]
+    assert target["nBuOH"] == {"kind": "single_conformer", "conformer_key": nbuoh_conformers[0]}
 
 
 def test_a_1_3_label_on_the_same_document_gives_a_thermo_without_the_1_4_facts_and_refuses_it(tmp_path):

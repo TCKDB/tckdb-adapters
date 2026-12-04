@@ -34,6 +34,11 @@ from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUpl
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
 from tckdb_schemas.workflows.conformer_upload import ConformerUploadRequest
 
+# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
+# thermodynamic_target cannot be decided from it; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"
 FIXTURES = Path(__file__).parent / "fixtures"
 PLACEHOLDER_CODES = {"monatomic_species_primary_opt_placeholder", "primary_opt_placeholder_no_opt_job",

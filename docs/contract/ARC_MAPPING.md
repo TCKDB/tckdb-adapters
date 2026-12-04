@@ -159,9 +159,10 @@ contract defines the climbing-image flag for NEB.
   energy against the line the declared method names. `mrci` or `mrci-f12` becomes `mrci+q` or `mrci-f12+q` when
   the recorded deck of the sp job (`ess_input_options.sp`) holds the MRCI command and `E_mrci_Davidson=energd`
   (ARC's parser takes the Davidson-corrected value before the plain one). `ccsd(t)-f12` becomes `ccsd(t)-f12b`
-  for every basis: ARC's `parse_e_elect` takes, searching the log from the end, the summary line
-  `CCSD(T)-F12/<basis> energy=` (for a `vtz` or `vdz` basis) or the `CCSD(T)-F12b` total-energy line (for `vqz` and
-  above, and as the fallback), and Molpro fills the summary line with the F12b energy. ARC's own test
+  for every basis: ARC's `parse_e_elect` searches the log from the end and reaches the summary line
+  `CCSD(T)-F12/<basis> energy=` first, through its `vtz`/`vdz` branch or, for a larger basis, through its generic
+  `CCSD` / `energy=` fallback; it never reaches the `CCSD(T)-F12b` total-energy line above it. Molpro fills the
+  summary line with the F12b energy. ARC's own test
   (`parser_test.py`, methylamine) asserts that value, and it is the F12b one on TCKDB's Molpro fixtures. The
   rename is the adapter's knowledge of that parser, which `output.yml` does not state, so it is one of the
   "Exceptions to rules 1 and 3". Any other case, a deck missing for `mrci`, an sp that is not Molpro's, a

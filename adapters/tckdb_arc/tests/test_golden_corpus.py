@@ -28,6 +28,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
 import yaml
 
 from _contract import contract_validate
@@ -51,6 +52,10 @@ from test_adapter import (
     _reaction_record,
 )
 from test_ts_upload import TransitionStateUploadRequest, _compose
+
+# The snapshot is real ARC output of schema 1.1, which states no rotor facts, so a thermodynamic_target
+# cannot be decided from it; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
 
 
 # Keys that identify ARC-internal state and MUST NOT cross the wire.

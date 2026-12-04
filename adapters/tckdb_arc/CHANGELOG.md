@@ -75,7 +75,7 @@ Payload changes:
   `reaction_family_not_listed` with the closest listed names. A listed name no longer carries the source note `ARC-reported family`.
 - Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the recorded deck requests the
   Davidson energy, and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
-  whatever the basis: Molpro fills the summary line `CCSD(T)-F12/<basis> energy=` with it); the thermo and
+  whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which Molpro fills with it); the thermo and
   kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
   source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
   screened-conformer single point as `molpro_method_declared_as_taken`. New code `molpro_method_declared_as_taken`.

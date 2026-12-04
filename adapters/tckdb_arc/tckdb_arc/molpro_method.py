@@ -12,11 +12,11 @@ rename is reported in the sidecar as ``molpro_method_declared_as_taken``:
   parser takes the Davidson-corrected energy before the plain one. The method is declared
   ``mrci+q`` (``mrci-f12+q``) when the job's recorded deck states that request and the MRCI command
   of the level; no deck, or a deck without them, leaves the method as recorded.
-* ``ccsd(t)-f12``: whatever the basis, the parser ends on the F12b energy. Searching the log from the
-  end it takes the summary line ``CCSD(T)-F12/<basis> energy= <E>`` (for a ``vtz`` or ``vdz`` basis; Molpro
-  fills that line with the F12b energy) or the ``CCSD(T)-F12b`` total-energy line (for ``vqz`` and
-  above, and as the generic fallback, which reads the same summary line). The method is declared
-  ``ccsd(t)-f12b`` for every Molpro single point of that method.
+* ``ccsd(t)-f12``: whatever the basis, the parser ends on the F12b energy. It searches the log from the
+  end and reaches the summary line ``CCSD(T)-F12/<basis> energy= <E>`` first: through its ``vtz``/``vdz``
+  branch (which accepts that line) or, for a larger basis, through its generic ``CCSD`` / ``energy=``
+  fallback. Molpro fills the summary line with the F12b energy; the ``CCSD(T)-F12b`` total-energy line above
+  it is never reached. The method is declared ``ccsd(t)-f12b`` for every Molpro single point of that method.
 
 Only a single-point calculation run by Molpro is changed. Another method, or a multireference method
 spelled with a reference stage (``casscf_mrci``), is not touched.

@@ -16,11 +16,17 @@ from _contract import contract_validate
 from test_adapter import _fake_output_doc, _full_record, _reaction_output_doc, _reaction_record
 from test_thermo_enthalpy_declaration import _adapter
 from tckdb_arc.adapter import _build_thermo_block
-from tckdb_arc.thermo_target import decide_thermo_target
+from tckdb_arc.thermo_target import decide_thermo_target as _decide_for_schema
 from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUploadRequest
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
 
 KEY = "c0"
+
+
+def decide_thermo_target(record, *, conformer_key):
+    """The decision for a record of an output 1.4 document (every fact is read)."""
+    return _decide_for_schema(record, conformer_key=conformer_key, schema_1_3=True, schema_1_4=True)
+
 ENSEMBLE = {"kind": "equilibrium_ensemble"}
 SINGLE = {"kind": "single_conformer", "conformer_key": KEY}
 CODE = "thermo_target_not_decidable"
@@ -348,3 +354,36 @@ def test_one_undecidable_participant_fails_the_bundle_and_names_it(tmp_path):
         _submit_reaction(tmp_path, doc)
     assert str(caught.value) == _message(victim["label"], NO_INTERNAL_ROTORS)
     assert not list(tmp_path.rglob("*.json"))
+
+
+# ---------------------------------------------------------------------------
+# an older document's thermo is refused even when the record carries the 1.4 keys (no stand-in here)
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("version", ["1.2", "1.3"])
+def test_the_species_route_does_not_read_the_1_4_keys_of_an_older_document(tmp_path, version):
+    """``is_cyclic`` and ``internal_rotors`` on a 1.2 or 1.3 record are not a statement of that document."""
+    doc = _fake_output_doc()
+    doc["schema_version"] = version
+    with pytest.raises(ValueError) as caught:
+        with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+            _adapter(tmp_path).submit_computed_species_from_output(
+                output_doc=doc, species_record=_record())
+    assert str(caught.value) == _message("ethanol", NO_INTERNAL_ROTORS)
+    assert not list(tmp_path.rglob("*.json"))
+
+
+@pytest.mark.parametrize("version", ["1.2", "1.3"])
+def test_the_reaction_bundle_does_not_read_the_1_4_keys_of_an_older_document(tmp_path, version):
+    doc = _reaction_doc()
+    doc["schema_version"] = version
+    first = next(sp for sp in doc["species"] if sp.get("thermo"))
+    with pytest.raises(ValueError) as caught:
+        _submit_reaction(tmp_path, doc)
+    assert str(caught.value) == _message(first["label"], NO_INTERNAL_ROTORS)
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_the_schema_flags_have_no_default():
+    with pytest.raises(TypeError):
+        _decide_for_schema(_species(internal_rotors=_rotors(0)), conformer_key=KEY)

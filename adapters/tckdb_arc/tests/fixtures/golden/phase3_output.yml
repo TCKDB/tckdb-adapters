@@ -1,4 +1,4 @@
-schema_version: '1.4'
+schema_version: '1.1'
 project: phase3_golden
 arc_version: 1.1.0
 arc_git_commit: e5f3d22f
@@ -16,8 +16,6 @@ species:
     charge: 0
     multiplicity: 1
     is_ts: false
-    is_cyclic: false
-    internal_rotors: {searched: true, identified: 0, succeeded: 0, failed: 0, not_run: 0}
     converged: true
     xyz: |-
       H 0.00000000 0.00000000 0.00000000

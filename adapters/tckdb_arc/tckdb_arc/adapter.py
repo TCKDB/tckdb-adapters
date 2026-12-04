@@ -1600,17 +1600,21 @@ class TCKDBAdapter(TCKDBUploaderBase):
                             species_record, program=calc["software_release"]["name"], calc_type=calc_type,
                             ess_job_key=job_key, job_input_options=decks).notes,
                         f"screened conformer {conformer_index}")
-                # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it.
+                # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it, from the
+                # method the calculation actually carries (the rule is run on the method the calculation was
+                # built from, and a rename is noted only when the calculation holds its result).
                 if alt_additional:
+                    sent = alt_additional[0]["level_of_theory"]["method"]
                     taken = molpro_method_taken(
                         method=sp_level["method"], program=alt_additional[0]["software_release"]["name"],
                         calc_type="sp", decks=_level_qualifiers.job_decks(
                             species_record, calc_type="sp", ess_job_key="conf_sp", job_input_options=sp_decks))
-                    if taken is not None:
+                    if taken is not None and taken[0] == sent:
                         _note_level_qualifiers(
                             output_doc, species_record, "sp",
                             [_level_qualifiers.QualifierNote(
-                                _W_MOLPRO_METHOD_DECLARED_AS_TAKEN, f"{sp_level['method']} -> {taken[0]}; {taken[1]}")],
+                                _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
+                                f"{str(sp_level['method']).strip().lower()} -> {sent}; {taken[1]}")],
                             f"screened conformer {conformer_index}")
         omitted = len(candidates) - len(blocks)
         if no_isotopes:

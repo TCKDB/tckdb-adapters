@@ -30,6 +30,11 @@ from tckdb_arc.config import TCKDBConfig
 
 from test_adapter import _StubClient, _StubResponse, _reaction_output_doc, _reaction_record
 
+# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
+# thermodynamic_target cannot be decided from it; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 H2 = "2\n\nH 0.0 0.0 0.0\nH 0.0 0.0 0.74"
 
 

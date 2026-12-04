@@ -20,7 +20,11 @@ def _is_output_schema_1_0(output_doc: Mapping[str, Any]) -> bool:
 
 
 def _output_schema_at_least(output_doc: Mapping[str, Any], minimum: tuple[int, int]) -> bool:
-    """Whether the document's ``schema_version`` is ``minimum`` or later (a missing or malformed one is not)."""
+    """Whether the document's ``schema_version`` is ``minimum`` or later within major version 1.
+
+    A missing or malformed version is not, and neither is a later major version: the keys read from a
+    document are those of the 1.x contract, and the sweep refuses another major version anyway.
+    """
     version = output_doc.get("schema_version") if isinstance(output_doc, Mapping) else None
     if not isinstance(version, str):
         return False
@@ -28,7 +32,7 @@ def _output_schema_at_least(output_doc: Mapping[str, Any], minimum: tuple[int, i
         major, minor = (int(part) for part in version.split(".")[:2])
     except ValueError:
         return False
-    return (major, minor) >= minimum
+    return major == 1 and (major, minor) >= minimum
 
 
 def _is_output_schema_1_3_or_later(output_doc: Mapping[str, Any]) -> bool:

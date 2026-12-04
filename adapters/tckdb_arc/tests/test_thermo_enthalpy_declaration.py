@@ -41,6 +41,11 @@ from test_adapter import (
     _reaction_record,
 )
 
+# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
+# thermodynamic_target cannot be decided from it; see the conftest fixture.
+pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
+
+
 FIXTURES = Path(__file__).parent / "fixtures"
 TARGETS = (("ThermoInBundle", ThermoInBundle), ("BundleThermoIn", BundleThermoIn))
 NASA = {
