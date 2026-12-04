@@ -1,4 +1,8 @@
-"""Every kinetics payload states ``direction`` and, where its line does, the kinetics-level ``reversible``."""
+"""Every kinetics payload states ``direction`` and, where its line does, the kinetics-level ``reversible``.
+
+The reaction block carries no ``reversible``: TCKDB refuses it there, and a reaction is the same stored reaction
+whichever way it is written.
+"""
 
 import copy
 import json
@@ -12,7 +16,7 @@ from tckdb_chemkin.payloads import ImportConfig, build_all_payloads
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-#: The two keys this change adds to a kinetics payload.
+#: The two keys this change adds to a kinetics payload (``reversible`` only where the line states it).
 ADDED_KEYS = ("direction", "reversible")
 
 
@@ -48,7 +52,7 @@ def test_the_arrow_gives_direction_and_reversible(arrow, reversible):
     payload = _one(f"H + O2 {arrow} O + OH  2.0E+14 0.0 16800.0")
     assert payload["direction"] == "forward"
     assert payload["reversible"] is reversible
-    assert payload["reaction"]["reversible"] is reversible
+    assert "reversible" not in payload["reaction"]
 
 
 # --- every form -------------------------------------------------------------
@@ -74,7 +78,7 @@ def test_each_form_carries_the_direction_and_reversibility_of_its_line(direction
     for payload, (kind, reversible) in zip(kinetics, EXPECTED):
         assert payload["direction"] == "forward", kind
         assert payload["reversible"] is reversible, kind
-        assert payload["reaction"]["reversible"] is reversible, kind
+        assert "reversible" not in payload["reaction"], kind
 
 
 def test_a_direct_line_and_a_fall_off_line_of_one_reaction_stay_two_records(directions):
@@ -109,7 +113,7 @@ def test_an_explicit_reverse_rate_is_dropped_with_a_warning_as_before(directions
     ]
     payload = directions.kinetics[10]
     assert payload["a"] == pytest.approx(2.2e22)
-    assert payload["reaction"]["reversible"] is True
+    assert "reversible" not in payload["reaction"]
     assert len(directions.kinetics) == 11
 
 
@@ -132,7 +136,7 @@ def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_
     assert payload["model_kind"] == "multi_arrhenius"
     assert payload["direction"] == "forward"
     assert "reversible" not in payload
-    assert payload["reaction"]["reversible"] is True
+    assert "reversible" not in payload["reaction"]
     assert len([w for w in built.warnings if "REV/" in w]) == 1
 
 
@@ -140,18 +144,40 @@ def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_
 
 
 @pytest.mark.parametrize("name", ["directions.inp", "mini.inp", "units_kcal.inp"])
-def test_payloads_differ_from_the_recorded_ones_only_by_the_added_keys(name):
-    """The golden holds the payloads built before the keys were added."""
+def test_payloads_differ_from_the_0_7_22_ones_only_by_the_intended_keys(name):
+    """``kinetics_payloads_golden.json`` holds the payloads tckdb-chemkin 0.7.22 built from these files.
+
+    A payload differs from its 0.7.22 one in exactly four ways, and in nothing else:
+
+    * ``direction: "forward"`` is added to every record;
+    * the kinetics-level ``reversible`` is added, except to a line with its own ``REV/`` rate;
+    * ``reaction.reversible`` is removed (TCKDB refuses it);
+    * ``a_units`` is added to a Chebyshev record, and to no other record.
+    """
     golden = json.loads(_read("kinetics_payloads_golden.json"))[name]
     built = _build(name)
     assert built.kinetics
     assert built.kinetics_where == golden["kinetics_where"]
     assert built.warnings == golden["warnings"]
     assert len(built.kinetics) == len(golden["kinetics"])
+    without_reversible = [p for p in built.kinetics if "reversible" not in p]
+    assert len(without_reversible) == len([w for w in built.warnings if "REV/" in w])
     for payload, before in zip(built.kinetics, golden["kinetics"]):
-        assert not set(ADDED_KEYS) & before.keys()
-        stripped = copy.deepcopy(payload)
-        for key in ADDED_KEYS:
-            stripped.pop(key, None)
-        assert stripped == before
-        assert set(payload) - set(before) <= set(ADDED_KEYS)
+        assert {"direction", "reversible"}.isdisjoint(before)
+        assert "reversible" in before["reaction"]
+        expected_added = {"direction"}
+        if "reversible" in payload:
+            expected_added.add("reversible")
+            assert payload["reversible"] is before["reaction"]["reversible"]
+        if payload["model_kind"] == "chebyshev":
+            expected_added.add("a_units")
+            assert "a_units" not in before
+            assert payload["a_units"] == "cm3_mol_s"
+        assert set(payload) - set(before) == expected_added
+        assert set(before) - set(payload) == set()
+        assert payload["reaction"] == {k: v for k, v in before["reaction"].items() if k != "reversible"}
+        rest = copy.deepcopy(payload)
+        for key in expected_added:
+            rest.pop(key)
+        rest["reaction"] = before["reaction"]
+        assert rest == before
