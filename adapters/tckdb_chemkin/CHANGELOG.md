@@ -6,22 +6,48 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 ## 0.7.23
 
 Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
-`tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`). Package code is unchanged.
+`tckdb-client>=0.238,<0.239` (was `>=0.211,<0.212`).
 
-Payload change: every kinetics record now carries `direction: forward` and the kinetics-level
-`reversible` (`true` for `<=>` and `=`, `false` for `=>`). Nothing else in a record changes: rate
-parameters, units, species and the reaction's own `reversible` are as before.
+Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in
+every record; a thermo payload of a gas card does not.
 
-Idempotency keys do not change: a reaction key is built from the participants, the reaction's
-`reversible` and the model kind, not from the request body. Re-importing a mechanism that an earlier
-version uploaded therefore sends the same key with a different body, which TCKDB answers with
-`409 idempotency_conflict` while it still holds the earlier receipt.
-
+- `reaction.reversible` is no longer sent. TCKDB refuses it in the reaction block of `/uploads/kinetics`
+  (422, an unknown field): a reaction is one reaction whichever way it is written.
+- Every kinetics record states `direction: "forward"` (a CHEMKIN line gives the rate of the reaction as
+  written) and the kinetics-level `reversible`: `true` for `<=>` and `=`, `false` for `=>`, for every form of
+  the rate (plain, third body, fall-off, PLOG, Chebyshev, DUPLICATE group). A direct line and a `(+M)` line
+  of one reaction stay two records.
+- A line with a `REV/` reverse rate sends `direction: "forward"` and no `reversible`, because its reverse
+  rate is stated and does not follow from equilibrium. The `REV/` rate is still dropped, with the same
+  warning. TCKDB's CHEMKIN export writes `<=>` for a record that states no `reversible` and lists a
+  `kinetics_reversible` gap for it.
+- A Chebyshev record states `a_units`, from the `REACTIONS` line (default `MOLES`): the fit has no unit
+  field of its own, and TCKDB reads its coefficients in the record's `a_units`. Every other form already
+  stated its units (`a_units`, `arrhenius_entries[].a_units`, `plog_entries[].a_units`,
+  `falloff.low_a_units`). On the RMG formic acid model (3002 reactions, 2986 kinetics records) 1674 records,
+  all Chebyshev, had no unit; none has one missing now. TCKDB's export listed one `kinetics_units_assumed`
+  gap for each of those 1674.
+- A thermo card whose phase is liquid, solid, a letter other than `G`, `L` and `S`, or blank is not sent, and
+  the import reports it as a warning (`Thermo of species 'X' not sent: ...`). TCKDB requires
+  `thermodynamic_target` on every thermo block and accepts `declared_by: chemkin_format` only for a gas-phase
+  NASA-7 record; 0.7.22 sent such a card without a target, which TCKDB refuses (422
+  `thermo_target_required`). Every block that is sent carries
+  `{"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}`, a card from a separate `--thermo`
+  file included. `build_thermo_payload` raises `ValueError` for a card that is not gas phase.
 - A reaction line whose arrow is `<=` is refused, naming the line. CHEMKIN's arrows are `=`, `<=>` and
   `=>`; 0.7.22 read `<=` as one-way with the left side as reactants.
-- A line with a `REV/` reverse rate sends `direction: forward` and no kinetics-level `reversible`. The
-  `REV/` rate is still dropped with the same warning.
-- Requires tckdb-schemas and tckdb-client releases whose kinetics request has `reversible`.
+- The README states what TCKDB does with an imported mechanism: it has no calculations, is reference tier
+  and cannot be approved, and TCKDB's default (approved-only) CHEMKIN export of it answers 422
+  `export_no_species_entry`, naming `min_review_status`, not an empty file.
+
+Idempotency keys: a kinetics key is built from the participants, the record's own `reversible` (`true`,
+`false`, or null when the line states none) and the model kind; 0.7.22 read the reaction's `reversible`,
+which is no longer sent. For a line without `REV/` the key is the one 0.7.22 built, because the reaction's
+flag equalled the arrow. Re-importing a mechanism that 0.7.22 uploaded therefore sends the same key with a
+different body for each of those records, which TCKDB answers with `409 idempotency_conflict` while it still
+holds the earlier receipt. A record of a line with a `REV/` rate has a new key (its `reversible` is null),
+and the ordinal of a record counts only the records that share its `reversible`. A thermo key does not
+change, and a thermo card that is no longer sent has none.
 
 ## 0.7.22
 
