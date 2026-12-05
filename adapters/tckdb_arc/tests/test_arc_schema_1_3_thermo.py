@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from tckdb_arc import adapter as adapter_module
-from tckdb_arc.thermo_target import STRUCTURE_NOTE
+from tckdb_arc.thermo_target import PRE_1_3_SENTENCE
 from tckdb_arc.adapter import (
     _build_kinetics_block,
     _build_slim_torsions,
@@ -873,16 +873,17 @@ def test_the_dipole_moment_and_polarizability_have_no_home_on_these_routes(tmp_p
 def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route):
     newer = build(tmp_path, route, _doc("1.3"), "sBuOH")
     older = build(tmp_path, route, _doc("1.2"), "sBuOH")
-    # Only the target differs: 1.3 states torsion treatments (sBuOH's rotors were used, so TCKDB's rule gives
-    # the ensemble from the producer's facts) and 1.2 states none (the structure's rotors give one conformer).
-    # (and the one sentence of the note that says the structure decided it)
-    without_target = lambda thermo: thermo and {  # noqa: E731
-        k: v for k, v in thermo.items()
-        if k != "thermodynamic_target" and not (k == "note" and v == STRUCTURE_NOTE)}
-    assert without_target(newer.thermo) == without_target(older.thermo)
+    # sBuOH's rotors were used, so TCKDB's rule gives the ensemble from the producer's facts under both: 1.3
+    # states the treatments, and a 1.2 document's label is read as use. The only difference is the one
+    # closing sentence of the 1.2 note that says the label was read.
+    without_reading = lambda thermo: thermo and {  # noqa: E731
+        k: v for k, v in thermo.items() if not (k == "note" and v == PRE_1_3_SENTENCE)}
+    assert without_reading(newer.thermo) == without_reading(older.thermo)
     if route != "conformer":  # the conformer route carries no target
-        assert newer.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}
-        assert older.thermo["thermodynamic_target"]["kind"] == "single_conformer"
+        assert newer.thermo["thermodynamic_target"] == older.thermo["thermodynamic_target"] == {
+            "kind": "equilibrium_ensemble"}
+        assert older.thermo["note"] == PRE_1_3_SENTENCE
+        assert "note" not in newer.thermo
     assert [w["code"] for w in newer.warnings if w["code"].startswith(("enthalpy", "thermo"))] == \
         [w["code"] for w in older.warnings if w["code"].startswith(("enthalpy", "thermo"))]
 

@@ -248,7 +248,7 @@ version bump changes its request body (not its idempotency keys).
   `adapters/tckdb_arc/tckdb_arc/thermo_target.py` calls `tckdb_schemas.chemistry.thermo_target_from_structure`
   with the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`: the rotors
   used are the largest of the `statmech.torsions[].treatment` entries in `ROTOR_TREATMENTS`, `arkane_rotors_applied`
-  and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (output 1.3 on); the scans are
+  and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (output 1.3 on; before 1.3 only the torsion treatment label, read as use, marked in the sidecar and in the thermo `note`); the scans are
   `internal_rotors.succeeded + failed`; the delocalised scans are the per-entry `delocalised` marks of
   `statmech.torsions` and `rejected_torsions` (output 1.4). When rotors were scanned and nothing states whether
   Arkane used them, no rotor use is passed (0 would be a fact the source does not state). Do not add a branch of

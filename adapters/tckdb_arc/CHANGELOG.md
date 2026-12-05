@@ -68,8 +68,10 @@ Payload changes:
   the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`:
   `rotors_used` is the largest of the `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS`,
   `statmech.arkane_rotors_applied`, and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (read from 1.3
-  only: before 1.3 a torsion's `treatment` is a label ARC puts on every rotor whose scan succeeded, not the treatment
-  Arkane applied; a torsion's `treatment` is null when Arkane used a multi-dimensional rotor, so the two Arkane keys
+  on; a document before 1.3 states no Arkane keys, and its torsion `treatment` is a label ARC puts on every rotor whose
+  scan succeeded, not only those Arkane applied, which is read as use all the same (the owner's decision, and how
+  TCKDB's own script reads it), recorded in the sidecar's `rotor_facts_note` and by one closing sentence of the thermo
+  `note`, so the payload hash of such a thermo block changes; a 1.3 or later torsion's `treatment` is null when Arkane used a multi-dimensional rotor, so the two Arkane keys
   state that use); `rotor_scans` is the scans that ran, `internal_rotors.succeeded + failed` (a `not_run` rotor was
   never scanned); `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark is
   true, read from `statmech.torsions` and `rejected_torsions` (output 1.4, ARC PR 1059: the rotors whose pivot bond

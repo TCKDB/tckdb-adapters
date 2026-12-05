@@ -14,7 +14,7 @@ function TCKDB's server and its own ARC builder run, and gives it two things ARC
   ``equilibrium_ensemble``; otherwise a rotor scan on a bond that is not delocalised gives
   ``single_conformer``; otherwise the structure decides.
 
-What is passed, and from which keys (from output 1.3 on for the ``statmech`` keys, 1.4 for the others):
+What is passed, and from which keys (from output 1.3 on for the Arkane keys, 1.4 for the others):
 
 ``rotors_used``
     What the statistical mechanics used, the largest of: the ``statmech.torsions`` entries whose
@@ -27,9 +27,11 @@ What is passed, and from which keys (from output 1.3 on for the ``statmech`` key
     torsion) it is 0 as well. When rotors were scanned and nothing states whether Arkane used them, 0 is
     not passed as a fact: no facts are passed and the structure decides. A rotor treatment beside
     ``arkane_rotors_applied`` 0 or ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0
-    beside ``rrho``, is a contradiction and is refused. Before 1.3 a torsion's ``treatment`` is a label ARC
-    puts on every rotor whose scan succeeded (not the treatment Arkane applied) and the Arkane keys do
-    not exist, so none of the three is read.
+    beside ``rrho``, is a contradiction and is refused. Before 1.3 the Arkane keys do not
+    exist and a torsion's ``treatment`` is a label ARC puts on every rotor whose scan succeeded, not
+    only those Arkane applied. It is read as use all the same (as TCKDB's own script reads it), which
+    is an interpretation: the sidecar's ``rotor_facts_note`` and one closing sentence of the thermo
+    ``note`` say so.
 ``rotor_scans``
     The scans that ran: ``internal_rotors.succeeded + failed`` (``not_run`` rotors were never scanned).
     ``succeeded``, ``failed`` and ``not_run`` are null together when ARC ran no scans (the rotors counted
@@ -94,6 +96,8 @@ class ThermoTargetDecision:
     source: str | None = None
     reason: str | None = None
     refusal: str | None = None
+    # the used rotors come from a pre-1.3 torsion label, an interpretation the payload says so
+    pre_1_3_label_read: bool = False
 
 
 def _count(value: Any) -> int | None:
@@ -104,6 +108,13 @@ def _count(value: Any) -> int | None:
 
 
 _ROTOR_ARKANE_TREATMENTS = frozenset({"rrho_1d", "rrho_nd", "rrho_1d_nd"})
+
+PRE_1_3_NOTE = (
+    "the pre-1.3 torsion treatment label was read as Arkane having used the rotor: ARC wrote that label on "
+    "every successful rotor, not only those Arkane applied")
+PRE_1_3_SENTENCE = (
+    "thermodynamic_target read the pre-1.3 torsion treatment label as Arkane having used the rotor, which ARC "
+    "wrote on every successful rotor, not only those Arkane applied.")
 
 STRUCTURE_NOTE = (
     "thermodynamic_target was decided by TCKDB's thermo_target_from_structure from the species' SMILES, "
@@ -131,7 +142,7 @@ def decide_thermo_target(
     rotors = rotors if isinstance(rotors, Mapping) else {}
     statmech = species_record.get("statmech")
     statmech = statmech if isinstance(statmech, Mapping) else {}
-    torsions = statmech.get("torsions") if schema_1_3 else None
+    torsions = statmech.get("torsions")
     listed = [t if isinstance(t, Mapping) else {} for t in torsions] if isinstance(torsions, list) else None
     treatments = None if listed is None else [t.get("treatment") for t in listed]
     applied = _count(statmech.get("arkane_rotors_applied")) if schema_1_3 else None
@@ -263,6 +274,9 @@ def decide_thermo_target(
         passed = RotorFacts(rotors_used=used, rotor_scans=used, delocalised_scans=0)
         why_none = (why_none + "; " if why_none else "") + (
             "the used rotors output.yml states are passed alone, as scans of their own")
+    pre_1_3 = not schema_1_3 and used > 0
+    if pre_1_3:
+        why_none = (why_none + "; " if why_none else "") + PRE_1_3_NOTE
     facts["rotor_facts"] = (
         None if passed is None else
         {"rotors_used": passed.rotors_used, "rotor_scans": passed.rotor_scans,
@@ -277,6 +291,7 @@ def decide_thermo_target(
     target = thermodynamic_target(decided.kind, conformer_key=None if ensemble else conformer_key)
     return ThermoTargetDecision(
         label=label, facts=facts, target=target, branch=decided.branch, source=decided.source,
+        pre_1_3_label_read=pre_1_3,
         reason=(f"TCKDB's thermo_target_from_structure gave {decided.kind} ({decided.branch}), decided by "
                 f"{decided.source}"))
 
@@ -307,9 +322,10 @@ def attach_thermo_target(
                 {"action": "species_not_uploaded", "label": decision.label, **decision.facts}))
         raise ValueError(message)
     thermo_block["thermodynamic_target"] = dict(decision.target)
-    if decision.source == "structure":
+    for closing in ((STRUCTURE_NOTE,) if decision.source == "structure" else ()) + (
+            (PRE_1_3_SENTENCE,) if decision.pre_1_3_label_read else ()):
         existing = thermo_block.get("note")
-        thermo_block["note"] = f"{existing}; {STRUCTURE_NOTE}" if existing else STRUCTURE_NOTE
+        thermo_block["note"] = f"{existing}; {closing}" if existing else closing
     if warnings is not None:
         context: dict[str, Any] = {
             "action": "thermo_target_declared", "label": decision.label,

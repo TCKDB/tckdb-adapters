@@ -119,16 +119,63 @@ def test_the_reason_names_the_function_the_kind_the_branch_and_the_source():
 # what is read from which version
 # ---------------------------------------------------------------------------
 
-def test_a_1_0_document_is_decided_from_the_structure_and_its_torsion_labels_are_not_read():
+PRE_1_3_NOTE = (
+    "the pre-1.3 torsion treatment label was read as Arkane having used the rotor: ARC wrote that label on "
+    "every successful rotor, not only those Arkane applied")
+PRE_1_3_SENTENCE = (
+    "thermodynamic_target read the pre-1.3 torsion treatment label as Arkane having used the rotor, which ARC "
+    "wrote on every successful rotor, not only those Arkane applied.")
+
+
+def test_a_1_0_documents_torsion_labels_are_read_as_used_and_the_reading_is_recorded():
     record, schema = real("butane_1_0")
     assert schema == "1.0"
     assert [t["treatment"] for t in record["statmech"]["torsions"]] == ["hindered_rotor"] * 3
     decision = decide(record, schema="1.0")
-    assert decision.target == SINGLE
-    assert (decision.branch, decision.source) == (UNUSED, "structure")
-    assert decision.facts["rotor_facts"] is None
-    assert decision.facts["statmech.torsions.treatment"] is None
-    assert decision.facts["rotor_facts_note"] == "output.yml is older than 1.4 and states no internal_rotors"
+    assert decision.target == ENSEMBLE
+    assert (decision.branch, decision.source) == (USED, "producer_facts")
+    assert decision.facts["rotors_used"] == 3
+    assert decision.facts["rotor_facts"] == {"rotors_used": 3, "rotor_scans": 3, "delocalised_scans": 0}
+    assert decision.facts["statmech.torsions.treatment"] == ["hindered_rotor"] * 3
+    assert decision.facts["statmech.arkane_rotors_applied"] is None
+    assert decision.facts["rotor_facts_note"] == (
+        "output.yml is older than 1.4 and states no internal_rotors; "
+        "the used rotors output.yml states are passed alone, as scans of their own; " + PRE_1_3_NOTE)
+
+
+def test_a_1_0_document_matches_a_direct_call_of_tckdbs_function():
+    record, _ = real("butane_1_0")
+    direct = thermo_target_from_structure(record["smiles"], rotor_facts=RotorFacts(3, 3, 0))
+    decision = decide(record, schema="1.0")
+    assert (decision.target["kind"], decision.branch, decision.source) == (direct.kind, direct.branch, direct.source)
+
+
+def test_the_pre_1_3_reading_is_marked_in_the_thermo_note_and_a_1_3_reading_is_not():
+    block = {}
+    attach_thermo_target(block, decide(real("butane_1_0")[0], schema="1.0"), warnings=[], warning_field="thermo")
+    assert block["note"] == PRE_1_3_SENTENCE
+    assert PRE_1_3_SENTENCE.isascii()
+    block = {}
+    attach_thermo_target(block, decide(real("butane_used")[0], schema="1.3"), warnings=[], warning_field="thermo")
+    assert "note" not in block
+
+
+def test_a_pre_1_3_torsion_outside_the_treatment_set_is_not_a_used_rotor():
+    record, _ = real("butane_1_0")
+    for torsion in record["statmech"]["torsions"]:
+        torsion["treatment"] = "rigid_top"
+    decision = decide(record, schema="1.0")
+    assert decision.facts["rotors_used"] == 0
+    assert (decision.target, decision.source) == (SINGLE, "structure")
+    assert PRE_1_3_NOTE not in (decision.facts["rotor_facts_note"] or "")
+
+
+def test_a_pre_1_3_document_without_torsions_is_decided_from_the_structure_with_no_reading_recorded():
+    record, _ = real("methane")
+    del record["internal_rotors"], record["statmech"]
+    decision = decide(record, schema="1.0")
+    assert (decision.target, decision.source) == (ENSEMBLE, "structure")
+    assert PRE_1_3_NOTE not in decision.facts["rotor_facts_note"]
 
 
 def test_a_1_3_document_reads_the_treatments_and_passes_the_used_rotors_alone():
@@ -143,12 +190,15 @@ def test_a_1_3_document_reads_the_treatments_and_passes_the_used_rotors_alone():
         "the used rotors output.yml states are passed alone, as scans of their own")
 
 
-def test_the_same_treatments_in_a_1_2_document_are_not_read():
+def test_the_same_treatments_in_a_1_2_document_are_read_the_same_way():
     record, _ = real("butane_used")
     decision = decide(record, schema="1.0")  # neither 1.3 nor 1.4: a 1.2 document reads the same
-    assert decision.target == SINGLE
-    assert (decision.branch, decision.source) == (UNUSED, "structure")
-    assert decision.facts["statmech.torsions.treatment"] is None
+    assert decision.target == ENSEMBLE
+    assert (decision.branch, decision.source) == (USED, "producer_facts")
+    assert decision.facts["statmech.torsions.treatment"] == ["hindered_rotor"] * 3
+    assert decision.facts["statmech.arkane_rotors_applied"] is None  # the Arkane keys are read from 1.3 on only
+    assert decision.facts["statmech.arkane_treatment"] is None
+    assert decision.facts["rotor_facts_note"].endswith(PRE_1_3_NOTE)
 
 
 NOT_COUNTABLE = (

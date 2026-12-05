@@ -84,14 +84,14 @@ def test_a_1_3_document_whose_torsion_treatment_says_a_rotor_was_used_is_decided
 
 
 @pytest.mark.parametrize("treatment", ["hindered_rotor", "free_rotor"])
-def test_a_1_2_documents_torsion_labels_are_not_read_and_the_structure_decides(treatment):
-    # before 1.3 ``treatment`` is ARC's label on every rotor whose scan succeeded, not Arkane's treatment
+def test_a_1_2_documents_torsion_labels_are_read_as_used(treatment):
+    # before 1.3 ``treatment`` is ARC's label on every rotor whose scan succeeded; it is read as Arkane's use
     record = {"label": "X", "smiles": "CC", "statmech": {"torsions": [{"treatment": treatment}, {"treatment": treatment}]}}
     decision = _decide(record, schema_1_3=False, schema_1_4=False)
-    assert decision.target == {"kind": "single_conformer", "conformer_key": "c0"}
-    assert (decision.branch, decision.source) == ("rotors, none used by the statmech", "structure")
-    assert decision.facts["statmech.torsions.treatment"] is None
-    assert decision.facts["rotor_facts"] is None
+    assert decision.target == {"kind": "equilibrium_ensemble"}
+    assert (decision.branch, decision.source) == ("rotor scan used by the statmech", "producer_facts")
+    assert decision.facts["statmech.torsions.treatment"] == [treatment, treatment]
+    assert decision.facts["rotor_facts"] == {"rotors_used": 2, "rotor_scans": 2, "delocalised_scans": 0}
 
 
 def _project(tmp_path, version):

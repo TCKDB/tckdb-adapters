@@ -420,6 +420,8 @@ from tckdb_arc.molpro_method import (  # noqa: F401
 from tckdb_arc.thermo_target import (  # noqa: F401
     _count,
     _ROTOR_ARKANE_TREATMENTS,
+    PRE_1_3_NOTE,
+    PRE_1_3_SENTENCE,
     STRUCTURE_NOTE,
     _W_THERMO_TARGET_DECLARED,
     _W_THERMO_TARGET_NOT_DECIDABLE,
