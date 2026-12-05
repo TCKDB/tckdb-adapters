@@ -109,12 +109,15 @@ def test_under_adaptive_levels_a_pre_1_3_record_gets_none():
     assert _bac_frequency_level(marked, {"label": "x"}) is None
 
 
-def test_a_pre_1_3_document_sends_none_without_a_composite_key(tmp_path):
+def test_a_pre_1_3_document_sends_none_without_a_composite_key(tmp_path, pre_1_4_thermo_target):
+    # the stand-in supplies the target a 1.2 document cannot state (no torsion treatment is read before 1.3)
     doc = _doc("1.2")
     for record in (*doc["species"], *doc["transition_states"]):
         record.pop("levels", None)
     built = build(tmp_path, "computed_species", doc, "sBuOH")
-    assert "frequency_level_of_theory" not in _schemes(built)["bac_petersson"]
+    scheme = _schemes(built)["bac_petersson"]
+    assert "frequency_level_of_theory" not in scheme
+    assert scheme["level_of_theory"]["method"] == "cbs-qb3"
 
 
 def test_the_ts_blocks_atom_energy_scheme_carries_none(tmp_path):

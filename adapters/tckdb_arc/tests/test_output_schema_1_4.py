@@ -3,8 +3,9 @@
 1.4 adds, per species, ``is_cyclic`` and ``internal_rotors``. A 1.4 document is accepted by the
 sweep, gets every 1.3 reading (a 1.4 document states what a 1.3 one does), and its thermo carries
 the ``thermodynamic_target`` decided from the two new keys. An earlier document states neither key,
-so they are not read from one; its target is decided only where a stated torsion treatment says a
-rotor was used.
+so they are not read from one. Its target is decided only from a 1.3 document's Arkane facts
+(``arkane_rotors_applied``, ``arkane_treatment``, a torsion ``treatment``); before 1.3 a torsion's
+``treatment`` is a label ARC puts on every rotor whose scan succeeded, so it is not read.
 """
 
 import copy
@@ -72,13 +73,26 @@ def test_the_arkane_facts_are_read_from_a_1_3_document_only():
 
 
 def test_a_1_3_document_whose_torsion_treatment_says_a_rotor_was_used_is_still_decided():
-    record = {"label": "X", "statmech": {"torsions": [{"treatment": "hindered_rotor"}], "arkane_rotors_applied": 1}}
+    record = {"label": "X", "statmech": {"torsions": [{"treatment": "hindered_rotor"}]}}
     decision = _decide(record, schema_1_3=True, schema_1_4=False)
-    assert decision.target == {"kind": "equilibrium_ensemble"} and decision.branch == "rotor_used"
-    # the treatment on a torsion is read from any version
-    older = _decide({"label": "X", "statmech": {"torsions": [{"treatment": "free_rotor"}]}},
-                    schema_1_3=False, schema_1_4=False)
-    assert older.branch == "rotor_used"
+    assert decision.target == {"kind": "equilibrium_ensemble"}
+    assert decision.branch == "rotor_used"
+    assert decision.reason == "a statmech.torsions entry has a hindered_rotor or free_rotor treatment"
+    free = _decide({"label": "X", "statmech": {"torsions": [{"treatment": "free_rotor"}]}},
+                   schema_1_3=True, schema_1_4=False)
+    assert free.target == {"kind": "equilibrium_ensemble"} and free.branch == "rotor_used"
+
+
+@pytest.mark.parametrize("treatment", ["hindered_rotor", "free_rotor"])
+def test_a_1_2_document_whose_torsions_say_a_rotor_was_used_is_refused(treatment):
+    # before 1.3 ``treatment`` is ARC's label on every rotor whose scan succeeded, not Arkane's treatment
+    record = {"label": "X", "statmech": {"torsions": [{"treatment": treatment}, {"treatment": treatment}]}}
+    decision = _decide(record, schema_1_3=False, schema_1_4=False)
+    assert decision.target is None and decision.branch is None
+    assert decision.facts["statmech.torsions.treatment"] is None
+    assert decision.refusal == (
+        "output.yml states no internal_rotors (a species record of schema 1.4 or later has it), and no "
+        "statmech.torsions treatment or statmech.arkane_rotors_applied (schema 1.3 or later) says a rotor was used")
 
 
 def _project(tmp_path, version):

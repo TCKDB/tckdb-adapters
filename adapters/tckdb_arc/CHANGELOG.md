@@ -47,7 +47,11 @@ of tracked releases.
 ## 0.15.26
 
 Tracks TCKDB a2faef4 (tckdb-schemas 0.197.0, tckdb-client 0.241.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
-Every payload below changes, so each has a new hash and a re-upload of an earlier run is a new deposit.
+A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
+family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`) or a Molpro `mrci`,
+`mrci-f12` or `ccsd(t)-f12` single point (the declared method). Such a payload has a new hash, so a re-upload of an
+earlier run of it is a new deposit. A conformer-route payload (it has no thermo slot) without such a single point is
+unchanged, and so is a computed-species payload with neither a thermo block nor such a single point.
 
 Payload changes:
 
@@ -60,12 +64,13 @@ Payload changes:
   without it. The reverse rate is not uploaded. New codes `kinetics_reversible_read_from_arkane_output` and
   `kinetics_reversible_not_stated`.
 - Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided from `is_cyclic`,
-  `internal_rotors` (read from output 1.4 documents only) and `statmech.torsions[].treatment` (any version),
-  `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (from 1.3): a rotor used is
+  `internal_rotors` (read from output 1.4 documents only) and, from 1.3 only, `statmech.torsions[].treatment`,
+  `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (before 1.3 a torsion's `treatment` is a label ARC puts
+  on every rotor whose scan succeeded, not the treatment Arkane applied, so it is not read): a rotor used is
   `equilibrium_ensemble`; rotors identified and none used (`arkane_rotors_applied` 0 or `arkane_treatment` `rrho`;
   an empty `statmech.torsions` list does not say it), or a ring without rotors, is `single_conformer` naming
   the species' conformer; no ring and no rotor is `equilibrium_ensemble`. A species whose facts do not decide it
-  (a document before 1.4 whose torsion treatments do not say a rotor was used, a null `is_cyclic`, a rotor list
+  (a document before 1.3, or a 1.3 document whose torsion treatments do not say a rotor was used, a null `is_cyclic`, a rotor list
   without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
   computed-reaction bundle fails when one participant is. A 1.3 document whose torsion treatment states a rotor
   was used is still decided (`equilibrium_ensemble`). New codes `thermo_target_declared` (the branch and the facts
@@ -79,12 +84,17 @@ Payload changes:
   listed name is sent with `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of
   `output.yml`, reported as `reaction_family_not_listed`. A listed name no longer carries the source note
   `ARC-reported family`.
-- Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the recorded deck requests the
-  Davidson energy, and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
+- Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the single-point energy
+  `output.yml` records equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain
+  MRCI line (the deck's request for `E_mrci_Davidson=energd` does not say which energy ARC took; an energy equal to the
+  plain line, or to both, keeps `mrci`; with no log, an unreadable log, no recorded energy or no matching line the
+  recorded method is kept and the new code `molpro_method_not_confirmed` names the calculation and the reason),
+  and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
   whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which Molpro fills with it); the thermo and
   kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
   source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
-  screened-conformer single point as `molpro_method_declared_as_taken`. New code `molpro_method_declared_as_taken`.
+  screened-conformer single point as `molpro_method_declared_as_taken`. New codes `molpro_method_declared_as_taken` and
+  `molpro_method_not_confirmed`.
   TCKDB (tckdb-schemas 0.195) reads `mrci+q` and `mrci-f12+q` as the Davidson levels `mrci+davidson` and
   `mrci-f12+davidson`, one level with every other spelling of the method; the payload is unchanged.
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.

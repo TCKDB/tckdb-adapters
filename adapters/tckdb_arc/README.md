@@ -148,7 +148,9 @@ it. Two rules cover most of it:
 Three documented exceptions exist: the formation-enthalpy declaration for output before
 1.2, the opt level on an IRC calculation whose level is not stated, and the method of a
 Molpro single point (`ccsd(t)-f12b`, `mrci+q`), which the adapter names from its knowledge
-of ARC's parser and reports as `molpro_method_declared_as_taken`. The mapping page lists
+of ARC's parser (`ccsd(t)-f12b`) or from the recorded single-point energy and the attached log (`mrci+q`) and
+reports as `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method with
+`molpro_method_not_confirmed`. The mapping page lists
 them under "Exceptions to rules 1 and 3".
 
 ## Module layout
@@ -176,14 +178,14 @@ listed before it, and `tckdb_arc.adapter` still exports every name that moved.
 - `path_payloads.py` builds the IRC and path-search result payloads.
 - `ts_evidence_payloads.py` builds the IRC, energy-ordering and imaginary-mode evidence of a transition state.
 - `reaction_payloads.py` builds the stated participants of a reaction and its atom map, and the reaction family fields (a listed family as its listed name alone, a near match omitted with `reaction_family_near_match_omitted`, any other unlisted name with `reaction_family_not_listed`).
+- `arkane_kinetics.py` reads the reverse rate Arkane reports for a reaction in the project's kinetics `output.py` (it decides a kinetics block's `reversible`).
 - `thermo_target.py` decides a thermo block's `thermodynamic_target` from the rotor and ring facts of output 1.4 and the statmech treatments of 1.3, or refuses the species.
-- `molpro_method.py` names the method a Molpro single point's energy was taken at (`ccsd(t)-f12b`, `mrci+q`).
+- `molpro_method.py` names the method a Molpro single point's energy was taken at (`ccsd(t)-f12b`; `mrci+q` where the recorded energy equals the attached log's Davidson line).
 - `finding_warnings.py` holds the `_warn_*` functions that log a finding and return its sidecar warning.
 
 The modules that were already separate:
 
 - `adaptive.py` reads `restart.yml` and `input.yml` for the adaptive-level and IRC-level markers `output.yml` lacks.
-- `arkane_kinetics.py` reads the reverse rate Arkane reports for a reaction in the project's kinetics `output.py`.
 - `arc13.py` reads what `output.yml` schema 1.3 states about levels, programs, routes and isotopes.
 - `evidence.py` reads ARC's parser evidence and the older TCKDB evidence sidecars.
 - `orca_neb.py` reads the converged band of an ORCA NEB run from its log.

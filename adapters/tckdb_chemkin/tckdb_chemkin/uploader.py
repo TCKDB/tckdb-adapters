@@ -44,10 +44,8 @@ def _reaction_identity(payload: dict) -> str:
     that sends third-body efficiencies also names each collider the same way, in the order sent (the efficiency
     values stay out, as the rates do). The text is JSON, so two different reactions cannot serialise alike.
 
-    For a line without ``REV/`` the text is the one tckdb-chemkin 0.7.22 built, but the ordinal that follows it
-    counts only the records with the same text. A line with ``REV/`` has the text with ``reversible`` null, so a
-    later record of the same participants and model kind is counted without it: its ordinal can drop by one and
-    its key then equals the one 0.7.22 gave the ``REV/`` record.
+    The ordinal that follows the text counts only the records with the same text. A line with ``REV/`` has the text
+    with ``reversible`` null, so a later record of the same participants and model kind is counted without it.
     """
 
     def side(participants: list[dict]) -> list[list]:

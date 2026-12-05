@@ -69,7 +69,7 @@ key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22
 There is no compatibility shim for records deposited by 0.7.22: the adapter does not rebuild 0.7.22's key
 for any record, so the keys above are the only ones it sends.
 
-What an operator sees on a re-import. TCKDB 8d36d91 keeps a receipt for each successful write, under
+What an operator sees on a re-import. TCKDB at the revision this release tracks keeps a receipt for each successful write, under
 (user, method, endpoint, key) with a hash of the body, for 30 days; the same key with another body is 409
 `idempotency_conflict`. A kinetics body of 0.7.22 carries `reaction.reversible`, which a TCKDB at
 tckdb-schemas 0.185 or later refuses (422), so that TCKDB holds no receipt for it and the re-import is accepted.

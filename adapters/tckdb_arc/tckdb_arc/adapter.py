@@ -204,7 +204,10 @@ from tckdb_arc.calculations import (  # noqa: F401
     _coarse_opt_result_payload,
     _conformer_observed_lists,
     _conformer_observed_provenance,
+    _attached_log_reader,
     _CONTRADICTIONS_KEY,
+    _JOB_LOG_FIELDS,
+    _MAX_LOG_BYTES,
     _designate_reaction_coordinate_index,
     _FINAL_SETTINGS_FIELD_BY_CALC_ROLE,
     _final_settings_for_calc,
@@ -214,6 +217,7 @@ from tckdb_arc.calculations import (  # noqa: F401
     _note_route_contradiction,
     _opt_result_payload,
     _placeholder_origin,
+    _PROJECT_DIRECTORY_KEY,
     _QUALIFIER_NOTES_KEY,
     _reused_origin,
     _ROLE_COMPOSITE,
@@ -402,11 +406,22 @@ from tckdb_arc.calculation_payloads import (  # noqa: F401
     _withhold_unlabelled_point_geometries,
 )
 from tckdb_arc.molpro_method import (  # noqa: F401
+    ENERGY_TOLERANCE_HARTREE,
     REASON_DAVIDSON,
     REASON_F12B,
-    _DAVIDSON_REQUEST,
+    UNCONFIRMED_LOG_UNREADABLE,
+    UNCONFIRMED_NO_ENERGY,
+    UNCONFIRMED_NO_LOG,
+    UNCONFIRMED_NO_MATCH,
+    MolproMethodReading,
+    _DAVIDSON_LINE,
+    _NUMBER,
+    _PLAIN_LINES,
     _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
-    _mrci_command,
+    _W_MOLPRO_METHOD_NOT_CONFIRMED,
+    _last,
+    _mrci_reading,
+    _same,
     molpro_method_taken,
 )
 from tckdb_arc.thermo_target import (  # noqa: F401
@@ -717,6 +732,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # Every version records the findings of a deck read or of a Molpro method rename: the rename
         # is made on a document of any version, so it is reported on any version.
         marked[_QUALIFIER_NOTES_KEY] = []
+        if self._project_directory is not None:
+            marked[_PROJECT_DIRECTORY_KEY] = str(self._project_directory)
         if restart is not None:
             marked[_RESTART_KEY] = restart
         if detection is not None:
@@ -756,6 +773,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
             _W_MOLPRO_METHOD_DECLARED_AS_TAKEN: (
                 "The {kind} calculation of {label!r}{where} is sent with the Molpro method ARC's parser took "
                 "its energy for ({detail}), not the method string ARC recorded."),
+            _W_MOLPRO_METHOD_NOT_CONFIRMED: (
+                "The {kind} calculation of {label!r}{where} keeps the Molpro method ARC recorded, which the "
+                "log could not confirm ({detail}); TCKDB checks the energy against the line the declared "
+                "method names."),
             ArcWarning.LEVEL_QUALIFIERS_CONFLICTING.value: (
                 "A typed level qualifier is left out of the level of theory of the {kind} calculation "
                 "of {label!r}{where}: {detail}."),
@@ -769,6 +790,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             if warnings is not None:
                 context = {
                     "action": ("method_declared_as_taken" if code == _W_MOLPRO_METHOD_DECLARED_AS_TAKEN
+                               else "method_not_confirmed" if code == _W_MOLPRO_METHOD_NOT_CONFIRMED
                                else "level_qualifier_not_sent"),
                     "label": label, "detail": detail}
                 if ref:
@@ -1608,14 +1630,20 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     sent = alt_additional[0]["level_of_theory"]["method"]
                     taken = molpro_method_taken(
                         method=sp_level["method"], program=alt_additional[0]["software_release"]["name"],
-                        calc_type="sp", decks=_level_qualifiers.job_decks(
-                            species_record, calc_type="sp", ess_job_key="conf_sp", job_input_options=sp_decks))
-                    if taken is not None and taken[0] == sent:
+                        calc_type="sp", energy_hartree=sp_energy,
+                        read_log=_attached_log_reader(output_doc, species_record, "conf_sp"))
+                    recorded = str(sp_level["method"]).strip().lower()
+                    if taken is not None and taken.declared == sent:
                         _note_level_qualifiers(
                             output_doc, species_record, "sp",
                             [_level_qualifiers.QualifierNote(
-                                _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
-                                f"{str(sp_level['method']).strip().lower()} -> {sent}; {taken[1]}")],
+                                _W_MOLPRO_METHOD_DECLARED_AS_TAKEN, f"{recorded} -> {sent}; {taken.reason}")],
+                            f"screened conformer {conformer_index}")
+                    elif taken is not None and taken.unconfirmed and sent == recorded:
+                        _note_level_qualifiers(
+                            output_doc, species_record, "sp",
+                            [_level_qualifiers.QualifierNote(
+                                _W_MOLPRO_METHOD_NOT_CONFIRMED, f"{recorded}; {taken.unconfirmed}")],
                             f"screened conformer {conformer_index}")
         omitted = len(candidates) - len(blocks)
         if no_isotopes:
@@ -4178,21 +4206,28 @@ class TCKDBAdapter(TCKDBUploaderBase):
             _note_level_qualifiers(output_doc, record, calc_type, job_qualifiers.notes, qualifier_note_ref)
 
         # A Molpro single point is declared at the method ARC's parser took its energy for.
+        # The adapter decides it from the energy output.yml records and the log it exports for the job.
         taken = molpro_method_taken(
             method=level_of_theory["method"],
             program=str(software_name), calc_type=calc_type,
-            decks=_level_qualifiers.job_decks(
-                record, calc_type=calc_type, ess_job_key=ess_job_key, job_input_options=job_input_options))
-        if taken is not None:
-            declared, reason = taken
+            energy_hartree=(
+                result_payload.get("electronic_energy_hartree") if isinstance(result_payload, Mapping) else None),
+            read_log=_attached_log_reader(output_doc, record, ess_job_key))
+        if taken is not None and taken.declared is not None:
             if qualifier_note_ref is not None:
                 _note_level_qualifiers(
                     output_doc, record, calc_type,
                     [_level_qualifiers.QualifierNote(
                         _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
-                        f"{level_of_theory['method']} -> {declared}; {reason}")],
+                        f"{level_of_theory['method']} -> {taken.declared}; {taken.reason}")],
                     qualifier_note_ref)
-            level_of_theory["method"] = declared
+            level_of_theory["method"] = taken.declared
+        elif taken is not None and taken.unconfirmed is not None and qualifier_note_ref is not None:
+            _note_level_qualifiers(
+                output_doc, record, calc_type,
+                [_level_qualifiers.QualifierNote(
+                    _W_MOLPRO_METHOD_NOT_CONFIRMED, f"{level_of_theory['method']}; {taken.unconfirmed}")],
+                qualifier_note_ref)
 
         # These are the references recorded from the actual freq/SP inputs.
         # ARC's stability verdict describes the opt job's wavefunction, so it

@@ -449,6 +449,17 @@ def _kinetics_energy_level(
             "kinetics[0].energy_level_of_theory",
             {"action": "energy_level_not_declared",
              "calculation_keys": list(assessment.qualifier_differing_calculations)}))
+    if assessment.refinement_differing_calculations and warnings is not None:
+        warnings.append(_self_check(
+            ArcWarning.KINETICS_ENERGY_LEVEL_REFINEMENT_DIFFERS.value,
+            "No energy level of theory was declared on the kinetics block: the energy levels of "
+            f"its links (calculations {', '.join(assessment.refinement_differing_calculations)}) "
+            "differ from the others' only in the refinement of the method (for example mrci+q beside "
+            "mrci). TCKDB resolves them as different levels and refuses a declared kinetics level "
+            "that is not every link's (kinetics_energy_level_contradiction).",
+            "kinetics[0].energy_level_of_theory",
+            {"action": "energy_level_not_declared",
+             "calculation_keys": list(assessment.refinement_differing_calculations)}))
     if assessment.mixed_spin_calculations and warnings is not None:
         warnings.append(_self_check(
             ArcWarning.KINETICS_ENERGY_LEVEL_SPIN_MIXED.value,

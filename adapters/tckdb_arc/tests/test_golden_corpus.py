@@ -302,14 +302,10 @@ class TestGoldenCorpus(unittest.TestCase):
 
         # Canonical snapshots make any wire-shape change an explicit review.
         #
-        # computed_species and computed_reaction changed for TCKDB 8d36d91: every thermo block
-        # states ``thermodynamic_target`` (this fixture's H2 has no ring and no rotor, so
-        # ``equilibrium_ensemble``). computed_reaction and transition_state also changed because
-        # the listed family ``H_Abstraction`` no longer carries a source note (a source note says
-        # where an unlisted name came from), and the transition state's reaction no longer carries
-        # ``reversible``. Removing the target from every thermo block, putting the note back on
-        # both reactions and ``reversible: true`` back on the transition state's reaction
-        # reproduces the snapshots checked next.
+        # Every thermo block states ``thermodynamic_target`` (this fixture's H2 has no ring and no
+        # rotor, so ``equilibrium_ensemble``). The listed family ``H_Abstraction`` of computed_reaction
+        # and transition_state carries no source note (a source note says where an unlisted name came
+        # from), and the transition state's reaction carries no ``reversible``.
         self.assertEqual(
             {
                 "computed_species": "3b288ba1bb632149096501e7941f39fc3172ed12bf8169cbe4376e6d8c053fe1",

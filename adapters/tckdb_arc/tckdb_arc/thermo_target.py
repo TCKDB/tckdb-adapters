@@ -3,7 +3,8 @@
 TCKDB asks every thermo record what its values describe: the thermally equilibrated ensemble of the
 species' conformers (``equilibrium_ensemble``), or one conformer (``single_conformer``, named by the
 ``conformer_key`` of a conformer of the same upload). It never decides which. The adapter does, from
-what ARC states about the species' rotors and graph and never from the species' SMILES or geometry:
+what ARC states about the species' rotors and graph and never from the species' SMILES or geometry,
+and only from the facts of output 1.3 and 1.4:
 
 * ``statmech`` used a rotor (a ``statmech.torsions`` entry whose ``treatment`` is ``hindered_rotor``
   or ``free_rotor``, ``statmech.arkane_rotors_applied`` above zero, or an ``arkane_treatment`` that
@@ -17,12 +18,15 @@ what ARC states about the species' rotors and graph and never from the species' 
   conformer.
 
 ``is_cyclic`` and ``internal_rotors`` are read from documents of schema 1.4 or later only, and
-``statmech.arkane_rotors_applied`` and ``statmech.arkane_treatment`` from 1.3 or later; a stated
-torsion ``treatment`` is read from any version.
+``statmech.arkane_rotors_applied``, ``statmech.arkane_treatment`` and a torsion's ``treatment`` from
+1.3 or later. Before 1.3 a torsion's ``treatment`` is a label ARC puts on every rotor whose scan succeeded
+(``free_rotor`` or ``hindered_rotor`` from the rotor type), not the treatment Arkane applied; only from 1.3 does
+the schema define it as the latter, so an older document states no treatment.
 
 Anything else is a species the output does not let the adapter decide, and its record is refused: a
 missing ``internal_rotors`` or ``searched: false`` (an output older than schema 1.4 states no rotor
-count; it is decided only when a stated torsion treatment says a rotor was used), a null
+count; it is decided only when a 1.3 document's ``arkane_rotors_applied``, ``arkane_treatment`` or torsion
+treatment says a rotor was used), a null
 ``is_cyclic`` where the answer needs it, listed rotors whose treatment no field states, or facts that
 contradict each other. A listed torsion is never read as a used one: only a stated ``treatment`` (or
 ``arkane_rotors_applied``) says the statistical mechanics used it. An empty
@@ -95,7 +99,8 @@ def _stated_facts(
     statmech = statmech if isinstance(statmech, Mapping) else {}
     torsions = statmech.get("torsions")
     listed = [t for t in torsions if isinstance(t, Mapping)] if isinstance(torsions, list) else None
-    treatments = None if listed is None else [t.get("treatment") for t in listed]
+    # A torsion's ``treatment`` is the one Arkane applied only from schema 1.3; before that it is ARC's own label.
+    treatments = None if listed is None or not schema_1_3 else [t.get("treatment") for t in listed]
     is_cyclic = species_record.get("is_cyclic") if schema_1_4 else None
     searched = rotors.get("searched")
     return {
@@ -179,8 +184,8 @@ def decide_thermo_target(
                 "search for this species and the rule has no rotor count to read")
         return refuse(
             "output.yml states no internal_rotors (a species record of schema 1.4 or later has "
-            "it), and no statmech.torsions treatment or statmech.arkane_rotors_applied says a "
-            "rotor was used")
+            "it), and no statmech.torsions treatment or statmech.arkane_rotors_applied (schema 1.3 "
+            "or later) says a rotor was used")
     if identified is None:
         return refuse(
             "output.yml states internal_rotors.searched is true but no internal_rotors.identified "

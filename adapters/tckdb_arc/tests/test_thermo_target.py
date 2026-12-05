@@ -133,7 +133,7 @@ def test_a_listed_torsion_is_not_a_used_one():
 
 NO_INTERNAL_ROTORS = (
     "output.yml states no internal_rotors (a species record of schema 1.4 or later has it), and no "
-    "statmech.torsions treatment or statmech.arkane_rotors_applied says a rotor was used")
+    "statmech.torsions treatment or statmech.arkane_rotors_applied (schema 1.3 or later) says a rotor was used")
 
 REFUSALS = [
     pytest.param(

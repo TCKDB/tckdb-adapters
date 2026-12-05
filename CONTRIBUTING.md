@@ -48,8 +48,9 @@ mkdocs build --strict    # the check CI runs; writes site/
   fragment.
 - A patch version bump and a `CHANGELOG.md` entry for each package whose code changed.
   Say so when the release changes a payload, because that changes idempotency keys.
-- The regenerated warning-code page (`docs/contract/WARNING_CODES.md` for ARC) when a warning
-  code is added or changed (`python tools/gen_warning_codes.py`).
+- The regenerated warning-code pages (`docs/contract/WARNING_CODES.md` for ARC and
+  `docs/contract/CHEMKIN_WARNING_CODES.md` for CHEMKIN) when a warning code is added or changed
+  (`python tools/gen_warning_codes.py`; a change to a core code regenerates the ARC page).
 - An updated `docs/contract/ARC_MAPPING.md` when the ARC mapping changes.
 - ASCII in every string the code raises, logs or records as a warning
   (`python tools/check_runtime_ascii.py`).

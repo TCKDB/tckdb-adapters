@@ -204,12 +204,17 @@ class KineticsLevelAssessment:
     condition held: the keys of the links that are the others' level, or the one-electron
     Hartree-Fock exemption's, except that a typed level qualifier is stated on one of them and not on
     the level they are held against.
+    ``refinement_differing_calculations`` is non-empty only when nothing was declared and every other
+    condition held: the keys of the links whose method refines the method of the level they are held
+    against, or is refined by it (``mrci+q`` beside ``mrci``), the rest of the level being the same. TCKDB
+    resolves a refined method as another level, so the links are different levels.
     """
 
     level: dict[str, Any] | None
     mixed_spin_calculations: tuple[str, ...] = ()
     one_electron_hf_calculations: tuple[str, ...] = ()
     qualifier_differing_calculations: tuple[str, ...] = ()
+    refinement_differing_calculations: tuple[str, ...] = ()
 
 
 def _spin_of(level: Mapping[str, Any]) -> str | None:
@@ -338,6 +343,11 @@ def kinetics_energy_level_assessment(
 
     substituted: list[str] = []
     qualifier_differing: list[str] = []
+    refinement_differing: list[str] = []
+
+    def _method_text(level: Mapping[str, Any]) -> str:
+        return str(level.get("method") or "").strip().lower()
+
     for key, _, level in entries:
         # Two levels that both come from jobs are one row on the server only when every field they state
         # is equal, so a qualifier stated on one link and not on another is a difference here.
@@ -345,9 +355,18 @@ def kinetics_energy_level_assessment(
             # The exemption: only method and the correlation-only qualifiers differ.
             count = electron_counts.get(key)
             if not (_exempt(count, level) and _same(level, reference, tolerant=False, ignore=_HF_IGNORED)):
-                if (_same(level, reference, tolerant=True)
-                        or (_exempt(count, level) and _same(level, reference, tolerant=True, ignore=_HF_IGNORED))):
+                if _same(level, reference, tolerant=True):
+                    # The method itself differs only when one names the other's more closely, which is a
+                    # difference of method and not of a typed qualifier.
+                    (refinement_differing if _method_text(level) != _method_text(reference)
+                     else qualifier_differing).append(key)
+                    continue
+                if _exempt(count, level) and _same(level, reference, tolerant=True, ignore=_HF_IGNORED):
                     qualifier_differing.append(key)
+                    continue
+                if _same(reference, level, tolerant=True):
+                    # The reference is the link's refinement (the same difference, seen from the other side).
+                    refinement_differing.append(key)
                     continue
                 return KineticsLevelAssessment(None)
             substituted.append(key)
@@ -393,8 +412,10 @@ def kinetics_energy_level_assessment(
     if len(open_shell) > 1:
         mixed = sorted({k for keys in open_shell.values() for k in keys})
         return KineticsLevelAssessment(None, tuple(mixed))
-    if qualifier_differing:
-        return KineticsLevelAssessment(None, qualifier_differing_calculations=tuple(qualifier_differing))
+    if qualifier_differing or refinement_differing:
+        return KineticsLevelAssessment(
+            None, qualifier_differing_calculations=tuple(qualifier_differing),
+            refinement_differing_calculations=tuple(refinement_differing))
     declared = dict(bare)
     if open_shell:
         declared["spin_treatment"] = next(iter(open_shell))

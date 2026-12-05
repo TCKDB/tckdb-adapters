@@ -51,7 +51,11 @@ class ArcWarning(CodedEnum):
     )
     MOLPRO_METHOD_DECLARED_AS_TAKEN = (
         "molpro_method_declared_as_taken",
-        "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q or ccsd(t)-f12b) rather than the method string ARC recorded: the recorded deck requests the Davidson energy, or ARC's parser ends on the F12b energy, which the adapter knows from ARC's source and output.yml does not state.",
+        "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q or ccsd(t)-f12b) rather than the method string ARC recorded: the single-point energy output.yml records equals the Davidson (relaxed reference) line of the attached log and not its plain MRCI line, or ARC's parser ends on the F12b energy, which the adapter knows from ARC's source and output.yml does not state.",
+    )
+    MOLPRO_METHOD_NOT_CONFIRMED = (
+        "molpro_method_not_confirmed",
+        "A Molpro mrci or mrci-f12 single point keeps the method string ARC recorded because the log could not confirm which energy ARC took: no log is attached or it cannot be read, output.yml records no energy, or the recorded energy equals neither the Davidson nor the plain MRCI line of the log. TCKDB checks the energy against the line the declared method names, so the record may be refused or flagged; the message names the calculation and the reason.",
     )
     LEVEL_METHOD_IS_COMPOUND = (
         "level_method_is_compound",
@@ -154,6 +158,11 @@ class ArcWarning(CodedEnum):
     KINETICS_ENERGY_LEVEL_QUALIFIERS_DIFFER = (
         "kinetics_energy_level_qualifiers_differ",
         "The participants' energy levels differ only in a typed level qualifier (pno_truncation, ri_approximation, relativistic_hamiltonian or core_treatment) that their job decks state on some and not on others, which TCKDB resolves as different levels, so none is declared.",
+    )
+
+    KINETICS_ENERGY_LEVEL_REFINEMENT_DIFFERS = (
+        "kinetics_energy_level_refinement_differs",
+        "The participants' energy levels differ only in the method's refinement (for example mrci+q beside mrci, where one single point's log shows the Davidson energy and another's the plain MRCI energy), which TCKDB resolves as different levels, so none is declared.",
     )
 
     KINETICS_DECLARATIONS_INTERPRETED = (

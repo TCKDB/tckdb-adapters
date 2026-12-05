@@ -54,8 +54,10 @@ ARC or RMG conventions are not.
 - The ARC adapter has three documented exceptions to the two rules above: `formation_298k`
   for pre-1.2 output under the heuristic checks, the opt level on an IRC calculation
   (`irc_level_assumed_opt_level`), and the method of a Molpro single point (`ccsd(t)-f12b`,
-  `mrci+q`), which the adapter names from its knowledge of ARC's parser and reports as
-  `molpro_method_declared_as_taken`. `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
+  `mrci+q`), which the adapter names from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the
+  recorded single-point energy and the attached log (`mrci+q`) and reports as
+  `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method with
+  `molpro_method_not_confirmed`. `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not
   copied into an adapter.
@@ -257,5 +259,7 @@ version bump changes its request body (not its idempotency keys).
   own, from Arkane's `output.py` (`tckdb_arc.arkane_kinetics`).
 - **A Molpro single point is declared at the method ARC's parser took its energy for**
   (`tckdb_arc/molpro_method.py`): `ccsd(t)-f12b` for every `ccsd(t)-f12` (ARC's parser ends on the
-  F12b energy whatever the basis), `mrci+q` or `mrci-f12+q` where the recorded deck requests the
-  Davidson energy. It is one of the three documented exceptions above.
+  F12b energy whatever the basis), `mrci+q` or `mrci-f12+q` where the energy `output.yml` records equals the
+  Davidson line of the log ARC exports for the single point and not its plain MRCI line (the deck does not decide it; with no
+  log or no match the recorded method is kept and `molpro_method_not_confirmed` is reported). It is one of
+  the three documented exceptions above.

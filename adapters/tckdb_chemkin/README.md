@@ -517,8 +517,8 @@ release that ships that module), as `PYTHONPATH` does above. `tools/fetch_tckdb_
 `PYTHONPATH`, or install `tckdb-schemas` from that commit.
 
 Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
-the `ci.yml` chemkin job. The pinned TCKDB revision has the `identity_key` module
-(`backend/app/chemistry/identity_key.py`), so it can join that job. The drift workflow runs it.
+the `ci.yml` chemkin job. The comparison imports the `identity_key` module of the pinned TCKDB revision
+(`backend/app/chemistry/identity_key.py`). The drift workflow runs it.
 
 ## Idempotency keys
 

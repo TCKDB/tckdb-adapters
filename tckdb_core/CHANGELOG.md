@@ -32,6 +32,10 @@ functions in `level_rules` and `rules`:
 - `rules.kinetics_energy_level_assessment` (an existing function) compares each stated level with the declared
   one as `levels_agree(declared, stated)`, so a job level that names a refined method (`ccsd(t)-f12b`) is
   declared for a producer that stated the plain `ccsd(t)-f12`. The stated level is the second argument.
+  `KineticsLevelAssessment` has a new field, `refinement_differing_calculations`: when no level is declared
+  because a link's method refines the method of the level it is held against, or is refined by it (`mrci+q` beside
+  `mrci`), the link is reported there and no longer in `qualifier_differing_calculations` (which keeps the links that
+  differ in a typed qualifier alone). A link refined by the reference was reported in neither field before.
 
 ## 0.5.23
 

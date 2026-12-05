@@ -9,6 +9,7 @@ conformer was reused from.
 import math
 import re
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from tckdb_arc import arc13
@@ -82,6 +83,41 @@ def _note_route_contradiction(
 
 
 _QUALIFIER_NOTES_KEY = "_tckdb_level_qualifier_notes"
+
+#: The project directory the logs ``output.yml`` names are resolved against; ``_with_adaptive_levels``
+#: adds it to the document the build carries.
+_PROJECT_DIRECTORY_KEY = "_tckdb_project_directory"
+
+#: The record's log field of the job a calculation's energy is read from, by ``ess_job_key``. A screened
+#: conformer's single point has no log of its own.
+_JOB_LOG_FIELDS = {"sp": "sp_log", "composite": "composite_log"}
+
+_MAX_LOG_BYTES = 256 * 1024 * 1024
+
+
+def _attached_log_reader(output_doc: Mapping[str, Any], record: Mapping[str, Any], ess_job_key: str):
+    """A callable returning the text of the log ``output.yml`` exports for a job, or ``None`` when it names none.
+
+    The callable raises ``OSError`` when the file is missing or unreadable. A relative path is resolved
+    against the project directory the document carries; a document without one names no readable log.
+    """
+    field = _JOB_LOG_FIELDS.get(ess_job_key)
+    name = record.get(field) if field else None
+    base = output_doc.get(_PROJECT_DIRECTORY_KEY)
+    if not isinstance(name, str) or not name.strip():
+        return None
+    if not isinstance(base, str):
+        def unresolvable() -> str:
+            raise OSError("no project directory to resolve the log against")
+        return unresolvable
+
+    def read() -> str:
+        path = Path(base) / name
+        if path.stat().st_size > _MAX_LOG_BYTES:
+            raise OSError("the log is too large to read")
+        return path.read_text(errors="replace")
+
+    return read
 
 
 def _note_level_qualifiers(

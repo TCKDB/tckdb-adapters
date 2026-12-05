@@ -4,8 +4,11 @@ ARC's Molpro parser (``parse_e_elect``) prefers the Davidson-corrected MRCI ener
 ``CCSD(T)-F12`` job, ends on the F12b energy whatever the basis: it scans the log from the end and reaches the
 summary line ``CCSD(T)-F12/<basis> energy=`` first (through its ``vtz``/``vdz`` branch or its generic
 ``CCSD`` / ``energy=`` fallback), and Molpro fills that line with the F12b value. TCKDB checks a declared ``MRCI+Q`` against the Davidson line and ``CCSD(T)-F12b`` against the
-F12b line. A Molpro ``mrci`` or ``mrci-f12`` single point is renamed where the job's recorded deck
-requests the Davidson energy; every Molpro ``ccsd(t)-f12`` single point is renamed ``ccsd(t)-f12b``.
+F12b line. A Molpro ``mrci`` or ``mrci-f12`` single point is renamed ``+q`` where the single-point energy
+output.yml records equals the Davidson (relaxed reference) line of the log ARC exports for it, and not the
+plain MRCI line; where no log confirms either line the recorded method is kept and
+``molpro_method_not_confirmed`` is reported. Every Molpro ``ccsd(t)-f12`` single point is renamed
+``ccsd(t)-f12b``.
 """
 
 import copy
@@ -16,7 +19,7 @@ from _contract import contract_validate
 from _backend_level_rules import calculations_by_key, energy_level_verdict
 from _input_options import GAUSSIAN_FREQ, GAUSSIAN_OPT, overlay_decks
 from test_arc_schema_1_3_levels import LVL, _adapter, _calcs, _codes, _doc13, _species_payload
-from tckdb_arc.molpro_method import molpro_method_taken
+from tckdb_arc.molpro_method import ENERGY_TOLERANCE_HARTREE, molpro_method_taken
 from tckdb_core.level_rules import levels_agree
 
 MRCI_DECK = """***,X
@@ -39,36 +42,139 @@ MRCI_F12_DECK = MRCI_DECK.replace("{mrci;", "{mrci-f12;")
 MRCI_WITHOUT_REQUEST = MRCI_DECK.replace("E_mrci_Davidson=energd;", "")
 CCSD_DECK = "***,X\nbasis=cc-pVTZ-F12\n{ccsd(t)-f12;}\n"
 
+# The MRCI energy lines of TCKDB's Molpro fixture ``backend/tests/fixtures/molpro/mrci/nh2_radical/input.out``
+# (an MRCI single point of NH2 in cc-pVTZ), in the order the log has them, and nothing else of that file.
+# The summary table's header names CASSCF: ARC's plain-energy branch needs the header ``MRCI MULTI HF-SCF``, so
+# ARC reaches the Davidson line first and takes it.
+NH2_MRCI_LOG = """\
+ !MRCI STATE 1.2 Energy               -55.786531070962
+ Cluster corrected energies           -55.79354020 (Davidson, fixed reference)
+ Cluster corrected energies           -55.79346542 (Davidson, relaxed reference)
+ Cluster corrected energies           -55.79127240 (Pople, fixed reference)
+ Cluster corrected energies           -55.79122111 (Pople, relaxed reference)
+ MRCI/cc-pVTZ energy=    -55.786531070962
 
-def _taken(method, *, program="molpro", calc_type="sp", decks=()):
-    return molpro_method_taken(method=method, program=program, calc_type=calc_type, decks=decks)
+            MRCI          CASSCF         RHF-SCF
+    -55.78653107    -55.62989677    -55.58112855
+"""
+# The same log with the summary header Molpro prints for a MULTI reference (``MRCI MULTI HF-SCF``): ARC reaches
+# that header before the Davidson line and takes the plain MRCI energy.
+NH2_MRCI_MULTI_LOG = NH2_MRCI_LOG.replace("MRCI          CASSCF         RHF-SCF", "MRCI          MULTI          HF-SCF")
+NH2_PLAIN, NH2_DAVIDSON = -55.78653107, -55.79346542
+
+# The MRCI-F12 energy lines of the fixture ``mrci_f12/nh2/input.out`` (MRCI-F12 of NH2 in aug-cc-pVTZ-F12).
+NH2_MRCI_F12_LOG = """\
+ Cluster corrected energies           -55.81686023 (Davidson, fixed reference)
+ Cluster corrected energies           -55.81675073 (Davidson, relaxed reference)
+ Cluster corrected energies           -55.81421506 (Pople, fixed reference)
+ Cluster corrected energies           -55.81413984 (Pople, relaxed reference)
+ MRCI-F12/aug-cc-pVTZ-F12 energy=    -55.809235529505
+
+        MRCI-F12          CASSCF          HF-SCF
+    -55.80867173    -55.63498492    -55.58598661
+"""
+NH2_F12_PLAIN, NH2_F12_DAVIDSON = -55.809235529505, -55.81675073
+
+# The fixture ``mrci/h_atom/input.out``: a one-electron atom, whose Davidson and plain energies coincide.
+H_ATOM_MRCI_LOG = """\
+ Cluster corrected energies            -0.49980981 (Davidson, fixed reference)
+ Cluster corrected energies            -0.49980981 (Davidson, relaxed reference)
+ Cluster corrected energies            -0.49980981 (Pople, fixed reference)
+ Cluster corrected energies            -0.49980981 (Pople, relaxed reference)
+ MRCI/cc-pVTZ energy=     -0.499809811302
+
+            MRCI          CASSCF         RHF-SCF
+     -0.49980981     -0.49980981     -0.49980981
+"""
+
+
+def _log(text):
+    return lambda: text
+
+
+def _taken(method, *, program="molpro", calc_type="sp", energy=None, log=None):
+    return molpro_method_taken(
+        method=method, program=program, calc_type=calc_type, energy_hartree=energy, read_log=log)
 
 
 # ---------------------------------------------------------------------------
 # the rule
 # ---------------------------------------------------------------------------
 
-@pytest.mark.parametrize("method,deck,declared", [
-    ("mrci", MRCI_DECK, "mrci+q"),
-    ("MRCI", MRCI_DECK, "mrci+q"),
-    ("mrci-f12", MRCI_F12_DECK, "mrci-f12+q"),
+@pytest.mark.parametrize("method,log,energy,declared", [
+    ("mrci", NH2_MRCI_LOG, NH2_DAVIDSON, "mrci+q"),
+    ("MRCI", NH2_MRCI_LOG, NH2_DAVIDSON, "mrci+q"),
+    ("mrci-f12", NH2_MRCI_F12_LOG, NH2_F12_DAVIDSON, "mrci-f12+q"),
 ])
-def test_a_davidson_request_in_the_deck_declares_the_davidson_method(method, deck, declared):
-    assert _taken(method, decks=[deck]) == (declared, "davidson_energy_requested_by_the_deck")
+def test_an_energy_equal_to_the_davidson_line_declares_the_davidson_method(method, log, energy, declared):
+    reading = _taken(method, energy=energy, log=_log(log))
+    assert (reading.declared, reading.reason, reading.unconfirmed) == (
+        declared, "davidson_energy_found_in_the_log", None)
 
 
-@pytest.mark.parametrize("decks", [
-    [], [None], [""], [MRCI_WITHOUT_REQUEST], [MRCI_F12_DECK], [MRCI_DECK, MRCI_WITHOUT_REQUEST],
-], ids=["no_deck", "null_deck", "empty_deck", "no_davidson_request", "f12_deck_for_plain_mrci", "one_of_two"])
-def test_without_the_decks_statement_mrci_is_left_as_recorded(decks):
-    assert _taken("mrci", decks=decks) is None
+@pytest.mark.parametrize("method,log,energy", [
+    ("mrci", NH2_MRCI_MULTI_LOG, NH2_PLAIN),
+    ("mrci", NH2_MRCI_LOG, -55.786531070962),
+    ("mrci-f12", NH2_MRCI_F12_LOG, NH2_F12_PLAIN),
+])
+def test_an_energy_equal_to_the_plain_line_keeps_the_recorded_method_without_a_warning(method, log, energy):
+    assert _taken(method, energy=energy, log=_log(log)) is None
 
 
-@pytest.mark.parametrize("decks", [(), [CCSD_DECK], [None], [MRCI_DECK]], ids=["no_deck", "ccsd_deck", "null_deck", "mrci_deck"])
-def test_every_molpro_f12_single_point_is_declared_f12b(decks):
-    """ARC's parser ends on the F12b energy whatever the basis, so the basis plays no part."""
-    assert _taken("ccsd(t)-f12", decks=decks) == ("ccsd(t)-f12b", "f12b_energy_taken_by_the_parser")
-    assert _taken("CCSD(T)-F12", decks=decks)[0] == "ccsd(t)-f12b"
+def test_coinciding_davidson_and_plain_energies_keep_the_recorded_method():
+    """For a one-electron atom the two lines are one energy, so the recorded energy is the plain one too."""
+    assert _taken("mrci", energy=-0.499809811302, log=_log(H_ATOM_MRCI_LOG)) is None
+
+
+def test_the_tolerance_separates_the_two_energies_of_a_real_log():
+    assert abs(NH2_DAVIDSON - NH2_PLAIN) > 1000 * ENERGY_TOLERANCE_HARTREE
+    assert _taken("mrci", energy=NH2_DAVIDSON + 0.5 * ENERGY_TOLERANCE_HARTREE, log=_log(NH2_MRCI_LOG)).declared == "mrci+q"
+    assert _taken("mrci", energy=NH2_DAVIDSON + 2 * ENERGY_TOLERANCE_HARTREE, log=_log(NH2_MRCI_LOG)).unconfirmed
+
+
+@pytest.mark.parametrize("energy,log,reason", [
+    (NH2_DAVIDSON, None, "no log is attached to the calculation"),
+    (NH2_DAVIDSON, _log(""), "the recorded energy equals no MRCI energy line of the attached log"),
+    (-55.5, _log(NH2_MRCI_LOG), "the recorded energy equals no MRCI energy line of the attached log"),
+    (None, _log(NH2_MRCI_LOG), "output.yml records no single-point energy for the calculation"),
+    (float("nan"), _log(NH2_MRCI_LOG), "output.yml records no single-point energy for the calculation"),
+    (True, _log(NH2_MRCI_LOG), "output.yml records no single-point energy for the calculation"),
+    (NH2_DAVIDSON, _log(None), "no log is attached to the calculation"),
+], ids=["no_log", "empty_log", "no_line_matches", "no_energy", "nan_energy", "bool_energy", "log_reader_says_none"])
+def test_an_unconfirmable_mrci_keeps_the_recorded_method_and_says_why(energy, log, reason):
+    reading = _taken("mrci", energy=energy, log=log)
+    assert (reading.declared, reading.reason, reading.unconfirmed) == (None, None, reason)
+
+
+def test_an_unreadable_log_is_reported_not_raised():
+    def unreadable():
+        raise FileNotFoundError("gone")
+    reading = _taken("mrci", energy=NH2_DAVIDSON, log=unreadable)
+    assert reading.declared is None and reading.unconfirmed == "the attached log cannot be read"
+
+
+def test_the_deck_plays_no_part():
+    """The deck's request for ``energd`` neither renames nor confirms: the plain energy ARC took stays ``mrci``."""
+    assert MRCI_DECK.count("E_mrci_Davidson=energd") == 1
+    assert _taken("mrci", energy=NH2_PLAIN, log=_log(NH2_MRCI_MULTI_LOG)) is None
+    assert "decks" not in molpro_method_taken.__code__.co_varnames
+
+
+def test_the_log_is_read_only_for_an_mrci_single_point():
+    def explode():
+        raise AssertionError("the log must not be read")
+    assert _taken("ccsd(t)-f12", log=explode).declared == "ccsd(t)-f12b"
+    assert _taken("mrci+q", log=explode) is None
+    assert _taken("mrci", program="orca", log=explode) is None
+    assert _taken("mrci", calc_type="opt", log=explode) is None
+
+
+@pytest.mark.parametrize("log", [None, _log(CCSD_DECK)], ids=["no_log", "any_log"])
+def test_every_molpro_f12_single_point_is_declared_f12b(log):
+    """ARC's parser ends on the F12b energy whatever the basis, so neither the basis nor a log plays a part."""
+    reading = _taken("ccsd(t)-f12", log=log)
+    assert (reading.declared, reading.reason) == ("ccsd(t)-f12b", "f12b_energy_taken_by_the_parser")
+    assert _taken("CCSD(T)-F12", log=log).declared == "ccsd(t)-f12b"
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -77,7 +183,8 @@ def test_every_molpro_f12_single_point_is_declared_f12b(decks):
     dict(method="casscf_mrci"), dict(method="mrci-f12+q"), dict(method="dlpno-ccsd(t)-f12"),
 ])
 def test_nothing_else_is_renamed(kwargs):
-    call = dict(method="ccsd(t)-f12", program="molpro", calc_type="sp", decks=[MRCI_DECK])
+    call = dict(method="ccsd(t)-f12", program="molpro", calc_type="sp", energy_hartree=NH2_DAVIDSON,
+                read_log=_log(NH2_MRCI_LOG))
     call.update(kwargs)
     assert molpro_method_taken(**call) is None
 
@@ -110,27 +217,91 @@ def _build(tmp_path, doc, label=None):
     return payload, warnings
 
 
+def _attach(tmp_path, doc, text, energy):
+    """State ``energy`` as each species' single-point energy and write ``text`` as its sp log (None: no log)."""
+    for record in doc["species"]:
+        record["sp_energy_hartree"] = energy
+        if text is None:
+            record["sp_log"] = None
+            continue
+        path = tmp_path / record["sp_log"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+    return doc
+
+
+def _notes(warnings, code):
+    return [w for w in warnings if w["code"] == code]
+
+
 def test_the_davidson_value_is_declared_mrci_plus_q_and_the_sidecar_says_so(tmp_path):
-    payload, warnings = _build(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK))
+    # the deck states no request for the Davidson energy: the log, not the deck, decides
+    doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_WITHOUT_REQUEST), NH2_MRCI_LOG, NH2_DAVIDSON)
+    payload, warnings = _build(tmp_path, doc)
     sp = _calcs(payload)["sp"]
     assert sp["level_of_theory"] == {"method": "mrci+q", "basis": "cc-pvtz"}
-    (note,) = [w for w in warnings if w["code"] == "molpro_method_declared_as_taken"]
+    (note,) = _notes(warnings, "molpro_method_declared_as_taken")
     assert note["field"] == "sp.level_of_theory"
     assert note["context"]["action"] == "method_declared_as_taken"
-    assert note["context"]["detail"] == "mrci -> mrci+q; davidson_energy_requested_by_the_deck"
+    assert note["context"]["detail"] == "mrci -> mrci+q; davidson_energy_found_in_the_log"
     assert note["message"].isascii()
+    assert not _notes(warnings, "molpro_method_not_confirmed")
 
 
-def test_an_mrci_deck_without_the_davidson_request_keeps_the_recorded_method(tmp_path):
-    payload, warnings = _build(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_WITHOUT_REQUEST))
+def test_the_plain_value_stays_mrci_although_the_deck_requests_the_davidson_energy(tmp_path):
+    # ARC took the plain MRCI energy (its summary header reads ``MRCI MULTI HF-SCF``), the deck asks for energd
+    doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), NH2_MRCI_MULTI_LOG, NH2_PLAIN)
+    payload, warnings = _build(tmp_path, doc)
     assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "mrci", "basis": "cc-pvtz"}
-    assert "molpro_method_declared_as_taken" not in _codes(warnings)
+    assert not _notes(warnings, "molpro_method_declared_as_taken")
+    assert not _notes(warnings, "molpro_method_not_confirmed")
 
 
-def test_mrci_without_a_recorded_deck_keeps_the_recorded_method(tmp_path):
-    payload, warnings = _build(tmp_path, _molpro_doc("mrci", "cc-pvtz"))
+def test_the_f12_davidson_value_is_declared_mrci_f12_plus_q(tmp_path):
+    doc = _attach(tmp_path, _molpro_doc("mrci-f12", "cc-pvtz-f12", MRCI_F12_DECK), NH2_MRCI_F12_LOG, NH2_F12_DAVIDSON)
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "mrci-f12+q"
+    (note,) = _notes(warnings, "molpro_method_declared_as_taken")
+    assert note["context"]["detail"] == "mrci-f12 -> mrci-f12+q; davidson_energy_found_in_the_log"
+
+
+def test_mrci_with_no_attached_log_keeps_the_recorded_method_and_reports_it(tmp_path):
+    doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), None, NH2_DAVIDSON)
+    payload, warnings = _build(tmp_path, doc)
     assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "mrci", "basis": "cc-pvtz"}
-    assert "molpro_method_declared_as_taken" not in _codes(warnings)
+    assert not _notes(warnings, "molpro_method_declared_as_taken")
+    (note,) = _notes(warnings, "molpro_method_not_confirmed")
+    assert note["field"] == "sp.level_of_theory"
+    assert {k: note["context"][k] for k in ("action", "label", "detail")} == {
+        "action": "method_not_confirmed", "label": doc["species"][0]["label"],
+        "detail": "mrci; no log is attached to the calculation"}
+    assert note["message"].isascii() and repr(doc["species"][0]["label"]) in note["message"]
+    assert "no log is attached to the calculation" in note["message"]
+
+
+def test_mrci_whose_log_is_missing_on_disk_keeps_the_recorded_method_and_reports_it(tmp_path):
+    doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), NH2_MRCI_LOG, NH2_DAVIDSON)
+    (tmp_path / doc["species"][0]["sp_log"]).unlink()
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "mrci"
+    (note,) = _notes(warnings, "molpro_method_not_confirmed")
+    assert note["context"]["detail"] == "mrci; the attached log cannot be read"
+
+
+def test_mrci_whose_energy_equals_no_line_of_the_log_keeps_the_recorded_method_and_reports_it(tmp_path):
+    doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), NH2_MRCI_LOG, -55.5)
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "mrci", "basis": "cc-pvtz"}
+    (note,) = _notes(warnings, "molpro_method_not_confirmed")
+    assert note["context"]["detail"] == "mrci; the recorded energy equals no MRCI energy line of the attached log"
+
+
+def test_mrci_of_a_one_electron_atom_stays_mrci_without_a_warning(tmp_path):
+    doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), H_ATOM_MRCI_LOG, -0.499809811302)
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "mrci"
+    assert not _notes(warnings, "molpro_method_declared_as_taken")
+    assert not _notes(warnings, "molpro_method_not_confirmed")
 
 
 @pytest.mark.parametrize("basis", ["cc-pvtz-f12", "cc-pvqz-f12", "cc-pvdz-f12", "def2-qzvp"])
@@ -174,15 +345,16 @@ def _thermo_doc(method, basis, deck):
     return doc
 
 
-@pytest.mark.parametrize("method,basis,deck,declared", [
-    ("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12b"),
-    ("ccsd(t)-f12", "cc-pvqz-f12", CCSD_DECK, "ccsd(t)-f12b"),
-    ("mrci", "cc-pvtz", MRCI_DECK, "mrci+q"),
-    ("mrci-f12", "cc-pvtz-f12", MRCI_F12_DECK, "mrci-f12+q"),
+@pytest.mark.parametrize("method,basis,deck,log,energy,declared", [
+    ("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, None, -40.45, "ccsd(t)-f12b"),
+    ("ccsd(t)-f12", "cc-pvqz-f12", CCSD_DECK, None, -40.45, "ccsd(t)-f12b"),
+    ("mrci", "cc-pvtz", MRCI_DECK, NH2_MRCI_LOG, NH2_DAVIDSON, "mrci+q"),
+    ("mrci-f12", "cc-pvtz-f12", MRCI_F12_DECK, NH2_MRCI_F12_LOG, NH2_F12_DAVIDSON, "mrci-f12+q"),
 ])
-def test_the_thermo_energy_level_is_the_renamed_sp_level_and_the_enthalpy_is_kept(tmp_path, method, basis, deck, declared):
+def test_the_thermo_energy_level_is_the_renamed_sp_level_and_the_enthalpy_is_kept(
+        tmp_path, method, basis, deck, log, energy, declared):
     """ARC states the plain method; the sp calculation and the thermo's energy level carry the refined one."""
-    payload, _ = _build(tmp_path, _thermo_doc(method, basis, deck))
+    payload, _ = _build(tmp_path, _attach(tmp_path, _thermo_doc(method, basis, deck), log, energy))
     sp = _calcs(payload)["sp"]
     assert sp["level_of_theory"]["method"] == declared
     thermo = payload["thermo"]
@@ -220,7 +392,7 @@ def test_a_refinement_does_not_hide_another_difference(a, b):
 # ---------------------------------------------------------------------------
 
 # The energy lines of TCKDB's Molpro fixture ``backend/tests/fixtures/molpro/ch4_closed_shell/input.out``
-# (TCKDB 8d36d91; a CCSD(T)-F12 single point of CH4 in cc-pVTZ-F12), in the order the log has them, and
+# (the pinned TCKDB revision; a CCSD(T)-F12 single point of CH4 in cc-pVTZ-F12), in the order the log has them, and
 # nothing else of that file. Molpro prints the F12a and the F12b total energies, then a summary line it fills
 # with the F12b one.
 CH4_F12_LOG = """\
@@ -322,7 +494,7 @@ def test_arcs_rule_ends_on_the_f12b_energy_whatever_the_basis(basis_line):
     """
     log = CH4_F12_LOG.replace(" basis=cc-pvtz-f12", basis_line)
     assert _arc_takes(log) == CH4_F12B != CH4_F12A
-    assert _taken("ccsd(t)-f12", decks=[CCSD_DECK])[0] == "ccsd(t)-f12b"
+    assert _taken("ccsd(t)-f12").declared == "ccsd(t)-f12b"
 
 
 @pytest.mark.parametrize("basis_line", [" basis=cc-pvtz-f12", " basis=cc-pvqz-f12"])
@@ -379,3 +551,35 @@ def test_the_rename_is_reported_whatever_the_output_version(tmp_path, version, p
     assert attribution._levels(payload)["sp"][0] == "ccsd(t)-f12b"
     notes = [w for w in outcome.warnings if w["code"] == "molpro_method_declared_as_taken"]
     assert len(notes) == 1 and notes[0]["context"]["detail"].startswith("ccsd(t)-f12 -> ccsd(t)-f12b")
+
+
+# ---------------------------------------------------------------------------
+# links at a refined and a plain method
+# ---------------------------------------------------------------------------
+
+def test_a_kinetics_block_whose_links_are_mrci_and_mrci_plus_q_declares_no_level_and_says_why():
+    """One sp whose log shows the Davidson energy and one whose log shows the plain energy are two levels."""
+    from tckdb_arc.kinetics_payloads import _kinetics_energy_level
+
+    doc = {"schema_version": "1.2", "sp_level": {"method": "mrci", "basis": "cc-pvtz", "software": "molpro"}}
+    records = {"A": {"label": "A"}, "B": {"label": "B"}, "TS": {"label": "TS"}}
+    refined = {"method": "mrci+q", "basis": "cc-pvtz"}
+    plain = {"method": "mrci", "basis": "cc-pvtz"}
+    block = {"source_calculations": [
+        {"calculation_key": "a_sp", "role": "reactant_energy"},
+        {"calculation_key": "b_sp", "role": "product_energy"},
+        {"calculation_key": "ts_sp", "role": "ts_energy"}]}
+    calculations = {"a_sp": {"key": "a_sp", "level_of_theory": refined},
+                    "b_sp": {"key": "b_sp", "level_of_theory": plain},
+                    "ts_sp": {"key": "ts_sp", "level_of_theory": refined}}
+    warnings = []
+    level = _kinetics_energy_level(
+        output_doc=doc, kinetics_block=block, reactant_keys=["a"], product_keys=["b"],
+        key_by_label={"A": "a", "B": "b"}, species_index=records, ts_record=records["TS"],
+        calculations=calculations, multiplicities={"a_sp": 1, "b_sp": 1, "ts_sp": 1}, warnings=warnings)
+    assert level is None
+    (finding,) = warnings
+    assert finding["code"] == "kinetics_energy_level_refinement_differs"
+    assert finding["context"]["calculation_keys"] == ["b_sp"]
+    assert finding["context"]["action"] == "energy_level_not_declared"
+    assert finding["message"].isascii() and "b_sp" in finding["message"]
