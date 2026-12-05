@@ -53,13 +53,18 @@ def assert_installed_schemas_is_the_targeted_line() -> None:
     )
 
 
-def assert_pyproject_bounds_schemas_to_the_targeted_line(pyproject: str | Path) -> None:
-    """The package's ``tckdb-schemas`` dependency is ``>=X.Y,<X.(Y+1)`` for the targeted line."""
+def assert_pyproject_bounds_schemas_to_the_targeted_line(pyproject: str | Path, *, extras: tuple[str, ...] = ()) -> None:
+    """The package's ``tckdb-schemas`` dependency is ``>=X.Y,<X.(Y+1)`` for the targeted line.
+
+    ``extras`` are the extras the dependency names, in order (``("chem",)`` for ``tckdb-schemas[chem]``);
+    none by default.
+    """
     dependencies = tomllib.loads(Path(pyproject).read_text())["project"]["dependencies"]
     specs = [d for d in dependencies if re.match(r"tckdb-schemas\b", d)]
     assert len(specs) == 1, f"{pyproject} must name tckdb-schemas exactly once, found {specs}"
     major, minor = TARGET_SCHEMAS_LINE
-    assert specs[0].replace(" ", "") == f"tckdb-schemas>={major}.{minor},<{major}.{minor + 1}", specs[0]
+    named = f"[{','.join(extras)}]" if extras else ""
+    assert specs[0].replace(" ", "") == f"tckdb-schemas{named}>={major}.{minor},<{major}.{minor + 1}", specs[0]
 
 
 def assert_contract_document_is_the_installed_version() -> None:

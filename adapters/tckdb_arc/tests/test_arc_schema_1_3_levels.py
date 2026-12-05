@@ -22,7 +22,6 @@ import pytest
 import yaml
 
 from _contract import contract_validate
-from _thermo_facts import state_no_ring_no_rotor
 from test_adapter import _reaction_output_doc
 from tckdb_arc import adapter as adapter_module
 from tckdb_arc.adapter import TCKDBAdapter
@@ -288,8 +287,7 @@ def test_sp_energy_read_from_the_opt_log_is_marked_reused_and_pairs_with_the_opt
 
 def test_thermo_energy_level_is_the_records_own_under_adaptive_levels(tmp_path):
     doc = _doc13(adaptive=True)
-    doc["schema_version"] = "1.4"      # the rotor facts the target is decided from are 1.4 keys
-    record = state_no_ring_no_rotor(doc["species"][0])
+    record = doc["species"][0]
     record["thermo"] = {"h298_kj_mol": -100.0, "s298_j_mol_k": 200.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,
                         "atom_corrections_level": SP_LVL}
@@ -758,7 +756,7 @@ def test_composite_role_links_thermo_and_statmech_and_the_energy_level_is_the_co
 
 def test_composite_role_links_the_thermo_block_too(tmp_path):
     doc = _project(tmp_path)
-    record = state_no_ring_no_rotor(_record(doc, "SO2OO"))
+    record = _record(doc, "SO2OO")
     record["thermo"] = {"h298_kj_mol": -300.0, "s298_j_mol_k": 300.0, "standard_state_pressure_pa": 101325.0,
                         "atom_corrections_applied": True, "bond_corrections_applied": True,
                         "atom_corrections_level": {"method": "cbs-qb3"}}

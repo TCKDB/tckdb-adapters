@@ -29,7 +29,6 @@ from test_thermo_enthalpy_declaration import _adapter, _reaction_doc_with_thermo
 
 # These tests read a document of an older output schema (or one with no rotor facts), from which a
 # thermodynamic_target cannot be decided; see the conftest fixture.
-pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
 
 
 

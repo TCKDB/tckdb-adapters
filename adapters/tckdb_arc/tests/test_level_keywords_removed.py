@@ -10,12 +10,9 @@ Every other fixture's levels lack ``args``, which is how a payload that 422'd on
 
 import tempfile
 import unittest
-from unittest import mock
 
 import yaml
 
-from _thermo_facts import pre_1_4_target_stand_in
-from tckdb_arc import adapter as adapter_module
 from _level_args import build_all_payloads, iter_keys, iter_levels, level_args_corpus, materialize
 
 
@@ -39,11 +36,6 @@ class TestNoKeywordsAnywhere(unittest.TestCase):
         doc, sidecars = level_args_corpus()
         cls.doc = doc
         project = materialize(f"{cls._tmp.name}/project", doc, sidecars)
-        # The corpus is the golden document, real ARC output of schema 1.1, which states no rotor facts.
-        patch = mock.patch.object(
-            adapter_module, "decide_thermo_target", pre_1_4_target_stand_in(adapter_module.decide_thermo_target))
-        patch.start()
-        cls.addClassCleanup(patch.stop)
         cls.built = build_all_payloads(project, f"{cls._tmp.name}/payloads")
 
     def test_the_corpus_really_carries_args_on_every_level(self):

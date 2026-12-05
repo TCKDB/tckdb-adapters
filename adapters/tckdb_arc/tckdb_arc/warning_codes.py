@@ -142,11 +142,11 @@ class ArcWarning(CodedEnum):
     # --- thermo: target ------------------------------------------------------------------
     THERMO_TARGET_DECLARED = (
         "thermo_target_declared",
-        "A thermo record's thermodynamic_target is declared from the rotor and ring facts output.yml states; the sidecar entry names the branch taken and the facts read.",
+        "A thermo record's thermodynamic_target is TCKDB's own rule (thermo_target_from_structure) applied to the species' SMILES and the rotor counts output.yml states; the sidecar entry names the kind, TCKDB's branch, the source (producer_facts or structure) and the facts passed.",
     )
     THERMO_TARGET_NOT_DECIDABLE = (
         "thermo_target_not_decidable",
-        "The facts output.yml states do not let the adapter decide a species' thermodynamic_target (a missing internal_rotors or is_cyclic, rotors whose use by the statistical mechanics is not stated, or contradicting facts), so the species is not uploaded.",
+        "The adapter cannot ask TCKDB's rule for a species' thermodynamic_target (the SMILES is missing or RDKit cannot read it, or the rotor counts output.yml states contradict each other), so the species is not uploaded.",
     )
 
     # --- kinetics energy level ----------------------------------------------------------

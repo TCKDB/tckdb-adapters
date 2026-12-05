@@ -2,10 +2,10 @@
 
 1.4 adds, per species, ``is_cyclic`` and ``internal_rotors``. A 1.4 document is accepted by the
 sweep, gets every 1.3 reading (a 1.4 document states what a 1.3 one does), and its thermo carries
-the ``thermodynamic_target`` decided from the two new keys. An earlier document states neither key,
-so they are not read from one. Its target is decided only from a 1.3 document's Arkane facts
-(``arkane_rotors_applied``, ``arkane_treatment``, a torsion ``treatment``); before 1.3 a torsion's
-``treatment`` is a label ARC puts on every rotor whose scan succeeded, so it is not read.
+the ``thermodynamic_target`` TCKDB's rule gives for the species' SMILES and the rotor counts of
+``internal_rotors``. An earlier document states no counts, so none is read from one. A 1.3 document's
+torsion ``treatment`` is read (a used rotor); before 1.3 a torsion's ``treatment`` is a label ARC puts
+on every rotor whose scan succeeded, so it is not read.
 """
 
 import copy
@@ -55,44 +55,41 @@ def _decide(record, **kwargs):
     return decide_thermo_target(record, conformer_key="c0", **kwargs)
 
 
-def test_the_rotor_facts_are_read_from_a_1_4_document_only():
-    record = {"label": "X", "is_cyclic": False,
-              "internal_rotors": {"searched": True, "identified": 0, "succeeded": 0, "failed": 0, "not_run": 0}}
-    assert _decide(record, schema_1_3=True, schema_1_4=True).target == {"kind": "equilibrium_ensemble"}
-    older = _decide(record, schema_1_3=True, schema_1_4=False)
-    assert older.target is None and "states no internal_rotors" in older.refusal
-    assert older.facts["internal_rotors.identified"] is None and older.facts["is_cyclic"] is None
+ALLYL = {"label": "X", "smiles": "[CH2]C=C", "is_cyclic": False,
+         "internal_rotors": {"searched": True, "identified": 1, "delocalised": 1, "succeeded": 0, "failed": 1,
+                             "not_run": 0}}
 
 
-def test_the_arkane_facts_are_read_from_a_1_3_document_only():
-    record = {"label": "X", "is_cyclic": False,
-              "internal_rotors": {"searched": True, "identified": 1, "succeeded": 0, "failed": 1, "not_run": 0},
-              "statmech": {"arkane_rotors_applied": 0, "arkane_treatment": "rrho", "torsions": []}}
-    assert _decide(record, schema_1_3=True, schema_1_4=True).branch == "rotors_identified_none_used"
-    assert _decide(record, schema_1_3=False, schema_1_4=False).target is None
+def test_the_rotor_counts_are_read_from_a_1_4_document_only():
+    newer = _decide(ALLYL, schema_1_3=True, schema_1_4=True)
+    assert newer.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 1, "delocalised_scans": 1}
+    older = _decide(ALLYL, schema_1_3=True, schema_1_4=False)
+    assert older.facts["rotor_facts"] is None
+    assert older.facts["internal_rotors.identified"] is None and older.facts["internal_rotors.delocalised"] is None
+    # the structure decides either way here (allyl has no rotor over its resonance forms)
+    assert newer.target == older.target == {"kind": "equilibrium_ensemble"}
+    assert newer.source == older.source == "structure"
 
 
-def test_a_1_3_document_whose_torsion_treatment_says_a_rotor_was_used_is_still_decided():
-    record = {"label": "X", "statmech": {"torsions": [{"treatment": "hindered_rotor"}]}}
+def test_a_1_3_document_whose_torsion_treatment_says_a_rotor_was_used_is_decided_from_the_facts():
+    record = {"label": "X", "smiles": "CC", "statmech": {"torsions": [{"treatment": "hindered_rotor"}]}}
     decision = _decide(record, schema_1_3=True, schema_1_4=False)
     assert decision.target == {"kind": "equilibrium_ensemble"}
-    assert decision.branch == "rotor_used"
-    assert decision.reason == "a statmech.torsions entry has a hindered_rotor or free_rotor treatment"
-    free = _decide({"label": "X", "statmech": {"torsions": [{"treatment": "free_rotor"}]}},
+    assert (decision.branch, decision.source) == ("rotor scan used by the statmech", "producer_facts")
+    free = _decide({"label": "X", "smiles": "CC", "statmech": {"torsions": [{"treatment": "free_rotor"}]}},
                    schema_1_3=True, schema_1_4=False)
-    assert free.target == {"kind": "equilibrium_ensemble"} and free.branch == "rotor_used"
+    assert free.target == {"kind": "equilibrium_ensemble"} and free.source == "producer_facts"
 
 
 @pytest.mark.parametrize("treatment", ["hindered_rotor", "free_rotor"])
-def test_a_1_2_document_whose_torsions_say_a_rotor_was_used_is_refused(treatment):
+def test_a_1_2_documents_torsion_labels_are_not_read_and_the_structure_decides(treatment):
     # before 1.3 ``treatment`` is ARC's label on every rotor whose scan succeeded, not Arkane's treatment
-    record = {"label": "X", "statmech": {"torsions": [{"treatment": treatment}, {"treatment": treatment}]}}
+    record = {"label": "X", "smiles": "CC", "statmech": {"torsions": [{"treatment": treatment}, {"treatment": treatment}]}}
     decision = _decide(record, schema_1_3=False, schema_1_4=False)
-    assert decision.target is None and decision.branch is None
+    assert decision.target == {"kind": "single_conformer", "conformer_key": "c0"}
+    assert (decision.branch, decision.source) == ("rotors, none used by the statmech", "structure")
     assert decision.facts["statmech.torsions.treatment"] is None
-    assert decision.refusal == (
-        "output.yml states no internal_rotors (a species record of schema 1.4 or later has it), and no "
-        "statmech.torsions treatment or statmech.arkane_rotors_applied (schema 1.3 or later) says a rotor was used")
+    assert decision.facts["rotor_facts"] is None
 
 
 def _project(tmp_path, version):
@@ -132,11 +129,13 @@ def test_a_1_4_document_goes_through_the_sweep_and_its_thermo_carries_the_target
     assert target["nBuOH"] == {"kind": "single_conformer", "conformer_key": nbuoh_conformers[0]}
 
 
-def test_a_1_3_label_on_the_same_document_gives_a_thermo_without_the_1_4_facts_and_refuses_it(tmp_path):
-    """The same records relabelled 1.3: no rotor facts are read, nBuOH (all rotors rejected) is not decidable."""
+def test_a_1_3_label_on_the_same_document_reads_the_treatments_and_not_the_rotor_counts(tmp_path):
+    """The same records relabelled 1.3: nBuOH (all rotors rejected, none used) is decided from the structure."""
     doc = _thermo_doc("1.3")
-    nbuoh = _species(doc, "nBuOH")
     decision = decide_thermo_target(
-        nbuoh, conformer_key="c0", schema_1_3=_is_output_schema_1_3_or_later(doc),
+        _species(doc, "nBuOH"), conformer_key="c0", schema_1_3=_is_output_schema_1_3_or_later(doc),
         schema_1_4=_is_output_schema_1_4_or_later(doc))
-    assert isinstance(decision, ThermoTargetDecision) and decision.target is None
+    assert isinstance(decision, ThermoTargetDecision)
+    assert decision.target == {"kind": "single_conformer", "conformer_key": "c0"}
+    assert (decision.branch, decision.source) == ("rotors, none used by the statmech", "structure")
+    assert decision.facts["rotor_facts"] is None

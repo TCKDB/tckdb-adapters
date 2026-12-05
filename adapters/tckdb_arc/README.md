@@ -7,9 +7,13 @@ parser evidence file when there is one, and builds TCKDB species, reaction and
 transition-state uploads. Each payload is written to disk before any request is made, so
 it can be inspected and replayed.
 
-Requires Python 3.11+, `tckdb-client` 0.241.x and `tckdb-schemas` 0.197.x, and
+Requires Python 3.11+, `tckdb-client` 0.242.x and `tckdb-schemas` 0.198.x, and
 `tckdb-adapters-core` from this repository. Install instructions are in the
 [repository README](https://github.com/TCKDB/tckdb-adapters/blob/main/README.md).
+
+`tckdb-schemas` is installed with its `chem` extra, which brings RDKit: the `thermodynamic_target` of a thermo
+block is decided by TCKDB's own function, `tckdb_schemas.chemistry.thermo_target_from_structure`, from the
+species' SMILES and the rotor counts ARC states.
 
 ## Use
 
@@ -179,7 +183,7 @@ listed before it, and `tckdb_arc.adapter` still exports every name that moved.
 - `ts_evidence_payloads.py` builds the IRC, energy-ordering and imaginary-mode evidence of a transition state.
 - `reaction_payloads.py` builds the stated participants of a reaction and its atom map, and the reaction family fields (a listed family as its listed name alone, a near match omitted with `reaction_family_near_match_omitted`, any other unlisted name with `reaction_family_not_listed`).
 - `arkane_kinetics.py` reads the reverse rate Arkane reports for a reaction in the project's kinetics `output.py` (it decides a kinetics block's `reversible`).
-- `thermo_target.py` decides a thermo block's `thermodynamic_target` from the rotor (delocalised ones apart) and ring facts of output 1.4 and the statmech treatments of 1.3, or refuses the species.
+- `thermo_target.py` decides a thermo block's `thermodynamic_target` by calling TCKDB's `thermo_target_from_structure` with the species' SMILES and the rotor counts of output 1.4 and the torsion treatments of 1.3, or refuses the species.
 - `molpro_method.py` names the method a Molpro single point's energy was taken at (`ccsd(t)-f12b`; `mrci+q` where the recorded energy equals the attached log's Davidson line).
 - `finding_warnings.py` holds the `_warn_*` functions that log a finding and return its sidecar warning.
 

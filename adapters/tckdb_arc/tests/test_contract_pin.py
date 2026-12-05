@@ -23,7 +23,7 @@ def test_installed_tckdb_schemas_is_the_targeted_line():
 
 
 def test_pyproject_bounds_tckdb_schemas_to_the_targeted_line():
-    contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line(PYPROJECT)
+    contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line(PYPROJECT, extras=("chem",))
 
 
 def test_contract_document_is_the_installed_version():

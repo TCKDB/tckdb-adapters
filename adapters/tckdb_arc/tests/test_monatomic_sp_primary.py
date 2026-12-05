@@ -36,7 +36,6 @@ from tckdb_schemas.workflows.conformer_upload import ConformerUploadRequest
 
 # The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
 # thermodynamic_target cannot be decided from it; see the conftest fixture.
-pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
 
 
 GOLDEN = Path(__file__).parent / "fixtures" / "golden"

@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB a2faef4 (schemas 0.197.0, client 0.241.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 2884800 (schemas 0.198.0, client 0.242.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,7 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB a2faef4 (tckdb-schemas 0.197.0, tckdb-client 0.241.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`) or a Molpro `mrci`,
 `mrci-f12` or `ccsd(t)-f12` single point (the declared method). Such a payload has a new hash, so a re-upload of an
@@ -63,25 +63,30 @@ Payload changes:
   such fit, a run with no such file, a fit without the stamp, and a reaction `output.yml` states one-way are sent
   without it. The reverse rate is not uploaded. New codes `kinetics_reversible_read_from_arkane_output` and
   `kinetics_reversible_not_stated`.
-- Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided from `is_cyclic`,
-  `internal_rotors` (read from output 1.4 documents only) and, from 1.3 only, `statmech.torsions[].treatment`,
-  `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (before 1.3 a torsion's `treatment` is a label ARC puts
-  on every rotor whose scan succeeded, not the treatment Arkane applied, so it is not read): a rotor used is
-  `equilibrium_ensemble`; rotors identified that are not delocalised and none used (`arkane_rotors_applied` 0 or
-  `arkane_treatment` `rrho`; an empty `statmech.torsions` list does not say it), or a ring without such rotors, is
-  `single_conformer` naming the species' conformer; no ring and no such rotor is `equilibrium_ensemble`. A rotor is
-  not delocalised by `internal_rotors.delocalised` (output 1.4, ARC PR #1059: the identified rotors whose pivot bond
-  is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical), counted as
-  `identified - delocalised`, in the order of TCKDB's own rule: a used rotor first (delocalised or not), then rotors
-  that are not delocalised, then the ring. A document with no `delocalised` key is read with no rotor excluded and
-  the declaration says so; a null `delocalised` beside identified rotors with none used (an ion) and a count above
-  `identified`, negative or not an integer are refused. The sidecar records `internal_rotors.delocalised`,
-  `internal_rotors.not_delocalised` and `internal_rotors.delocalised_stated` beside the branch. A species whose facts do not decide it
-  (a document before 1.3, or a 1.3 document whose torsion treatments do not say a rotor was used, a null `is_cyclic`, a rotor list
-  without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
-  computed-reaction bundle fails when one participant is. A 1.3 document whose torsion treatment states a rotor
-  was used is still decided (`equilibrium_ensemble`). New codes `thermo_target_declared` (the branch and the facts
-  read) and `thermo_target_not_decidable`. The decision table is in `docs/contract/ARC_MAPPING.md`, "Thermo".
+- Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided by TCKDB's own function,
+  `tckdb_schemas.chemistry.thermo_target_from_structure` (tckdb-schemas 0.198), not by a rule of the adapter. It gets
+  the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`:
+  `rotors_used` is the number of `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS`
+  (read from 1.3 only: before 1.3 a torsion's `treatment` is a label ARC puts on every rotor whose scan succeeded,
+  not the treatment Arkane applied), `rotor_scans` is `internal_rotors.identified` when `succeeded`, `failed` and
+  `not_run` are integers (ARC's `rotors_dict` entries, which those three count) and `delocalised_scans` is
+  `internal_rotors.delocalised` (output 1.4, ARC PR 1059: the rotors whose pivot bond is a multiple bond in some
+  resonance structure, such as the C-C bond of the allyl radical). The function's order is a used rotor
+  (`equilibrium_ensemble`), then a scan on a bond that is not delocalised (`single_conformer`, naming the species'
+  conformer), then the structure (rotors over resonance forms, then a ring). Facts are passed only for a 1.4
+  document whose `searched` is true and `delocalised` an integer; with scans not run (`succeeded`, `failed`
+  and `not_run` null) 0 scans are passed; otherwise none, and a used rotor a 1.3 or 1.4 torsion states is passed
+  alone. The only refusals left (`thermo_target_not_decidable`) are a species with no SMILES or one RDKit cannot
+  read, and counts that contradict each other (a `delocalised` negative, not an integer or above the scans,
+  `succeeded + failed + not_run` that is not `identified`, more used rotors than scans); a computed-reaction bundle
+  fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
+  (`producer_facts` or `structure`) and every fact passed, or why none was. This replaces the adapter's own rule
+  (rotor and ring facts read from `is_cyclic`, `internal_rotors`, `arkane_rotors_applied` and `arkane_treatment`),
+  and so changes thermo payloads: a species of a document older than 1.4, or whose rotors ARC states no
+  counts for, now gets a target from its structure where it was refused, and `hindered_rotor_dos` counts as a used
+  rotor. `tckdb-arc` now needs RDKit, through `tckdb-schemas[chem]`; importing the package still loads none (the
+  function is imported when a species is decided). New code `thermo_target_declared` (the branch, source and facts)
+  and `thermo_target_not_decidable`. The mapping is in `docs/contract/ARC_MAPPING.md`, "Thermodynamic target".
 - Reaction family. A family on TCKDB's list is sent alone, as the listed name (a spelling variant such as
   `h abstraction` goes as `H_Abstraction`, and an alias TCKDB maps, `Surface_Proton_Reduction_Beta`, as
   `Surface_Proton_Electron_Reduction_Beta`). A name that is not listed but for which TCKDB's suggestion function

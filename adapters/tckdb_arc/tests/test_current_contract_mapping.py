@@ -3,7 +3,6 @@
 import copy
 
 from _contract import contract_validate
-from _thermo_facts import state_no_ring_no_rotor
 import pytest
 
 import test_adapter as fixtures
@@ -83,7 +82,7 @@ def test_standalone_ts_carries_its_rotor_scan_with_the_points(adapter, caplog):
 
 def test_reaction_thermo_and_coarse_opt_link_to_own_participant(adapter):
     doc = fixtures._reaction_output_doc()
-    sp = state_no_ring_no_rotor(doc["species"][0])
+    sp = doc["species"][0]
     sp.update({"thermo": {"h298_kj_mol": -100.0}, "coarse_opt_log": "coarse.log",
                "coarse_opt_output_xyz": "C 0 0 0\nH 1.1 0 0"})
     payload = adapter._build_computed_reaction_payload(

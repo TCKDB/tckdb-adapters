@@ -13,7 +13,6 @@ names ARC's builders.
 import os
 import sys
 
-import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 
@@ -24,7 +23,6 @@ from tckdb_core.testing.contract_hook import (  # noqa: E402  (needs the sys.pat
 )
 
 from _contract import ROUTE_SCHEMAS  # noqa: E402
-from _thermo_facts import pre_1_4_target_stand_in  # noqa: E402
 from tckdb_arc import adapter as adapter_module  # noqa: E402
 
 # Every TCKDBAdapter method that returns a whole upload request, and the
@@ -48,17 +46,3 @@ _contract_checks_every_built_payload = contract_checks_fixture(
     artifact_schema_name=ROUTE_SCHEMAS[adapter_module.ARTIFACTS_ENDPOINT_TEMPLATE],
 )
 
-
-@pytest.fixture
-def pre_1_4_thermo_target(monkeypatch):
-    """Let a test that reads an older document's other keys build a thermo block.
-
-    The rotor facts a ``thermodynamic_target`` is decided from exist only from output.yml 1.4, so a
-    species whose rotors were all rejected has no decidable target in a 1.2 or 1.3 document and the
-    adapter refuses it (``test_thermo_target.py`` tests that). A test whose subject is something else
-    in such a document uses this fixture. The stand-in is narrow (``_thermo_facts.pre_1_4_target_stand_in``):
-    only a call for a document older than 1.4 whose refusal is the missing rotor facts becomes an
-    ``equilibrium_ensemble`` block; every other call gets the real decision.
-    """
-    monkeypatch.setattr(
-        adapter_module, "decide_thermo_target", pre_1_4_target_stand_in(adapter_module.decide_thermo_target))

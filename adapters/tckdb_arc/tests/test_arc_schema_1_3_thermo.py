@@ -37,7 +37,6 @@ SHA = "ab" * 32
 
 
 # The rotor facts a thermodynamic_target is decided from exist only from 1.4 (see the conftest fixture).
-pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
 
 
 def _doc(version="1.4"):
@@ -876,7 +875,13 @@ def test_the_dipole_moment_and_polarizability_have_no_home_on_these_routes(tmp_p
 def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route):
     newer = build(tmp_path, route, _doc("1.3"), "sBuOH")
     older = build(tmp_path, route, _doc("1.2"), "sBuOH")
-    assert newer.thermo == older.thermo
+    # Only the target differs: 1.3 states torsion treatments (sBuOH's rotors were used, so TCKDB's rule gives
+    # the ensemble from the producer's facts) and 1.2 states none (the structure's rotors give one conformer).
+    without_target = lambda thermo: thermo and {k: v for k, v in thermo.items() if k != "thermodynamic_target"}  # noqa: E731
+    assert without_target(newer.thermo) == without_target(older.thermo)
+    if route != "conformer":  # the conformer route carries no target
+        assert newer.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}
+        assert older.thermo["thermodynamic_target"]["kind"] == "single_conformer"
     assert [w["code"] for w in newer.warnings if w["code"].startswith(("enthalpy", "thermo"))] == \
         [w["code"] for w in older.warnings if w["code"].startswith(("enthalpy", "thermo"))]
 

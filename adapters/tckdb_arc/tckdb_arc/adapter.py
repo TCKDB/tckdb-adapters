@@ -418,18 +418,10 @@ from tckdb_arc.molpro_method import (  # noqa: F401
     molpro_method_taken,
 )
 from tckdb_arc.thermo_target import (  # noqa: F401
-    _ROTOR_ARKANE_TREATMENTS,
-    _ROTOR_TREATMENTS,
-    _stated_count,
-    _stated_facts,
-    _stated_text,
+    _count,
     _W_THERMO_TARGET_DECLARED,
     _W_THERMO_TARGET_NOT_DECIDABLE,
     attach_thermo_target,
-    BRANCH_NO_ROTOR_NO_RING,
-    BRANCH_RING_NO_ROTOR,
-    BRANCH_ROTOR_USED,
-    BRANCH_ROTORS_NOT_USED,
     decide_thermo_target,
     ThermoTargetDecision,
 )

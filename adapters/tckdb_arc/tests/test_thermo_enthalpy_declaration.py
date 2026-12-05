@@ -43,7 +43,6 @@ from test_adapter import (
 
 # The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
 # thermodynamic_target cannot be decided from it; see the conftest fixture.
-pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
 
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -445,7 +444,8 @@ def test_uncorrected_species_thermo_enthalpy_is_stripped_and_surfaced(tmp_path):
         "source_calculations": payload["thermo"]["source_calculations"],
         "reference_pressure_bar": 1.01325,
         "energy_level_of_theory": {"method": "wb97xd", "basis": "def2-tzvp"},
-        "thermodynamic_target": EQUILIBRIUM_TARGET,
+        # ethanol (CCO) states no rotor facts here, so TCKDB's rule counts its C-O rotor from the structure
+        "thermodynamic_target": {"kind": "single_conformer", "conformer_key": "conf0"},
     }
     assert payload["thermo"]["source_calculations"]
     assert enthalpy_reference_error(payload["thermo"]) is None

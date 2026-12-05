@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB a2faef4 (tckdb-schemas 0.197.0, tckdb-client 0.241.0). Requires
-`tckdb-client>=0.241,<0.242` and `tckdb-schemas>=0.197,<0.198` (were `>=0.211,<0.212` and
+Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires
+`tckdb-client>=0.242,<0.243` and `tckdb-schemas>=0.198,<0.199` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). Package code is unchanged. The payload records the adapter version, so its
 request body differs from 0.9.12's; the idempotency keys do not.
 

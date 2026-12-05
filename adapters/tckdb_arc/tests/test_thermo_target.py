@@ -1,55 +1,51 @@
-"""The ``thermodynamic_target`` of a thermo block, decided from facts output.yml states (output 1.4).
+"""The ``thermodynamic_target`` of a thermo block: TCKDB's own rule, run on what ARC states.
 
-One species per branch with the literal target it must get, each refusal with its exact message,
-the routes (computed species, computed reaction: one undecidable participant fails the bundle) and
-the sidecar record of the branch and the facts the decision read.
+``tckdb_schemas.chemistry.thermo_target_from_structure`` decides; the adapter gives it the species' SMILES
+and, where ``output.yml`` states them, the rotor facts. The species records below are real ARC output
+(``tests/fixtures/arc_1_4_rotor_facts/species.yml``, ARC 713df2e72's re-export of recorded runs, trimmed to
+the keys read); a record with no real counterpart (a ring, an ion) is built here and says so. Every expected
+value is literal.
 """
 
 import copy
 import json
 import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
+import yaml
 
 from _contract import contract_validate
 from test_adapter import _fake_output_doc, _full_record, _reaction_output_doc, _reaction_record
 from test_thermo_enthalpy_declaration import _adapter
 from tckdb_arc.adapter import _build_thermo_block
-from tckdb_arc.thermo_target import decide_thermo_target as _decide_for_schema
+from tckdb_arc.thermo_target import attach_thermo_target
+from tckdb_arc.thermo_target import decide_thermo_target as _decide
+from tckdb_schemas.chemistry import RotorFacts, thermo_target_from_structure
 from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUploadRequest
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
 
 KEY = "c0"
-
-
-def decide_thermo_target(record, *, conformer_key):
-    """The decision for a record of an output 1.4 document (every fact is read)."""
-    return _decide_for_schema(record, conformer_key=conformer_key, schema_1_3=True, schema_1_4=True)
+CODE = "thermo_target_not_decidable"
+FIXTURE = yaml.safe_load((Path(__file__).parent / "fixtures" / "arc_1_4_rotor_facts" / "species.yml").read_text())
 
 ENSEMBLE = {"kind": "equilibrium_ensemble"}
 SINGLE = {"kind": "single_conformer", "conformer_key": KEY}
-CODE = "thermo_target_not_decidable"
+
+USED = "rotor scan used by the statmech"
+UNUSED = "rotors, none used by the statmech"
+RIGID = "no rotor and no ring"
+RING = "ring and no rotor"
 
 
-def _rotors(identified=0, *, searched=True):
-    return {"searched": searched, "identified": identified, "succeeded": identified, "failed": 0, "not_run": 0}
+def decide(record, *, schema="1.4"):
+    """The decision for a record of a document of ``schema`` (``"1.0"``, ``"1.3"`` or ``"1.4"``)."""
+    return _decide(record, conformer_key=KEY, schema_1_3=schema in ("1.3", "1.4"), schema_1_4=schema == "1.4")
 
 
-_UNSET = object()
-
-
-def _species(*, label="X", is_cyclic=False, internal_rotors=None, statmech=_UNSET):
-    record = {"label": label, "is_cyclic": is_cyclic}
-    if internal_rotors is not None:
-        record["internal_rotors"] = internal_rotors
-    if statmech is not _UNSET:
-        record["statmech"] = statmech
-    return record
-
-
-def _torsions(*treatments):
-    return [{"treatment": t, "atom_indices": [1, 2, 3, 4], "symmetry_number": 3} for t in treatments]
+def real(name):
+    return copy.deepcopy(FIXTURE[name]["record"]), FIXTURE[name]["schema_version"]
 
 
 def _message(label, why):
@@ -58,154 +54,229 @@ def _message(label, why):
 
 
 # ---------------------------------------------------------------------------
-# the branches, one species each, with the literal target
+# real records, one per branch, with the literal target, branch and source and the facts passed
 # ---------------------------------------------------------------------------
 
-BRANCHES = [
-    pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"torsions": _torsions("hindered_rotor", "free_rotor")}),
-        ENSEMBLE, "rotor_used",
-        id="a_torsion_has_a_rotor_treatment"),
-    pytest.param(
-        _species(internal_rotors=_rotors(3), statmech={"arkane_rotors_applied": 2, "arkane_treatment": "rrho_1d",
-                                                       "torsions": _torsions("hindered_rotor", "free_rotor")}),
-        ENSEMBLE, "rotor_used",
-        id="arkane_applied_rotors"),
-    pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"arkane_treatment": "rrho_nd", "torsions": []}),
-        ENSEMBLE, "rotor_used",
-        id="arkane_treatment_names_a_rotor_mode"),
-    pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"arkane_rotors_applied": 0, "arkane_treatment": "rrho",
-                                                       "torsions": _torsions(None, None)}),
-        SINGLE, "rotors_identified_none_used",
-        id="rotors_identified_arkane_applied_none"),
-    pytest.param(
-        _species(internal_rotors=_rotors(1), statmech={"arkane_treatment": "rrho", "torsions": []}),
-        SINGLE, "rotors_identified_none_used",
-        id="rotors_identified_treatment_rrho"),
-    pytest.param(
-        _species(internal_rotors=_rotors(0), statmech={"arkane_rotors_applied": 0, "arkane_treatment": "rrho",
-                                                       "torsions": []}),
-        ENSEMBLE, "no_rotor_no_ring",
-        id="no_rotor_no_ring"),
-    pytest.param(
-        _species(internal_rotors=_rotors(0), statmech=None),
-        ENSEMBLE, "no_rotor_no_ring",
-        id="no_rotor_no_ring_monoatomic_without_statmech"),
-    pytest.param(
-        _species(is_cyclic=True, internal_rotors=_rotors(0), statmech={"arkane_rotors_applied": 0,
-                                                                       "arkane_treatment": "rrho", "torsions": []}),
-        SINGLE, "ring_no_rotor",
-        id="ring_no_rotor"),
+REAL = [
+    # name, target, TCKDB branch, source, RotorFacts passed (rotors_used, rotor_scans, delocalised_scans)
+    pytest.param("allyl", ENSEMBLE, RIGID, "structure", (0, 1, 1),
+                 id="allyl_one_scan_failed_and_delocalised_so_the_structure_decides"),
+    pytest.param("sec_propyl_scans_failed", SINGLE, UNUSED, "producer_facts", (0, 2, 0),
+                 id="two_scans_failed_none_delocalised_is_one_conformer_from_the_facts"),
+    pytest.param("butane_used", ENSEMBLE, USED, "producer_facts", (3, 3, 0),
+                 id="three_rotors_used_is_the_ensemble_from_the_facts"),
+    pytest.param("butyl_two_used_one_failed", ENSEMBLE, USED, "producer_facts", (2, 3, 0),
+                 id="two_rotors_used_one_failed"),
+    pytest.param("radical_aldehyde_one_delocalised", ENSEMBLE, USED, "producer_facts", (2, 3, 1),
+                 id="a_rotor_used_beside_a_delocalised_failed_one"),
+    pytest.param("radical_not_run_scans", SINGLE, UNUSED, "producer_facts", (0, 3, 1),
+                 id="three_scans_one_delocalised_none_used_is_one_conformer_from_the_facts"),
+    pytest.param("methane", ENSEMBLE, RIGID, "structure", (0, 0, 0),
+                 id="methane_no_rotor_no_ring_is_decided_by_the_structure"),
+    pytest.param("hydroxyl_no_rotor", ENSEMBLE, RIGID, "structure", (0, 0, 0),
+                 id="hydroxyl_no_rotor_no_ring"),
+    pytest.param("propyl_scans_not_run", SINGLE, UNUSED, "structure", (0, 0, 0),
+                 id="scans_not_run_so_zero_scans_are_passed_and_the_structure_counts_the_rotors"),
 ]
 
 
-@pytest.mark.parametrize("record,target,branch", BRANCHES)
-def test_the_branch_gets_the_literal_target(record, target, branch):
-    decision = decide_thermo_target(record, conformer_key=KEY)
+@pytest.mark.parametrize("name,target,branch,source,passed", REAL)
+def test_a_real_species_gets_the_literal_target_branch_source_and_facts(name, target, branch, source, passed):
+    record, schema = real(name)
+    decision = decide(record, schema=schema)
     assert decision.refusal is None
     assert decision.target == target
     assert decision.branch == branch
+    assert decision.source == source
+    assert decision.facts["rotor_facts"] == dict(zip(("rotors_used", "rotor_scans", "delocalised_scans"), passed))
 
 
-def test_a_ring_with_rotors_used_is_an_ensemble_whatever_is_cyclic_says():
-    record = _species(is_cyclic=True, internal_rotors=_rotors(1), statmech={"torsions": _torsions("hindered_rotor")})
-    assert decide_thermo_target(record, conformer_key=KEY).target == ENSEMBLE
+@pytest.mark.parametrize("name,target,branch,source,passed", REAL)
+def test_the_adapter_target_equals_a_direct_call_of_tckdbs_function(name, target, branch, source, passed):
+    """Parity: the same SMILES and the same facts, through the function itself."""
+    record, schema = real(name)
+    direct = thermo_target_from_structure(record["smiles"], rotor_facts=RotorFacts(*passed))
+    decision = decide(record, schema=schema)
+    assert (decision.target["kind"], decision.branch, decision.source) == (direct.kind, direct.branch, direct.source)
+    assert (direct.kind, direct.branch, direct.source) == (target["kind"], branch, source)
 
 
-def test_a_ring_that_has_rotors_none_used_names_the_conformer():
-    record = _species(is_cyclic=True, internal_rotors=_rotors(1), statmech={"arkane_rotors_applied": 0})
-    assert decide_thermo_target(record, conformer_key="r3_conf0").target == {
+def test_a_single_conformer_names_the_conformer_the_upload_is_built_from():
+    record, schema = real("sec_propyl_scans_failed")
+    assert _decide(record, conformer_key="r3_conf0", schema_1_3=True, schema_1_4=True).target == {
         "kind": "single_conformer", "conformer_key": "r3_conf0"}
 
 
-def test_a_listed_torsion_is_not_a_used_one():
-    """ARC lists rotors Arkane then dropped; only a stated treatment says one was used."""
-    record = _species(internal_rotors=_rotors(2), statmech={
-        "arkane_rotors_applied": 0, "arkane_treatment": "rrho", "torsions": _torsions(None, None)})
-    assert decide_thermo_target(record, conformer_key=KEY).branch == "rotors_identified_none_used"
+def test_the_reason_names_the_function_the_kind_the_branch_and_the_source():
+    record, schema = real("allyl")
+    assert decide(record).reason == (
+        "TCKDB's thermo_target_from_structure gave equilibrium_ensemble (no rotor and no ring), decided by structure")
 
 
 # ---------------------------------------------------------------------------
-# the refusals, each with its exact message
+# what is read from which version
 # ---------------------------------------------------------------------------
 
-NO_INTERNAL_ROTORS = (
-    "output.yml states no internal_rotors (a species record of schema 1.4 or later has it), and no "
-    "statmech.torsions treatment or statmech.arkane_rotors_applied (schema 1.3 or later) says a rotor was used")
+def test_a_1_0_document_is_decided_from_the_structure_and_its_torsion_labels_are_not_read():
+    record, schema = real("butane_1_0")
+    assert schema == "1.0"
+    assert [t["treatment"] for t in record["statmech"]["torsions"]] == ["hindered_rotor"] * 3
+    decision = decide(record, schema="1.0")
+    assert decision.target == SINGLE
+    assert (decision.branch, decision.source) == (UNUSED, "structure")
+    assert decision.facts["rotor_facts"] is None
+    assert decision.facts["statmech.torsions.treatment"] is None
+    assert decision.facts["rotor_facts_note"] == "output.yml is older than 1.4 and states no internal_rotors"
+
+
+def test_a_1_3_document_reads_the_treatments_and_passes_the_used_rotors_alone():
+    record, _ = real("butane_used")
+    del record["internal_rotors"]
+    decision = decide(record, schema="1.3")
+    assert decision.target == ENSEMBLE
+    assert (decision.branch, decision.source) == (USED, "producer_facts")
+    assert decision.facts["rotor_facts"] == {"rotors_used": 3, "rotor_scans": 3, "delocalised_scans": 0}
+    assert decision.facts["rotor_facts_note"] == (
+        "output.yml is older than 1.4 and states no internal_rotors; "
+        "the used rotors the torsion treatments state are passed alone, as scans of their own")
+
+
+def test_the_same_treatments_in_a_1_2_document_are_not_read():
+    record, _ = real("butane_used")
+    decision = decide(record, schema="1.0")  # neither 1.3 nor 1.4: a 1.2 document reads the same
+    assert decision.target == SINGLE
+    assert (decision.branch, decision.source) == (UNUSED, "structure")
+    assert decision.facts["statmech.torsions.treatment"] is None
+
+
+def test_a_1_4_document_from_before_delocalised_was_written_passes_no_scan_counts():
+    record, _ = real("allyl")
+    del record["internal_rotors"]["delocalised"]
+    decision = decide(record)
+    assert decision.facts["rotor_facts"] is None
+    assert "internal_rotors.delocalised is null or not stated" in decision.facts["rotor_facts_note"]
+    assert decision.target == ENSEMBLE and decision.source == "structure"
+
+
+def test_searched_false_passes_no_facts():
+    record, _ = real("allyl")
+    record["internal_rotors"] = {"searched": False, "identified": None, "delocalised": None,
+                                 "succeeded": None, "failed": None, "not_run": None}
+    decision = decide(record)
+    assert decision.facts["rotor_facts"] is None
+    assert decision.facts["rotor_facts_note"] == "internal_rotors.searched is not true"
+    assert decision.source == "structure"
+
+
+# ---------------------------------------------------------------------------
+# records built here: a ring and an ion have no real counterpart in the recorded runs
+# ---------------------------------------------------------------------------
+
+def _built(smiles, rotors, torsions=None):
+    record = {"label": "X", "smiles": smiles, "is_cyclic": False, "internal_rotors": rotors}
+    if torsions is not None:
+        record["statmech"] = {"torsions": [{"treatment": t} for t in torsions]}
+    return record
+
+
+def _counts(identified, delocalised, *, succeeded=0, failed=0, not_run=0, searched=True):
+    return {"searched": searched, "identified": identified, "delocalised": delocalised,
+            "succeeded": succeeded, "failed": failed, "not_run": not_run}
+
+
+def test_a_ring_with_no_rotor_is_one_conformer_from_the_structure():
+    decision = decide(_built("C1CCCCC1", _counts(0, 0)))
+    assert decision.target == SINGLE
+    assert (decision.branch, decision.source) == (RING, "structure")
+    assert decision.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}
+
+
+def test_an_ion_with_a_null_delocalised_is_decided_from_the_structure():
+    ion = _counts(1, None, failed=1)
+    decision = decide(_built("CC[NH3+]", ion))
+    assert decision.facts["rotor_facts"] is None
+    assert "internal_rotors.delocalised is null" in decision.facts["rotor_facts_note"]
+    assert decision.target == SINGLE
+    assert (decision.branch, decision.source) == (UNUSED, "structure")
+
+
+def test_an_ion_whose_torsion_states_a_used_rotor_is_the_ensemble_from_the_facts():
+    ion = _counts(1, None, succeeded=1)
+    decision = decide(_built("CC[NH3+]", ion, ["hindered_rotor"]))
+    assert decision.target == ENSEMBLE
+    assert (decision.branch, decision.source) == (USED, "producer_facts")
+    assert decision.facts["rotor_facts"] == {"rotors_used": 1, "rotor_scans": 1, "delocalised_scans": 0}
+
+
+@pytest.mark.parametrize("treatment,used", [
+    ("hindered_rotor", 1), ("free_rotor", 1), ("hindered_rotor_dos", 1), ("rigid_top", 0), (None, 0),
+])
+def test_a_torsion_counts_as_used_by_TCKDBs_treatment_set(treatment, used):
+    decision = decide(_built("CCCC", _counts(1, 0, succeeded=1), [treatment]))
+    assert decision.facts["rotors_used"] == used
+    assert decision.facts["rotor_facts"]["rotors_used"] == used
+
+
+# ---------------------------------------------------------------------------
+# refusals, each with its exact message
+# ---------------------------------------------------------------------------
 
 REFUSALS = [
     pytest.param(
-        _species(), NO_INTERNAL_ROTORS, id="no_internal_rotors"),
+        {"label": "X", "internal_rotors": _counts(0, 0)},
+        "output.yml states no smiles for the species, and TCKDB's rule decides from the structure whatever its "
+        "rotor facts do not decide",
+        id="no_smiles"),
     pytest.param(
-        _species(internal_rotors={"identified": 1}), NO_INTERNAL_ROTORS, id="internal_rotors_without_searched"),
+        _built("  ", _counts(0, 0)),
+        "output.yml states no smiles for the species, and TCKDB's rule decides from the structure whatever its "
+        "rotor facts do not decide",
+        id="blank_smiles"),
     pytest.param(
-        _species(internal_rotors=_rotors(0, searched=False)),
-        "output.yml states internal_rotors.searched is false, so ARC records no rotor search for this species "
-        "and the rule has no rotor count to read",
-        id="searched_false"),
+        _built("xx", _counts(0, 0)),
+        "TCKDB's rule could not read the species: SMILES 'xx' does not parse",
+        id="smiles_that_does_not_parse"),
     pytest.param(
-        _species(internal_rotors={"searched": True}),
-        "output.yml states internal_rotors.searched is true but no internal_rotors.identified count",
-        id="no_identified_count"),
+        _built("CCCC", _counts(1, 2, failed=1)),
+        "output.yml states rotor counts that contradict each other: delocalised_scans (2) exceeds rotor_scans (1)",
+        id="delocalised_above_the_scans"),
     pytest.param(
-        _species(is_cyclic=None, internal_rotors=_rotors(0)),
-        "ARC identified no rotor but output.yml states no is_cyclic (null or absent), so it does not say "
-        "whether the species has a ring",
-        id="no_rotor_and_is_cyclic_null"),
+        _built("CCCC", _counts(1, -1, failed=1)),
+        "output.yml states internal_rotors.delocalised as -1, which is not a non-negative integer",
+        id="negative_delocalised"),
     pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"torsions": _torsions(None, None)}),
-        "ARC identified 2 rotor(s) but output.yml does not state whether the statistical mechanics used any: "
-        "statmech.arkane_rotors_applied is not stated, statmech.arkane_treatment is not stated and no "
-        "statmech.torsions treatment is stated as hindered_rotor or free_rotor",
-        id="rotors_identified_and_the_treatment_is_not_stated"),
+        _built("CCCC", _counts(1, 1.5, failed=1)),
+        "output.yml states internal_rotors.delocalised as 1.5, which is not a non-negative integer",
+        id="fractional_delocalised"),
     pytest.param(
-        _species(internal_rotors=_rotors(2), statmech=None),
-        "ARC identified 2 rotor(s) but output.yml does not state whether the statistical mechanics used any: "
-        "statmech.arkane_rotors_applied is not stated, statmech.arkane_treatment is not stated and no "
-        "statmech.torsions treatment is stated as hindered_rotor or free_rotor",
-        id="rotors_identified_and_statmech_is_null"),
+        _built("CCCC", _counts(1, True, failed=1)),
+        "output.yml states internal_rotors.delocalised as True, which is not a non-negative integer",
+        id="boolean_delocalised"),
     pytest.param(
-        _species(internal_rotors=_rotors(1), statmech={"torsions": []}),
-        "ARC identified 1 rotor(s) but output.yml does not state whether the statistical mechanics used any: "
-        "statmech.arkane_rotors_applied is not stated, statmech.arkane_treatment is not stated and no "
-        "statmech.torsions treatment is stated as hindered_rotor or free_rotor",
-        id="an_empty_rotor_list_is_not_read_as_none_used"),
+        _built("CCCC", _counts(None, 0, failed=1)),
+        "output.yml states internal_rotors.identified as None beside a delocalised count, and it is not a "
+        "non-negative integer",
+        id="delocalised_without_identified"),
     pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"arkane_treatment": "rrao", "torsions": _torsions(None)}),
-        "ARC identified 2 rotor(s) but output.yml does not state whether the statistical mechanics used any: "
-        "statmech.arkane_rotors_applied is not stated, statmech.arkane_treatment is rrao and no "
-        "statmech.torsions treatment is stated as hindered_rotor or free_rotor",
-        id="an_unrecognised_arkane_treatment_is_not_read_as_none_used"),
+        _built("CCCC", _counts(3, 0, succeeded=1, failed=1)),
+        "output.yml states internal_rotors.succeeded + failed + not_run = 2 but internal_rotors.identified = 3",
+        id="the_scan_counts_do_not_sum_to_identified"),
     pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"arkane_rotors_applied": 0,
-                                                       "torsions": _torsions("hindered_rotor")}),
-        "output.yml contradicts itself about whether the statistical mechanics used a rotor (a statmech.torsions "
-        "entry has a hindered_rotor or free_rotor treatment, but statmech.arkane_rotors_applied is 0)",
-        id="a_rotor_treatment_beside_zero_rotors_applied"),
-    pytest.param(
-        _species(internal_rotors=_rotors(2), statmech={"arkane_rotors_applied": 2, "arkane_treatment": "rrho"}),
-        "output.yml contradicts itself about whether the statistical mechanics used a rotor "
-        "(statmech.arkane_rotors_applied is 2, but statmech.arkane_treatment is rrho)",
-        id="rotors_applied_beside_rrho"),
-    pytest.param(
-        _species(internal_rotors=_rotors(0), statmech={"arkane_rotors_applied": 1}),
-        "output.yml states that ARC identified no rotor (internal_rotors.identified is 0) and that the "
-        "statistical mechanics used one (statmech.arkane_rotors_applied is 1)",
-        id="a_rotor_used_though_none_identified"),
+        _built("CCCC", _counts(1, 0, succeeded=1), ["hindered_rotor", "free_rotor"]),
+        "output.yml states 2 rotor torsion(s) the statistical mechanics used but only 1 rotor scan(s) "
+        "(internal_rotors)",
+        id="more_rotors_used_than_scans"),
 ]
 
 
 @pytest.mark.parametrize("record,why", REFUSALS)
-def test_the_refusal_names_the_species_and_the_missing_fact(record, why):
+def test_the_refusal_names_the_species_and_the_reason(record, why):
     record = dict(record, label="CH3NH2")
-    decision = decide_thermo_target(record, conformer_key=KEY)
-    assert decision.target is None
+    decision = decide(record)
+    assert decision.target is None and decision.branch is None and decision.source is None
     assert decision.refusal == why
-    block = {}
-    warnings = []
-    from tckdb_arc.thermo_target import attach_thermo_target
+    assert why.isascii()
+    block, warnings = {}, []
     with pytest.raises(ValueError) as caught:
         attach_thermo_target(block, decision, warnings=warnings, warning_field="thermo")
     assert str(caught.value) == _message("CH3NH2", why)
@@ -218,19 +289,10 @@ def test_the_refusal_names_the_species_and_the_missing_fact(record, why):
     assert warning["context"]["label"] == "CH3NH2"
 
 
-def test_the_message_is_ascii():
-    for param in REFUSALS:
-        decision = decide_thermo_target(dict(param.values[0], label="X"), conformer_key=KEY)
-        assert decision.refusal.isascii()
-
-
-def test_the_decision_never_reads_smiles_or_geometry():
-    """A methane SMILES and a ring-shaped geometry change nothing: the facts are the species' own keys."""
-    base = _species(internal_rotors=_rotors(0), is_cyclic=False)
-    decorated = dict(base, smiles="C1CCCCC1", xyz="C 0 0 0\nH 1 0 0", formula="C6H12", adjlist="1 C u0 p0 c0")
-    assert decide_thermo_target(decorated, conformer_key=KEY).target == ENSEMBLE
-    bare = dict(_species(), smiles="C", xyz=None)
-    assert decide_thermo_target(bare, conformer_key=KEY).target is None
+def test_the_schema_flags_have_no_default():
+    record, _ = real("methane")
+    with pytest.raises(TypeError):
+        _decide(record, conformer_key=KEY)
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +306,7 @@ THERMO = {"h298_kj_mol": -74.6, "s298_j_mol_k": 186.3, "tmin_k": 100.0, "tmax_k"
 
 
 def test_a_refused_species_leaves_no_thermo_block():
-    decision = decide_thermo_target(_species(), conformer_key=KEY)
+    decision = decide({"label": "X", "smiles": None})
     with pytest.raises(ValueError):
         _build_thermo_block(copy.deepcopy(THERMO), calc_keys_by_role={}, target_model="ThermoInBundle",
                             warnings=[], energy_level={"method": "wb97xd", "basis": "def2tzvp"},
@@ -260,53 +322,66 @@ def _submit_species(tmp_path, record):
     return payload, outcome
 
 
-def _record(**changes):
+def _record(name="allyl", **changes):
+    """The adapter test species given the real record's SMILES and rotor facts."""
+    real_record, _ = real(name)
     record = _full_record()
-    record.update(label="ethanol", is_cyclic=False, internal_rotors=_rotors(0))
+    record.update(label="ethanol", smiles=real_record["smiles"], is_cyclic=real_record["is_cyclic"],
+                  internal_rotors=real_record["internal_rotors"], statmech=real_record["statmech"])
     record.update(changes)
     return record
 
 
-def test_the_species_route_sends_the_ensemble_target_and_records_the_branch_and_facts(tmp_path):
-    payload, outcome = _submit_species(tmp_path, _record())
+def test_the_species_route_sends_the_target_and_records_kind_branch_source_and_facts(tmp_path):
+    payload, outcome = _submit_species(tmp_path, _record("allyl"))
     assert payload["thermo"]["thermodynamic_target"] == ENSEMBLE
     (warning,) = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
     assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
     assert warning["field"] == "thermo.thermodynamic_target"
     assert warning["context"] == {
-        "source": "tckdb_arc_self_check", "action": "thermo_target_declared", "label": "ethanol",
-        "kind": "equilibrium_ensemble", "branch": "no_rotor_no_ring",
-        "is_cyclic": False, "internal_rotors.searched": True, "internal_rotors.identified": 0,
-        "internal_rotors.succeeded": 0, "internal_rotors.delocalised_stated": False,
-            "internal_rotors.delocalised": None, "internal_rotors.not_delocalised": 0,
-            "statmech.torsions": None, "statmech.torsions.treatment": None,
-        "statmech.arkane_rotors_applied": None, "statmech.arkane_treatment": None}
-    assert "depositor's declaration" in warning["message"]
+        "source": "structure", "action": "thermo_target_declared", "label": "ethanol",
+        "kind": "equilibrium_ensemble", "branch": "no rotor and no ring",
+        "smiles": "[CH2]C=C",
+        "internal_rotors.searched": True, "internal_rotors.identified": 1, "internal_rotors.delocalised": 1,
+        "internal_rotors.succeeded": 0, "internal_rotors.failed": 1, "internal_rotors.not_run": 0,
+        "statmech.torsions.treatment": [], "rotors_used": 0,
+        "rotor_facts": {"rotors_used": 0, "rotor_scans": 1, "delocalised_scans": 1}, "rotor_facts_note": None}
+    assert "TCKDB's own rule" in warning["message"]
+
+
+def test_the_sidecar_context_names_why_no_facts_were_passed(tmp_path):
+    record = _record("allyl", internal_rotors={"searched": False, "identified": None, "delocalised": None,
+                                                "succeeded": None, "failed": None, "not_run": None})
+    _, outcome = _submit_species(tmp_path, record)
+    (warning,) = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
+    assert warning["context"]["rotor_facts"] is None
+    assert warning["context"]["rotor_facts_note"] == "internal_rotors.searched is not true"
 
 
 def test_the_species_route_names_its_conformer_for_a_single_conformer_target(tmp_path):
-    record = _record(is_cyclic=True)
-    payload, outcome = _submit_species(tmp_path, record)
+    payload, outcome = _submit_species(tmp_path, _record("sec_propyl_scans_failed"))
     target = payload["thermo"]["thermodynamic_target"]
     assert target["kind"] == "single_conformer"
     assert target["conformer_key"] in {c["key"] for c in payload["conformers"]}
     (warning,) = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
-    assert warning["context"]["branch"] == "ring_no_rotor"
+    assert (warning["context"]["branch"], warning["context"]["source"]) == (UNUSED, "producer_facts")
     assert warning["context"]["conformer_key"] == target["conformer_key"]
 
 
-def test_the_species_route_refuses_an_undecidable_species_and_writes_nothing(tmp_path):
-    record = _record()
-    del record["internal_rotors"]
+SMILES_NOT_READ = "TCKDB's rule could not read the species: SMILES 'xx' does not parse"
+
+
+def test_the_species_route_refuses_a_smiles_rdkit_cannot_read_and_writes_nothing(tmp_path):
+    # a species with no SMILES at all never reaches the target: the species entry itself refuses it
+    record = _record("allyl", smiles="xx")
     with pytest.raises(ValueError) as caught:
         _submit_species(tmp_path, record)
-    assert str(caught.value) == _message("ethanol", NO_INTERNAL_ROTORS)
+    assert str(caught.value) == _message("ethanol", SMILES_NOT_READ)
     assert not list(tmp_path.rglob("*.json"))
 
 
 def test_a_species_without_thermo_needs_no_target(tmp_path):
-    record = _record()
-    del record["internal_rotors"]
+    record = _record("allyl", smiles="xx")
     record["thermo"] = None
     payload, _ = _submit_species(tmp_path, record)
     assert "thermo" not in payload
@@ -325,67 +400,28 @@ def _reaction_doc():
     doc = _reaction_output_doc()
     for sp in doc["species"]:
         sp["thermo"] = copy.deepcopy(_full_record()["thermo"])
+        sp["internal_rotors"] = _counts(0, 0)
         sp["is_cyclic"] = False
-        sp["internal_rotors"] = _rotors(0)
     return doc
 
 
 def test_the_reaction_bundle_states_a_target_for_every_participant(tmp_path):
-    payload, outcome = _submit_reaction(tmp_path, _reaction_doc())
-    assert [sp["thermo"]["thermodynamic_target"] for sp in payload["species"] if "thermo" in sp] == [ENSEMBLE] * 4
+    doc = _reaction_doc()
+    payload, outcome = _submit_reaction(tmp_path, doc)
+    expected = {sp["label"]: thermo_target_from_structure(sp["smiles"], rotor_facts=RotorFacts(0, 0)).kind
+                for sp in doc["species"]}
+    assert [sp["thermo"]["thermodynamic_target"]["kind"] for sp in payload["species"] if "thermo" in sp] == [
+        expected[sp["label"]] for sp in doc["species"] if sp.get("thermo")]
     declared = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
     assert [w["field"] for w in declared] == [
         f"species[{sp['key']}].thermo.thermodynamic_target" for sp in payload["species"]]
 
 
-def test_a_ring_participant_names_its_own_conformer_in_the_bundle(tmp_path):
-    doc = _reaction_doc()
-    doc["species"][1]["is_cyclic"] = True
-    payload, _ = _submit_reaction(tmp_path, doc)
-    block = payload["species"][1]
-    target = block["thermo"]["thermodynamic_target"]
-    assert target["kind"] == "single_conformer"
-    assert target["conformer_key"] in {c["key"] for c in block["conformers"]}
-
-
-def test_one_undecidable_participant_fails_the_bundle_and_names_it(tmp_path):
+def test_one_participant_rdkit_cannot_read_fails_the_bundle_and_names_it(tmp_path):
     doc = _reaction_doc()
     victim = doc["species"][2]
-    del victim["internal_rotors"]
+    victim["smiles"] = "xx"
     with pytest.raises(ValueError) as caught:
         _submit_reaction(tmp_path, doc)
-    assert str(caught.value) == _message(victim["label"], NO_INTERNAL_ROTORS)
+    assert str(caught.value) == _message(victim["label"], SMILES_NOT_READ)
     assert not list(tmp_path.rglob("*.json"))
-
-
-# ---------------------------------------------------------------------------
-# an older document's thermo is refused even when the record carries the 1.4 keys (no stand-in here)
-# ---------------------------------------------------------------------------
-
-@pytest.mark.parametrize("version", ["1.2", "1.3"])
-def test_the_species_route_does_not_read_the_1_4_keys_of_an_older_document(tmp_path, version):
-    """``is_cyclic`` and ``internal_rotors`` on a 1.2 or 1.3 record are not a statement of that document."""
-    doc = _fake_output_doc()
-    doc["schema_version"] = version
-    with pytest.raises(ValueError) as caught:
-        with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
-            _adapter(tmp_path).submit_computed_species_from_output(
-                output_doc=doc, species_record=_record())
-    assert str(caught.value) == _message("ethanol", NO_INTERNAL_ROTORS)
-    assert not list(tmp_path.rglob("*.json"))
-
-
-@pytest.mark.parametrize("version", ["1.2", "1.3"])
-def test_the_reaction_bundle_does_not_read_the_1_4_keys_of_an_older_document(tmp_path, version):
-    doc = _reaction_doc()
-    doc["schema_version"] = version
-    first = next(sp for sp in doc["species"] if sp.get("thermo"))
-    with pytest.raises(ValueError) as caught:
-        _submit_reaction(tmp_path, doc)
-    assert str(caught.value) == _message(first["label"], NO_INTERNAL_ROTORS)
-    assert not list(tmp_path.rglob("*.json"))
-
-
-def test_the_schema_flags_have_no_default():
-    with pytest.raises(TypeError):
-        _decide_for_schema(_species(internal_rotors=_rotors(0)), conformer_key=KEY)

@@ -21,7 +21,6 @@ import pytest
 import yaml
 
 from _contract import contract_validate
-from _thermo_facts import state_no_ring_no_rotor
 from tckdb_arc.adapter import TCKDBAdapter
 from tckdb_arc.adaptive import detect_adaptive_levels
 from tckdb_arc.config import TCKDBConfig
@@ -40,7 +39,6 @@ from test_adapter import (
 
 # These tests read a document of an older output schema (or one with no rotor facts), from which a
 # thermodynamic_target cannot be decided; see the conftest fixture.
-pytestmark = pytest.mark.usefixtures("pre_1_4_thermo_target")
 
 
 
@@ -332,7 +330,7 @@ def test_reaction_route_omits_every_sp_and_every_enthalpy(tmp_path):
     _write_restart(tmp_path, ADAPTIVE_SP_ONLY)
     doc = _reaction_output_doc()
     for record in doc["species"]:
-        state_no_ring_no_rotor(record)["thermo"] = copy.deepcopy(_full_record()["thermo"])
+        record["thermo"] = copy.deepcopy(_full_record()["thermo"])
     outcome, payload = _reaction_payload(tmp_path, doc)
     for species in payload["species"]:
         assert "sp" not in [c["type"] for c in species["calculations"]]

@@ -5,9 +5,9 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB a2faef4 (tckdb-schemas 0.197.0, tckdb-client 0.241.0). Requires
-`tckdb-client>=0.241,<0.242` and `tckdb-schemas>=0.197,<0.198` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.197.
+Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires
+`tckdb-client>=0.242,<0.243` and `tckdb-schemas>=0.198,<0.199` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.198.
 
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
 functions in `level_rules` and `rules`:
@@ -24,6 +24,8 @@ functions in `level_rules` and `rules`:
 - `thermo_target`: `thermodynamic_target(kind, conformer_key=..., conformer_group_ref=..., declared_by=...)`
   builds the `thermodynamic_target` block every thermo record must state (TCKDB 0.187.0) and refuses a block
   `tckdb-schemas`' own rule refuses.
+- `testing.contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line` takes `extras` (default none), the extras the
+  `tckdb-schemas` dependency names: the ARC adapter's is `tckdb-schemas[chem]`. Core itself needs no RDKit.
 - `level_rules.levels_agree` (an existing function): a method that names a Molpro energy line more closely
   (`mrci+q`, `mrci-f12+q`, `ccsd(t)-f12a`, `ccsd(t)-f12b`; new `METHOD_REFINEMENTS`) agrees with the method it
   refines (`mrci`, `mrci-f12`, `ccsd(t)-f12`) when it is the first argument; it does not agree the other way

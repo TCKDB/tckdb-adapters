@@ -584,7 +584,7 @@ def test_arcs_rule_reads_the_open_shell_summary_line_too():
 # the kinetics energy level follows the rename
 # ---------------------------------------------------------------------------
 
-def test_the_kinetics_energy_level_is_declared_at_the_renamed_f12b_level(tmp_path, pre_1_4_thermo_target):
+def test_the_kinetics_energy_level_is_declared_at_the_renamed_f12b_level(tmp_path):
     """ARC states the plain ``ccsd(t)-f12``; the sp links are ``ccsd(t)-f12b`` and the kinetics level says so."""
     import test_level_attribution as attribution
     from test_adapter import _reaction_output_doc
@@ -611,7 +611,7 @@ def test_the_kinetics_energy_level_is_declared_at_the_renamed_f12b_level(tmp_pat
 # ---------------------------------------------------------------------------
 
 @pytest.mark.parametrize("version", ["1.0", "1.1", "1.2", "1.3", "1.4"])
-def test_the_rename_is_reported_whatever_the_output_version(tmp_path, version, pre_1_4_thermo_target):
+def test_the_rename_is_reported_whatever_the_output_version(tmp_path, version):
     import test_level_attribution as attribution
 
     attribution._restart(tmp_path, [((1, "inf"), {"sp": attribution.SMALL})])

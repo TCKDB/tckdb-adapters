@@ -51,9 +51,10 @@ ARC or RMG conventions are not.
   `adapters/tckdb_arc/tckdb_arc/kinetics.py`: `claim_origin: depositor_interpretation`, a closing
   sentence in the kinetics `note`, and the `kinetics_declarations_interpreted` warning.
   Sending a new interpretation is the repository owner's decision. Ask before adding one.
-- The ARC adapter has three documented exceptions to the two rules above: `formation_298k`
+- The ARC adapter has four documented exceptions to the two rules above: `formation_298k`
   for pre-1.2 output under the heuristic checks, the opt level on an IRC calculation
-  (`irc_level_assumed_opt_level`), and the method of a Molpro single point (`ccsd(t)-f12b`,
+  (`irc_level_assumed_opt_level`), the `thermodynamic_target` where ARC states no rotor counts that decide it
+  (TCKDB's own function decides from the SMILES; `thermo_target_declared` records its `source`), and the method of a Molpro single point (`ccsd(t)-f12b`,
   `mrci+q`), which the adapter names from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the
   recorded single-point energy and the attached log (`mrci+q`) and reports as
   `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method with
@@ -243,13 +244,15 @@ version bump changes its request body (not its idempotency keys).
   only as agreeing (`level_rules.levels_agree`). The token table is in
   `docs/contract/ARC_MAPPING.md`, "Levels of theory"; it must not state more than TCKDB's own
   parsers read.
-- **The `thermodynamic_target` is decided from output facts, never from SMILES or geometry.**
-  `adapters/tckdb_arc/tckdb_arc/thermo_target.py` reads `is_cyclic`, `internal_rotors` and the
-  statmech treatment keys (`is_cyclic` and `internal_rotors` from output 1.4 documents only),
-  declares the target with the branch it came from (a used rotor first, then rotors that are not delocalised,
-  `internal_rotors.identified - delocalised`, then the ring: TCKDB's own order), and refuses the species
-  (`thermo_target_not_decidable`) when those facts do not decide it. A listed rotor is not a used
-  one, and an empty `statmech.torsions` list is not a statement. Do not add a default.
+- **The `thermodynamic_target` is TCKDB's own function, not a rule of this repository.**
+  `adapters/tckdb_arc/tckdb_arc/thermo_target.py` calls `tckdb_schemas.chemistry.thermo_target_from_structure`
+  with the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts` built from
+  `statmech.torsions[].treatment` (read from output 1.3 only, in `ROTOR_TREATMENTS`) and `internal_rotors`
+  (`identified` as the scans when `succeeded`, `failed` and `not_run` are integers, `delocalised` as the delocalised
+  scans; output 1.4 only). Do not add a branch of the adapter's own: a change to the rule belongs in TCKDB. The
+  adapter refuses (`thermo_target_not_decidable`) only a SMILES that is missing or unreadable and counts that
+  contradict each other. `tckdb-arc` depends on `tckdb-schemas[chem]` (RDKit); the core does not, and importing
+  the ARC package loads no RDKit (the function is imported when a species is decided).
 - **`reaction_family_not_listed` is set only for a name that is absent from the list `tckdb-schemas`
   ships and near no listed name**, with a source note saying where the name came from. It is never set
   unconditionally, because it skips TCKDB's near-match check. A name TCKDB reads as listed (any spelling or
@@ -263,4 +266,4 @@ version bump changes its request body (not its idempotency keys).
   F12b energy whatever the basis), `mrci+q` or `mrci-f12+q` where the energy `output.yml` records equals the
   Davidson line of the log ARC exports for the single point and not its plain MRCI line (the deck does not decide it; with no
   log or no match the recorded method is kept and `molpro_method_not_confirmed` is reported). It is one of
-  the three documented exceptions above.
+  the four documented exceptions above.
