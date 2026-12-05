@@ -19,10 +19,6 @@ from tckdb_schemas.enthalpy_reference import enthalpy_reference_error
 from _adapter_sources import adapter_source_text
 from test_thermo_enthalpy_declaration import _corpus_payloads, _thermo_blocks
 
-# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
-# thermodynamic_target cannot be decided from it; see the conftest fixture.
-
-
 PACKAGE_ROOTS = [Path(__file__).resolve().parents[1] / "tckdb_arc",
                  Path(__file__).resolve().parents[3] / "tckdb_core" / "tckdb_core"]
 

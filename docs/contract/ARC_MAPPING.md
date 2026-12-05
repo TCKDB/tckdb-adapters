@@ -29,7 +29,7 @@ deliberate decision, and each is described in full in its own section.
 |---|---|---|
 | `enthalpy_reference_kind: formation_298k` | Output before 1.2, which records no atom-correction switch, when the heuristic checks under "Thermo" pass. | Not marked in the payload or the sidecar. A stripped enthalpy is reported; a kept one is not. |
 | The opt level on an IRC calculation | The output states no IRC level. | `irc_level_assumed_opt_level` in the sidecar; nothing in the payload. |
-| The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it | Every thermo block; TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` (`producer_facts` or `structure`) and the facts passed; nothing in the payload. |
+| The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it | When the `source` is `structure`: TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure`. |
 | The method of a Molpro single point: `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` | Every Molpro `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy, which `output.yml` does not say: the adapter knows it from ARC's source); an `mrci` / `mrci-f12` one whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm keeps the recorded method and is reported as `molpro_method_not_confirmed`. |
 
 ## What is read
@@ -316,37 +316,53 @@ What ARC passes:
 - The species' `smiles` as `output.yml` records it. A species with no SMILES, or one RDKit does not
   parse, is refused with `thermo_target_not_decidable`.
 - `RotorFacts(rotors_used, rotor_scans, delocalised_scans)`, only from a document of schema 1.4 or
-  later whose `internal_rotors.searched` is true and whose `internal_rotors.delocalised` is an integer:
-  - `rotors_used` is the number of `statmech.torsions` entries whose `treatment` is in TCKDB's
-    `ROTOR_TREATMENTS` (`hindered_rotor`, `free_rotor`, `hindered_rotor_dos`). `treatment` is read from
-    1.3 on only: before 1.3 it is a label ARC puts on every rotor whose scan succeeded, not the treatment
-    Arkane applied, so an older document states none.
-  - `rotor_scans` is `internal_rotors.identified`, when `succeeded`, `failed` and `not_run` are all integers
-    (they count the species' `rotors_dict` entries, the rotors ARC set a scan up for, and sum to `identified`).
-    When they are null ARC ran no scans (the rotors counted were found on the 2D graph), so 0 scans and 0
-    delocalised scans are passed and the structure decides.
-  - `delocalised_scans` is `internal_rotors.delocalised`: the identified rotors whose pivot bond is a multiple
-    bond in at least one RMG resonance structure (allyl 1 of 1, benzyl 1 of 1, ethane 0 of 1, 1,3-butadiene
-    0 of 1). A single bond from a radical centre to a pi system is not a rotor, and these scans leave branch 2
-    to the structure.
-- Otherwise (a document older than 1.4, `searched` false, a null or missing `delocalised`: an ion, resonance
-  structures that could not be generated, or a document written before ARC stated it) no scan count is passed.
-  The one fact still kept is a used rotor: when `statmech.torsions` states a rotor treatment, `RotorFacts(n, n, 0)`
-  is passed, `n` being the number of those torsions (each is a scanned rotor), because the function decides on
-  `rotors_used` alone and the structure cannot see a used rotor. With nothing used, `None` is passed and the
-  structure decides.
+  later whose `internal_rotors.searched` is true:
+  - `rotors_used` is what the statistical mechanics used, read from 1.3 on, the largest of: the
+    `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS` (`hindered_rotor`,
+    `free_rotor`, `hindered_rotor_dos`); `statmech.arkane_rotors_applied`; and 1 when
+    `statmech.arkane_treatment` is `rrho_1d`, `rrho_nd` or `rrho_1d_nd`. A torsion's `treatment` is null when
+    Arkane used a multi-dimensional rotor, kept a different number of rotors than ARC lists, or its output
+    was not parsed, so the two Arkane keys state the use then. Before 1.3 `treatment` is a label ARC puts on
+    every rotor whose scan succeeded and the Arkane keys do not exist, so none of the three is read. Use is
+    stated as none by `arkane_rotors_applied` 0, `arkane_treatment` `rrho`, or every listed torsion having a
+    treatment outside `ROTOR_TREATMENTS`, and it is 0 when no rotor was scanned. **When rotors were scanned
+    and nothing states whether Arkane used them** (every treatment null or absent, `arkane_rotors_applied`
+    and `arkane_treatment` null or absent, or `statmech` missing), 0 is not passed as a fact: no facts are
+    passed and the structure decides (`rotor_facts_note` says why).
+  - `rotor_scans` is `internal_rotors.succeeded + failed`, the scans that ran (`not_run` rotors were never
+    scanned; the three counts sum to `identified`, the species' `rotors_dict` entries). When they are all
+    null ARC ran no scans (the rotors counted were found on the 2D graph), so 0 scans and 0 delocalised scans
+    are passed and the structure decides.
+  - `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark (1.4) is
+    true, counted over `statmech.torsions` (the succeeded scans) and `statmech.rejected_torsions` (the failed
+    scans). A mark is true when the pivot bond is a multiple bond in at least one RMG resonance structure
+    (allyl 1 of 1, benzyl 1 of 1, ethane 0 of 1, 1,3-butadiene 0 of 1). When the two lists do not hold a
+    boolean mark for each succeeded and failed scan (an ion, or a document written before ARC stated the
+    marks) the count cannot be made and no scan count is passed. `internal_rotors.delocalised`, which also
+    counts `not_run` rotors, is checked (an integer, not above `identified`) and not used for the count.
+- Otherwise (a document older than 1.4, `searched` false, a delocalised count that cannot be made, or
+  nothing stating use) no scan count is passed. The one fact still kept is a used rotor: when the statements
+  above give `n` used rotors, `RotorFacts(n, n, 0)` is passed (each used rotor is a scanned rotor), because
+  the function decides on `rotors_used` alone and the structure cannot see a used rotor. With no used rotor
+  stated, `None` is passed and the structure decides.
 
-The remaining refusals are facts that contradict each other: a `delocalised` that is negative, not an integer or
-above the scans, `succeeded + failed + not_run` that is not `identified`, or more used rotors than scans. A
-computed-reaction bundle fails when any participant with thermo is refused. A species without a thermo block needs
-no target.
+The remaining refusals are facts that contradict each other: a `delocalised` that is negative, not an
+integer or above `identified`; `succeeded`, `failed` and `not_run` partly null (ARC nulls them together);
+`succeeded + failed + not_run` that is not `identified`; more used rotors than scans that ran; a rotor
+treatment beside `arkane_rotors_applied` 0 or `arkane_treatment` `rrho`; or `arkane_rotors_applied` above 0
+beside `rrho`. A computed-reaction bundle fails when any participant with thermo is refused. A species
+without a thermo block needs no target, and no RDKit.
 
 This is TCKDB's own published rule applied to the species' SMILES and ARC's rotor counts, not a rule of this
-repository. Where ARC states no counts the structure decides, which is the function's documented fallback
-and a value the source does not state: it is listed under "Exceptions to rules 1 and 3" and reported as
-`thermo_target_declared`, whose context carries the kind, TCKDB's branch, the `source` (`producer_facts` or
-`structure`) and every fact passed (`rotor_facts`) or why none was (`rotor_facts_note`). Importing `tckdb_arc`
-loads no RDKit: `tckdb_schemas.chemistry` is imported when a species is decided.
+repository. Where ARC's facts do not decide, the structure decides, which is the function's documented
+fallback and a value the source does not state. It is listed under "Exceptions to rules 1 and 3" and
+reported as `thermo_target_declared`, whose context carries the kind, TCKDB's branch, the `source`
+(`producer_facts` or `structure`) and every fact passed (`rotor_facts`) or why none was (`rotor_facts_note`).
+When the `source` is `structure`, the thermo `note` also carries one sentence saying so ("thermodynamic_target
+was decided by TCKDB's thermo_target_from_structure from the species' SMILES, because the rotor facts
+output.yml states, if any, do not decide it."), appended to any note there, so the deposit shows the target
+is an interpretation. Importing `tckdb_arc` loads no RDKit: `tckdb_schemas.chemistry` is imported when a
+species with a thermo block is decided.
 
 ### Reference pressure
 

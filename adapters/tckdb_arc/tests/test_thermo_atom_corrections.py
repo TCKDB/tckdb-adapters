@@ -26,6 +26,7 @@ from tckdb_arc.adapter import (
     _thermo_energy_level,
 )
 from tckdb_arc.evidence import EvidenceStore, validate_output_schema
+from tckdb_arc.thermo_target import STRUCTURE_NOTE
 from tckdb_schemas.enthalpy_reference import enthalpy_reference_error
 from tckdb_schemas.workflows.computed_reaction_upload import BundleThermoIn
 from tckdb_schemas.workflows.computed_species_upload import (
@@ -34,10 +35,6 @@ from tckdb_schemas.workflows.computed_species_upload import (
 )
 
 from test_thermo_enthalpy_declaration import _adapter
-
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
 
 FIXTURE = Path(__file__).parent / "fixtures" / "arc_1_2" / "output.yml"
 TARGETS = (("ThermoInBundle", ThermoInBundle), ("BundleThermoIn", BundleThermoIn))
@@ -122,7 +119,8 @@ def test_stand_in_correction_level_strips_enthalpy(tmp_path):
     doc = _doc(sp_level={"method": "apfd", "basis": "def2svp", "software": "gaussian"})
     record = _species(doc, "CH4_standin")
     thermo, warnings = _submit(tmp_path, doc, record)
-    assert thermo == _expected_stripped(record["thermo"]) | {"source_calculations": thermo["source_calculations"]}
+    assert thermo == _expected_stripped(record["thermo"]) | {
+        "source_calculations": thermo["source_calculations"], "note": STRUCTURE_NOTE}
     _assert_stripped_block_is_valid(thermo)
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_level_mismatch")]
     assert "bmk/cbsb7" in warnings[0]["message"]
@@ -141,7 +139,7 @@ def test_corrections_not_applied_strips_enthalpy(tmp_path, label):
         # the block declares is that sp's own level (the header sp_level), as for any linked sp.
         assert thermo["source_calculations"] == [{"calculation_key": "sp", "role": "sp"}]
         extra["energy_level_of_theory"] = {"method": "wb97x-d", "basis": "def2-tzvp"}
-    assert thermo == _expected_stripped(record["thermo"]) | extra
+    assert thermo == _expected_stripped(record["thermo"]) | extra | {"note": STRUCTURE_NOTE}
     _assert_stripped_block_is_valid(thermo)
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_not_applied")]
 
@@ -162,7 +160,8 @@ def test_unknown_flag_falls_back_to_the_magnitude_guard(tmp_path):
     record = _species(doc, "CH4_yml")
     assert record["thermo"]["atom_corrections_applied"] is None
     thermo, warnings = _submit(tmp_path, doc, record)
-    assert thermo == _expected_stripped(record["thermo"]) | {"source_calculations": thermo["source_calculations"]}
+    assert thermo == _expected_stripped(record["thermo"]) | {
+        "source_calculations": thermo["source_calculations"], "note": STRUCTURE_NOTE}
     assert _shape(warnings) == [_warning("enthalpy_not_formation_magnitude")]
 
 

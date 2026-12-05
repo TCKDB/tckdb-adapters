@@ -37,10 +37,6 @@ from test_adapter import (
     _reaction_record,
 )
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 
 def _adapter(tmp_path, *, mode="all", project_directory=True, **kwargs):
     cfg = TCKDBConfig(

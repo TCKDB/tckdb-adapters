@@ -1,5 +1,6 @@
 # Species records of real ARC output, trimmed to the keys the thermodynamic target reads
-# (label, smiles, is_cyclic, internal_rotors, statmech.torsions[].treatment/delocalised).
+# (label, smiles, internal_rotors, statmech.arkane_rotors_applied, statmech.arkane_treatment,
+# statmech.torsions[].treatment/delocalised, statmech.rejected_torsions[].delocalised; is_cyclic is kept as written and is not read).
 # Source: the output.yml that ARC 713df2e72 (PR 1059) re-exported for ARC runs recorded by TCKDB
 # (the `source` of each entry; `output.v1.0.yml` is the run's own schema 1.0 document). Hand-trimmed,
 # values unedited.
@@ -18,7 +19,19 @@ allyl:
       searched: true
       succeeded: 0
     statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
       torsions: []
+      rejected_torsions:
+      - atom_indices:
+        - 4
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: true
 sec_propyl_scans_failed:
   schema_version: '1.4'
   source: arc_rotor_scan/rxn_998/output/output.yml
@@ -34,7 +47,28 @@ sec_propyl_scans_failed:
       searched: true
       succeeded: 0
     statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
       torsions: []
+      rejected_torsions:
+      - atom_indices:
+        - 4
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: false
+      - atom_indices:
+        - 1
+        - 2
+        - 3
+        - 8
+        pivot_atoms:
+        - 2
+        - 3
+        delocalised: false
 butane_used:
   schema_version: '1.4'
   source: arc_rotor_scan/rmg_rxn_1142/output/output.yml
@@ -50,6 +84,8 @@ butane_used:
       searched: true
       succeeded: 3
     statmech:
+      arkane_rotors_applied: 3
+      arkane_treatment: rrho_1d
       torsions:
       - treatment: hindered_rotor
         atom_indices:
@@ -81,6 +117,7 @@ butane_used:
         - 3
         - 4
         delocalised: false
+      rejected_torsions: []
 butyl_two_used_one_failed:
   schema_version: '1.4'
   source: arc_rotor_scan/rmg_rxn_1142/output/output.yml
@@ -96,6 +133,8 @@ butyl_two_used_one_failed:
       searched: true
       succeeded: 2
     statmech:
+      arkane_rotors_applied: 2
+      arkane_treatment: rrho_1d
       torsions:
       - treatment: hindered_rotor
         atom_indices:
@@ -117,6 +156,16 @@ butyl_two_used_one_failed:
         - 3
         - 4
         delocalised: false
+      rejected_torsions:
+      - atom_indices:
+        - 1
+        - 2
+        - 3
+        - 4
+        pivot_atoms:
+        - 2
+        - 3
+        delocalised: false
 radical_aldehyde_one_delocalised:
   schema_version: '1.4'
   source: arc_rotor_scan/rxn_30/output/output.yml
@@ -132,6 +181,8 @@ radical_aldehyde_one_delocalised:
       searched: true
       succeeded: 2
     statmech:
+      arkane_rotors_applied: 2
+      arkane_treatment: rrho_1d
       torsions:
       - treatment: hindered_rotor
         atom_indices:
@@ -153,6 +204,16 @@ radical_aldehyde_one_delocalised:
         - 2
         - 3
         delocalised: false
+      rejected_torsions:
+      - atom_indices:
+        - 1
+        - 2
+        - 4
+        - 5
+        pivot_atoms:
+        - 2
+        - 4
+        delocalised: true
 radical_not_run_scans:
   schema_version: '1.4'
   source: arc_rotor_scan/rxn_476/output/output.yml
@@ -182,7 +243,10 @@ methane:
       searched: true
       succeeded: 0
     statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
       torsions: []
+      rejected_torsions: []
 propyl_scans_not_run:
   schema_version: '1.4'
   source: arc_tckdb_neb/output/output.yml
@@ -198,7 +262,10 @@ propyl_scans_not_run:
       searched: true
       succeeded: null
     statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
       torsions: []
+      rejected_torsions: []
 butane_1_0:
   schema_version: '1.0'
   source: arc_rotor_scan/rmg_rxn_1142/output/output.v1.0.yml
@@ -249,4 +316,7 @@ hydroxyl_no_rotor:
       searched: true
       succeeded: 0
     statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
       torsions: []
+      rejected_torsions: []

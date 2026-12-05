@@ -142,7 +142,7 @@ class ArcWarning(CodedEnum):
     # --- thermo: target ------------------------------------------------------------------
     THERMO_TARGET_DECLARED = (
         "thermo_target_declared",
-        "A thermo record's thermodynamic_target is TCKDB's own rule (thermo_target_from_structure) applied to the species' SMILES and the rotor counts output.yml states; the sidecar entry names the kind, TCKDB's branch, the source (producer_facts or structure) and the facts passed.",
+        "A thermo record's thermodynamic_target is TCKDB's own rule (thermo_target_from_structure) applied to the species' SMILES and the rotor facts output.yml states; the sidecar entry names the kind, TCKDB's branch, the source (producer_facts or structure) and the facts passed, or why none were. When the source is structure the thermo note says so.",
     )
     THERMO_TARGET_NOT_DECIDABLE = (
         "thermo_target_not_decidable",

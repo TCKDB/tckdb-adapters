@@ -14,38 +14,50 @@ function TCKDB's server and its own ARC builder run, and gives it two things ARC
   ``equilibrium_ensemble``; otherwise a rotor scan on a bond that is not delocalised gives
   ``single_conformer``; otherwise the structure decides.
 
-What is passed, and from which keys:
+What is passed, and from which keys (from output 1.3 on for the ``statmech`` keys, 1.4 for the others):
 
 ``rotors_used``
-    The number of ``statmech.torsions`` entries whose ``treatment`` is in
-    ``tckdb_schemas.chemistry.ROTOR_TREATMENTS``. ``treatment`` is read from documents of schema 1.3
-    or later only: before 1.3 it is a label ARC puts on every rotor whose scan succeeded
-    (``free_rotor`` or ``hindered_rotor`` from the rotor type), not the treatment Arkane applied.
+    What the statistical mechanics used, the largest of: the ``statmech.torsions`` entries whose
+    ``treatment`` is in ``tckdb_schemas.chemistry.ROTOR_TREATMENTS``; ``statmech.arkane_rotors_applied``;
+    and 1 when ``statmech.arkane_treatment`` is ``rrho_1d``, ``rrho_nd`` or ``rrho_1d_nd``. A torsion's
+    ``treatment`` is null when Arkane used a multi-dimensional rotor, kept a different number of rotors
+    than ARC lists, or its output was not parsed, so the two Arkane keys state the use then. Use is
+    stated as none by ``arkane_rotors_applied`` 0, ``arkane_treatment`` ``rrho`` or every listed torsion
+    having a treatment outside ``ROTOR_TREATMENTS``; with no rotor scanned (no ``succeeded`` and no listed
+    torsion) it is 0 as well. When rotors were scanned and nothing states whether Arkane used them, 0 is
+    not passed as a fact: no facts are passed and the structure decides. A rotor treatment beside
+    ``arkane_rotors_applied`` 0 or ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0
+    beside ``rrho``, is a contradiction and is refused. Before 1.3 a torsion's ``treatment`` is a label ARC
+    puts on every rotor whose scan succeeded (not the treatment Arkane applied) and the Arkane keys do
+    not exist, so none of the three is read.
 ``rotor_scans``
-    ``internal_rotors.identified``, when ``succeeded``, ``failed`` and ``not_run`` are integers: the
-    rotors ARC set a scan up for (``rotors_dict`` entries, the three counts sum to ``identified``).
-    When they are null ARC ran no scans (the rotors it counted were found on the 2D graph only), so
-    the run holds no scan and ``0`` is passed with ``delocalised_scans`` ``0``: the structure decides.
+    The scans that ran: ``internal_rotors.succeeded + failed`` (``not_run`` rotors were never scanned).
+    ``succeeded``, ``failed`` and ``not_run`` are null together when ARC ran no scans (the rotors counted
+    were found on the 2D graph); then 0 is passed. Partly null counts are refused.
 ``delocalised_scans``
-    ``internal_rotors.delocalised``, the number of those rotors whose pivot bond is a multiple bond in
-    at least one resonance structure (the C-C bond of allyl).
+    Of the scanned rotors, those whose per-entry ``delocalised`` mark is true: the entries of
+    ``statmech.torsions`` (succeeded scans) and ``statmech.rejected_torsions`` (failed scans), whose
+    marks say that the pivot bond is a multiple bond in at least one RMG resonance structure (the C-C bond
+    of allyl). When a mark is missing or null (an ion, a document written before ARC stated it) or the
+    lists do not hold ``succeeded`` and ``failed`` entries, the count cannot be made and no facts are
+    passed.
 
 The facts are built only from a document of schema 1.4 or later whose ``internal_rotors.searched`` is
-true and whose ``delocalised`` is an integer. Otherwise (an older document, ``searched`` false, a null
-``delocalised`` for an ion or a failed resonance search, a missing key) no scan count is passed. The one
-fact kept is a used rotor: when ``statmech.torsions`` states a rotor treatment, ``RotorFacts(n, n, 0)``
-is passed with ``n`` the number of such torsions (every one of them is a scanned rotor), because the
-function decides on ``rotors_used`` alone and the structure cannot tell ethane's used rotor from none.
-With nothing used and no scan counts, ``None`` is passed and the structure decides.
+true. Otherwise (an older document, ``searched`` false, a count that cannot be made) no scan count is
+passed. The one fact kept is a used rotor: ``RotorFacts(n, n, 0)`` with ``n`` the rotors stated used,
+because the function decides on ``rotors_used`` alone and the structure cannot see a used rotor. With
+nothing used and no scan counts, ``None`` is passed and the structure decides.
 
-A document whose counts contradict each other is refused as contradictory facts: a ``delocalised`` that
-is negative, not an integer or above the scans, ``succeeded + failed + not_run`` that is not
-``identified``, or more used rotors than scans. The declaration reports the target, TCKDB's branch,
-the ``source`` (``producer_facts`` or ``structure``) and every fact passed, or why none was.
+A document whose counts contradict each other is refused as contradictory facts: an
+``internal_rotors.delocalised`` that is negative, not an integer or above ``identified``,
+``succeeded + failed + not_run`` that is not ``identified``, partly null scan counts, or more rotors used
+than scans that ran. The declaration reports the target, TCKDB's branch, the ``source``
+(``producer_facts`` or ``structure``) and every fact passed, or why none was. When the source is
+``structure`` the thermo ``note`` says so (:func:`attach_thermo_target`).
 
 ``tckdb_schemas.chemistry`` loads RDKit, so it is imported when a species is decided and not when this
-module is (the package imports no RDKit). This is TCKDB's rule applied to ARC's stated SMILES and counts; the SMILES decision is the structure
-fallback the function documents, not a convention ARC states.
+module is (the package imports no RDKit). This is TCKDB's rule applied to ARC's stated SMILES and counts;
+the SMILES decision is the structure fallback the function documents, not a convention ARC states.
 """
 
 from __future__ import annotations
@@ -91,6 +103,13 @@ def _count(value: Any) -> int | None:
     return value
 
 
+_ROTOR_ARKANE_TREATMENTS = frozenset({"rrho_1d", "rrho_nd", "rrho_1d_nd"})
+
+STRUCTURE_NOTE = (
+    "thermodynamic_target was decided by TCKDB's thermo_target_from_structure from the species' SMILES, "
+    "because the rotor facts output.yml states, if any, do not decide it.")
+
+
 def decide_thermo_target(
     species_record: Mapping[str, Any], *, conformer_key: str, schema_1_3: bool, schema_1_4: bool,
 ) -> ThermoTargetDecision:
@@ -113,17 +132,45 @@ def decide_thermo_target(
     statmech = species_record.get("statmech")
     statmech = statmech if isinstance(statmech, Mapping) else {}
     torsions = statmech.get("torsions") if schema_1_3 else None
-    treatments = (
-        [t.get("treatment") if isinstance(t, Mapping) else None for t in torsions]
-        if isinstance(torsions, list) else None)
-    used = None if treatments is None else sum(1 for t in treatments if t in ROTOR_TREATMENTS)
+    listed = [t if isinstance(t, Mapping) else {} for t in torsions] if isinstance(torsions, list) else None
+    treatments = None if listed is None else [t.get("treatment") for t in listed]
+    applied = _count(statmech.get("arkane_rotors_applied")) if schema_1_3 else None
+    arkane = statmech.get("arkane_treatment") if schema_1_3 else None
+    arkane = arkane if isinstance(arkane, str) else None
     raw = {key: rotors.get(key) for key in ("searched", "identified", "delocalised", "succeeded", "failed", "not_run")}
+
+    treated = sum(1 for t in treatments or [] if t in ROTOR_TREATMENTS)
+    says_used = [
+        text for present, text in (
+            (treated > 0, "a statmech.torsions entry has a hindered_rotor or free_rotor treatment"),
+            (applied is not None and applied > 0, f"statmech.arkane_rotors_applied is {applied}"),
+            (arkane in _ROTOR_ARKANE_TREATMENTS, f"statmech.arkane_treatment is {arkane}"),
+        ) if present]
+    says_none = [
+        text for present, text in (
+            (applied == 0, "statmech.arkane_rotors_applied is 0"),
+            (arkane == "rrho", "statmech.arkane_treatment is rrho"),
+        ) if present]
+    used = max(treated, applied or 0, 1 if arkane in _ROTOR_ARKANE_TREATMENTS else 0)
+    succeeded_n = _count(raw["succeeded"])
+    scanned = bool(listed) or bool(succeeded_n)
+    stated_none = bool(says_none) or (bool(listed) and all(isinstance(t, str) for t in treatments))
+    # What the statistical mechanics used: a number when output.yml says so, else None (not stated).
+    if used > 0:
+        rotors_used: int | None = used
+    elif stated_none or not scanned:
+        rotors_used = 0
+    else:
+        rotors_used = None
+
     facts: dict[str, Any] = {
         "smiles": smiles,
         **{f"internal_rotors.{key}": value for key, value in raw.items()},
         "statmech.torsions.treatment": (
             None if treatments is None else [t if isinstance(t, str) else None for t in treatments]),
-        "rotors_used": used,
+        "statmech.arkane_rotors_applied": applied,
+        "statmech.arkane_treatment": arkane,
+        "rotors_used": rotors_used,
     }
 
     def refuse(why: str) -> ThermoTargetDecision:
@@ -133,6 +180,10 @@ def decide_thermo_target(
         return refuse(
             "output.yml states no smiles for the species, and TCKDB's rule decides from the structure "
             "whatever its rotor facts do not decide")
+    if says_used and says_none:
+        return refuse(
+            "output.yml contradicts itself about whether the statistical mechanics used a rotor ("
+            + "; ".join(says_used) + ", but " + "; ".join(says_none) + ")")
 
     # What is passed: the rotor facts when the run states them, else only a used rotor, else nothing.
     passed = None
@@ -142,45 +193,76 @@ def decide_thermo_target(
         why_none = "output.yml is older than 1.4 and states no internal_rotors"
     elif raw["searched"] is not True:
         why_none = "internal_rotors.searched is not true"
-    elif delocalised is None:
-        why_none = (
-            "internal_rotors.delocalised is null or not stated (an ion, resonance structures that could "
-            "not be generated, or a document written before ARC stated it)")
     else:
         identified = _count(raw["identified"])
-        scans = [_count(raw[key]) for key in ("succeeded", "failed", "not_run")]
-        if _count(delocalised) is None:
-            return refuse(
-                f"output.yml states internal_rotors.delocalised as {delocalised!r}, which is not a "
-                "non-negative integer")
-        if identified is None:
-            return refuse(
-                f"output.yml states internal_rotors.identified as {raw['identified']!r} beside a "
-                "delocalised count, and it is not a non-negative integer")
-        if all(count is not None for count in scans):
-            if sum(scans) != identified:
+        if delocalised is not None:
+            if _count(delocalised) is None:
                 return refuse(
-                    f"output.yml states internal_rotors.succeeded + failed + not_run = {sum(scans)} but "
+                    f"output.yml states internal_rotors.delocalised as {delocalised!r}, which is not a "
+                    "non-negative integer")
+            if identified is not None and delocalised > identified:
+                return refuse(
+                    "output.yml states an internal_rotors.delocalised that contradicts the rotor count "
+                    f"(internal_rotors.delocalised is {delocalised}, internal_rotors.identified is "
+                    f"{identified}): it must not exceed the identified count")
+        counts = [_count(raw[key]) for key in ("succeeded", "failed", "not_run")]
+        stated = [raw[key] is not None for key in ("succeeded", "failed", "not_run")]
+        if any(stated) and not all(count is not None for count in counts):
+            return refuse(
+                "output.yml states internal_rotors.succeeded, failed and not_run as "
+                f"{raw['succeeded']!r}, {raw['failed']!r} and {raw['not_run']!r}: ARC states them all or "
+                "none (null when no scan was run), so these contradict each other")
+        scans_run: int | None
+        if all(count is not None for count in counts):
+            if identified is None:
+                return refuse(
+                    f"output.yml states internal_rotors.identified as {raw['identified']!r} beside scan "
+                    "counts, and it is not a non-negative integer")
+            if sum(counts) != identified:
+                return refuse(
+                    f"output.yml states internal_rotors.succeeded + failed + not_run = {sum(counts)} but "
                     f"internal_rotors.identified = {identified}")
-            rotor_scans, delocalised_scans = identified, delocalised
+            scans_run = counts[0] + counts[1]
+            rejected = statmech.get("rejected_torsions")
+            rejected = rejected if isinstance(rejected, list) else ([] if counts[1] == 0 else None)
+            marks_from = [(listed, counts[0]), (rejected, counts[1])]
+            flags = []
+            for entries, expected in marks_from:
+                entries = [] if entries is None and expected == 0 else entries
+                if entries is None or len(entries) != expected:
+                    flags = None
+                    break
+                flags.extend(e.get("delocalised") if isinstance(e, Mapping) else None for e in entries)
+            if flags is None or any(not isinstance(flag, bool) for flag in flags):
+                delocalised_scans = None
+                why_none = (
+                    "the delocalised scans cannot be counted: statmech.torsions and rejected_torsions do not "
+                    "hold a boolean delocalised mark for each of the succeeded and failed scans (an ion, or "
+                    "a document written before ARC stated the marks)")
+            else:
+                delocalised_scans = sum(flags)
         else:
-            rotor_scans, delocalised_scans = 0, 0
+            scans_run, delocalised_scans = 0, 0
             why_none = (
                 "ARC ran no rotor scans (internal_rotors.succeeded, failed and not_run are null), so 0 "
                 "scans and 0 delocalised scans are passed and the structure decides")
-        try:
-            passed = RotorFacts(
-                rotors_used=used or 0, rotor_scans=rotor_scans, delocalised_scans=delocalised_scans)
-        except ValueError as error:
-            return refuse(f"output.yml states rotor counts that contradict each other: {error}")
-        if (used or 0) > rotor_scans:
+        if rotors_used is not None and rotors_used > scans_run:
             return refuse(
-                f"output.yml states {used} rotor torsion(s) the statistical mechanics used but only "
-                f"{rotor_scans} rotor scan(s) (internal_rotors)")
-    if passed is None and used:
+                f"output.yml states {rotors_used} rotor(s) the statistical mechanics used but only "
+                f"{scans_run} rotor scan(s) that ran (internal_rotors.succeeded + failed)")
+        if delocalised_scans is not None:
+            if rotors_used is None:
+                why_none = (why_none + "; " if why_none else "") + (
+                    "rotors were scanned and output.yml does not state whether Arkane used any "
+                    "(no torsion treatment, arkane_rotors_applied or arkane_treatment), so no rotor "
+                    "facts are passed")
+            else:
+                passed = RotorFacts(
+                    rotors_used=rotors_used, rotor_scans=scans_run, delocalised_scans=delocalised_scans)
+    if passed is None and used > 0:
         passed = RotorFacts(rotors_used=used, rotor_scans=used, delocalised_scans=0)
         why_none = (why_none + "; " if why_none else "") + (
-            "the used rotors the torsion treatments state are passed alone, as scans of their own")
+            "the used rotors output.yml states are passed alone, as scans of their own")
     facts["rotor_facts"] = (
         None if passed is None else
         {"rotors_used": passed.rotors_used, "rotor_scans": passed.rotor_scans,
@@ -225,6 +307,9 @@ def attach_thermo_target(
                 {"action": "species_not_uploaded", "label": decision.label, **decision.facts}))
         raise ValueError(message)
     thermo_block["thermodynamic_target"] = dict(decision.target)
+    if decision.source == "structure":
+        existing = thermo_block.get("note")
+        thermo_block["note"] = f"{existing}; {STRUCTURE_NOTE}" if existing else STRUCTURE_NOTE
     if warnings is not None:
         context: dict[str, Any] = {
             "action": "thermo_target_declared", "label": decision.label,

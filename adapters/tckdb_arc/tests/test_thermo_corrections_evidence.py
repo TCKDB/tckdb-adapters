@@ -34,10 +34,6 @@ from test_adapter import (
 )
 from test_provenance_passthrough import FIXTURE, _adapter, _benzene, _submit
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 CODE = "bac_correction_omitted_components_incomplete"
 BONDED = ("C", "H", "H", "H", "H")
 
@@ -321,7 +317,7 @@ def test_thermo_note_states_what_arc_exported_when_flag_absent(tmp_path):
     note = payload["thermo"]["note"]
     assert "not deposited as an applied correction" in note and "no_components" in note
     # No 1.2 flag: state what ARC exported, do not assert Arkane applied it.
-    assert note.startswith("ARC exported a Petersson bond additivity correction total")
+    assert "ARC exported a Petersson bond additivity correction total" in note
     assert "applied by Arkane" not in note
 
 
@@ -329,7 +325,7 @@ def test_thermo_note_states_what_arc_exported_when_flag_absent(tmp_path):
 def test_thermo_note_follows_bond_corrections_applied_flag(tmp_path, flag, expected):
     payload = _species_with_bac_omitted(tmp_path, flag=flag)
     if expected is None:
-        assert "note" not in payload["thermo"]
+        assert "not deposited" not in payload["thermo"].get("note", "")
     else:
         assert expected in payload["thermo"]["note"]
         assert "not deposited" in payload["thermo"]["note"]
@@ -337,7 +333,7 @@ def test_thermo_note_follows_bond_corrections_applied_flag(tmp_path, flag, expec
 
 def test_thermo_has_no_note_when_bac_is_deposited(tmp_path):
     payload, _ = _submit(tmp_path, "computed_species")
-    assert "note" not in payload["thermo"]
+    assert "not deposited" not in payload["thermo"].get("note", "")
 
 
 def test_thermo_note_appends_to_an_existing_note():

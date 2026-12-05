@@ -35,10 +35,6 @@ from tckdb_schemas.workflows.computed_species_upload import (
 from test_adapter import _fake_output_doc, _full_record, _reaction_output_doc, _reaction_record
 from test_thermo_enthalpy_declaration import _adapter, _enthalpy_findings
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 #: What a thermo block states about its values when the species has no ring and no rotor (output 1.4 facts).
 EQUILIBRIUM_TARGET = {"kind": "equilibrium_ensemble"}
 APFD = {"method": "apfd", "basis": "def2svp", "software": "gaussian"}

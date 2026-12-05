@@ -5,17 +5,19 @@ Real ARC writer output of their schema version, unedited: `arc_1_2`, `benzene_b3
 thermo from them decide a target from the structure alone (a 1.2 or 1.1 document states no rotor count).
 
 Hand-edited, therefore not real writer output of the version they are labelled: `arc_1_3_levels`, `arc_1_3_thermo` and
-`arc_1_3_samples/species_thermo.output.yml` are ARC 1.3 writer output with the two output 1.4 species keys
-`is_cyclic` and `internal_rotors` added by hand (the thermodynamic target is decided from them; the two butanols also
-get `unresolved_torsions` entries, below), and are labelled `schema_version: '1.4'` (and their evidence sidecars
-`output_schema_version: '1.4'`) because of them. Each fixture's own README says so. None of them states `internal_rotors.delocalised`, which ARC's writer added later
-at 1.4; their thermo targets are decided with no scan count passed.
+`arc_1_3_samples/species_thermo.output.yml` are ARC 1.3 writer output with the output 1.4 species key `internal_rotors`
+added by hand (and `is_cyclic`, which the adapter does not read; the thermodynamic target is decided from the
+`internal_rotors` counts; the two butanols also get `unresolved_torsions` entries, below), and are labelled
+`schema_version: '1.4'` (and their evidence sidecars `output_schema_version: '1.4'`) because of them. Each fixture's own
+README says so. None of them states a `delocalised` mark on a torsion entry, which ARC's writer added later at 1.4, so the
+delocalised scans cannot be counted and their thermo targets are decided with no rotor facts beyond a used rotor.
 
 `arc_1_4_rotor_facts/species.yml` is the exception to the hand-edited fixtures: ten species records of real ARC output,
 the `output.yml` ARC 713df2e72 (PR 1059) re-exported for ARC runs TCKDB recorded (each entry names its source file; one is
 the run's own schema 1.0 `output.v1.0.yml`), trimmed to the keys the thermodynamic target reads (`label`, `smiles`,
-`is_cyclic`, `internal_rotors`, `statmech.torsions[].treatment` and `delocalised`). The trimming is by hand; the values are
-unedited. `tests/test_thermo_target.py` builds the two species no recorded run has (a ring, an ion) in code.
+`internal_rotors`, `statmech.arkane_rotors_applied`, `arkane_treatment`, `torsions[].treatment` and `delocalised`,
+`rejected_torsions[].delocalised`; `is_cyclic` is kept as written and is not read). The trimming is by hand; the values
+are unedited. `tests/test_thermo_target.py` builds the two species no recorded run has (a ring, an ion) in code.
 
 The values are literal in each file and always satisfy `identified == succeeded + failed + not_run`, which is the
 number of `statmech.torsions`, `rejected_torsions` and `unresolved_torsions` entries together. `arc_1_3_thermo`'s

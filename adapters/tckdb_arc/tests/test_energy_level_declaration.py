@@ -27,10 +27,6 @@ from test_thermo_enthalpy_declaration import _adapter, _reaction_doc_with_thermo
 import json
 from unittest import mock
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 STATMECH = {"external_symmetry": 1, "optical_isomers": 1, "is_linear": False,
             "rigid_rotor_kind": "asymmetric_top", "point_group": "C1"}
 

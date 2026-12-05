@@ -28,10 +28,6 @@ from test_current_contract_mapping import _neutral_scan
 from test_provenance_passthrough import ARKANE, FIXTURE, _benzene, _submit
 from test_thermo_enthalpy_declaration import _adapter
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 TORSION = {"symmetry_number": 3, "treatment": "hindered_rotor", "dimension": 1,
            "atom_indices": [1, 2, 3, 4], "pivot_atoms": [2, 3], "barrier_kj_mol": 12.0,
            "source_scan_key": None}

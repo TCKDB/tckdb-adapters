@@ -12,10 +12,6 @@ from tckdb_arc.adapter import TCKDBAdapter
 from tckdb_arc.config import TCKDBConfig
 from test_adapter import _StubClient, _StubResponse
 
-# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
-# thermodynamic_target cannot be decided from it; see the conftest fixture.
-
-
 FIXTURES = Path(__file__).parent / "fixtures"
 RIGHTS = {"license": "CC-BY-4.0", "depositor_attests_right_to_license": True}
 

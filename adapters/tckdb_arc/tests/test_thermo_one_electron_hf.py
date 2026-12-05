@@ -21,10 +21,6 @@ from tckdb_schemas.workflows.computed_species_upload import ThermoInBundle
 
 from _contract import contract_validate
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 FIXTURE = Path(__file__).parent / "fixtures" / "arc_1_2" / "output.yml"
 CODE = "one_electron_hf_substitution"
 MISMATCH = "enthalpy_atom_corrections_level_mismatch"

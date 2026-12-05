@@ -34,6 +34,7 @@ import yaml
 from _contract import contract_validate
 from tckdb_arc.adapter import TCKDBAdapter, _build_nasa_block
 from tckdb_arc.config import TCKDBConfig
+from tckdb_arc.thermo_target import STRUCTURE_NOTE
 
 # Real published wire-contract models (test-only dependency).
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
@@ -52,10 +53,6 @@ from test_adapter import (
     _reaction_record,
 )
 from test_ts_upload import TransitionStateUploadRequest, _compose
-
-# The snapshot is real ARC output of schema 1.1, which states no rotor facts, so a thermodynamic_target
-# cannot be decided from it; see the conftest fixture.
-
 
 # Keys that identify ARC-internal state and MUST NOT cross the wire.
 FORBIDDEN_KEYS = frozenset({
@@ -302,13 +299,14 @@ class TestGoldenCorpus(unittest.TestCase):
         # Canonical snapshots make any wire-shape change an explicit review.
         #
         # Every thermo block states ``thermodynamic_target`` (this fixture's H2 has no ring and no
-        # rotor, so ``equilibrium_ensemble``). The listed family ``H_Abstraction`` of computed_reaction
+        # rotor, so ``equilibrium_ensemble``, decided by the structure, which the thermo ``note`` says in one
+        # sentence; both moved the two thermo-carrying hashes). The listed family ``H_Abstraction`` of computed_reaction
         # and transition_state carries no source note (a source note says where an unlisted name came
         # from), and the transition state's reaction carries no ``reversible``.
         self.assertEqual(
             {
-                "computed_species": "3b288ba1bb632149096501e7941f39fc3172ed12bf8169cbe4376e6d8c053fe1",
-                "computed_reaction": "667ff5efe175155a0974565f08703932364219a2017e1eb2ad7ee49764ab0937",
+                "computed_species": "cff2528b19a2d1c35ed135d48c2db8c28c0ede543ec1b1df6dba6ccbaa52a758",
+                "computed_reaction": "fdff85776cd67b8cbf4c2aeba9f759d82db5298c3abd0098b2cbff8246c15aef",
                 "transition_state": "bc82d56c48c3638cf961a7768325badd365580eeb53a40d390167f5e6b74d7c8",
             },
             {
@@ -337,6 +335,7 @@ class TestGoldenCorpus(unittest.TestCase):
             self.assertEqual(len(found), thermo_blocks)
             for thermo in found:
                 self.assertEqual(thermo.pop("thermodynamic_target"), {"kind": "equilibrium_ensemble"})
+                self.assertEqual(thermo.pop("note"), STRUCTURE_NOTE)
             reaction = restored.get("reaction", restored)
             if "reaction_family" in reaction:
                 self.assertNotIn("reaction_family_source_note", reaction)

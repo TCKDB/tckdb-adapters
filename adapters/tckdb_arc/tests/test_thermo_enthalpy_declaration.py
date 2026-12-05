@@ -22,6 +22,7 @@ import yaml
 from tckdb_arc import thermo_payloads
 from tckdb_arc.adapter import TCKDBAdapter, _build_thermo_block
 from tckdb_arc.config import TCKDBConfig
+from tckdb_arc.thermo_target import STRUCTURE_NOTE
 from tckdb_schemas.enthalpy_reference import enthalpy_reference_error
 from tckdb_schemas.workflows.computed_reaction_upload import (
     BundleThermoIn,
@@ -40,10 +41,6 @@ from test_adapter import (
     _reaction_output_doc,
     _reaction_record,
 )
-
-# The golden snapshot is real ARC output of schema 1.1, which states no rotor facts, so a
-# thermodynamic_target cannot be decided from it; see the conftest fixture.
-
 
 FIXTURES = Path(__file__).parent / "fixtures"
 TARGETS = (("ThermoInBundle", ThermoInBundle), ("BundleThermoIn", BundleThermoIn))
@@ -446,6 +443,7 @@ def test_uncorrected_species_thermo_enthalpy_is_stripped_and_surfaced(tmp_path):
         "energy_level_of_theory": {"method": "wb97xd", "basis": "def2-tzvp"},
         # ethanol (CCO) states no rotor facts here, so TCKDB's rule counts its C-O rotor from the structure
         "thermodynamic_target": {"kind": "single_conformer", "conformer_key": "conf0"},
+        "note": STRUCTURE_NOTE,
     }
     assert payload["thermo"]["source_calculations"]
     assert enthalpy_reference_error(payload["thermo"]) is None

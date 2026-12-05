@@ -419,6 +419,8 @@ from tckdb_arc.molpro_method import (  # noqa: F401
 )
 from tckdb_arc.thermo_target import (  # noqa: F401
     _count,
+    _ROTOR_ARKANE_TREATMENTS,
+    STRUCTURE_NOTE,
     _W_THERMO_TARGET_DECLARED,
     _W_THERMO_TARGET_NOT_DECIDABLE,
     attach_thermo_target,
@@ -1074,10 +1076,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
             energy_declaration=energy_declaration,
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
-            thermodynamic_target=decide_thermo_target(
-                species_record, conformer_key=conformer_key,
-                schema_1_3=_is_output_schema_1_3_or_later(output_doc),
-                schema_1_4=_is_output_schema_1_4_or_later(output_doc)),
+            # Only a species with a thermo record needs a target (and RDKit to decide it).
+            thermodynamic_target=(
+                decide_thermo_target(
+                    species_record, conformer_key=conformer_key,
+                    schema_1_3=_is_output_schema_1_3_or_later(output_doc),
+                    schema_1_4=_is_output_schema_1_4_or_later(output_doc))
+                if isinstance(species_record.get("thermo"), Mapping) else None),
         )
         # This route has no bundle-level analysis_software_release (the
         # reaction bundle does, and its thermo/statmech inherit it), so the
@@ -2914,10 +2919,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
             energy_declaration=energy_declaration,
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
-            thermodynamic_target=decide_thermo_target(
-                species_record, conformer_key=conf_key,
-                schema_1_3=_is_output_schema_1_3_or_later(output_doc),
-                schema_1_4=_is_output_schema_1_4_or_later(output_doc)),
+            # Only a species with a thermo record needs a target (and RDKit to decide it).
+            thermodynamic_target=(
+                decide_thermo_target(
+                    species_record, conformer_key=conf_key,
+                    schema_1_3=_is_output_schema_1_3_or_later(output_doc),
+                    schema_1_4=_is_output_schema_1_4_or_later(output_doc))
+                if isinstance(species_record.get("thermo"), Mapping) else None),
         )
         if thermo_block is not None:
             species_block["thermo"] = thermo_block

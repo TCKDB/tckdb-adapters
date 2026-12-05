@@ -16,10 +16,6 @@ from tckdb_arc.adapter import (
 )
 import pytest
 
-# These tests read a document of an older output schema (or one with no rotor facts), from which a
-# thermodynamic_target cannot be decided; see the conftest fixture.
-
-
 
 def test_sp_energy_is_read_only_from_arcs_sp_energy_hartree():
     assert _sp_result_payload({"label": "x", "sp_energy_hartree": -1.5}) == {

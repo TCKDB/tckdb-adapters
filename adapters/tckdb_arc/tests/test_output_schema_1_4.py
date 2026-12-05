@@ -57,7 +57,9 @@ def _decide(record, **kwargs):
 
 ALLYL = {"label": "X", "smiles": "[CH2]C=C", "is_cyclic": False,
          "internal_rotors": {"searched": True, "identified": 1, "delocalised": 1, "succeeded": 0, "failed": 1,
-                             "not_run": 0}}
+                             "not_run": 0},
+         "statmech": {"arkane_rotors_applied": 0, "arkane_treatment": "rrho", "torsions": [],
+                      "rejected_torsions": [{"delocalised": True}]}}
 
 
 def test_the_rotor_counts_are_read_from_a_1_4_document_only():

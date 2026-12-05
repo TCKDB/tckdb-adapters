@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from tckdb_arc import adapter as adapter_module
+from tckdb_arc.thermo_target import STRUCTURE_NOTE
 from tckdb_arc.adapter import (
     _build_kinetics_block,
     _build_slim_torsions,
@@ -34,9 +35,6 @@ ROUTES = ("computed_species", "conformer", "computed_reaction")
 # The fixture's reaction is sBuOH <=> nBuOH, so these are its r0 and p0 species blocks.
 REACTION_BLOCK = {"sBuOH": 0, "nBuOH": 1}
 SHA = "ab" * 32
-
-
-# The rotor facts a thermodynamic_target is decided from exist only from 1.4 (see the conftest fixture).
 
 
 def _doc(version="1.4"):
@@ -877,7 +875,10 @@ def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route):
     older = build(tmp_path, route, _doc("1.2"), "sBuOH")
     # Only the target differs: 1.3 states torsion treatments (sBuOH's rotors were used, so TCKDB's rule gives
     # the ensemble from the producer's facts) and 1.2 states none (the structure's rotors give one conformer).
-    without_target = lambda thermo: thermo and {k: v for k, v in thermo.items() if k != "thermodynamic_target"}  # noqa: E731
+    # (and the one sentence of the note that says the structure decided it)
+    without_target = lambda thermo: thermo and {  # noqa: E731
+        k: v for k, v in thermo.items()
+        if k != "thermodynamic_target" and not (k == "note" and v == STRUCTURE_NOTE)}
     assert without_target(newer.thermo) == without_target(older.thermo)
     if route != "conformer":  # the conformer route carries no target
         assert newer.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}

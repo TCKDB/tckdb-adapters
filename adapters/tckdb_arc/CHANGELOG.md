@@ -66,27 +66,35 @@ Payload changes:
 - Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided by TCKDB's own function,
   `tckdb_schemas.chemistry.thermo_target_from_structure` (tckdb-schemas 0.198), not by a rule of the adapter. It gets
   the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`:
-  `rotors_used` is the number of `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS`
-  (read from 1.3 only: before 1.3 a torsion's `treatment` is a label ARC puts on every rotor whose scan succeeded,
-  not the treatment Arkane applied), `rotor_scans` is `internal_rotors.identified` when `succeeded`, `failed` and
-  `not_run` are integers (ARC's `rotors_dict` entries, which those three count) and `delocalised_scans` is
-  `internal_rotors.delocalised` (output 1.4, ARC PR 1059: the rotors whose pivot bond is a multiple bond in some
-  resonance structure, such as the C-C bond of the allyl radical). The function's order is a used rotor
-  (`equilibrium_ensemble`), then a scan on a bond that is not delocalised (`single_conformer`, naming the species'
-  conformer), then the structure (rotors over resonance forms, then a ring). Facts are passed only for a 1.4
-  document whose `searched` is true and `delocalised` an integer; with scans not run (`succeeded`, `failed`
-  and `not_run` null) 0 scans are passed; otherwise none, and a used rotor a 1.3 or 1.4 torsion states is passed
-  alone. The only refusals left (`thermo_target_not_decidable`) are a species with no SMILES or one RDKit cannot
-  read, and counts that contradict each other (a `delocalised` negative, not an integer or above the scans,
-  `succeeded + failed + not_run` that is not `identified`, more used rotors than scans); a computed-reaction bundle
-  fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
-  (`producer_facts` or `structure`) and every fact passed, or why none was. This replaces the adapter's own rule
-  (rotor and ring facts read from `is_cyclic`, `internal_rotors`, `arkane_rotors_applied` and `arkane_treatment`),
-  and so changes thermo payloads: a species of a document older than 1.4, or whose rotors ARC states no
-  counts for, now gets a target from its structure where it was refused, and `hindered_rotor_dos` counts as a used
-  rotor. `tckdb-arc` now needs RDKit, through `tckdb-schemas[chem]`; importing the package still loads none (the
-  function is imported when a species is decided). New code `thermo_target_declared` (the branch, source and facts)
-  and `thermo_target_not_decidable`. The mapping is in `docs/contract/ARC_MAPPING.md`, "Thermodynamic target".
+  `rotors_used` is the largest of the `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS`,
+  `statmech.arkane_rotors_applied`, and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (read from 1.3
+  only: before 1.3 a torsion's `treatment` is a label ARC puts on every rotor whose scan succeeded, not the treatment
+  Arkane applied; a torsion's `treatment` is null when Arkane used a multi-dimensional rotor, so the two Arkane keys
+  state that use); `rotor_scans` is the scans that ran, `internal_rotors.succeeded + failed` (a `not_run` rotor was
+  never scanned); `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark is
+  true, read from `statmech.torsions` and `rejected_torsions` (output 1.4, ARC PR 1059: the rotors whose pivot bond
+  is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical). The function's order
+  is a used rotor (`equilibrium_ensemble`), then a scan on a bond that is not delocalised (`single_conformer`, naming
+  the species' conformer), then the structure (rotors over resonance forms, then a ring). Facts are passed only for a
+  1.4 document whose `searched` is true; with scans not run (`succeeded`, `failed` and `not_run` null) 0 scans are
+  passed; when the delocalised scans cannot be counted (an ion, a missing mark) no scan count is passed and a used
+  rotor is passed alone; when rotors were scanned and nothing states whether Arkane used them (no torsion
+  treatment, `arkane_rotors_applied` or `arkane_treatment`) no rotor use is passed, because 0 would state a fact
+  the source does not, and the structure decides. The only refusals (`thermo_target_not_decidable`) are a species
+  with no SMILES or one RDKit cannot read, and counts that contradict each other (a `delocalised` negative, not an
+  integer or above `identified`; `succeeded`, `failed` and `not_run` partly null; their sum not `identified`; more
+  used rotors than scans that ran; a rotor treatment beside `arkane_rotors_applied` 0 or `rrho`); a computed-reaction
+  bundle fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
+  (`producer_facts` or `structure`) and every fact passed, or why none was. When the source is `structure` the thermo
+  `note` gets one sentence saying the target was decided by TCKDB's function from the SMILES (the thermo `note` of
+  such a payload changes, so its hash does, as every thermo payload's already does for the target). This replaces the
+  adapter's own rule (rotor and ring facts read from `is_cyclic`, `internal_rotors`, `arkane_rotors_applied` and
+  `arkane_treatment`), and so changes thermo payloads: a species of a document older than 1.4, or whose rotors ARC
+  states no counts for, now gets a target from its structure where it was refused, and `hindered_rotor_dos` counts as
+  a used rotor. `tckdb-arc` now needs RDKit, through `tckdb-schemas[chem]`; importing the package still loads none, and
+  a species with no thermo block loads none either (the function is imported when a species with thermo is decided).
+  New code `thermo_target_declared` (the branch, source and facts) and `thermo_target_not_decidable`. The mapping is in
+  `docs/contract/ARC_MAPPING.md`, "Thermodynamic target".
 - Reaction family. A family on TCKDB's list is sent alone, as the listed name (a spelling variant such as
   `h abstraction` goes as `H_Abstraction`, and an alias TCKDB maps, `Surface_Proton_Reduction_Beta`, as
   `Surface_Proton_Electron_Reduction_Beta`). A name that is not listed but for which TCKDB's suggestion function

@@ -69,8 +69,8 @@ REAL = [
                  id="two_rotors_used_one_failed"),
     pytest.param("radical_aldehyde_one_delocalised", ENSEMBLE, USED, "producer_facts", (2, 3, 1),
                  id="a_rotor_used_beside_a_delocalised_failed_one"),
-    pytest.param("radical_not_run_scans", SINGLE, UNUSED, "producer_facts", (0, 3, 1),
-                 id="three_scans_one_delocalised_none_used_is_one_conformer_from_the_facts"),
+    pytest.param("radical_not_run_scans", SINGLE, UNUSED, "structure", None,
+                 id="one_scan_failed_and_two_not_run_and_nothing_states_use_so_the_structure_decides"),
     pytest.param("methane", ENSEMBLE, RIGID, "structure", (0, 0, 0),
                  id="methane_no_rotor_no_ring_is_decided_by_the_structure"),
     pytest.param("hydroxyl_no_rotor", ENSEMBLE, RIGID, "structure", (0, 0, 0),
@@ -88,14 +88,16 @@ def test_a_real_species_gets_the_literal_target_branch_source_and_facts(name, ta
     assert decision.target == target
     assert decision.branch == branch
     assert decision.source == source
-    assert decision.facts["rotor_facts"] == dict(zip(("rotors_used", "rotor_scans", "delocalised_scans"), passed))
+    assert decision.facts["rotor_facts"] == (
+        None if passed is None else dict(zip(("rotors_used", "rotor_scans", "delocalised_scans"), passed)))
 
 
 @pytest.mark.parametrize("name,target,branch,source,passed", REAL)
 def test_the_adapter_target_equals_a_direct_call_of_tckdbs_function(name, target, branch, source, passed):
     """Parity: the same SMILES and the same facts, through the function itself."""
     record, schema = real(name)
-    direct = thermo_target_from_structure(record["smiles"], rotor_facts=RotorFacts(*passed))
+    direct = thermo_target_from_structure(
+        record["smiles"], rotor_facts=None if passed is None else RotorFacts(*passed))
     decision = decide(record, schema=schema)
     assert (decision.target["kind"], decision.branch, decision.source) == (direct.kind, direct.branch, direct.source)
     assert (direct.kind, direct.branch, direct.source) == (target["kind"], branch, source)
@@ -138,7 +140,7 @@ def test_a_1_3_document_reads_the_treatments_and_passes_the_used_rotors_alone():
     assert decision.facts["rotor_facts"] == {"rotors_used": 3, "rotor_scans": 3, "delocalised_scans": 0}
     assert decision.facts["rotor_facts_note"] == (
         "output.yml is older than 1.4 and states no internal_rotors; "
-        "the used rotors the torsion treatments state are passed alone, as scans of their own")
+        "the used rotors output.yml states are passed alone, as scans of their own")
 
 
 def test_the_same_treatments_in_a_1_2_document_are_not_read():
@@ -149,13 +151,25 @@ def test_the_same_treatments_in_a_1_2_document_are_not_read():
     assert decision.facts["statmech.torsions.treatment"] is None
 
 
-def test_a_1_4_document_from_before_delocalised_was_written_passes_no_scan_counts():
+NOT_COUNTABLE = (
+    "the delocalised scans cannot be counted: statmech.torsions and rejected_torsions do not hold a boolean "
+    "delocalised mark for each of the succeeded and failed scans (an ion, or a document written before ARC "
+    "stated the marks)")
+
+
+def test_a_1_4_document_whose_entries_state_no_delocalised_mark_passes_no_scan_counts():
     record, _ = real("allyl")
-    del record["internal_rotors"]["delocalised"]
+    del record["statmech"]["rejected_torsions"][0]["delocalised"]
     decision = decide(record)
     assert decision.facts["rotor_facts"] is None
-    assert "internal_rotors.delocalised is null or not stated" in decision.facts["rotor_facts_note"]
+    assert decision.facts["rotor_facts_note"] == NOT_COUNTABLE
     assert decision.target == ENSEMBLE and decision.source == "structure"
+
+
+def test_the_delocalised_scans_are_counted_from_the_entries_not_from_internal_rotors_delocalised():
+    record, _ = real("radical_aldehyde_one_delocalised")
+    record["internal_rotors"]["delocalised"] = 0  # the per-entry marks say one scanned rotor is delocalised
+    assert decide(record).facts["rotor_facts"] == {"rotors_used": 2, "rotor_scans": 3, "delocalised_scans": 1}
 
 
 def test_searched_false_passes_no_facts():
@@ -172,10 +186,12 @@ def test_searched_false_passes_no_facts():
 # records built here: a ring and an ion have no real counterpart in the recorded runs
 # ---------------------------------------------------------------------------
 
-def _built(smiles, rotors, torsions=None):
+def _built(smiles, rotors, torsions=None, **statmech):
+    """A species record; each torsion is a treatment (a succeeded scan, not delocalised)."""
     record = {"label": "X", "smiles": smiles, "is_cyclic": False, "internal_rotors": rotors}
-    if torsions is not None:
-        record["statmech"] = {"torsions": [{"treatment": t} for t in torsions]}
+    if torsions is not None or statmech:
+        record["statmech"] = {
+            "torsions": [{"treatment": t, "delocalised": False} for t in torsions or []], **statmech}
     return record
 
 
@@ -195,7 +211,7 @@ def test_an_ion_with_a_null_delocalised_is_decided_from_the_structure():
     ion = _counts(1, None, failed=1)
     decision = decide(_built("CC[NH3+]", ion))
     assert decision.facts["rotor_facts"] is None
-    assert "internal_rotors.delocalised is null" in decision.facts["rotor_facts_note"]
+    assert decision.facts["rotor_facts_note"] == NOT_COUNTABLE
     assert decision.target == SINGLE
     assert (decision.branch, decision.source) == (UNUSED, "structure")
 
@@ -209,12 +225,94 @@ def test_an_ion_whose_torsion_states_a_used_rotor_is_the_ensemble_from_the_facts
 
 
 @pytest.mark.parametrize("treatment,used", [
-    ("hindered_rotor", 1), ("free_rotor", 1), ("hindered_rotor_dos", 1), ("rigid_top", 0), (None, 0),
+    ("hindered_rotor", 1), ("free_rotor", 1), ("hindered_rotor_dos", 1), ("rigid_top", 0),
 ])
 def test_a_torsion_counts_as_used_by_TCKDBs_treatment_set(treatment, used):
     decision = decide(_built("CCCC", _counts(1, 0, succeeded=1), [treatment]))
     assert decision.facts["rotors_used"] == used
-    assert decision.facts["rotor_facts"]["rotors_used"] == used
+    assert decision.facts["rotor_facts"] == {"rotors_used": used, "rotor_scans": 1, "delocalised_scans": 0}
+
+
+# ---------------------------------------------------------------------------
+# what states that Arkane used a rotor: the torsion treatment, arkane_rotors_applied, arkane_treatment
+# ---------------------------------------------------------------------------
+
+BUTANE_TWO_ROTORS = _counts(2, 0, succeeded=2)
+
+
+def test_an_nd_rotor_with_null_treatments_is_used_per_arkane_rotors_applied_and_arkane_treatment():
+    # ARC null-s a torsion's treatment when Arkane used a multi-dimensional rotor
+    record = _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=1, arkane_treatment="rrho_nd")
+    decision = decide(record)
+    assert decision.target == ENSEMBLE
+    assert (decision.branch, decision.source) == (USED, "producer_facts")
+    assert decision.facts["rotors_used"] == 1
+    assert decision.facts["rotor_facts"] == {"rotors_used": 1, "rotor_scans": 2, "delocalised_scans": 0}
+    assert decision.facts["statmech.arkane_rotors_applied"] == 1
+    assert decision.facts["statmech.arkane_treatment"] == "rrho_nd"
+
+
+def test_arkane_rotors_applied_alone_states_the_use():
+    record = _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=2)
+    decision = decide(record)
+    assert decision.target == ENSEMBLE and decision.source == "producer_facts"
+    assert decision.facts["rotors_used"] == 2
+
+
+@pytest.mark.parametrize("arkane", ["rrho_1d", "rrho_nd", "rrho_1d_nd"])
+def test_arkane_treatment_alone_states_at_least_one_rotor_used(arkane):
+    record = _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_treatment=arkane)
+    decision = decide(record)
+    assert decision.target == ENSEMBLE and decision.source == "producer_facts"
+    assert decision.facts["rotors_used"] == 1
+    assert decision.facts["rotor_facts"] == {"rotors_used": 1, "rotor_scans": 2, "delocalised_scans": 0}
+
+
+def test_the_largest_of_the_three_statements_is_the_used_count():
+    record = _built("CCCC", _counts(3, 0, succeeded=3), ["hindered_rotor"] * 3,
+                    arkane_rotors_applied=2, arkane_treatment="rrho_1d")
+    assert decide(record).facts["rotors_used"] == 3
+    record = _built("CCCC", _counts(3, 0, succeeded=3), ["hindered_rotor", None, None],
+                    arkane_rotors_applied=2, arkane_treatment="rrho_1d")
+    assert decide(record).facts["rotors_used"] == 2
+
+
+def test_arkane_rotors_applied_zero_states_no_rotor_used():
+    record = _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=0, arkane_treatment="rrho")
+    decision = decide(record)
+    assert decision.target == SINGLE
+    assert (decision.branch, decision.source) == (UNUSED, "producer_facts")
+    assert decision.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 2, "delocalised_scans": 0}
+
+
+def test_a_nothing_stated_case_passes_no_rotor_use_as_a_fact():
+    # two rotors were scanned, every treatment is null (not parsed) and Arkane's two keys are null
+    record = _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=None, arkane_treatment=None)
+    decision = decide(record)
+    assert decision.facts["rotors_used"] is None
+    assert decision.facts["rotor_facts"] is None
+    assert decision.facts["rotor_facts_note"] == (
+        "rotors were scanned and output.yml does not state whether Arkane used any (no torsion treatment, "
+        "arkane_rotors_applied or arkane_treatment), so no rotor facts are passed")
+    assert decision.target == SINGLE and decision.source == "structure"
+
+
+@pytest.mark.parametrize("record", [
+    pytest.param(_built("CCCC", BUTANE_TWO_ROTORS, [None, None]), id="keys_absent"),
+    pytest.param({"label": "X", "smiles": "CCCC", "internal_rotors": BUTANE_TWO_ROTORS}, id="no_statmech"),
+    pytest.param({"label": "X", "smiles": "CCCC", "internal_rotors": BUTANE_TWO_ROTORS,
+                  "statmech": {"torsions": "none"}}, id="torsions_not_a_list"),
+])
+def test_scanned_rotors_with_no_statement_of_use_pass_no_facts_whatever_the_shape(record):
+    decision = decide(record)
+    assert decision.facts["rotors_used"] is None
+    assert decision.facts["rotor_facts"] is None
+    assert decision.source == "structure"
+
+
+def test_no_rotor_scanned_and_nothing_stated_is_zero_used():
+    decision = decide(_built("CCCC", _counts(2, 0, not_run=2)))
+    assert decision.facts["rotors_used"] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -238,8 +336,10 @@ REFUSALS = [
         id="smiles_that_does_not_parse"),
     pytest.param(
         _built("CCCC", _counts(1, 2, failed=1)),
-        "output.yml states rotor counts that contradict each other: delocalised_scans (2) exceeds rotor_scans (1)",
-        id="delocalised_above_the_scans"),
+        "output.yml states an internal_rotors.delocalised that contradicts the rotor count "
+        "(internal_rotors.delocalised is 2, internal_rotors.identified is 1): it must not exceed the identified "
+        "count",
+        id="delocalised_above_the_identified"),
     pytest.param(
         _built("CCCC", _counts(1, -1, failed=1)),
         "output.yml states internal_rotors.delocalised as -1, which is not a non-negative integer",
@@ -254,18 +354,49 @@ REFUSALS = [
         id="boolean_delocalised"),
     pytest.param(
         _built("CCCC", _counts(None, 0, failed=1)),
-        "output.yml states internal_rotors.identified as None beside a delocalised count, and it is not a "
+        "output.yml states internal_rotors.identified as None beside scan counts, and it is not a "
         "non-negative integer",
-        id="delocalised_without_identified"),
+        id="scan_counts_without_identified"),
     pytest.param(
         _built("CCCC", _counts(3, 0, succeeded=1, failed=1)),
         "output.yml states internal_rotors.succeeded + failed + not_run = 2 but internal_rotors.identified = 3",
         id="the_scan_counts_do_not_sum_to_identified"),
     pytest.param(
         _built("CCCC", _counts(1, 0, succeeded=1), ["hindered_rotor", "free_rotor"]),
-        "output.yml states 2 rotor torsion(s) the statistical mechanics used but only 1 rotor scan(s) "
-        "(internal_rotors)",
+        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 rotor scan(s) that ran "
+        "(internal_rotors.succeeded + failed)",
         id="more_rotors_used_than_scans"),
+    pytest.param(
+        _built("CCCC", _counts(2, 0, succeeded=1, not_run=1), arkane_rotors_applied=2),
+        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 rotor scan(s) that ran "
+        "(internal_rotors.succeeded + failed)",
+        id="more_rotors_applied_than_scans_that_ran"),
+    pytest.param(
+        _built("CCCC", {"searched": True, "identified": 2, "delocalised": 0, "succeeded": 1, "failed": None,
+                        "not_run": 1}),
+        "output.yml states internal_rotors.succeeded, failed and not_run as 1, None and 1: ARC states them all "
+        "or none (null when no scan was run), so these contradict each other",
+        id="scan_counts_partly_null"),
+    pytest.param(
+        _built("CCCC", BUTANE_TWO_ROTORS, ["hindered_rotor", "hindered_rotor"], arkane_rotors_applied=0),
+        "output.yml contradicts itself about whether the statistical mechanics used a rotor (a statmech.torsions "
+        "entry has a hindered_rotor or free_rotor treatment, but statmech.arkane_rotors_applied is 0)",
+        id="a_rotor_treatment_beside_arkane_rotors_applied_zero"),
+    pytest.param(
+        _built("CCCC", BUTANE_TWO_ROTORS, ["free_rotor", None], arkane_treatment="rrho"),
+        "output.yml contradicts itself about whether the statistical mechanics used a rotor (a statmech.torsions "
+        "entry has a hindered_rotor or free_rotor treatment, but statmech.arkane_treatment is rrho)",
+        id="a_rotor_treatment_beside_rrho"),
+    pytest.param(
+        _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=2, arkane_treatment="rrho"),
+        "output.yml contradicts itself about whether the statistical mechanics used a rotor "
+        "(statmech.arkane_rotors_applied is 2, but statmech.arkane_treatment is rrho)",
+        id="rotors_applied_beside_rrho"),
+    pytest.param(
+        _built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=0, arkane_treatment="rrho_1d"),
+        "output.yml contradicts itself about whether the statistical mechanics used a rotor "
+        "(statmech.arkane_treatment is rrho_1d, but statmech.arkane_rotors_applied is 0)",
+        id="rrho_1d_beside_rotors_applied_zero"),
 ]
 
 
@@ -344,7 +475,8 @@ def test_the_species_route_sends_the_target_and_records_kind_branch_source_and_f
         "smiles": "[CH2]C=C",
         "internal_rotors.searched": True, "internal_rotors.identified": 1, "internal_rotors.delocalised": 1,
         "internal_rotors.succeeded": 0, "internal_rotors.failed": 1, "internal_rotors.not_run": 0,
-        "statmech.torsions.treatment": [], "rotors_used": 0,
+        "statmech.torsions.treatment": [], "statmech.arkane_rotors_applied": 0, "statmech.arkane_treatment": "rrho",
+        "rotors_used": 0,
         "rotor_facts": {"rotors_used": 0, "rotor_scans": 1, "delocalised_scans": 1}, "rotor_facts_note": None}
     assert "TCKDB's own rule" in warning["message"]
 
@@ -378,6 +510,59 @@ def test_the_species_route_refuses_a_smiles_rdkit_cannot_read_and_writes_nothing
         _submit_species(tmp_path, record)
     assert str(caught.value) == _message("ethanol", SMILES_NOT_READ)
     assert not list(tmp_path.rglob("*.json"))
+
+
+STRUCTURE_SENTENCE = (
+    "thermodynamic_target was decided by TCKDB's thermo_target_from_structure from the species' SMILES, "
+    "because the rotor facts output.yml states, if any, do not decide it.")
+
+
+def test_a_target_decided_by_the_structure_says_so_in_the_thermo_note(tmp_path):
+    payload, _ = _submit_species(tmp_path, _record("allyl"))
+    assert payload["thermo"]["note"].endswith(STRUCTURE_SENTENCE)
+    assert STRUCTURE_SENTENCE.isascii()
+
+
+def test_a_target_decided_by_the_structure_is_appended_to_a_note_already_there():
+    block = {"note": "ARC thermo"}
+    decision = decide(real("allyl")[0])
+    attach_thermo_target(block, decision, warnings=[], warning_field="thermo")
+    assert block["note"] == f"ARC thermo; {STRUCTURE_SENTENCE}"
+
+
+def test_a_target_decided_from_the_facts_adds_no_sentence_to_the_note(tmp_path):
+    payload, _ = _submit_species(tmp_path, _record("sec_propyl_scans_failed"))
+    assert STRUCTURE_SENTENCE not in payload["thermo"].get("note", "")
+    block = {}
+    attach_thermo_target(block, decide(real("butane_used")[0]), warnings=[], warning_field="thermo")
+    assert "note" not in block
+
+
+def test_the_reaction_bundle_marks_a_structure_decided_participant_in_its_thermo_note(tmp_path):
+    payload, _ = _submit_reaction(tmp_path, _reaction_doc())
+    thermos = [sp["thermo"] for sp in payload["species"] if "thermo" in sp]
+    assert thermos and all(STRUCTURE_SENTENCE in t["note"] for t in thermos)  # every participant: no rotor, no ring
+
+
+def test_a_species_without_thermo_needs_no_rdkit_and_no_smiles_check(tmp_path):
+    record = _record("allyl", smiles="xx")
+    record["thermo"] = None
+    with _chemistry_import_blocked():
+        payload, _ = _submit_species(tmp_path, record)
+    assert "thermo" not in payload
+
+
+def _chemistry_import_blocked():
+    """Importing tckdb_schemas.chemistry (RDKit) raises while this is active."""
+    import sys
+    blocked = {name: None for name in list(sys.modules) if name.startswith("tckdb_schemas.chemistry")}
+    blocked["tckdb_schemas.chemistry"] = None
+    return mock.patch.dict(sys.modules, blocked)
+
+
+def test_a_species_with_thermo_does_need_the_chemistry_toolkit(tmp_path):
+    with _chemistry_import_blocked(), pytest.raises(ImportError):
+        _submit_species(tmp_path, _record("allyl"))
 
 
 def test_a_species_without_thermo_needs_no_target(tmp_path):
@@ -415,6 +600,16 @@ def test_the_reaction_bundle_states_a_target_for_every_participant(tmp_path):
     declared = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
     assert [w["field"] for w in declared] == [
         f"species[{sp['key']}].thermo.thermodynamic_target" for sp in payload["species"]]
+
+
+def test_a_reaction_bundle_without_thermo_needs_no_rdkit(tmp_path):
+    doc = _reaction_doc()
+    for sp in doc["species"]:
+        sp["thermo"] = None
+        sp["smiles"] = "xx"
+    with _chemistry_import_blocked():
+        payload, _ = _submit_reaction(tmp_path, doc)
+    assert not any("thermo" in sp for sp in payload["species"])
 
 
 def test_one_participant_rdkit_cannot_read_fails_the_bundle_and_names_it(tmp_path):
