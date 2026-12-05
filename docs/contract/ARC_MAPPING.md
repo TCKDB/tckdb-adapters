@@ -172,6 +172,10 @@ contract defines the climbing-image flag for NEB.
   level stays the plain method and agrees with it (`levels_agree`, first argument the job's level). Each rename is
   reported as `molpro_method_declared_as_taken` on every output version, a kept screened-conformer single point
   included.
+  TCKDB keys `mrci+q` to the Davidson level `mrci+davidson` and `mrci-f12+q` to `mrci-f12+davidson`, as it does
+  `mrci(q)`, `mrci+q(davidson)` and the `mrcisd` forms (tckdb-schemas 0.195), so the declared method is one level with
+  every other spelling of the Davidson-corrected method, stored as the first depositor wrote it. Plain `mrci` and
+  `mrci-f12` are other levels.
 - No level carries `keywords`; TCKDB removed that field. The typed qualifiers that replaced
   it (`pno_truncation`, `ri_approximation`, `relativistic_hamiltonian`, `core_treatment`) are
   stated on a calculation's level, and only there, when the input-deck text ARC recorded for

@@ -57,7 +57,7 @@ numbers (the multiplicity at least 1). A row with the SMILES left out and both v
 without the flag a row with no SMILES and a value missing keeps the message "needs at least
 name,smiles".
 
-At TCKDB (schemas 0.192), a pseudo species is stored as sent on every route that resolves a species; its
+At TCKDB (schemas 0.197), a pseudo species is stored as sent on every route that resolves a species; its
 SMILES is a label that is never parsed. A label with whitespace, `~`, `*` or `[#0]` is refused
 (`species_smiles_invalid`), and so is one equal to a stored molecule's SMILES at the same charge and multiplicity
 (`species_kind_conflict`).

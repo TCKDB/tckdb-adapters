@@ -5,9 +5,9 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires
-`tckdb-client>=0.238,<0.239` and `tckdb-schemas>=0.192,<0.193` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.192.
+Tracks TCKDB a2faef4 (tckdb-schemas 0.197.0, tckdb-client 0.241.0). Requires
+`tckdb-client>=0.241,<0.242` and `tckdb-schemas>=0.197,<0.198` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.197.
 
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
 functions in `level_rules` and `rules`:

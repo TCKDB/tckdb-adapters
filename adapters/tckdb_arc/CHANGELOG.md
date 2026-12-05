@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 8d36d91 (schemas 0.192.0, client 0.238.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB a2faef4 (schemas 0.197.0, client 0.241.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,7 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 8d36d91 (tckdb-schemas 0.192.0, tckdb-client 0.238.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB a2faef4 (tckdb-schemas 0.197.0, tckdb-client 0.241.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 Every payload below changes, so each has a new hash and a re-upload of an earlier run is a new deposit.
 
 Payload changes:
@@ -85,6 +85,8 @@ Payload changes:
   kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
   source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
   screened-conformer single point as `molpro_method_declared_as_taken`. New code `molpro_method_declared_as_taken`.
+  TCKDB (tckdb-schemas 0.195) reads `mrci+q` and `mrci-f12+q` as the Davidson levels `mrci+davidson` and
+  `mrci-f12+davidson`, one level with every other spelling of the method; the payload is unchanged.
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
 - Output schema 1.4 is accepted by the sweep. A 1.4 document gets every reading a 1.3 one gets (the version
   checks compare numerically), and `is_cyclic` and `internal_rotors` are read from 1.4 documents only.
