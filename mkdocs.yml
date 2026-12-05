@@ -75,6 +75,7 @@ nav:
           - tckdb-arc changelog: adapters/arc/changelog.md
       - CHEMKIN:
           - Importing CHEMKIN mechanisms: adapters/chemkin/index.md
+          - Warning codes: contract/CHEMKIN_WARNING_CODES.md
           - tckdb-chemkin changelog: adapters/chemkin/changelog.md
       - QCSchema:
           - Importing and exporting QCSchema: adapters/qcschema/index.md

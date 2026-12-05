@@ -32,6 +32,7 @@ from rdkit import Chem, rdBase
 
 from .identity import ResolvedSpecies
 from .species_smiles import check_no_wildcard_atom, check_species_smiles
+from .warning_codes import ChemkinWarning, coded
 
 #: The TCKDB commit whose ``identity_key.py`` this module mirrors.
 TCKDB_COMMIT = "bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be"
@@ -308,8 +309,9 @@ def one_species_warnings(resolved: Mapping[str, ResolvedSpecies]) -> list[str]:
         if len(members) < 2:
             continue
         drawn = ", ".join(f"{ascii(m.name)} drawn as {_plain(m.smiles)}" for m in members)
-        warnings.append(
+        warnings.append(coded(
+            ChemkinWarning.SPECIES_STORED_AS_ONE,
             f"TCKDB stores these CHEMKIN species as one species (charge {charge}, multiplicity {multiplicity}, "
-            f"identity key {_plain(key)}): {drawn}. {_filing(members)}"
-        )
+            f"identity key {_plain(key)}): {drawn}. {_filing(members)}",
+        ))
     return warnings

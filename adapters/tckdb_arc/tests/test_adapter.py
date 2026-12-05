@@ -97,6 +97,9 @@ def _fake_record(label="ethanol", smiles="CCO", charge=0, multiplicity=1, is_ts=
         "multiplicity": multiplicity,
         "is_ts": is_ts,
         "converged": True,
+        # Output 1.4: ARC searched the species' graph, found no ring and no rotor.
+        "is_cyclic": False,
+        "internal_rotors": {"searched": True, "identified": 0, "succeeded": 0, "failed": 0, "not_run": 0},
         "xyz": "C 0.0 0.0 0.0\nH 1.0 0.0 0.0",
         "opt_n_steps": 12,
         "opt_final_energy_hartree": -154.123,
@@ -104,10 +107,25 @@ def _fake_record(label="ethanol", smiles="CCO", charge=0, multiplicity=1, is_ts=
     }
 
 
+def _state_rotor_facts(record):
+    """Make ``record``'s output 1.4 ``internal_rotors`` agree with the rotor lists its ``statmech`` holds.
+
+    ``succeeded``, ``failed`` and ``not_run`` are the lengths of ``statmech.torsions``,
+    ``rejected_torsions`` and ``unresolved_torsions``, and ``identified`` is their sum.
+    """
+    statmech = record.get("statmech") or {}
+    succeeded, failed, not_run = (
+        len(statmech.get(key) or ()) for key in ("torsions", "rejected_torsions", "unresolved_torsions"))
+    record["internal_rotors"] = {
+        "searched": True, "identified": succeeded + failed + not_run,
+        "succeeded": succeeded, "failed": failed, "not_run": not_run}
+    return record
+
+
 def _fake_output_doc():
     """Mimics the top-level fields of output.yml that the adapter reads."""
     return {
-        "schema_version": "1.0",
+        "schema_version": "1.4",
         "project": "test_project",
         "arc_version": "1.2.3",
         "arc_git_commit": "deadbeef",
@@ -3766,7 +3784,8 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
         }
         record["statmech"].update(overrides.pop("statmech", {}))
         record.update(overrides)
-        return record
+        record["thermo"] = None      # a 1.2 document states no rotor facts, so thermo has no target
+        return _state_rotor_facts(record)
 
     def _submit(self, *, doc, record):
         client = _StubClient(response=_StubResponse({
@@ -3791,8 +3810,11 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
     def _doc(self):
         # Reuse the FSF doc helper from the FSF test class — ensures
         # the existing FSF wiring keeps working alongside the new
-        # base-fields wiring.
-        return TestComputedSpeciesStatmechFreqScaleFactor._doc_with_fsf()
+        # base-fields wiring. These tests read the statmech of a record before 1.3 (the
+        # treatment is inferred from the rotors sent), so the document is 1.2.
+        doc = TestComputedSpeciesStatmechFreqScaleFactor._doc_with_fsf()
+        doc["schema_version"] = "1.2"
+        return doc
 
     # ---------------- 1: external_symmetry
     def test_external_symmetry_emitted(self):
@@ -3852,7 +3874,7 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
         # Without a statmech subdict, ARC didn't run an RRHO evaluation
         # for this species — the spec forbids fabricating "rrho" in that
         # case. The treatment field must be absent.
-        record = _full_record()
+        record = dict(_full_record(), thermo=None)
         self.assertNotIn("statmech", record)
         _, payload = self._submit(doc=self._doc(), record=record)
         # FSF block still present; no statmech_treatment.
@@ -3875,6 +3897,8 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
             "atom_indices": [1, 2, 3, 4],
             "pivot_atoms": [2, 3],
         }]
+        # Arkane applied that one rotor mode, so the statistical mechanics used a rotor.
+        record["statmech"]["arkane_rotors_applied"] = 1
         _, payload = self._submit(doc=self._doc(), record=record)
         self.assertNotIn("statmech_treatment", payload["statmech"])
         self.assertNotIn("torsions", payload["statmech"])
@@ -3945,7 +3969,7 @@ class TestComputedSpeciesStatmechBaseFields(unittest.TestCase):
     def test_no_treatment_warning_when_nothing_was_inferred(self):
         # No statmech subdict: there was no claim to withhold.
         self.hessian_available = False
-        outcome, payload = self._submit(doc=self._doc(), record=_full_record())
+        outcome, payload = self._submit(doc=self._doc(), record=dict(_full_record(), thermo=None))
         self.assertNotIn("statmech_treatment", payload["statmech"])
         self.assertNotIn("statmech_treatment_not_stated",
                          [w["code"] for w in outcome.warnings])
@@ -4323,7 +4347,7 @@ class TestScanCalculations(unittest.TestCase):
             "type": "scan",
             "scan_result": self._scan_result_payload(),
         }]
-        return record
+        return _state_rotor_facts(record)
 
     def _doc(self):
         return TestComputedSpeciesStatmechFreqScaleFactor._doc_with_fsf()
@@ -4521,6 +4545,7 @@ class TestComputedReactionStatmechBaseFields(unittest.TestCase):
                          "atom_indices": [1, 2, 3, 4], "pivot_atoms": [2, 3]},
                     ],
                 }
+        doc["schema_version"] = "1.2"     # statmech read as before 1.3
         return doc
 
     def _submit(self, *, doc):
@@ -7374,16 +7399,13 @@ class TestComputedReactionProvenanceFields(unittest.TestCase):
 
     def test_reversible_omitted_when_absent(self):
         # ARCReaction has no .reversible attribute today, so the producer
-        # leaves the key off the reaction record. The bundle must omit
-        # the field too — letting the schema default (True) apply rather
-        # than asserting a value the producer never specified.
+        # leaves the key off the reaction record. The bundle never carries
+        # the field: TCKDB refuses a reaction-level ``reversible``.
         rxn = _reaction_record()
         self.assertNotIn("reversible", rxn)
         payload = self._submit(reaction=rxn)
         self.assertNotIn("reversible", payload)
-        # The default still validates as True.
-        validated = contract_validate(ComputedReactionUploadRequest, payload)
-        self.assertIs(validated.reversible, True)
+        contract_validate(ComputedReactionUploadRequest, payload)
 
     def test_reversible_none_treated_as_absent(self):
         rxn = _reaction_record()

@@ -116,8 +116,7 @@ def test_bump_rewrites_only_the_pins_and_versions(root):
 
     for pkg in drift.PACKAGES:
         text = after[pkg.pyproject]
-        if pkg is not CHEMKIN:
-            assert drift.pinned_line(text, "tckdb-schemas") == (0, 58), pkg.directory
+        assert drift.pinned_line(text, "tckdb-schemas") == (0, 58), pkg.directory
         assert drift.pinned_line(text, "tckdb-client") == (0, 98), pkg.directory
     assert "TARGET_SCHEMAS_LINE = (0, 58)" in after[drift.CONTRACT_PY]
     assert drift.read_pin_file(after[drift.PIN_FILE])["sha"] == NEW_SHA
@@ -148,7 +147,7 @@ def test_bump_rewrites_only_the_pins_and_versions(root):
         section = text[first.start():text.index(f"## {old_v}")]
         assert "Tracks TCKDB 74aae9a (tckdb-schemas 0.58.0, tckdb-client 0.98.0)." in section
         assert "`tckdb-client>=0.98,<0.99`" in section
-        assert ("(was `" if pkg is CHEMKIN else "(were `") in section  # one bound moved, or two
+        assert "(were `" in section  # both bounds moved
         assert text.startswith(old_text.split("## ")[0])  # the heading and intro are untouched
         assert text.endswith(old_text[old_text.index("## "):])  # so is the history
     assert "`TARGET_SCHEMAS_LINE` is 0.58" in after[CORE.changelog]
@@ -501,7 +500,7 @@ def test_check_reports_drift_from_the_oldest_package_and_names_the_lines_that_di
     summary = json.loads(captured.out)
     assert summary["schemas"]["pinned_line"] == "0.54"
     assert summary["lines_differ"] == (
-        "The packages are on different tckdb-schemas lines: 0.54 in tckdb_core, adapters/tckdb_arc; "
+        "The packages are on different tckdb-schemas lines: 0.54 in tckdb_core, adapters/tckdb_arc, adapters/tckdb_chemkin; "
         "0.60 in adapters/tckdb_qcschema."
     )
     assert "different lines" in captured.err
@@ -643,18 +642,14 @@ def test_a_sha_only_move_releases_nothing(root):
     assert drift.read_pin_file(after[drift.PIN_FILE])["sha"] == NEW_SHA
 
 
-def test_a_schemas_only_move_releases_every_package_that_states_the_bound_and_not_chemkin(root):
+def test_a_schemas_only_move_releases_every_package_that_states_the_bound(root):
     before = {rel: (root / rel).read_text() for rel in FILES}
     drift.run_bump(root, NEW_SHA, "0.58.0", "0.95.0")
     after = {rel: (root / rel).read_text() for rel in FILES}
     changed = {rel for rel in FILES if before[rel] != after[rel]}
     for pkg in drift.PACKAGES:
         own = {pkg.pyproject, pkg.changelog} | ({pkg.init} if pkg.version_in_init else set())
-        if pkg is CHEMKIN:
-            assert not (changed & {pkg.pyproject, pkg.init, pkg.changelog}), "chemkin has no schemas bound"
-        else:
-            assert own <= changed, pkg.directory
-    assert before[CHEMKIN.pyproject] == after[CHEMKIN.pyproject]
+        assert own <= changed, pkg.directory
     # The core was released, so its dependant's floor followed it.
     assert '"tckdb-adapters-core>=0.1.1,<0.2"' in after[ARC.pyproject]
     for rel in FILES:

@@ -88,11 +88,22 @@ def test_the_generated_document_is_current():
 
 
 def test_the_generator_lists_the_arc_document():
-    """A forgotten ``DOCUMENTS`` entry would leave the page unchecked and unregenerated."""
-    spec = importlib.util.spec_from_file_location("gen_warning_codes", REPO / "tools" / "gen_warning_codes.py")
-    generator = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(generator)
-    assert (warning_codes.DOC_RELATIVE_PATH, warning_codes.render_markdown) in generator.DOCUMENTS
+    """A forgotten ``DOCUMENTS`` entry would leave the page unchecked and unregenerated.
+
+    The generator imports every adapter it lists, so it is imported (and ``DOCUMENTS`` compared) when the CHEMKIN
+    adapter is importable too; in an environment with the ARC adapter and the core only its source is read
+    instead. CI runs ``python tools/gen_warning_codes.py --check`` in the job that installs all three.
+    """
+    path = REPO / "tools" / "gen_warning_codes.py"
+    if importlib.util.find_spec("tckdb_chemkin") is not None:
+        spec = importlib.util.spec_from_file_location("gen_warning_codes", path)
+        generator = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(generator)
+        assert (warning_codes.DOC_RELATIVE_PATH, warning_codes.render_markdown) in generator.DOCUMENTS
+        return
+    source = path.read_text()
+    assert "(arc_warning_codes.DOC_RELATIVE_PATH, arc_warning_codes.render_markdown)" in source
+    assert "from tckdb_arc import warning_codes as arc_warning_codes" in source
 
 
 def test_self_check_is_the_shape_the_sidecar_has_always_held():

@@ -3,6 +3,86 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.23
+
+Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires
+`tckdb-client>=0.242,<0.243` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.198,<0.199` (now a direct
+dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
+
+Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in
+every record; a thermo payload of a gas card does not.
+
+- `reaction.reversible` is no longer sent. TCKDB refuses it in the reaction block of `/uploads/kinetics`
+  (422, an unknown field): a reaction is one reaction whichever way it is written.
+- Every kinetics record states `direction: "forward"` (a CHEMKIN line gives the rate of the reaction as
+  written) and the kinetics-level `reversible`: `true` for `<=>` and `=`, `false` for `=>`, for every form of
+  the rate (plain, third body, fall-off, PLOG, Chebyshev, DUPLICATE group). A direct line and a `(+M)` line
+  of one reaction stay two records.
+- A line with a `REV/` reverse rate sends `direction: "forward"` and no `reversible`, because its reverse
+  rate is stated and does not follow from equilibrium. The `REV/` rate is still dropped, with the same
+  warning. TCKDB's CHEMKIN export writes `<=>` for a record that states no `reversible` and lists a
+  `kinetics_reversible` gap for it.
+- A Chebyshev record states `a_units`, from the `REACTIONS` line (default `MOLES`): the fit has no unit
+  field of its own, and TCKDB reads its coefficients in the record's `a_units`. Every other form already
+  stated its units (`a_units`, `arrhenius_entries[].a_units`, `plog_entries[].a_units`,
+  `falloff.low_a_units`). On the RMG formic acid model (3002 reactions, 2986 kinetics records) 1674 records,
+  all Chebyshev, had no unit; none has one missing now. TCKDB's export listed one `kinetics_units_assumed`
+  gap for each of those 1674.
+- Every thermo block carries `thermodynamic_target`, which TCKDB requires (422 `thermo_target_required`) and
+  accepts as `declared_by: chemkin_format` only for a gas-phase NASA-7 record. A card whose phase column is
+  `G` (either case) or blank (empty or only whitespace, a tab included) is read as gas phase and sent with `"phase": "gas"` and
+  `{"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}`, a card from a separate `--thermo`
+  file included; 0.7.22 sent a blank-phase card with no phase and no target. The import reports the blank-phase
+  cards in one warning per import, `thermo_blank_phase_read_as_gas`, which says how many cards were read as gas
+  (not one warning per card). A card whose phase is `L`, `S` or any other letter is not sent: the file states
+  no target for it. Each such card is a `thermo_not_sent_not_gas_phase` warning, and the run report lists them
+  (a `Thermo cards not sent` block in the text summary, `thermo_withheld` in `--json`). The species keeps its
+  kinetics and transport. `build_thermo_payload` raises `ValueError` for a card that is not gas phase.
+- Two cards for one species must state the same thing, and the phase is compared as the payload maps it: a
+  `G` card and an otherwise identical blank-phase card agree (both are gas); a `G` card and an `L` card are
+  still refused.
+- Warning codes. The warnings of an import are registered in `tckdb_chemkin.warning_codes.ChemkinWarning`, and
+  each warning text starts with its code, `[<code>] <message>`: `thermo_not_sent_not_gas_phase`,
+  `thermo_blank_phase_read_as_gas`, `thermo_comment_continuation_skipped`, `thermo_rule_lines_skipped`,
+  `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
+  `duplicate_group_not_collapsed`, `duplicate_marker_without_partner`, `undeclared_repeat` and
+  `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
+  `thermo_not_sent_not_gas_phase` and `thermo_blank_phase_read_as_gas`, which are new in this release. A reader that matched a warning by its first words matches
+  the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
+  test fails when it is stale. The registry is inside this package: it does not depend on
+  `tckdb-adapters-core`.
+- A reaction line whose arrow is `<=` is refused, naming the line. CHEMKIN's arrows are `=`, `<=>` and
+  `=>`; 0.7.22 read `<=` as one-way with the left side as reactants.
+- The README states what TCKDB does with an imported mechanism: it has no calculations, is reference tier
+  and cannot be approved, and TCKDB's default (approved-only) CHEMKIN export of it answers 422
+  `export_no_species_entry`, naming `min_review_status`, not an empty file.
+
+Idempotency keys: a kinetics key is built from the participants, the record's own `reversible` (`true`,
+`false`, or null when the line states none) and the model kind; 0.7.22 read the reaction's `reversible`,
+which is no longer sent. A record without `REV/` has the key text 0.7.22 built, because the reaction's flag
+equalled the arrow, and a thermo key does not change. A line with `REV/` has its own text (`reversible` null),
+so the ordinal of a later record with the same participants and model kind no longer counts it: that record's
+ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while the `REV/` record has a new
+key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
+`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key.
+
+There is no compatibility shim for records deposited by 0.7.22: the adapter does not rebuild 0.7.22's key
+for any record, so the keys above are the only ones it sends.
+
+What an operator sees on a re-import. TCKDB at the revision this release tracks keeps a receipt for each successful write, under
+(user, method, endpoint, key) with a hash of the body, for 30 days; the same key with another body is 409
+`idempotency_conflict`. A kinetics body of 0.7.22 carries `reaction.reversible`, which a TCKDB at
+tckdb-schemas 0.185 or later refuses (422), so that TCKDB holds no receipt for it and the re-import is accepted.
+Where 0.7.22 deposited to an older TCKDB that was upgraded afterwards, its receipts remain for up to 30 days:
+there the same key with the new body is 409, and a shifted key (above) can meet the receipt of a different
+record. A new `--mechanism-id` makes every key new, so every record is a new deposit.
+
+A thermo key does not change, but the body of a thermo record of a blank-phase card does: 0.7.22 sent it
+with no phase and no target, now it states `phase: gas` and the equilibrium-ensemble target. A re-import of
+such a card within TCKDB's receipt window therefore meets 409 `idempotency_conflict` for it where an
+earlier TCKDB accepted the 0.7.22 body (one that did not yet require `thermodynamic_target`) and still holds
+its receipt. Only a `G` card's thermo record is unchanged.
+
 ## 0.7.22
 
 Inputs that 0.7.21 read without saying what it dropped or guessed are refused, and the idempotency key of a

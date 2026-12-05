@@ -19,6 +19,7 @@ import functools
 import math
 import re
 
+from .warning_codes import ChemkinWarning, coded
 from .ast import (
     ChebyshevBlock,
     Mechanism,
@@ -544,8 +545,8 @@ def _read_first_line(
     line of a NASA-7 card is refused, naming everything that is missing or unreadable: the
     composition (columns 25-44 and 74-78, see :func:`_read_composition`) must not be empty and
     every field must be well formed, column 45 must hold an ASCII letter (``G``, ``L`` or ``S``,
-    in either case, are the phases the payload maps; any other letter is read and the payload
-    leaves the phase undeclared) or a blank (some writers leave it blank), and the low and
+    in either case, are gas, liquid and solid; any other letter is read and states no phase) or a
+    blank or whitespace (some writers leave it blank; such a card is read as gas phase), and the low and
     high temperature must be numbers in their own fields, columns 46-55 and 56-65. The
     common temperature is the number in columns 66-73, or in columns 66-75 when columns
     74-78 hold no element symbol (some writers write it across column 73); it may be blank,
@@ -874,11 +875,16 @@ def _read_default_temperatures(no: int, text: str) -> float:
     return common
 
 
+def _phase_key(phase: str) -> str:
+    """A phase column as the payload maps it: without regard to case, and a blank is gas (``G``)."""
+    return phase.strip().upper() or "G"
+
+
 def _same_card(a: ThermoEntry, b: ThermoEntry) -> bool:
     """True when two cards state the same thing (everything but the line they were read from)."""
     return (
         a.composition == b.composition
-        and a.phase.upper() == b.phase.upper()
+        and _phase_key(a.phase) == _phase_key(b.phase)
         and (a.t_low, a.t_high, a.t_common) == (b.t_low, b.t_high, b.t_common)
         and a.coeffs_high == b.coeffs_high
         and a.coeffs_low == b.coeffs_low
@@ -904,11 +910,12 @@ def _first_difference(a: ThermoEntry, b: ThermoEntry) -> str:
         items += [
             (f"coefficient {k + 1} of the {label}-temperature range", x, y) for k, (x, y) in enumerate(zip(xs, ys))
         ]
-    # A phase letter is compared as the payload maps it, without regard to case (``G`` and ``g``).
+    # A phase column is compared as the payload maps it: without regard to case (``G`` and ``g``), and a blank
+    # is gas (``G``).
     different = [
         item
         for item in items
-        if (item[1].upper() != item[2].upper() if item[0] == "phase" else item[1] != item[2])
+        if (_phase_key(item[1]) != _phase_key(item[2]) if item[0] == "phase" else item[1] != item[2])
     ]
     label, x, y = different[0]
     text = f"{label}: {x!r} on line {a.line_no}, {y!r} on line {b.line_no}"
@@ -1045,8 +1052,8 @@ def _parse_thermo_block(
     carries card index 2, 3 or 4 is refused as the sign of an extra line in the card before it
     (see :func:`_refuse_a_coefficient_line_at_a_card_start`). A card cut short by the end of the
     section is refused. Every number goes through :func:`_number`. Two cards for one species
-    must state the same thing (phase letters compared without regard to case, as the payload
-    maps them); the first card is the one kept. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
+    must state the same thing (phase columns compared as the payload maps them: without regard to case,
+    and a blank is gas, so a ``G`` card and a blank-phase card agree); the first card is the one kept. Each error is a :class:`ChemkinParseError` that names the line (``Thermo
     section line N``) and, where it is known, the species.
 
     A comment wrapped by hand onto a line with no ``!`` of its own is skipped, in one place only:
@@ -1208,10 +1215,11 @@ def _ruled_note(numbers: list[int]) -> str:
     shown = ", ".join(str(n) for n in numbers[:10])
     if len(numbers) > 10:
         shown += f", and {len(numbers) - 10} more"
-    return (
+    return coded(
+        ChemkinWarning.THERMO_RULE_LINES_SKIPPED,
         f"Thermo section: {len(numbers)} line{'s' if many else ''} made only of the characters # - = * ~ _ "
         f"{'were' if many else 'was'} skipped where a card's first line belongs "
-        f"({'lines' if many else 'line'} {shown})"
+        f"({'lines' if many else 'line'} {shown})",
     )
 
 
@@ -1221,11 +1229,12 @@ def _skipped_note(numbers: list[int]) -> str:
     shown = ", ".join(str(n) for n in numbers[:10])
     if len(numbers) > 10:
         shown += f", and {len(numbers) - 10} more"
-    return (
+    return coded(
+        ChemkinWarning.THERMO_COMMENT_CONTINUATION_SKIPPED,
         f"Thermo section: {len(numbers)} line{'s' if many else ''} after a '!' comment, with no '!' of "
         f"{'their' if many else 'its'} own and not the shape of a card line, {'were' if many else 'was'} read as "
         f"{'' if many else 'a '}continuation{'s' if many else ''} of the comment and skipped "
-        f"({'lines' if many else 'line'} {shown})"
+        f"({'lines' if many else 'line'} {shown})",
     )
 
 
@@ -1233,6 +1242,7 @@ def _skipped_note(numbers: list[int]) -> str:
 # REACTIONS
 # ---------------------------------------------------------------------------
 
+# ``<=`` is matched so that it is refused as an arrow, not read as ``=`` with a species named ``A <``.
 _ARROW_RE = re.compile(r"<=>|=>|<=|=")
 _FALLOFF_RE = re.compile(r"\(\+\s*([A-Za-z0-9_\-\(\)\*]+\+*)\s*\)")
 _SLASH_TOKEN_RE = re.compile(r"[^/]+")
@@ -1605,6 +1615,8 @@ def _parse_equation(
     if not arrow:
         raise ChemkinParseError(f"No reaction arrow in equation: {ascii(equation)}")
     token = arrow.group(0)
+    if token == "<=":
+        raise _TermError("'<=' is not a CHEMKIN arrow (the arrows are '=', '<=>' and '=>')")
     reversible = token in ("<=>", "=")
     lhs = equation[: arrow.start()]
     rhs = equation[arrow.end() :]

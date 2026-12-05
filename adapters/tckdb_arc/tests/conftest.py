@@ -13,6 +13,7 @@ names ARC's builders.
 import os
 import sys
 
+
 sys.path.insert(0, os.path.dirname(__file__))
 
 from tckdb_core.testing.contract_hook import (  # noqa: E402  (needs the sys.path entry above)
@@ -44,3 +45,4 @@ _contract_checks_every_built_payload = contract_checks_fixture(
     artifact_batch_method="_upload_artifact_batch",
     artifact_schema_name=ROUTE_SCHEMAS[adapter_module.ARTIFACTS_ENDPOINT_TEMPLATE],
 )
+

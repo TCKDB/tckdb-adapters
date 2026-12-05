@@ -286,6 +286,14 @@ TEST_DIRS = (REPO_ROOT / "adapters" / "tckdb_arc" / "tests", REPO_ROOT / "tckdb_
 FAMILY = ("adapter", *HELPER_MODULES)  # the modules a patch on the adapter's code can name
 
 
+#: Names written after the split that only their own module uses; they never lived in ``adapter.py``, so
+#: the adapter does not hold them. Every other top-level name of a helper module is re-exported.
+MODULE_PRIVATE = {
+    "calculations": {"_JOB_LOG_FIELDS", "_MAX_LOG_BYTES"},
+    "molpro_method": {"_DAVIDSON_LINE", "_NUMBER", "_PLAIN_LINES", "_last", "_same", "_mrci_reading"},
+}
+
+
 def _top_level_names(path):
     names = []
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
@@ -315,7 +323,8 @@ def test_adapter_all_is_unchanged():
 @pytest.mark.parametrize("module_name", HELPER_MODULES)
 def test_the_adapter_re_exports_every_top_level_name_of_a_helper_module(module_name):
     module = importlib.import_module(f"tckdb_arc.{module_name}")
-    names = _top_level_names(PACKAGE_DIR / f"{module_name}.py")
+    names = [n for n in _top_level_names(PACKAGE_DIR / f"{module_name}.py")
+             if n not in MODULE_PRIVATE.get(module_name, ())]
     assert names
     missing = [n for n in names if getattr(adapter, n, None) is not getattr(module, n)]
     assert not missing, f"tckdb_arc.adapter does not hold {missing} as tckdb_arc.{module_name} defines them"

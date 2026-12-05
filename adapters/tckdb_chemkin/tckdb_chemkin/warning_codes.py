@@ -1,0 +1,142 @@
+"""The registry of warning codes the CHEMKIN adapter emits.
+
+Each member is the code string plus a one-line description. A warning in
+:attr:`tckdb_chemkin.payloads.BuiltPayloads.warnings` (and so in the CLI summary and the upload
+report) is the text ``"[<code>] <message>"``, built by :func:`coded`, so a reader can tell the
+condition from the prose and a test can fail on a code nothing emits.
+
+This package does not depend on ``tckdb-adapters-core`` (it imports ``tckdb-client`` and
+``tckdb-schemas`` only), so the small :class:`CodedEnum` base is written out here, the same pattern
+as ``tckdb_core.warning_codes.CodedEnum``, rather than imported. It has no sidecar and no shared
+upload code, so there is no core registry to list beside it.
+
+``docs/contract/CHEMKIN_WARNING_CODES.md`` is generated from this registry:
+``python tools/gen_warning_codes.py`` regenerates it, and a test fails when it is stale.
+"""
+
+from __future__ import annotations
+
+import enum
+from collections.abc import Iterator
+
+
+class CodedEnum(str, enum.Enum):
+    """An enum whose members are warning-code strings with a one-line ``description``."""
+
+    description: str
+
+    def __new__(cls, code: str, description: str):
+        member = str.__new__(cls, code)
+        member._value_ = code
+        member.description = description
+        return member
+
+    # ``str`` formatting, not ``Enum``'s: ``f"{member}"`` and ``str(member)`` are the code.
+    __str__ = str.__str__
+    __format__ = str.__format__
+
+
+class ChemkinWarning(CodedEnum):
+    """Codes emitted by the CHEMKIN adapter, grouped by where they arise."""
+
+    # --- THERMO cards ---------------------------------------------------------------------
+    THERMO_NOT_SENT_NOT_GAS_PHASE = (
+        "thermo_not_sent_not_gas_phase",
+        "A thermo card whose phase column is liquid, solid or another letter is not sent: TCKDB takes the "
+        "thermodynamic target of a CHEMKIN NASA-7 record only when it is gas phase. The species keeps its "
+        "kinetics, and the run report lists the card.",
+    )
+    THERMO_BLANK_PHASE_READ_AS_GAS = (
+        "thermo_blank_phase_read_as_gas",
+        "Thermo cards whose phase column is blank were read as gas phase and sent with the CHEMKIN-format "
+        "equilibrium-ensemble target. One warning per import, naming how many cards.",
+    )
+    THERMO_COMMENT_CONTINUATION_SKIPPED = (
+        "thermo_comment_continuation_skipped",
+        "Lines of a THERMO section after a '!' comment, with no '!' of their own and not the shape of a card "
+        "line, were read as continuations of the comment and skipped.",
+    )
+    THERMO_RULE_LINES_SKIPPED = (
+        "thermo_rule_lines_skipped",
+        "Lines of a THERMO section made only of the characters # - = * ~ _ were skipped where a card's first "
+        "line belongs.",
+    )
+
+    # --- reactions ------------------------------------------------------------------------
+    EXPLICIT_REVERSE_RATE_DROPPED = (
+        "explicit_reverse_rate_dropped",
+        "A reaction's explicit REV/ reverse-rate parameters are dropped, because TCKDB has no reverse-linkage "
+        "field; the kinetics record states no reversible flag for that rate.",
+    )
+    UNSUPPORTED_AUX_SKIPPED = (
+        "unsupported_aux_skipped",
+        "An auxiliary line of a reaction that the adapter does not support is skipped.",
+    )
+    DUPLICATE_GROUP_NOT_COLLAPSED = (
+        "duplicate_group_not_collapsed",
+        "The reactions of a DUPLICATE group disagree on their third-body context, so they are not summed into "
+        "one multi-Arrhenius record and are sent as separate rates.",
+    )
+    DUPLICATE_MARKER_WITHOUT_PARTNER = (
+        "duplicate_marker_without_partner",
+        "A DUPLICATE-marked reaction has no other DUPLICATE-marked reaction with the same participants; it is "
+        "imported as written.",
+    )
+    UNDECLARED_REPEAT = (
+        "undeclared_repeat",
+        "A reaction is written more than once and not every repeat carries DUPLICATE (Cantera refuses such a "
+        "model); it is imported as written.",
+    )
+
+    # --- species --------------------------------------------------------------------------
+    SPECIES_STORED_AS_ONE = (
+        "species_stored_as_one",
+        "Two or more CHEMKIN names resolve to one TCKDB species (same identity key, charge and multiplicity); "
+        "each is sent with its own drawing.",
+    )
+
+
+def coded(code: ChemkinWarning, message: str) -> str:
+    """The text of a warning: ``"[<code>] <message>"``.
+
+    :raises TypeError: ``code`` is not a :class:`ChemkinWarning` member (a bare string would escape the registry).
+    """
+    if not isinstance(code, ChemkinWarning):
+        raise TypeError(f"a warning code must be a ChemkinWarning member, not {code!r}")
+    return f"[{code.value}] {message}"
+
+
+def registry(*enums: type[CodedEnum]) -> Iterator[tuple[str, str, str]]:
+    """``(code, description, member name)`` for every member of ``enums``, in definition order."""
+    for enum_cls in enums:
+        for member in enum_cls:
+            yield member.value, member.description, member.name
+
+
+# ---------------------------------------------------------------------------
+# The generated document
+# ---------------------------------------------------------------------------
+
+DOC_RELATIVE_PATH = "docs/contract/CHEMKIN_WARNING_CODES.md"
+
+
+def render_markdown() -> str:
+    """``docs/contract/CHEMKIN_WARNING_CODES.md``, generated from the registry."""
+    lines = [
+        "# CHEMKIN warning codes",
+        "",
+        "<!-- generated by `python tools/gen_warning_codes.py`; do not edit by hand -->",
+        "",
+        "Every warning the CHEMKIN adapter reports is the text `[<code>] <message>`, in",
+        "`BuiltPayloads.warnings`, in the `warnings` list of the CLI's JSON summary and (`WARN:`) in its text",
+        "output, and in the upload report. The `code` is registered below",
+        "(`tckdb_chemkin/warning_codes.py`, `ChemkinWarning`). The adapter writes no sidecar and does not use",
+        "`tckdb-adapters-core`, so no core codes are listed here; the server's own warnings and refusals are",
+        "reported by the upload, not by this registry.",
+        "",
+        "| Code | Meaning |",
+        "|------|---------|",
+    ]
+    lines += [f"| `{code}` | {description} |" for code, description, _ in registry(ChemkinWarning)]
+    lines.append("")
+    return "\n".join(lines)

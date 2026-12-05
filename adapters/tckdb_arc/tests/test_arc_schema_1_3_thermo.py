@@ -19,6 +19,7 @@ import pytest
 import yaml
 
 from tckdb_arc import adapter as adapter_module
+from tckdb_arc.thermo_target import PRE_1_3_SENTENCE, STRUCTURE_NOTE
 from tckdb_arc.adapter import (
     _build_kinetics_block,
     _build_slim_torsions,
@@ -36,7 +37,7 @@ REACTION_BLOCK = {"sBuOH": 0, "nBuOH": 1}
 SHA = "ab" * 32
 
 
-def _doc(version="1.3"):
+def _doc(version="1.4"):
     doc = yaml.safe_load(FIXTURE.read_text())
     doc["schema_version"] = version
     # The staged logs behind this fixture are other levels' logs, so their observed route lines
@@ -127,9 +128,9 @@ def build_ts(tmp_path, doc):
     return json.loads(outcome.payload_path.read_text()), outcome.warnings
 
 
-def test_the_fixture_is_a_1_3_document_with_the_keys_under_test():
+def test_the_fixture_is_a_1_4_document_with_the_keys_under_test():
     doc = _doc()
-    assert doc["schema_version"] == "1.3"
+    assert doc["schema_version"] == "1.4"
     assert doc["rmg_database"]["path_kind"] == "package"
     sbuoh, nbuoh, nh3 = (_species(doc, label) for label in ("sBuOH", "nBuOH", "NH3"))
     assert sbuoh["statmech"]["arkane_treatment"] == "rrho_1d"
@@ -304,7 +305,10 @@ def test_before_1_3_a_torsion_without_a_treatment_is_dropped_and_the_treatment_i
     """The same record relabelled 1.2: ARC's rotor list, not Arkane's output, decides, and a rotor without a
     recognised treatment is omitted."""
     doc = _doc("1.2")
-    torsions = _species(doc, "nBuOH")["statmech"]["torsions"]
+    statmech = _species(doc, "nBuOH")["statmech"]
+    # A 1.2 document states no Arkane rotor count or treatment.
+    del statmech["arkane_rotors_applied"], statmech["arkane_treatment"]
+    torsions = statmech["torsions"]
     torsions[0]["treatment"] = "hindered_rotor"
     with mock.patch.object(adapter_module.TCKDBAdapter, "_freq_hessian_available", return_value=True):
         built = build(tmp_path, route, doc, "nBuOH")
@@ -322,6 +326,9 @@ def test_an_unrecorded_arkane_treatment_is_not_inferred_from_the_rotor_list(tmp_
     statmech["arkane_rotors_applied"] = None
     for torsion in statmech["torsions"]:
         torsion["treatment"] = None
+    # With nothing recorded about the rotors the statistical mechanics used, sBuOH's thermodynamic
+    # target is undecidable (tests/test_thermo_target.py), so this test reads its statmech without thermo.
+    _species(doc, "sBuOH")["thermo"] = None
     built = build(tmp_path, route, doc, "sBuOH")
     assert "statmech_treatment" not in built.statmech
     assert len(built.torsions()) == 2
@@ -360,7 +367,13 @@ def test_an_unrecognised_arkane_treatment_is_not_sent(tmp_path):
 @pytest.mark.parametrize("treatment", ["rrho", "rrho_1d", "rrho_nd", "rrho_1d_nd"])
 def test_every_treatment_arc_can_state_is_sent_as_stated(tmp_path, treatment):
     doc = _doc()
-    _species(doc, "sBuOH")["statmech"]["arkane_treatment"] = treatment
+    statmech = _species(doc, "sBuOH")["statmech"]
+    statmech["arkane_treatment"] = treatment
+    if treatment == "rrho":
+        # Arkane applied no rotor mode, so none of the rotors listed had a treatment.
+        statmech["arkane_rotors_applied"] = 0
+        for torsion in statmech["torsions"]:
+            torsion["treatment"] = None
     built = build(tmp_path, "computed_species", doc, "sBuOH")
     assert built.statmech["statmech_treatment"] == treatment
 
@@ -455,46 +468,32 @@ def test_the_kinetics_keys_are_not_read_before_1_3(tmp_path):
     assert payload["kinetics"][0]["note"].splitlines() == [
         "Fitted by Arkane over 300-3000 K.",
         adapter_module._kinetics_interpretation_sentence(payload["kinetics"][0])]
-    assert "reversible" not in payload  # the schema default applies; 1.3 states it (below)
+    assert "reversible" not in payload  # a reaction-level flag is never sent (below)
 
 
-@pytest.mark.parametrize("stated,expected", [(True, True), (False, False)])
-def test_a_stated_reversibility_is_sent_on_the_reaction_bundle(tmp_path, stated, expected):
+@pytest.mark.parametrize("stated", [True, False, None])
+def test_the_reaction_bundle_never_carries_the_reactions_reversibility(tmp_path, stated):
+    """TCKDB refuses a reaction-level ``reversible``; 1.3 states it per reaction, and it is not sent there."""
     doc = _doc()
     doc["reactions"][0]["reversible"] = stated
-    payload, _ = build_reaction(tmp_path, doc)
-    assert payload["reversible"] is expected
-
-
-def test_an_unknown_arrow_leaves_the_schema_default_on_the_reaction_bundle(tmp_path):
-    from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUploadRequest
-    doc = _doc()
-    doc["reactions"][0]["reversible"] = None
-    payload, _ = build_reaction(tmp_path, doc)
-    assert ComputedReactionUploadRequest.model_fields["reversible"].default is True
-    assert "reversible" not in payload
-
-
-def test_the_bundle_does_not_read_reversible_before_1_3(tmp_path):
-    doc = _doc("1.2")
-    doc["reactions"][0]["reversible"] = False
     payload, _ = build_reaction(tmp_path, doc)
     assert "reversible" not in payload
 
 
-@pytest.mark.parametrize("stated,expected", [(True, True), (False, False), (None, True)])
-def test_the_standalone_ts_route_sends_a_stated_reversibility(tmp_path, stated, expected):
+@pytest.mark.parametrize("stated", [True, False, None])
+def test_the_standalone_ts_route_never_carries_the_reactions_reversibility(tmp_path, stated):
     doc = _doc()
     doc["reactions"][0]["reversible"] = stated
     payload, _ = build_ts(tmp_path, doc)
-    assert payload["reaction"]["reversible"] is expected
+    assert "reversible" not in payload["reaction"]
 
 
-def test_the_standalone_ts_route_keeps_true_before_1_3(tmp_path):
+@pytest.mark.parametrize("builder", [build_reaction, build_ts])
+def test_no_reversibility_is_sent_before_1_3_either(tmp_path, builder):
     doc = _doc("1.2")
     doc["reactions"][0]["reversible"] = False
-    payload, _ = build_ts(tmp_path, doc)
-    assert payload["reaction"]["reversible"] is True
+    payload, _ = builder(tmp_path, doc)
+    assert "reversible" not in payload.get("reaction", payload)
 
 
 def test_the_reference_temperature_is_sent_with_the_unnormalised_pre_exponential_factor(tmp_path):
@@ -870,11 +869,31 @@ def test_the_dipole_moment_and_polarizability_have_no_home_on_these_routes(tmp_p
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("hessian", [True, False], ids=["hessian_found", "no_hessian"])
 @pytest.mark.parametrize("route", ["computed_species", "conformer", "computed_reaction"])
-def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route):
+def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route, hessian):
     newer = build(tmp_path, route, _doc("1.3"), "sBuOH")
-    older = build(tmp_path, route, _doc("1.2"), "sBuOH")
-    assert newer.thermo == older.thermo
+    with mock.patch.object(adapter_module.TCKDBAdapter, "_freq_hessian_available", return_value=hessian):
+        older = build(tmp_path, route, _doc("1.2"), "sBuOH")
+    # sBuOH's rotors were used. 1.3 states the treatments, so TCKDB's rule gives the ensemble from the
+    # producer's facts. A 1.2 document's label is read as use only when a freq Hessian was found (without one
+    # the statmech block sends no treatment kind and Arkane ignored every rotor), so then the target is the
+    # same ensemble plus the sentence that says the label was read; without one the structure decides
+    # (one conformer) and the note says so. Nothing else differs.
+    marks = (PRE_1_3_SENTENCE, STRUCTURE_NOTE)
+    without_marks = lambda thermo: thermo and {  # noqa: E731
+        k: v for k, v in thermo.items()
+        if not (k == "note" and v in marks) and not (k == "thermodynamic_target" and not hessian)}
+    assert without_marks(newer.thermo) == without_marks(older.thermo)
+    if route != "conformer":  # the conformer route carries no target
+        assert newer.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}
+        assert "note" not in newer.thermo
+        if hessian:
+            assert older.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}
+            assert older.thermo["note"] == PRE_1_3_SENTENCE
+        else:
+            assert older.thermo["thermodynamic_target"]["kind"] == "single_conformer"
+            assert older.thermo["note"] == STRUCTURE_NOTE
     assert [w["code"] for w in newer.warnings if w["code"].startswith(("enthalpy", "thermo"))] == \
         [w["code"] for w in older.warnings if w["code"].startswith(("enthalpy", "thermo"))]
 

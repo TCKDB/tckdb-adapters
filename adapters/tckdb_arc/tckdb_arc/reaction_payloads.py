@@ -8,6 +8,8 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tckdb_core.reaction_family import ReactionFamilyKind, classify_reaction_family, reaction_family_fields
+
 from tckdb_arc.warning_codes import ArcWarning
 from tckdb_arc.self_check import _self_check
 from tckdb_arc.geometry import _xyz_element_symbols
@@ -20,6 +22,8 @@ logger = get_logger()
 _W_ATOM_MAP_TS_ORDER_NOT_STATED = ArcWarning.ATOM_MAP_TS_ORDER_NOT_STATED.value
 _W_REACTION_STOICHIOMETRY_NOT_STATED = ArcWarning.REACTION_STOICHIOMETRY_NOT_STATED.value
 _W_REACTION_SPECIES_LABELS_CONTRADICTED = ArcWarning.REACTION_SPECIES_LABELS_CONTRADICTED.value
+_W_REACTION_FAMILY_NOT_LISTED = ArcWarning.REACTION_FAMILY_NOT_LISTED.value
+_W_REACTION_FAMILY_NEAR_MATCH_OMITTED = ArcWarning.REACTION_FAMILY_NEAR_MATCH_OMITTED.value
 
 
 def _with_stated_participants(
@@ -352,3 +356,61 @@ def _tckdb_reaction_atom_map(
         "participants": entries,
         "note": _TS_ATOM_MAP_NOTE.format(endpoint=endpoint),
     }
+
+
+def _reaction_family_fields(
+    reaction_record: Mapping[str, Any],
+    *,
+    warnings: list[dict[str, Any]] | None = None,
+    field: str = "reaction_family",
+) -> dict[str, Any]:
+    """The ``reaction_family`` fields of a reaction block for ARC's ``reactions[].family``.
+
+    The decision is :func:`tckdb_core.reaction_family.classify_reaction_family`'s, which is TCKDB's own:
+
+    - a name on TCKDB's list of reaction families (a spelling variant included) is sent as the listed
+      name, with no note and no flag;
+    - a name that is not listed but for which TCKDB suggests listed names is a near match: no
+      ``reaction_family``, no ``reaction_family_source_note`` and no ``reaction_family_not_listed`` are sent
+      (the flag would skip the check that exists to catch a misspelling, and without it TCKDB refuses
+      the reaction), and ``reaction_family_near_match_omitted`` is reported with the suggestions;
+    - any other name is sent with ``reaction_family_not_listed: true`` and a ``reaction_family_source_note``
+      that says it is the family ``output.yml`` states (and its ``family_source`` when the output states
+      one), and reported as ``reaction_family_not_listed``;
+    - a blank or absent family sends none of the fields.
+    """
+    family = reaction_record.get("family")
+    status = classify_reaction_family(family)
+    if status.kind is ReactionFamilyKind.ABSENT:
+        return {}
+    name = family.strip()
+    if status.kind is ReactionFamilyKind.LISTED:
+        return reaction_family_fields(name)
+    if status.kind is ReactionFamilyKind.NEAR_MATCH:
+        message = (
+            f"reaction {ascii(reaction_record.get('label'))}: the reaction family {ascii(name)} stated by ARC's output.yml "
+            "is not on TCKDB's list of reaction families but is close to "
+            f"{', '.join(status.suggestions)}, so no reaction family is sent for it; the rest of the "
+            "reaction is uploaded.")
+        logger.warning("TCKDB %s: %s", _W_REACTION_FAMILY_NEAR_MATCH_OMITTED, message)
+        if warnings is not None:
+            warnings.append(_self_check(
+                _W_REACTION_FAMILY_NEAR_MATCH_OMITTED, message, field,
+                {"action": "reaction_family_omitted", "reaction": reaction_record.get("label"),
+                 "reaction_family": name, "suggested_families": list(status.suggestions)}))
+        return {}
+    source = reaction_record.get("family_source")
+    note = "reaction family name as ARC's output.yml states it (reactions[].family"
+    note += f", family_source: {source})" if isinstance(source, str) and source.strip() else ")"
+    fields = reaction_family_fields(name, note)
+    message = (
+        f"The reaction family {ascii(name)} stated by ARC's output.yml is not on TCKDB's list of reaction "
+        "families and is close to none of them, so it is sent with reaction_family_not_listed true and a "
+        "source note.")
+    logger.warning("TCKDB %s: %s", _W_REACTION_FAMILY_NOT_LISTED, message)
+    if warnings is not None:
+        warnings.append(_self_check(
+            _W_REACTION_FAMILY_NOT_LISTED, message, field,
+            {"action": "reaction_family_not_listed_sent", "reaction_family": name,
+             "family_source": source if isinstance(source, str) else None}))
+    return fields

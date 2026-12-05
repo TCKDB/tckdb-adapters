@@ -18,11 +18,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from tckdb_schemas.thermo_declarations import thermo_declaration_error
+
 from .ast import Mechanism, ThermoEntry, TransportEntry
 from .duplicates import duplicate_flag_warnings
 from .forms import MODEL_CHEBYSHEV
 from .identity import IdentityResolver, ResolvedSpecies
 from .identity_key import one_species_warnings
+from .warning_codes import ChemkinWarning, coded
 from .normalizer import (
     NormalizedMechanism,
     NormalizedReaction,
@@ -74,20 +77,58 @@ def _nasa_payload(entry: ThermoEntry) -> dict:
     return payload
 
 
+#: The phase letter of a card -> the phase the payload states; another letter states none. A blank phase
+#: column is read as gas (the CHEMKIN default for a NASA-7 card in a gas-phase mechanism, which this package reads
+#: only) and reported once per import (``thermo_blank_phase_read_as_gas``).
+_PHASES = {"": "gas", "G": "gas", "L": "liquid", "S": "solid"}
+
+#: The CHEMKIN format defines a NASA-7 polynomial as the standard ideal-gas ensemble.
+_THERMO_TARGET = {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+
+
+def thermo_withheld_reason(entry: ThermoEntry) -> str | None:
+    """Why a card's thermo is not sent, or ``None`` when it is.
+
+    A card whose phase column is blank is read as gas phase and is sent. TCKDB requires
+    ``thermodynamic_target`` on every thermo block and accepts ``declared_by: chemkin_format`` only on a
+    gas-phase NASA-7 record (``tckdb_schemas.thermo_declarations.thermo_declaration_error``, the rule TCKDB runs
+    on the upload). The file states no target for any other card (liquid, solid or another letter), and none is
+    made up here, so the block is not sent.
+    """
+    candidate = {"phase": _PHASES.get(entry.phase.strip().upper()), "nasa": True, "thermodynamic_target": _THERMO_TARGET}
+    if thermo_declaration_error(candidate) is None:
+        return None
+    letter = entry.phase.strip().upper()
+    if letter == "L":
+        stated = "phase liquid"
+    elif letter == "S":
+        stated = "phase solid"
+    else:
+        stated = f"the phase letter {ascii(entry.phase)}, which is not G, L or S"
+    return (
+        "TCKDB takes the thermodynamic target of a CHEMKIN NASA-7 record only when the record is gas phase, "
+        f"and this card states {stated}."
+    )
+
+
 def build_thermo_payload(
     entry: ThermoEntry,
     species: ResolvedSpecies,
     config: ImportConfig,
 ) -> dict:
-    """Build a ``ThermoUploadRequest`` dict for one species."""
-    # A blank or unknown phase letter stays undeclared.
-    phase = {"G": "gas", "L": "liquid", "S": "solid"}.get(entry.phase.upper())
+    """Build a ``ThermoUploadRequest`` dict for one species.
+
+    :raises ValueError: when the card is not gas phase (see :func:`thermo_withheld_reason`); its thermo has no
+        thermodynamic target to state, and TCKDB refuses a thermo block without one.
+    """
+    reason = thermo_withheld_reason(entry)
+    if reason is not None:
+        raise ValueError(f"Thermo of species {ascii(entry.name)} cannot be built: {reason}")
     payload: dict = {
         "species_entry": species.identity_payload(),
         "scientific_origin": config.scientific_origin,
         # The supported CHEMKIN NASA7 profile is referenced to 1 atm.
-        # Preserve the card phase; an unrecognized token remains unknown.
-        "phase": phase,
+        "phase": "gas",
         "reference_pressure_bar": 1.01325,
         # CHEMKIN's NASA-7 thermodynamic format is formation-referenced by
         # definition (the polynomial's constant of integration IS the
@@ -99,13 +140,8 @@ def build_thermo_payload(
         "nasa": _nasa_payload(entry),
         "tmin_k": entry.t_low,
         "tmax_k": entry.t_high,
+        "thermodynamic_target": dict(_THERMO_TARGET),
     }
-    if phase == "gas":
-        # The CHEMKIN format defines a NASA-7 polynomial as the standard ideal-gas ensemble.
-        payload["thermodynamic_target"] = {
-            "kind": "equilibrium_ensemble",
-            "declared_by": "chemkin_format",
-        }
     if config.literature:
         payload["literature"] = config.literature
     wtr = config.workflow_tool_release()
@@ -181,12 +217,17 @@ def build_kinetics_payload(
     (a collapsed CHEMKIN ``DUPLICATE`` group), Lindemann/Troe/SRI falloff,
     third-body efficiencies, PLOG, and Chebyshev.
 
+    ``direction`` is ``forward`` on every record and ``reversible`` repeats the arrow of its line. The reaction block
+    carries no ``reversible``: TCKDB refuses it there (a reaction is one reaction whichever way it is written).
+    Every A factor and the Chebyshev fit state their units (``a_units``, ``arrhenius_entries[].a_units``,
+    ``plog_entries[].a_units``, ``falloff.low_a_units``); a Chebyshev fit has no unit field of its own, so its
+    units are the record's ``a_units``.
+
     A participant has no coefficient field, so a species that takes part n times is listed n
     times, in the order the equation writes it: ``2H2+O2=>2H2O`` sends ``H2, H2, O2`` and
     ``H2O, H2O``. The third body (``M``, ``(+M)`` or a ``(+X)`` collider) is never a participant.
     """
     reaction = {
-        "reversible": rxn.reversible,
         "reactants": _participants(rxn.reactant_occurrences, resolved),
         "products": _participants(rxn.product_occurrences, resolved),
     }
@@ -194,7 +235,12 @@ def build_kinetics_payload(
         "reaction": reaction,
         "scientific_origin": config.scientific_origin,
         "model_kind": rxn.model_kind,
+        # A CHEMKIN line gives the rate of the reaction as written, left to right.
+        "direction": "forward",
     }
+    # A line with its own ``REV/`` rate states no equilibrium reverse rate, so it states no ``reversible``.
+    if not rxn.has_explicit_reverse:
+        payload["reversible"] = rxn.reversible
 
     # A *simple* third-body reaction (bare ``+M`` collider, no falloff) has a
     # ``[M]`` term on the main line, so its main-line Arrhenius A-units are one
@@ -268,6 +314,8 @@ def build_kinetics_payload(
 
     if rxn.chebyshev is not None:
         c = rxn.chebyshev
+        # The fit has no unit field; its coefficients are read in the record's ``a_units``.
+        payload["a_units"] = rxn.a_units
         payload["chebyshev"] = {
             "n_temperature": c.n_temperature,
             "n_pressure": c.n_pressure,
@@ -317,6 +365,9 @@ class BuiltPayloads:
     transport: list[dict]
     kinetics: list[dict]
     warnings: list[str]
+    #: The cards whose thermo is not sent, as ``(CHEMKIN species name, phase letter as written)``, in file order.
+    #: The CLI's run report lists them; each is also a ``thermo_not_sent_not_gas_phase`` warning.
+    thermo_withheld: list[tuple[str, str]] = field(default_factory=list)
     #: The CHEMKIN species name of each ``thermo`` / ``transport`` payload, in the same order. The uploader ends the key of
     #: each of these records with a digest of this label.
     thermo_names: list[str] = field(default_factory=list)
@@ -358,13 +409,33 @@ def build_all_payloads(
 
     thermo_payloads: list[dict] = []
     thermo_names: list[str] = []
+    thermo_withheld: list[tuple[str, str]] = []
+    blank_phase_names: list[str] = []
     for name, entry in mech.thermo.items():
         if name not in resolved:
             continue
+        reason = thermo_withheld_reason(entry)
+        if reason is not None:
+            warnings.append(coded(
+                ChemkinWarning.THERMO_NOT_SENT_NOT_GAS_PHASE, f"Thermo of species {ascii(name)} not sent: {reason}"))
+            thermo_withheld.append((name, entry.phase))
+            continue
+        if not entry.phase.strip():
+            blank_phase_names.append(name)
         thermo_names.append(name)
         thermo_payloads.append(
             build_thermo_payload(entry, resolved[name], config)
         )
+    if blank_phase_names:
+        # One warning for the import, not one per card.
+        shown = ", ".join(ascii(n) for n in blank_phase_names[:5]) + (", ..." if len(blank_phase_names) > 5 else "")
+        count = len(blank_phase_names)
+        warnings.append(coded(
+            ChemkinWarning.THERMO_BLANK_PHASE_READ_AS_GAS,
+            f"{count} thermo card{'s' if count != 1 else ''} ({shown}) {'have' if count != 1 else 'has'} a blank "
+            "phase column and "
+            f"{'were' if count != 1 else 'was'} read as gas phase, sent with phase gas and the "
+            "equilibrium_ensemble thermodynamic target declared by the CHEMKIN format."))
 
     transport_payloads: list[dict] = []
     transport_names: list[str] = []
@@ -396,6 +467,7 @@ def build_all_payloads(
         transport=transport_payloads,
         kinetics=kinetics_payloads,
         warnings=warnings,
+        thermo_withheld=thermo_withheld,
         thermo_names=thermo_names,
         transport_names=transport_names,
         kinetics_where=kinetics_where,

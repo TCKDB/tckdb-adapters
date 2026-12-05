@@ -54,6 +54,15 @@ def test_the_pin_assertions_fail_on_a_wrong_bound_or_a_missing_route(tmp_path):
     loose.write_text('[project]\ndependencies = ["tckdb-schemas>=0.1"]\n')
     with pytest.raises(AssertionError):
         contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line(loose)
+    # An extra is part of the dependency: it must be named when asked for and absent when not.
+    major, minor = contract_pin.TARGET_SCHEMAS_LINE
+    chem = tmp_path / "chem.toml"
+    chem.write_text(f'[project]\ndependencies = ["tckdb-schemas[chem]>={major}.{minor},<{major}.{minor + 1}"]\n')
+    contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line(chem, extras=("chem",))
+    with pytest.raises(AssertionError):
+        contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line(chem)
+    with pytest.raises(AssertionError):
+        contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line(loose, extras=("chem",))
     absent = tmp_path / "absent.toml"
     absent.write_text('[project]\ndependencies = ["PyYAML>=6"]\n')
     with pytest.raises(AssertionError):

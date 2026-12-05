@@ -49,6 +49,14 @@ class ArcWarning(CodedEnum):
         "level_qualifiers_deck_not_read",
         "A job's recorded deck was not read for typed level qualifiers because its shape does not match the job's program, it holds several jobs, or it is a Gaussian route with a ! comment; the calculation's level states none.",
     )
+    MOLPRO_METHOD_DECLARED_AS_TAKEN = (
+        "molpro_method_declared_as_taken",
+        "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q or ccsd(t)-f12b) rather than the method string ARC recorded: the single-point energy output.yml records equals the Davidson (relaxed reference) line of the attached log and not its plain MRCI line, or ARC's parser ends on the F12b energy, which the adapter knows from ARC's source and output.yml does not state.",
+    )
+    MOLPRO_METHOD_NOT_CONFIRMED = (
+        "molpro_method_not_confirmed",
+        "A Molpro mrci or mrci-f12 single point keeps the method string ARC recorded because the log could not confirm which energy ARC took: no log is attached or it cannot be read, output.yml records no energy, or the recorded energy equals neither the Davidson nor the plain MRCI line of the log. TCKDB checks the energy against the line the declared method names, so the record may be refused or flagged; the message names the calculation and the reason.",
+    )
     LEVEL_METHOD_IS_COMPOUND = (
         "level_method_is_compound",
         "A level's method contains '//' (two levels of theory), so the level is not sent and the calculation is not built.",
@@ -131,6 +139,16 @@ class ArcWarning(CodedEnum):
         "The standard-state pressure of the entropies is not recorded or unusable, so reference_pressure_bar is omitted, never defaulted.",
     )
 
+    # --- thermo: target ------------------------------------------------------------------
+    THERMO_TARGET_DECLARED = (
+        "thermo_target_declared",
+        "A thermo record's thermodynamic_target is TCKDB's own rule (thermo_target_from_structure) applied to the species' SMILES and the rotor facts output.yml states; the sidecar entry names the kind, TCKDB's branch, the source (producer_facts or structure) and the facts passed, or why none were. When the source is structure the thermo note says so. For output before 1.3 a torsion treatment label is read as Arkane's use only when a freq Hessian was found, and when it decides the target the sidecar and the thermo note say it was read as an interpretation.",
+    )
+    THERMO_TARGET_NOT_DECIDABLE = (
+        "thermo_target_not_decidable",
+        "The adapter cannot ask TCKDB's rule for a species' thermodynamic_target (the SMILES is missing or RDKit cannot read it, or the rotor counts or Arkane use statements output.yml makes contradict each other: a rotor treatment beside arkane_rotors_applied 0 or an rrho arkane_treatment, partly null scan counts, more used rotors than scans that ran), so the species is not uploaded.",
+    )
+
     # --- kinetics energy level ----------------------------------------------------------
     KINETICS_ENERGY_LEVEL_SPIN_MIXED = (
         "kinetics_energy_level_spin_mixed",
@@ -142,9 +160,23 @@ class ArcWarning(CodedEnum):
         "The participants' energy levels differ only in a typed level qualifier (pno_truncation, ri_approximation, relativistic_hamiltonian or core_treatment) that their job decks state on some and not on others, which TCKDB resolves as different levels, so none is declared.",
     )
 
+    KINETICS_ENERGY_LEVEL_REFINEMENT_DIFFERS = (
+        "kinetics_energy_level_refinement_differs",
+        "The participants' energy levels differ only in the method's refinement (for example mrci+q beside mrci, where one single point's log shows the Davidson energy and another's the plain MRCI energy), which TCKDB resolves as different levels, so none is declared.",
+    )
+
     KINETICS_DECLARATIONS_INTERPRETED = (
         "kinetics_declarations_interpreted",
         "The kinetics direction (forward), pressure dependence (high-pressure limit) and, when sent, phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane kinetics run and are not fields of output.yml.",
+    )
+
+    KINETICS_REVERSIBLE_READ_FROM_ARKANE_OUTPUT = (
+        "kinetics_reversible_read_from_arkane_output",
+        "The kinetics record states reversible true because Arkane's kinetics output.py reports a reverse rate (the k_rev (TST+T) fit) for the reaction; the reverse rate itself is not uploaded.",
+    )
+    KINETICS_REVERSIBLE_NOT_STATED = (
+        "kinetics_reversible_not_stated",
+        "The kinetics record states no reversible: the fit does not carry ARC's Arkane tunneling stamp, the run's Arkane kinetics output.py was not found, it reports no reverse rate for the reaction, or output.yml states the reaction one-way.",
     )
 
     ONE_ELECTRON_HF_SUBSTITUTION = (
@@ -274,6 +306,14 @@ class ArcWarning(CodedEnum):
     REACTION_STOICHIOMETRY_NOT_STATED = (
         "reaction_stoichiometry_not_stated",
         "A reaction's collapsed (sorted, de-duplicated) participant labels are not atom-balanced and no stoichiometry is stated, so the reaction is not uploaded.",
+    )
+    REACTION_FAMILY_NOT_LISTED = (
+        "reaction_family_not_listed",
+        "The reaction family ARC states is not on TCKDB's list of reaction families and is close to none of them, so it is sent with reaction_family_not_listed true and a source note.",
+    )
+    REACTION_FAMILY_NEAR_MATCH_OMITTED = (
+        "reaction_family_near_match_omitted",
+        "The reaction family ARC states is not on TCKDB's list of reaction families but is close to listed ones (TCKDB would refuse it as a near match), so no reaction_family, source note or not-listed flag is sent for it; the rest of the reaction is uploaded and the sidecar entry names the suggestions.",
     )
     REACTION_SPECIES_LABELS_CONTRADICTED = (
         "reaction_species_labels_contradicted",

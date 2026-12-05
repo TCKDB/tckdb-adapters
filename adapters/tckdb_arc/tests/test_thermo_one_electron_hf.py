@@ -41,7 +41,8 @@ def _build(energy_level, corrections_level, electron_count, target="BundleThermo
     warnings = []
     block = _build_thermo_block(
         _thermo(corrections_level), calc_keys_by_role={}, target_model=target, warnings=warnings,
-        energy_level=energy_level, electron_count=electron_count)
+        energy_level=energy_level, electron_count=electron_count,
+        thermodynamic_target={"kind": "equilibrium_ensemble"})
     return block, warnings
 
 

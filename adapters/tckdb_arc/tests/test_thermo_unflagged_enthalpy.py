@@ -33,8 +33,10 @@ from tckdb_schemas.workflows.computed_species_upload import (
 )
 
 from test_adapter import _fake_output_doc, _full_record, _reaction_output_doc, _reaction_record
-from test_thermo_enthalpy_declaration import _adapter
+from test_thermo_enthalpy_declaration import _adapter, _enthalpy_findings
 
+#: What a thermo block states about its values when the species has no ring and no rotor (output 1.4 facts).
+EQUILIBRIUM_TARGET = {"kind": "equilibrium_ensemble"}
 APFD = {"method": "apfd", "basis": "def2svp", "software": "gaussian"}
 BMK = {"method": "bmk", "basis": "cbsb7", "method_type": "dft", "software": "gaussian"}
 WB97XD = {"method": "wb97xd", "basis": "def2tzvp", "method_type": "dft", "software": "gaussian"}
@@ -74,6 +76,7 @@ STRIPPED = {
     "points": [{"temperature_k": 300.0, "cp_j_mol_k": 35.7, "s_j_mol_k": 186.5},
                {"temperature_k": 1000.0, "cp_j_mol_k": 71.8, "s_j_mol_k": 247.9}],
     "reference_pressure_bar": 1.01325,
+    "thermodynamic_target": EQUILIBRIUM_TARGET,
 }
 HEADER = "output_header.arkane_level_of_theory"
 
@@ -84,7 +87,7 @@ def _build(*, species="CH4", energy_level=WB97XD, header=None, thermo=None,
     block = _build_thermo_block(
         copy.deepcopy(thermo or THERMO), calc_keys_by_role={}, target_model=target,
         warnings=warnings, energy_level=energy_level, header_corrections_level=header,
-        element_symbols=_xyz_element_symbols(XYZ[species]))
+        element_symbols=_xyz_element_symbols(XYZ[species]), thermodynamic_target=EQUILIBRIUM_TARGET)
     return block, warnings
 
 
@@ -95,11 +98,15 @@ def _shape(warnings):
 def _without_interpretation(warnings):
     """The warnings minus the one ``kinetics_declarations_interpreted`` the Arkane-stamped fit draws.
 
-    Asserts that exactly one such warning, on ``kinetics[0]``, is present.
+    Asserts that exactly one such warning, on ``kinetics[0]``, is present. The one
+    ``kinetics_reversible_not_stated`` of the fit (no Arkane output beside the document) goes too.
     """
     interpreted = [w for w in warnings if w["code"] == "kinetics_declarations_interpreted"]
     assert [w["field"] for w in interpreted] == ["kinetics[0]"]
-    return [w for w in warnings if w["code"] != "kinetics_declarations_interpreted"]
+    not_stated = [w for w in warnings if w["code"] == "kinetics_reversible_not_stated"]
+    assert [w["field"] for w in not_stated] == ["kinetics[0]"]
+    return [w for w in warnings if w["code"] not in (
+        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated")]
 
 
 def _warning(code, level_source="not_recorded", field="thermo"):
@@ -171,7 +178,7 @@ def _build_record(record, **kwargs):
     block = _build_thermo_block(
         copy.deepcopy(THERMO), calc_keys_by_role={}, target_model="ThermoInBundle",
         warnings=warnings, energy_level=WB97XD,
-        element_symbols=_species_element_symbols(record), **kwargs)
+        element_symbols=_species_element_symbols(record), **kwargs, thermodynamic_target=EQUILIBRIUM_TARGET)
     return block, warnings
 
 
@@ -213,7 +220,7 @@ def test_unknown_composition_is_not_light():
     warnings = []
     block = _build_thermo_block(copy.deepcopy(THERMO), calc_keys_by_role={},
                                 target_model="ThermoInBundle", warnings=warnings,
-                                energy_level=WB97XD, element_symbols=None)
+                                energy_level=WB97XD, element_symbols=None, thermodynamic_target=EQUILIBRIUM_TARGET)
     _assert_declared(block, warnings)
 
 
@@ -347,7 +354,7 @@ def _submit_species(tmp_path, doc, record):
     payload = json.loads(outcome.payload_path.read_text())
     contract_validate(ComputedSpeciesUploadRequest, payload)
     assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
-    return payload["thermo"], outcome.warnings
+    return payload["thermo"], _enthalpy_findings(outcome.warnings)
 
 
 def _heavy_record(xyz=XYZ["CH4"]):
@@ -384,7 +391,7 @@ def _submit_reaction(tmp_path, doc, **reaction_keys):
             output_doc=doc, reaction_record={**_reaction_record(), **reaction_keys})
     payload = json.loads(outcome.payload_path.read_text())
     contract_validate(ComputedReactionUploadRequest, payload)
-    return payload, outcome.warnings
+    return payload, _enthalpy_findings(outcome.warnings)
 
 
 def _reaction_doc_1_1(**header):
@@ -394,6 +401,8 @@ def _reaction_doc_1_1(**header):
     doc.update(header)
     for sp in doc["species"]:
         sp["thermo"] = copy.deepcopy(THERMO)
+        sp["is_cyclic"] = False
+        sp["internal_rotors"] = {"searched": True, "identified": 0, "succeeded": 0, "failed": 0, "not_run": 0}
     return doc
 
 

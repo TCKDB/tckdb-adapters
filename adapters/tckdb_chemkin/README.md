@@ -57,9 +57,10 @@ numbers (the multiplicity at least 1). A row with the SMILES left out and both v
 without the flag a row with no SMILES and a value missing keeps the message "needs at least
 name,smiles".
 
-At TCKDB (schemas 0.178), a deposit that names a pseudo species is refused by the server on the
-kinetics, thermo, transport and reaction routes. The adapter builds the payload as the contract's
-schema allows; whether TCKDB accepts it is TCKDB's rule.
+At TCKDB (schemas 0.197), a pseudo species is stored as sent on every route that resolves a species; its
+SMILES is a label that is never parsed. A label with whitespace, `~`, `*` or `[#0]` is refused
+(`species_smiles_invalid`), and so is one equal to a stored molecule's SMILES at the same charge and multiplicity
+(`species_kind_conflict`).
 
 The adapter never derives a multiplicity from a SMILES, because one structure
 can be a singlet or a triplet (`O=O`, `[C]=O`). A CSV row or a `SMILES=`
@@ -268,6 +269,7 @@ is refused, naming the undeclared names it finds (`UNDECL + A+` and `A++X` with 
 refused this way); otherwise the names it holds go on to the check below. This assumes an undeclared
 name contains no `+`: a name that ends in `+` must be declared in SPECIES to be read as one name. A fall-off collider may end in `+`
 (`(+H3O+)`). The arrow is found first, so `A+=B`, `A+<=>B` and `A+=>B` all have `A+` on the left.
+The arrows are `=`, `<=>` and `=>`; a reaction whose arrow is `<=` is refused, naming the line, and nothing is sent.
 
 A reaction may name only species the SPECIES section declares: a reactant, a product, a named fall-off
 collider (`(+N2)`; `(+M)` and a plain `+M` need no declaration) and a collider on an efficiency line.
@@ -300,6 +302,17 @@ Arrhenius rates, with or without a simple `+M` third body, are sent as one multi
 reaction when they agree on the third body (the same collider efficiencies); PLOG, fall-off and
 Chebyshev duplicates, and members that disagree on the third body, are sent as separate reactions,
 and so is a DUPLICATE line with no partner.
+
+Every kinetics record states `direction: forward`: a CHEMKIN line gives the rate of the reaction as
+written, left to right. It also states the kinetics-level `reversible`: `true` for `<=>` and `=`, `false`
+for `=>`, whatever the form of the rate (plain, third body, fall-off, PLOG, Chebyshev, DUPLICATE group).
+The reaction block carries no `reversible`: TCKDB refuses it there, because a reaction is one reaction
+whichever way it is written. A reaction written as a direct line and as a `(+M)`
+line is two records, each with its own line's values. A line with a `REV/` reverse rate sends no
+kinetics-level `reversible` (whatever the `REV/` values, `REV / 0 0 0 /` included), because its reverse rate is stated and does not follow from equilibrium (TCKDB's
+CHEMKIN export then writes `<=>` and lists a `kinetics_reversible` gap for it);
+the `REV/` rate itself is not sent, and the import reports it as a warning
+(`Explicit REV/ reverse-rate on reaction (line N) dropped`).
 
 A number on a reaction line (a rate parameter, a value between slashes, a collider efficiency) is
 a plain decimal number in ASCII: an optional sign, digits with an optional decimal point, and an
@@ -337,6 +350,14 @@ is none of these is refused with the line. A reaction equation on the `REACTIONS
 H+O2=OH+O 1e13 0 0`, or after unit words) is refused, naming the line: that line carries unit words
 only. A line after a bare `REACTIONS` is not read as units: it is an auxiliary line before any reaction.
 
+Every record states the units of its rates, from the `REACTIONS` line (or its defaults, `MOLES`): a plain, third-body
+or fall-off high-pressure A in `a_units`, each term of a DUPLICATE group in `arrhenius_entries[].a_units`, each
+PLOG entry in `plog_entries[].a_units`, a fall-off low-pressure A in `falloff.low_a_units`, and a Chebyshev
+fit in `a_units`. The fit has no unit field of its own: its coefficients are log10 of the rate in the units of
+the reaction's order (the third body of `(+M)` adds no order), so `a_units` is where TCKDB reads them, and its
+export lists a `kinetics_units_assumed` gap for a Chebyshev record without one. The Chebyshev placeholder
+main line is still not sent as a rate. A rate whose order is 0 or above 3 is refused by the adapter, because TCKDB has no unit for it.
+
 A second `ELEMENTS`, `SPECIES` or `REACTIONS` section is refused, naming its line and the first one's
 (CHEMKIN concatenates them, and only the last was kept); several `THERMO` sections are merged. In a
 `SPECIES` or `ELEMENTS` section a whole-word `END` anywhere on a line closes the section (`SPECIES H2 O2
@@ -352,9 +373,9 @@ implies (80 columns plus the name length minus 16, ending in the index `1`, with
 after the name), and is also read in the standard columns; if only one of the two readings is a
 first line, that one is taken, and if both are and they differ, the line is refused as ambiguous.
 
-A first line must hold a composition, a phase column that is blank or holds an ASCII letter (`G`,
-`L` and `S`, in either case, become gas, liquid and solid in the payload; any other letter is read
-and leaves the phase undeclared), and a low and a high temperature in their own fields. The
+A first line must hold a composition, a phase column that is blank (empty or only whitespace, a tab included) or holds an ASCII letter (`G`,
+`L` and `S`, in either case, are read as gas, liquid and solid; a blank is read as gas, reported once per
+import; any other letter is read as no phase), and a low and a high temperature in their own fields. The
 composition is four fields of five columns (columns 25-44), and a fifth in columns 74-78 when a
 letter starts there. A field is blank, or an element symbol of one or two letters in its first two
 columns and a whole-number count in its last three, in any position there (`3`, `3.`, `3.0`); a field
@@ -392,12 +413,30 @@ numbers, or when a later line of the card carries the index of the position it h
 carries index 2, 3 or 4 where a card starts is refused as a sign of an extra line in the card before
 it. A stray line that
 looks like a coefficient line, in a card whose lines carry no indices, is read as the coefficient
-line it stands in for. Two cards for one species must agree (phase letters without regard to case),
+line it stands in for. Two cards for one species must agree (phase columns as the payload maps them: without regard to case, and a blank is gas, so a `G` card and a blank-phase card agree),
 and the message names the first value that differs and the line of each card, the first card's line
 for the first. Every number is read by the same number grammar as the
 reaction lines. A card cut short, a first line that ends in `&` (extended composition) and a number
 that is not one are refused with the line, the species and the token. An input line or field echoed
 in a thermo error is cut at 80 characters.
+
+Every thermo block states `thermodynamic_target: {"kind": "equilibrium_ensemble", "declared_by":
+"chemkin_format"}`, whether the card is in the mechanism file or in a separate `--thermo` file. TCKDB accepts
+`declared_by: chemkin_format` only for a gas-phase NASA-7 record, which the format defines as the standard
+ideal-gas ensemble. A card whose phase column is `G` (either case) or blank (empty or only whitespace) is read as gas phase and sent
+with `phase: gas`; the blank-phase cards of an import are reported in one warning,
+`thermo_blank_phase_read_as_gas`, which says how many there were. A card whose phase is `L`, `S` or any other
+letter is not sent: the file states no target for it. Each is a `thermo_not_sent_not_gas_phase` warning
+(`Thermo of species 'X' not sent: ...`), and the run report lists them (`Thermo cards not sent`, and
+`thermo_withheld` with `--json`). The species keeps its kinetics and its transport record.
+
+## Warning codes
+
+Every warning of an import is the text `[<code>] <message>` (a `WARN:` line on the command line, an entry of
+`warnings` with `--json`, `BuiltPayloads.warnings` and the upload report). The codes are registered in
+`tckdb_chemkin.warning_codes.ChemkinWarning` and listed, with their meaning, in
+[`docs/contract/CHEMKIN_WARNING_CODES.md`](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/contract/CHEMKIN_WARNING_CODES.md). The package keeps its own registry because it does
+not depend on `tckdb-adapters-core`.
 
 A `!` comment that was wrapped by hand onto a line with no `!` of its own is skipped, in one place
 only: where a card's first line is expected (before a card, between two cards, or before the default
@@ -478,8 +517,8 @@ release that ships that module), as `PYTHONPATH` does above. `tools/fetch_tckdb_
 `PYTHONPATH`, or install `tckdb-schemas` from that commit.
 
 Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
-the `ci.yml` job yet, because the TCKDB revision the repository pins has no `identity_key` module; it
-joins that job when the pin reaches that commit. The drift workflow runs it.
+the `ci.yml` chemkin job. The comparison imports the `identity_key` module of the pinned TCKDB revision
+(`backend/app/chemistry/identity_key.py`). The drift workflow runs it.
 
 ## Idempotency keys
 
@@ -490,12 +529,13 @@ sha256) of what names the record. A thermo or transport key is
 it depends only on the mechanism id, the kind, the species' own identity and its own label: adding a
 second drawing of a species to the mechanism does not change the key of the first, and two names for
 one species have different keys. A reaction key is `<mechanism id>:kinetics:<digest>:<ordinal>`, where the
-digest covers the identity key, charge and multiplicity of each participant in the order sent, `reversible`,
-the model kind and, for a reaction that sends third-body efficiencies, the identity key, charge and
+digest covers the identity key, charge and multiplicity of each participant in the order sent, the record's
+own `reversible` (`true`, `false`, or null for a line with a `REV/` rate, which states none), the model kind and, for a reaction that sends third-body efficiencies, the identity key, charge and
 multiplicity of each collider in the order sent (the efficiency values are not part of it, as the rates are
 not). A named fall-off collider (`(+N2)`) is not part of it. A reaction without efficiencies has no collider
-part. The ordinal counts the records with the same participants, direction and rate form in
-file order, so reordering such records changes their keys.
+part. The ordinal counts the records with the same participants, `reversible`, model kind and colliders in
+file order, so reordering such records changes their keys. A line with a `REV/` rate has no `reversible`, so it
+is counted apart from the lines of the same participants that state one.
 
 Redrawing a species under the same label keeps its key while its body changes, which TCKDB answers as a
 conflict, not as a new deposit.
@@ -505,6 +545,22 @@ than the client's 200-character limit (a mechanism id of about 120 characters ca
 stops with one `INPUT ERROR:` line that names the records (a reaction by its source line and equation)
 and nothing is sent, in a dry run too; the warnings are printed first. The keys do not
 depend on Python's hash seed.
+
+## What TCKDB makes of an imported mechanism
+
+A mechanism import has no calculations behind it: a record has no optimisation, frequency or energy
+calculation and no output file, only the numbers the file states. TCKDB files such a record as
+reference tier: it is stored and readable, and it can never be approved (an approval request answers
+409 `reference_record_not_approvable`). An export or a selection returns it only when the request lowers
+`min_review_status`.
+
+TCKDB's CHEMKIN export takes records at or above `min_review_status`, which is `approved` unless the
+request sets another. A mechanism that was only imported has no approved record, so its default export is
+not an empty file: when no species of the export has a thermo record at or above the floor, TCKDB answers
+422 `export_no_species_entry`, with `min_review_status` and `species_with_thermo_below_floor` in the
+error's context. The floors run `approved`, `under_review`, `not_reviewed`, `deprecated`, `rejected`, and a
+new record starts as `not_reviewed`, so an export of it names that floor or one further down that list, for example
+`TCKDBClient.export_chemkin(seed, min_review_status="not_reviewed")`.
 
 ## Python API
 

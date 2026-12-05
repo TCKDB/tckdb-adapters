@@ -229,6 +229,62 @@ def test_a_reaction_without_efficiencies_keeps_its_key():
     assert result.key == make_idempotency_key("m", "kinetics", _digest(old_identity), "0")
 
 
+_ONE_PLAIN = '{"model_kind":"arrhenius","products":[["pseudo:B",1,1]],"reactants":[["pseudo:A",0,2]],"reversible":%s}'
+
+
+def _arrow_keys(body):
+    from tckdb_client import make_idempotency_key
+
+    from tckdb_chemkin.uploader import _digest
+
+    built = _built_from(body, species="A B", rows=_PSEUDO_ROWS)
+    return built, make_idempotency_key, _digest
+
+
+def test_the_key_of_a_line_that_states_its_arrow_is_built_from_the_kinetics_level_reversible():
+    """The reaction block carries no ``reversible``, so the key reads the kinetics record's own.
+
+    The identity text of a line without ``REV/`` is the text tckdb-chemkin 0.7.22 built from the reaction-level
+    flag (which equalled the arrow). Its key is the 0.7.22 key when no earlier record of the same participants
+    and model kind has ``REV/``; otherwise the ordinal moves (see the next test).
+    """
+    for arrow, literal in (("=>", "false"), ("<=>", "true"), ("=", "true")):
+        built, make_key, digest = _arrow_keys(f"A{arrow}B  1.0 0.0 0.0\n")
+        (payload,) = built.kinetics
+        assert "reversible" not in payload["reaction"]
+        (result,) = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
+        assert result.key == make_key("m", "kinetics", digest(_ONE_PLAIN % literal), "0")
+
+
+def test_a_line_with_its_own_reverse_rate_is_keyed_as_not_stated_and_apart_from_the_plain_line():
+    from tckdb_chemkin.uploader import _reaction_identity
+
+    body = "A<=>B  1.0 0.0 0.0\n    REV / 2.0 0.0 0.0 /\nA<=>B  1.0 0.0 0.0\n"
+    built, make_key, digest = _arrow_keys(body)
+    with_rev, plain = built.kinetics
+    assert "reversible" not in with_rev and plain["reversible"] is True
+    assert _reaction_identity(with_rev) == _ONE_PLAIN % "null"
+    results = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
+    # Two records of one reaction, told apart by the stated value, so each is the first of its own identity.
+    assert [r.key for r in results] == [
+        make_key("m", "kinetics", digest(_ONE_PLAIN % "null"), "0"),
+        make_key("m", "kinetics", digest(_ONE_PLAIN % "true"), "0"),
+    ]
+
+
+def test_a_line_after_a_rev_line_takes_the_key_0_7_22_gave_the_rev_line():
+    """Counted on the record's own ``reversible``, the plain line after a ``REV/`` line is the first of its text.
+
+    0.7.22 keyed the two lines ``...:0`` (the ``REV/`` line) and ``...:1``. Now the ``REV/`` line has its own text
+    and the plain line is ``...:0`` of the 0.7.22 text, the key 0.7.22 gave the ``REV/`` line.
+    """
+    body = "A<=>B  1.0 0.0 0.0\n    REV / 2.0 0.0 0.0 /\nA<=>B  3.0 0.0 0.0\n"
+    built, make_key, digest = _arrow_keys(body)
+    results = upload_payloads(built, client=None, mechanism_id="m", dry_run=True).results
+    assert results[1].key == make_key("m", "kinetics", digest(_ONE_PLAIN % "true"), "0")
+    assert results[0].key == make_key("m", "kinetics", digest(_ONE_PLAIN % "null"), "0")
+
+
 def test_a_pseudo_participant_changes_the_key_with_its_stated_values():
     keys = []
     for rows in ("A,,0,1\nB,,0,1\n", "A,,0,2\nB,,0,1\n"):

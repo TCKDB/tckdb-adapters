@@ -27,6 +27,7 @@ from collections import defaultdict
 from fractions import Fraction
 
 from .ast import Reaction
+from .warning_codes import ChemkinWarning, coded
 
 
 def _rate_type(rxn: Reaction) -> tuple:
@@ -106,10 +107,11 @@ def _lines(rxns: list[Reaction]) -> str:
 
 def _orphan_message(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
     at = f", DUPLICATE on line {rxn.duplicate_line_no}" if rxn.duplicate_line_no is not None else ""
-    return (
+    return coded(
+        ChemkinWarning.DUPLICATE_MARKER_WITHOUT_PARTNER,
         f"CHEMKIN DUPLICATE marker has no partner: reaction '{_eq(rxn, declared)}' "
         f"(line {rxn.line_no}{at}) has no other DUPLICATE reaction with the same "
-        "participants. Imported as written."
+        "participants. Imported as written.",
     )
 
 
@@ -159,10 +161,11 @@ def duplicate_flag_warnings(
         for idxs in clusters.values():
             rs = [members[i] for i in idxs]
             unmarked = [r for r in rs if not r.duplicate]
-            warnings.append(
+            warnings.append(coded(
+                ChemkinWarning.UNDECLARED_REPEAT,
                 f"CHEMKIN reaction '{_eq(rs[0], declared)}' is written {len(rs)} times "
                 f"(lines {_lines(rs)}) but line(s) {_lines(unmarked)} carry no "
                 "DUPLICATE; the repeats are undeclared (Cantera refuses such a model). "
-                "Imported as written."
-            )
+                "Imported as written.",
+            ))
     return warnings

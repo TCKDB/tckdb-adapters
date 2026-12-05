@@ -14,6 +14,7 @@ from tckdb_arc.adapter import (
     _correction_records_from_record,
     _is_output_schema_1_0,
 )
+import pytest
 
 
 def test_sp_energy_is_read_only_from_arcs_sp_energy_hartree():
@@ -76,9 +77,8 @@ def test_schema_version_alone_selects_the_legacy_reads():
     assert not _is_output_schema_1_0({})
 
 
-def test_standalone_ts_reaction_sends_reversible_true_whatever_the_record_says():
-    # ARC writes no ``reversible`` key; the standalone TS route requires the
-    # field, so it sends True (maintainer decision, TCKDB issue #583).
+def test_standalone_ts_reaction_sends_no_reversible_whatever_the_record_says():
+    # TCKDB refuses a reaction-level ``reversible``; the kinetics record carries it.
     import copy
 
     from test_adapter import _reaction_output_doc
@@ -90,7 +90,7 @@ def test_standalone_ts_reaction_sends_reversible_true_whatever_the_record_says()
     payload = _adapter()._compose_transition_state_request(
         output_doc=doc, ts_record=doc["transition_states"][0],
         reaction_record=doc["reactions"][0])
-    assert payload["reaction"]["reversible"] is True
+    assert "reversible" not in payload["reaction"]
 
 
 def test_schema_1_0_document_keeps_its_cp_points_end_to_end(tmp_path):

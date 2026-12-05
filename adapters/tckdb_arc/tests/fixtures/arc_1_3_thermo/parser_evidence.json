@@ -1,6 +1,6 @@
 {
   "document_id": "6b9d7effe3f44e87b568f1f1f02190b7",
-  "output_schema_version": "1.3",
+  "output_schema_version": "1.4",
   "producer": {
     "arkane_git_commit": "6b1368de6c19204c7ce4fda6fbecb05da4a0fe0e",
     "arkane_version": "3.3.0",

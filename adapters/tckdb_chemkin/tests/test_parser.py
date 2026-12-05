@@ -1193,6 +1193,12 @@ def test_a_card_with_a_blank_phase_column_is_read_with_an_empty_phase():
     assert entry.coeffs_low[6] == 8.69848317
 
 
+def test_a_tab_in_the_phase_column_is_a_blank_phase():
+    card = [_HE_CARD[0][:44] + "\t" + _HE_CARD[0][45:], *_HE_CARD[1:]]
+    assert card[0][44] == "\t"
+    assert parse_thermo_file(_thermo_text(*card))["He"].phase == ""
+
+
 def test_a_card_with_a_fifth_number_on_line_4_and_a_digit_before_the_index_is_read():
     entry = parse_thermo_file(_thermo_text(*_KONNOV_INDEX_31))["C4H71-3OH"]
     assert entry.composition == {"C": 4, "H": 8, "O": 1}
@@ -2530,6 +2536,30 @@ def test_duplicate_cards_whose_phase_letters_differ_only_in_case_are_the_same_ca
     assert list(thermo) == ["He"] and thermo["He"].line_no == 3
 
 
+def test_a_g_card_and_an_otherwise_identical_blank_phase_card_are_the_same_card():
+    """The payload maps both to gas, so neither order is a difference."""
+    blank = [_HE_CARD[0].replace("G   200", "    200"), *_HE_CARD[1:]]
+    assert blank[0] != _HE_CARD[0] and "G" not in blank[0][44:45]
+    for first, second in ((_HE_CARD, blank), (blank, _HE_CARD)):
+        thermo = parse_thermo_file(_thermo_text(*first, *second))
+        assert list(thermo) == ["He"] and thermo["He"].line_no == 3
+
+
+def test_a_g_card_and_a_liquid_card_of_one_species_are_still_refused():
+    liquid = [_HE_CARD[0].replace("G   200", "L   200"), *_HE_CARD[1:]]
+    message = _unreadable(
+        _thermo_text(*_HE_CARD, *liquid), "'He'", "differs from the card for 'He' on line 3"
+    )
+    assert "phase: 'G' on line 3, 'L' on line 7" in message
+
+
+def test_a_blank_phase_card_and_a_liquid_card_of_one_species_are_still_refused():
+    blank = [_HE_CARD[0].replace("G   200", "    200"), *_HE_CARD[1:]]
+    liquid = [_HE_CARD[0].replace("G   200", "L   200"), *_HE_CARD[1:]]
+    message = _unreadable(_thermo_text(*blank, *liquid), "'He'", "differs from the card for 'He' on line 3")
+    assert "phase: '' on line 3, 'L' on line 7" in message
+
+
 def test_a_differing_card_after_several_identical_ones_names_the_first_cards_line():
     other = _changed_he("9.28724000E-01", "9.28724001E-01")
     text = _thermo_text(*_HE_CARD, *_HE_CARD, *_HE_CARD, *other)
@@ -3300,7 +3330,7 @@ def test_a_chebyshev_message_is_ascii_whatever_the_line_holds():
 # --- a comment that is wrapped by hand onto lines with no '!' of their own -----------------------------
 
 _WRAP_NOTE = (
-    "Thermo section: {count} line{s} after a '!' comment, with no '!' of {own} own and not the shape of "
+    "[thermo_comment_continuation_skipped] Thermo section: {count} line{s} after a '!' comment, with no '!' of {own} own and not the shape of "
     "a card line, {were} read as {a}continuation{s} of the comment and skipped ({where})"
 )
 
@@ -3676,7 +3706,7 @@ def test_a_third_body_reaction_with_efficiencies_is_still_read():
 # --- a line of rule characters where a card's first line belongs ----------------------------------
 
 _RULE_NOTE = (
-    "Thermo section: {count} line{s} made only of the characters # - = * ~ _ {were} skipped where a card's "
+    "[thermo_rule_lines_skipped] Thermo section: {count} line{s} made only of the characters # - = * ~ _ {were} skipped where a card's "
     "first line belongs ({where})"
 )
 
@@ -4295,3 +4325,39 @@ def test_the_same_collider_in_two_reactions_and_whole_lists_are_still_read():
 def test_an_undeclared_collider_on_both_sides_is_refused_as_undeclared():
     message = _refused(_falloff_text("H+O2(+XX)<=>HO2(+XX)"))
     assert message.startswith("Reaction section line 5: 'XX' is not declared in the SPECIES section; ")
+
+
+# --- arrows -------------------------------------------------------------------
+
+
+def _arrow_mechanism(reaction_line):
+    return f"SPECIES\nA B\nEND\nREACTIONS\n{reaction_line}\nEND\n"
+
+
+@pytest.mark.parametrize(
+    ("arrow", "reversible"),
+    [("<=>", True), ("=", True), ("=>", False)],
+)
+def test_the_three_chemkin_arrows_are_read_as_before(arrow, reversible):
+    (reaction,) = parse_mechanism(_arrow_mechanism(f"A {arrow} B  1.0E+10 0.0 0.0")).reactions
+    assert reaction.reversible is reversible
+    assert reaction.reactants == [(1, "A")] and reaction.products == [(1, "B")]
+
+
+@pytest.mark.parametrize("line", ["A <= B  1.0E+10 0.0 0.0", "A<=B  1.0E+10 0.0 0.0", "A <=B  1.0E+10 0.0 0.0"])
+def test_a_less_than_equals_arrow_is_refused(line):
+    from tckdb_chemkin.parser import ChemkinParseError
+
+    with pytest.raises(ChemkinParseError) as exc:
+        parse_mechanism(_arrow_mechanism(line))
+    assert str(exc.value) == (
+        "Reaction section line 5: '<=' is not a CHEMKIN arrow (the arrows are '=', '<=>' and '=>') -- "
+        f"{line!r}"
+    )
+    assert str(exc.value).isascii()
+
+
+def test_a_less_than_equals_in_a_comment_is_not_an_arrow():
+    mech = parse_mechanism(_arrow_mechanism("A <=> B  1.0E+10 0.0 0.0  ! rate for A <= B"))
+    (reaction,) = mech.reactions
+    assert reaction.reversible is True

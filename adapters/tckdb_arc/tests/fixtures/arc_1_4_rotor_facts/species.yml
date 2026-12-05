@@ -1,0 +1,322 @@
+# Species records of real ARC output, trimmed to the keys the thermodynamic target reads
+# (label, smiles, internal_rotors, statmech.arkane_rotors_applied, statmech.arkane_treatment,
+# statmech.torsions[].treatment/delocalised, statmech.rejected_torsions[].delocalised; is_cyclic is kept as written and is not read).
+# Source: the output.yml that ARC 713df2e72 (PR 1059) re-exported for ARC runs recorded by TCKDB
+# (the `source` of each entry; `output.v1.0.yml` is the run's own schema 1.0 document). Hand-trimmed,
+# values unedited.
+allyl:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rxn_998/output/output.yml
+  record:
+    label: rxn_998_[CH2]C=C
+    smiles: '[CH2]C=C'
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 1
+      failed: 1
+      identified: 1
+      not_run: 0
+      searched: true
+      succeeded: 0
+    statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
+      torsions: []
+      rejected_torsions:
+      - atom_indices:
+        - 4
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: true
+sec_propyl_scans_failed:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rxn_998/output/output.yml
+  record:
+    label: rxn_998_C[CH]C
+    smiles: C[CH]C
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 0
+      failed: 2
+      identified: 2
+      not_run: 0
+      searched: true
+      succeeded: 0
+    statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
+      torsions: []
+      rejected_torsions:
+      - atom_indices:
+        - 4
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: false
+      - atom_indices:
+        - 1
+        - 2
+        - 3
+        - 8
+        pivot_atoms:
+        - 2
+        - 3
+        delocalised: false
+butane_used:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rmg_rxn_1142/output/output.yml
+  record:
+    label: rmg_rxn_1142_r2_CCCC
+    smiles: CCCC
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 0
+      failed: 0
+      identified: 3
+      not_run: 0
+      searched: true
+      succeeded: 3
+    statmech:
+      arkane_rotors_applied: 3
+      arkane_treatment: rrho_1d
+      torsions:
+      - treatment: hindered_rotor
+        atom_indices:
+        - 5
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: false
+      - treatment: hindered_rotor
+        atom_indices:
+        - 1
+        - 2
+        - 3
+        - 4
+        pivot_atoms:
+        - 2
+        - 3
+        delocalised: false
+      - treatment: hindered_rotor
+        atom_indices:
+        - 2
+        - 3
+        - 4
+        - 12
+        pivot_atoms:
+        - 3
+        - 4
+        delocalised: false
+      rejected_torsions: []
+butyl_two_used_one_failed:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rmg_rxn_1142/output/output.yml
+  record:
+    label: rmg_rxn_1142_p2_sbr-CH2-sbrCCC
+    smiles: '[CH2]CCC'
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 0
+      failed: 1
+      identified: 3
+      not_run: 0
+      searched: true
+      succeeded: 2
+    statmech:
+      arkane_rotors_applied: 2
+      arkane_treatment: rrho_1d
+      torsions:
+      - treatment: hindered_rotor
+        atom_indices:
+        - 5
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: false
+      - treatment: hindered_rotor
+        atom_indices:
+        - 2
+        - 3
+        - 4
+        - 11
+        pivot_atoms:
+        - 3
+        - 4
+        delocalised: false
+      rejected_torsions:
+      - atom_indices:
+        - 1
+        - 2
+        - 3
+        - 4
+        pivot_atoms:
+        - 2
+        - 3
+        delocalised: false
+radical_aldehyde_one_delocalised:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rxn_30/output/output.yml
+  record:
+    label: rxn_30_C[C][C]C=O
+    smiles: C[C](C)C=O
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 1
+      failed: 1
+      identified: 3
+      not_run: 0
+      searched: true
+      succeeded: 2
+    statmech:
+      arkane_rotors_applied: 2
+      arkane_treatment: rrho_1d
+      torsions:
+      - treatment: hindered_rotor
+        atom_indices:
+        - 6
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+        delocalised: false
+      - treatment: hindered_rotor
+        atom_indices:
+        - 1
+        - 2
+        - 3
+        - 9
+        pivot_atoms:
+        - 2
+        - 3
+        delocalised: false
+      rejected_torsions:
+      - atom_indices:
+        - 1
+        - 2
+        - 4
+        - 5
+        pivot_atoms:
+        - 2
+        - 4
+        delocalised: true
+radical_not_run_scans:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rxn_476/output/output.yml
+  record:
+    label: rxn_476_C[C][S]O
+    smiles: C[C](S)O
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 1
+      failed: 1
+      identified: 3
+      not_run: 2
+      searched: true
+      succeeded: 0
+methane:
+  schema_version: '1.4'
+  source: arc_tckdb/output/output.yml
+  record:
+    label: CH4
+    smiles: C
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 0
+      failed: 0
+      identified: 0
+      not_run: 0
+      searched: true
+      succeeded: 0
+    statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
+      torsions: []
+      rejected_torsions: []
+propyl_scans_not_run:
+  schema_version: '1.4'
+  source: arc_tckdb_neb/output/output.yml
+  record:
+    label: i-C3H7
+    smiles: C[CH]C
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 0
+      failed: null
+      identified: 2
+      not_run: null
+      searched: true
+      succeeded: null
+    statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
+      torsions: []
+      rejected_torsions: []
+butane_1_0:
+  schema_version: '1.0'
+  source: arc_rotor_scan/rmg_rxn_1142/output/output.v1.0.yml
+  record:
+    label: rmg_rxn_1142_r2_CCCC
+    smiles: CCCC
+    statmech:
+      torsions:
+      - treatment: hindered_rotor
+        atom_indices:
+        - 5
+        - 1
+        - 2
+        - 3
+        pivot_atoms:
+        - 1
+        - 2
+      - treatment: hindered_rotor
+        atom_indices:
+        - 1
+        - 2
+        - 3
+        - 4
+        pivot_atoms:
+        - 2
+        - 3
+      - treatment: hindered_rotor
+        atom_indices:
+        - 2
+        - 3
+        - 4
+        - 12
+        pivot_atoms:
+        - 3
+        - 4
+hydroxyl_no_rotor:
+  schema_version: '1.4'
+  source: arc_rotor_scan/rmg_rxn_1142/output/output.yml
+  record:
+    label: rmg_rxn_1142_p1_sbr-OH-sbr
+    smiles: '[OH]'
+    is_cyclic: false
+    internal_rotors:
+      delocalised: 0
+      failed: 0
+      identified: 0
+      not_run: 0
+      searched: true
+      succeeded: 0
+    statmech:
+      arkane_rotors_applied: 0
+      arkane_treatment: rrho
+      torsions: []
+      rejected_torsions: []

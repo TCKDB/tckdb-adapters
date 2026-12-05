@@ -232,7 +232,7 @@ def test_a_record_with_no_opt_job_gets_a_marked_placeholder_opt_at_the_header_le
     origin = opt["parameters_json"]["tckdb_origin"]
     assert origin["origin_detail"] == "placeholder_primary_opt_no_opt_job"
     assert "opt_result" not in opt or set(opt["opt_result"]) <= {"converged"}      # nothing invented
-    assert calcs["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert calcs["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12b", "basis": "cc-pvtz-f12"}
     assert calcs["sp"]["software_release"]["name"] == "molpro"
     assert "primary_opt_placeholder_no_opt_job" in _codes(warnings)
     # the conformer route files the same placeholder
@@ -587,7 +587,7 @@ def test_conformer_single_point_level_gets_its_own_sp_calculation(tmp_path):
                if c["key"].startswith("alt"))
     assert "opt_result" not in alt["primary_calculation"]
     (sp,) = alt["additional_calculations"]
-    assert sp["type"] == "sp" and sp["level_of_theory"] == sp_level
+    assert sp["type"] == "sp" and sp["level_of_theory"] == {**sp_level, "method": "ccsd(t)-f12b"}
     assert sp["software_release"]["name"] == "molpro"
     assert sp["sp_result"] == {"electronic_energy_hartree": pytest.approx(-307143.0 / E_H_KJ_MOL, rel=1e-7)}
     assert sp["depends_on"] == [{"parent_calculation_key": "alt0_opt", "role": "single_point_on"}]
@@ -981,7 +981,7 @@ def test_coarse_opt_does_not_inherit_the_opt_route(tmp_path):
 @pytest.mark.parametrize("name", ["species_thermo", "reaction_kinetics", "legacy_restart"])
 def test_samples_are_1_3_and_the_missing_sidecar_falls_back(tmp_path, name):
     doc = _sample(name)
-    assert doc["schema_version"] == "1.3"
+    assert doc["schema_version"] == ("1.4" if name == "species_thermo" else "1.3")
     # the descriptor names a parser_evidence.json that is not shipped: the evidence store falls back
     store = EvidenceStore(tmp_path)
     assert store.lookup(doc, "species", doc["species"][0]["label"], "freq_hessian").state == "fallback"

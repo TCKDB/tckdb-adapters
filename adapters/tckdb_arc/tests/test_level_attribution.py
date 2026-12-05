@@ -479,7 +479,7 @@ def test_two_ranges_give_each_species_its_own_level(tmp_path):
     _, small = _submit_record(tmp_path, {**_full_record(), "label": "small"})
     large_record = {**_full_record(), "label": "large", "xyz": THREE_HEAVY_XYZ}
     _, large = _submit_record(tmp_path, large_record)
-    assert _levels(small)["sp"] == ("ccsd(t)-f12", "cc-pvtz-f12", "molpro")
+    assert _levels(small)["sp"] == ("ccsd(t)-f12b", "cc-pvtz-f12", "molpro")
     assert _levels(small)["opt"] == ("wb97xd", "def2tzvp", "gaussian")
     assert _levels(large)["sp"] == ("wb97xd", "def2tzvp", "gaussian")
     assert _levels(large)["opt"] == ("b3lyp", "6-31g(d,p)", "gaussian")
@@ -517,7 +517,7 @@ def test_a_reaction_ts_copy_takes_the_level_of_its_own_range(tmp_path):
     _restart(tmp_path, TWO_RANGES, species=("ethanol", ("ethanol_TS0", 3)))
     _, original = _submit_record(tmp_path, _full_record())
     _, copy_ = _submit_record(tmp_path, {**_full_record(), "label": "ethanol_TS0"})
-    assert _levels(original)["sp"][0] == "ccsd(t)-f12"
+    assert _levels(original)["sp"][0] == "ccsd(t)-f12b"
     assert _levels(copy_)["sp"][0] == "wb97xd"
 
 
@@ -528,7 +528,7 @@ def test_a_job_type_the_range_does_not_name_runs_at_the_run_level(tmp_path):
     assert _levels(payload) == {
         "opt": ("wb97xd", "def2-tzvp", "gaussian"),
         "freq": ("wb97xd", "def2-tzvp", "gaussian"),
-        "sp": ("ccsd(t)-f12", "cc-pvtz-f12", "molpro"),
+        "sp": ("ccsd(t)-f12b", "cc-pvtz-f12", "molpro"),
     }
     assert not [c for c in _codes(outcome) if "adaptive" in c]
 
@@ -628,10 +628,10 @@ def test_reaction_route_attributes_each_participant_by_its_own_atoms(tmp_path):
     outcome, payload = _reaction_payload(tmp_path, doc)
     for species in payload["species"]:
         sp = next(c for c in species["calculations"] if c["type"] == "sp")
-        assert sp["level_of_theory"]["method"] == "ccsd(t)-f12"
+        assert sp["level_of_theory"]["method"] == "ccsd(t)-f12b"
     # The TS record is 2 heavy atoms + H (C, H, H -> 1 heavy atom here).
     ts_sp = next(c for c in payload["transition_state"]["calculations"] if c["type"] == "sp")
-    assert ts_sp["level_of_theory"]["method"] == "ccsd(t)-f12"
+    assert ts_sp["level_of_theory"]["method"] == "ccsd(t)-f12b"
     assert not [c for c in _codes(outcome) if "adaptive" in c]
 
 

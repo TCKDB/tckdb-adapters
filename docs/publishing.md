@@ -6,8 +6,8 @@ workflow is `.github/workflows/publish-python.yml`.
 | Distribution | Directory | Import name | Depends on |
 |---|---|---|---|
 | `tckdb-adapters-core` | `tckdb_core/` | `tckdb_core` | `tckdb-client`, `tckdb-schemas` |
-| `tckdb-arc` | `adapters/tckdb_arc/` | `tckdb_arc` | `tckdb-adapters-core`, `tckdb-client`, `tckdb-schemas` |
-| `tckdb-chemkin` | `adapters/tckdb_chemkin/` | `tckdb_chemkin` | `tckdb-client`, RDKit |
+| `tckdb-arc` | `adapters/tckdb_arc/` | `tckdb_arc` | `tckdb-adapters-core`, `tckdb-client`, `tckdb-schemas[chem]` (RDKit) |
+| `tckdb-chemkin` | `adapters/tckdb_chemkin/` | `tckdb_chemkin` | `tckdb-client`, `tckdb-schemas`, RDKit |
 | `tckdb-qcschema` | `adapters/tckdb_qcschema/` | `tckdb_qcschema` | `tckdb-client`, `tckdb-schemas`, `qcelemental` |
 
 The list is `PACKAGES` in `tools/python_release.py`.

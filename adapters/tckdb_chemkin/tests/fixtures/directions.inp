@@ -1,0 +1,53 @@
+! Hand-authored CHEMKIN mechanism (license-clean fixture) for the direction and reversibility tests.
+! Exercises: the three arrows, a direct line beside a (+M) line of the same reaction, REV/,
+! DUPLICATE, PLOG and Chebyshev on a one-way and an "=" line, and a simple third body.
+ELEMENTS
+H O C AR
+END
+
+SPECIES
+H  H2  O  O2  OH  H2O  CH3  CH4  AR
+END
+
+REACTIONS    CAL/MOLE   MOLES
+! D1 -- "=" is reversible
+H + O2 = O + OH                          2.000E+14   0.000   16800.0
+! D2 -- "<=>" is reversible
+O + H2 <=> H + OH                        5.000E+04   2.670    6290.0
+! D3 -- "=>" is one-way
+OH + OH => O + H2O                       1.500E+09   1.140     100.0
+! D4 -- one reaction as a direct line and as a fall-off line: two records
+CH3 + H <=> CH4                          1.000E+14   0.000       0.0
+CH3 + H (+M) <=> CH4 (+M)                1.270E+16  -0.630     383.0
+    LOW  /  2.477E+33   -4.760   2440.0 /
+    TROE /  0.7830   74.00   2941.0   6964.0 /
+    H2/2.0/  H2O/6.0/  AR/0.70/
+! D5 -- one-way DUPLICATE pair
+CH4 + OH => CH3 + H2O                    1.000E+13   0.000     500.0
+    DUP
+CH4 + OH => CH3 + H2O                    3.000E+12   0.000     700.0
+    DUP
+! D6 -- reversible DUPLICATE pair
+OH + H2 = H + H2O                        2.000E+08   1.510    3430.0
+    DUP
+OH + H2 = H + H2O                        1.000E+08   1.600    3700.0
+    DUP
+! D7 -- one-way PLOG
+H + CH4 => CH3 + H2                      6.600E+08   1.620   10840.0
+    PLOG /  0.1    6.000E+08   1.600   10800.0 /
+    PLOG /  1.0    6.600E+08   1.620   10840.0 /
+! D8 -- "=" Chebyshev
+H2 + O2 = OH + OH                        1.000E+00   0.000       0.0
+    TCHEB /  300.0   2500.0 /
+    PCHEB /  0.01    100.0 /
+    CHEB  /  3   3 /
+    CHEB  /  1.0E+01   2.0E-01   3.0E-02 /
+    CHEB  /  4.0E-01   5.0E-02   6.0E-03 /
+    CHEB  /  7.0E-02   8.0E-03   9.0E-04 /
+! D9 -- simple third body, "=" arrow
+O + O + M = O2 + M                       1.200E+17  -1.000       0.0
+    H2/2.4/  H2O/15.4/  AR/0.83/
+! D10 -- explicit reverse rate on a "<=>" line
+H + OH + M <=> H2O + M                   2.200E+22  -2.000       0.0
+    REV /  1.000E+14   0.000   1000.0 /
+END

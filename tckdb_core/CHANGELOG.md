@@ -3,6 +3,42 @@
 Releases are listed newest first. Each `tckdb-arc` release names the core version it needs in its
 own changelog.
 
+## 0.5.24
+
+Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires
+`tckdb-client>=0.242,<0.243` and `tckdb-schemas>=0.198,<0.199` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.198.
+
+New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
+functions in `level_rules` and `rules`:
+
+- `reaction_family`: `classify_reaction_family(name)` sorts a name as TCKDB does, as a `ReactionFamilyStatus`
+  whose `kind` is `ReactionFamilyKind.ABSENT`, `LISTED` (with the listed spelling in `canonical`), `NEAR_MATCH`
+  (not listed and `suggest_reaction_families` returns names, the criterion of `reaction_family_near_match`;
+  the names are in `suggestions`) or `NOT_LISTED`. `reaction_family_fields(family, source_note)` returns the
+  `reaction_family`, `reaction_family_source_note` and `reaction_family_not_listed` fields of a reaction block:
+  a listed name (any spelling or alias TCKDB reads as listed) as its listed name; a `NOT_LISTED` name with the flag and
+  its note (raises `ValueError` without a note); nothing for a near match, because the flag would skip the check
+  that exists to catch a misspelling and without it TCKDB refuses the name. The flag is never set for a listed
+  name or a near match. `is_listed_reaction_family` and `suggested_reaction_families` expose the same list.
+- `thermo_target`: `thermodynamic_target(kind, conformer_key=..., conformer_group_ref=..., declared_by=...)`
+  builds the `thermodynamic_target` block every thermo record must state (TCKDB 0.187.0) and refuses a block
+  `tckdb-schemas`' own rule refuses.
+- `testing.contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line` takes `extras` (default none), the extras the
+  `tckdb-schemas` dependency names: the ARC adapter's is `tckdb-schemas[chem]`. Core itself needs no RDKit.
+- `level_rules.levels_agree` (an existing function): a method that names a Molpro energy line more closely
+  (`mrci+q`, `mrci-f12+q`, `ccsd(t)-f12a`, `ccsd(t)-f12b`; new `METHOD_REFINEMENTS`) agrees with the method it
+  refines (`mrci`, `mrci-f12`, `ccsd(t)-f12`) when it is the first argument; it does not agree the other way
+  round, and any other difference is still one. A pair that agreed before agrees now; a pair that disagreed can
+  now agree only in that one direction.
+- `rules.kinetics_energy_level_assessment` (an existing function) compares each stated level with the declared
+  one as `levels_agree(declared, stated)`, so a job level that names a refined method (`ccsd(t)-f12b`) is
+  declared for a producer that stated the plain `ccsd(t)-f12`. The stated level is the second argument.
+  `KineticsLevelAssessment` has a new field, `refinement_differing_calculations`: when no level is declared
+  because a link's method refines the method of the level it is held against, or is refined by it (`mrci+q` beside
+  `mrci`), the link is reported there and no longer in `qualifier_differing_calculations` (which keeps the links that
+  differ in a typed qualifier alone). A link refined by the reference was reported in neither field before.
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores

@@ -19,6 +19,22 @@ def _is_output_schema_1_0(output_doc: Mapping[str, Any]) -> bool:
     return output_doc.get("schema_version") == "1.0"
 
 
+def _output_schema_at_least(output_doc: Mapping[str, Any], minimum: tuple[int, int]) -> bool:
+    """Whether the document's ``schema_version`` is ``minimum`` or later within major version 1.
+
+    A missing or malformed version is not, and neither is a later major version: the keys read from a
+    document are those of the 1.x contract, and the sweep refuses another major version anyway.
+    """
+    version = output_doc.get("schema_version") if isinstance(output_doc, Mapping) else None
+    if not isinstance(version, str):
+        return False
+    try:
+        major, minor = (int(part) for part in version.split(".")[:2])
+    except ValueError:
+        return False
+    return major == 1 and (major, minor) >= minimum
+
+
 def _is_output_schema_1_3_or_later(output_doc: Mapping[str, Any]) -> bool:
     """Whether the document is ARC output schema 1.3 or later (keyed on the version alone).
 
@@ -31,14 +47,17 @@ def _is_output_schema_1_3_or_later(output_doc: Mapping[str, Any]) -> bool:
     the ``rmg_database`` identity. A document of an earlier version never states
     these, so they are read from 1.3 documents only.
     """
-    version = output_doc.get("schema_version") if isinstance(output_doc, Mapping) else None
-    if not isinstance(version, str):
-        return False
-    try:
-        major, minor = (int(part) for part in version.split(".")[:2])
-    except ValueError:
-        return False
-    return (major, minor) >= (1, 3)
+    return _output_schema_at_least(output_doc, (1, 3))
+
+
+def _is_output_schema_1_4_or_later(output_doc: Mapping[str, Any]) -> bool:
+    """Whether the document is ARC output schema 1.4 or later (keyed on the version alone).
+
+    1.4 adds, per species, ``is_cyclic`` and ``internal_rotors`` (what ARC's rotor search found);
+    a document of an earlier version never states them, so ``internal_rotors`` is read from 1.4
+    documents only (``is_cyclic`` is not read).
+    """
+    return _output_schema_at_least(output_doc, (1, 4))
 
 
 def _index_species(output_doc: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:

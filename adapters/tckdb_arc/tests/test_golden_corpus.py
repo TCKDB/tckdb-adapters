@@ -28,11 +28,13 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
 import yaml
 
 from _contract import contract_validate
 from tckdb_arc.adapter import TCKDBAdapter, _build_nasa_block
 from tckdb_arc.config import TCKDBConfig
+from tckdb_arc.thermo_target import STRUCTURE_NOTE
 
 # Real published wire-contract models (test-only dependency).
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
@@ -51,7 +53,6 @@ from test_adapter import (
     _reaction_record,
 )
 from test_ts_upload import TransitionStateUploadRequest, _compose
-
 
 # Keys that identify ARC-internal state and MUST NOT cross the wire.
 FORBIDDEN_KEYS = frozenset({
@@ -195,6 +196,9 @@ class TestGoldenCorpus(unittest.TestCase):
             thermo = thermo_by_label.get(sp["label"])
             if thermo is not None:
                 sp["thermo"] = thermo
+                sp["is_cyclic"] = False
+                sp["internal_rotors"] = {
+                    "searched": True, "identified": 0, "succeeded": 0, "failed": 0, "not_run": 0}
 
         adapter = self._adapter("computed_reaction")
         with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
@@ -294,6 +298,60 @@ class TestGoldenCorpus(unittest.TestCase):
 
         # Canonical snapshots make any wire-shape change an explicit review.
         #
+        # Every thermo block states ``thermodynamic_target`` (this fixture's H2 has no ring and no
+        # rotor, so ``equilibrium_ensemble``, decided by the structure, which the thermo ``note`` says in one
+        # sentence; both moved the two thermo-carrying hashes). The listed family ``H_Abstraction`` of computed_reaction
+        # and transition_state carries no source note (a source note says where an unlisted name came
+        # from), and the transition state's reaction carries no ``reversible``.
+        self.assertEqual(
+            {
+                "computed_species": "cff2528b19a2d1c35ed135d48c2db8c28c0ede543ec1b1df6dba6ccbaa52a758",
+                "computed_reaction": "fdff85776cd67b8cbf4c2aeba9f759d82db5298c3abd0098b2cbff8246c15aef",
+                "transition_state": "bc82d56c48c3638cf961a7768325badd365580eeb53a40d390167f5e6b74d7c8",
+            },
+            {
+                "computed_species": self._canonical_sha256(species),
+                "computed_reaction": self._canonical_sha256(reaction),
+                "transition_state": self._canonical_sha256(transition_state),
+            },
+        )
+
+        def with_target_removed_and_reversible_restored(payload, *, thermo_blocks, reaction_reversible):
+            restored = copy.deepcopy(payload)
+            found = []
+
+            def collect(obj):
+                if isinstance(obj, dict):
+                    thermo = obj.get("thermo")
+                    if isinstance(thermo, dict):
+                        found.append(thermo)
+                    for value in obj.values():
+                        collect(value)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        collect(item)
+
+            collect(restored)
+            self.assertEqual(len(found), thermo_blocks)
+            for thermo in found:
+                self.assertEqual(thermo.pop("thermodynamic_target"), {"kind": "equilibrium_ensemble"})
+                self.assertEqual(thermo.pop("note"), STRUCTURE_NOTE)
+            reaction = restored.get("reaction", restored)
+            if "reaction_family" in reaction:
+                self.assertNotIn("reaction_family_source_note", reaction)
+                reaction["reaction_family_source_note"] = "ARC-reported family"
+            if reaction_reversible:
+                self.assertNotIn("reversible", reaction)
+                reaction["reversible"] = True
+            return restored
+
+        species = with_target_removed_and_reversible_restored(
+            species, thermo_blocks=1, reaction_reversible=False)
+        reaction = with_target_removed_and_reversible_restored(
+            reaction, thermo_blocks=1, reaction_reversible=False)
+        transition_state = with_target_removed_and_reversible_restored(
+            transition_state, thermo_blocks=0, reaction_reversible=True)
+
         # All three changed for adapter 0.15.25 for one reason: a calculation no longer
         # carries ``quality: "raw"``. Putting the key back on every calculation
         # reproduces the previous snapshots checked next.

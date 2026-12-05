@@ -901,3 +901,54 @@ def test_a_wrapped_comment_in_the_thermo_file_is_reported_as_a_warning_in_a_dry_
     assert rc == 0
     (line,) = [ln for ln in out.splitlines() if ln.startswith("  WARN:") and "continuation" in ln]
     assert "skipped (line 4)" in line
+
+
+# --- thermo cards that are not sent are listed in the run report ---------------------------------------------
+
+_PHASE_HE_CARD = (
+    "He                      He  1               {phase}   200.000  6000.000 1000.00      1\n"
+    " 2.50000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00 0.00000000E+00    2\n"
+    "-7.45375000E+02 9.28724000E-01 2.50000000E+00 0.00000000E+00 0.00000000E+00    3\n"
+    " 0.00000000E+00 0.00000000E+00-7.45375000E+02 9.28724000E-01                   4\n"
+)
+
+
+def _thermo_run(tmp_path, capsys, phase, extra=()):
+    mech = tmp_path / "chem.inp"
+    mech.write_text(
+        "SPECIES\nHe\nEND\nTHERMO ALL\n   300.000  1000.000  5000.000\n" + _PHASE_HE_CARD.format(phase=phase)
+        + "END\nREACTIONS  CAL/MOLE  MOLES\nEND\n"
+    )
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text("name,smiles,charge,multiplicity\nHe,[He],0,1\n")
+    rc = cli.main([str(mech), "--species-map", str(csv_path), *extra])
+    return rc, capsys.readouterr().out
+
+
+def test_a_liquid_card_is_listed_in_the_text_summary_and_warned(tmp_path, capsys):
+    rc, out = _thermo_run(tmp_path, capsys, "L")
+    assert rc == 0
+    assert "Payloads: {'thermo': 0, 'transport': 0, 'kinetics': 0}" in out
+    assert "Thermo cards not sent (1; phase is not gas):\n  'He' (phase 'L')\n" in out
+    assert "  WARN: [thermo_not_sent_not_gas_phase] Thermo of species 'He' not sent:" in out
+
+
+def test_a_liquid_card_is_listed_in_the_json_summary(tmp_path, capsys):
+    rc, out = _thermo_run(tmp_path, capsys, "L", extra=("--json",))
+    assert rc == 0
+    summary = json.loads(out)
+    assert summary["thermo_withheld"] == [{"species": "He", "phase": "L"}]
+    assert summary["counts"]["thermo"] == 0
+
+
+def test_a_blank_phase_card_is_sent_and_warned_once_in_the_summary(tmp_path, capsys):
+    rc, out = _thermo_run(tmp_path, capsys, " ", extra=("--json",))
+    assert rc == 0
+    summary = json.loads(out)
+    assert summary["thermo_withheld"] == []
+    assert summary["counts"]["thermo"] == 1
+    assert summary["warnings"] == [
+        "[thermo_blank_phase_read_as_gas] 1 thermo card ('He') has a blank phase column and was read as gas "
+        "phase, sent with phase gas and the equilibrium_ensemble thermodynamic target declared by the CHEMKIN "
+        "format."
+    ]

@@ -107,10 +107,11 @@ class TestComposeTransitionStateRequest(unittest.TestCase):
         self.assertEqual(r_smiles, {"[CH]=O", "C"})
         p_smiles = {p["species_entry"]["smiles"] for p in reaction["products"]}
         self.assertEqual(p_smiles, {"C=O", "[CH3]"})
-        # reversible is required by the schema; ARC defaults it to True.
-        self.assertIs(reaction["reversible"], True)
+        # TCKDB refuses a reaction-level reversible, and H_Abstraction is a listed family name.
+        self.assertNotIn("reversible", reaction)
         self.assertEqual(reaction["reaction_family"], "H_Abstraction")
-        self.assertEqual(reaction["reaction_family_source_note"], "ARC-reported family")
+        self.assertNotIn("reaction_family_source_note", reaction)
+        self.assertNotIn("reaction_family_not_listed", reaction)
 
     def test_geometry_and_charge_multiplicity(self):
         _, ts, _, payload = _compose()

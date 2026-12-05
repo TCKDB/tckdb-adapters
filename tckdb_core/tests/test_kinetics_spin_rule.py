@@ -165,3 +165,61 @@ def test_the_returned_level_is_a_copy():
     declared = _assess(levels).level
     declared["basis"] = "x"
     assert levels["r0_sp"]["basis"] == "def2tzvp"
+
+
+# ---------------------------------------------------------------------------
+# links that differ only by the refinement of the method
+# ---------------------------------------------------------------------------
+
+MRCI = {"method": "mrci", "basis": "cc-pvtz", "spin_treatment": "unrestricted"}
+MRCI_Q = {**MRCI, "method": "mrci+q"}
+STATED_MRCI = [{"method": "mrci", "basis": "cc-pvtz"}] * 5
+
+
+def _mrci_links(**override):
+    levels = {"r0_sp": MRCI_Q, "r1_sp": MRCI_Q, "p0_sp": MRCI_Q, "p1_sp": MRCI_Q, "ts_sp": MRCI_Q, "ts_freq": B3}
+    levels.update(override)
+    return levels
+
+
+def test_a_link_whose_method_is_refined_in_the_others_is_reported_as_a_refinement_difference():
+    """``mrci`` beside ``mrci+q`` are two levels on the server; the reason is the method, not a qualifier."""
+    assessment = _assess(_mrci_links(r1_sp=MRCI), stated=STATED_MRCI, mult={k: 2 for k in MULT})
+    assert assessment.level is None
+    assert assessment.refinement_differing_calculations == ("r1_sp",)
+    assert assessment.qualifier_differing_calculations == ()
+
+
+def test_a_link_that_refines_the_method_of_the_level_held_against_is_reported_the_same_way():
+    """The first link is the plain one here, so the others are the refinements."""
+    levels = _mrci_links(r0_sp=MRCI)
+    assessment = _assess(levels, stated=STATED_MRCI, mult={k: 2 for k in MULT})
+    assert assessment.level is None
+    assert assessment.refinement_differing_calculations == ("r1_sp", "p0_sp", "p1_sp", "ts_sp")
+    assert assessment.qualifier_differing_calculations == ()
+
+
+def test_a_refined_method_with_a_one_sided_qualifier_is_a_refinement_difference():
+    assessment = _assess(
+        _mrci_links(r1_sp={**MRCI, "pno_truncation": "tight"}), stated=STATED_MRCI, mult={k: 2 for k in MULT})
+    assert assessment.refinement_differing_calculations == ("r1_sp",)
+    assert assessment.qualifier_differing_calculations == ()
+
+
+def test_the_same_method_with_a_one_sided_qualifier_is_still_a_qualifier_difference():
+    assessment = _assess(
+        _mrci_links(r1_sp={**MRCI_Q, "pno_truncation": "tight"}), stated=STATED_MRCI, mult={k: 2 for k in MULT})
+    assert assessment.qualifier_differing_calculations == ("r1_sp",)
+    assert assessment.refinement_differing_calculations == ()
+
+
+def test_links_that_are_all_one_refined_method_declare_it():
+    assessment = _assess(_mrci_links(), stated=STATED_MRCI, mult={k: 2 for k in MULT})
+    assert assessment.level == MRCI_Q
+    assert assessment.refinement_differing_calculations == ()
+
+
+def test_an_unrelated_method_is_no_refinement_difference():
+    other = {**MRCI, "method": "ccsd(t)"}
+    assessment = _assess(_mrci_links(r1_sp=other), stated=STATED_MRCI, mult={k: 2 for k in MULT})
+    assert assessment == rules.KineticsLevelAssessment(None)

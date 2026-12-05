@@ -22,24 +22,26 @@ This page records only how ARC's output is fitted to it.
 
 ### Exceptions to rules 1 and 3
 
-Three values are sent although the output being read does not state them. Each was a
+Four values are sent although the output being read does not state them. Each was a
 deliberate decision, and each is described in full in its own section.
 
 | Value | When | How it is marked |
 |---|---|---|
 | `enthalpy_reference_kind: formation_298k` | Output before 1.2, which records no atom-correction switch, when the heuristic checks under "Thermo" pass. | Not marked in the payload or the sidecar. A stripped enthalpy is reported; a kept one is not. |
-| `reversible: true` on a standalone transition state | The reaction states no `reversible` (output before 1.3, or a null). | Not marked. The route requires the field. |
 | The opt level on an IRC calculation | The output states no IRC level. | `irc_level_assumed_opt_level` in the sidecar; nothing in the payload. |
+| The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it, or only a pre-1.3 torsion label | When the `source` is `structure`, or (output before 1.3) the target is decided by a torsion `treatment` label ARC wrote on every successful rotor and that is read as Arkane's use (only when a freq Hessian was found): TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure` and another when a pre-1.3 label is read as use (`rotor_facts_note` says so in the sidecar). |
+| The method of a Molpro single point: `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` | Every Molpro `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy, which `output.yml` does not say: the adapter knows it from ARC's source); an `mrci` / `mrci-f12` one whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm keeps the recorded method and is reported as `molpro_method_not_confirmed`. |
 
 ## What is read
 
 | File | Use |
 |---|---|
-| `output/output.yml` | The source of every record. Schema versions 1.0 to 1.3 are read; keys added in a later version are read only from documents of that version. |
+| `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. |
 | `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. |
 | `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. |
 | `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |
-| Calculation logs and input decks | Uploaded as artifacts when artifact upload is on. Parsed only as a fallback when no evidence file exists and ARC is importable. |
+| `calcs/statmech/kinetics/output.py` (the project's Arkane kinetics output) | Only for a kinetics record's `reversible`: whether Arkane reports a reverse rate for the reaction (see "Kinetics"). `output.yml` does not name the file, so it is looked for under the project directory. |
+| Calculation logs and input decks | Uploaded as artifacts when artifact upload is on. Parsed only as a fallback when no evidence file exists and ARC is importable. The energy lines of the `sp_log` of a Molpro `mrci` / `mrci-f12` single point are read to decide its method (see "Levels of theory"). |
 | The deck text in `output.yml` 1.3 | `ess_input_options` (per job), `irc_log_input_options`, `conformer_input_options` and `conformer_energy_input_options` are read for the typed level qualifiers (see "Levels of theory"). The log echo of a job (`*_route`, `*_blocks`, `irc_log_routes`, `irc_log_blocks`) is read only to check that a qualifier the deck states is not contradicted. |
 
 The adapter does not read keys that ARC's `output.yml` writer never writes. A key added to
@@ -154,6 +156,39 @@ contract defines the climbing-image flag for NEB.
   (`cabs_basis`), `dispersion`, `solvent` and `solvation_method` (`solvent_model`), with
   `spin_treatment` from the job's `scf_reference`. The program belongs to the calculation's
   `software_release` and is not part of the level.
+- A Molpro single point is declared at the method ARC's parser took its energy for, because TCKDB checks the
+  energy against the line the declared method names. `mrci` or `mrci-f12` is decided from the single-point energy
+  `output.yml` records (`sp_energy_hartree`) and the log ARC exports for that job (`sp_log`), not from the deck:
+  ARC's parser takes the Davidson energy or the plain MRCI energy by which line it reaches first when it scans the
+  log from the end, which depends on the log's summary table, and a deck that requests `E_mrci_Davidson=energd`
+  does not say which one ARC took. A recorded energy equal (within 1e-6 hartree) to the log's
+  `Cluster corrected energies ... (Davidson, relaxed reference)` value and not to its plain value (`!MRCI STATE`
+  or `MRCI/<basis> energy=`; `MRCI-F12/<basis> energy=` for `mrci-f12`) declares `mrci+q` or `mrci-f12+q`. An
+  energy equal to the plain value (or to both, as for a one-electron atom) keeps `mrci`. For `mrci-f12` the plain
+  value ARC records is the first column of the log's summary table, the MRCI-F12 energy without the singles
+  correction (-55.80867173 in TCKDB's NH2 log), not the `MRCI-F12/<basis> energy=` line (-55.809235529505), so it
+  equals no line the adapter compares: a plain `mrci-f12` is always reported as `molpro_method_not_confirmed` and
+  no method is declared for it. With no log attached or
+  readable, no recorded energy, or an energy equal to neither value (a screened conformer's single point has no
+  log), the recorded method is kept and `molpro_method_not_confirmed` names the calculation and the reason.
+  `ccsd(t)-f12` becomes `ccsd(t)-f12b`
+  for every basis: ARC's `parse_e_elect` searches the log from the end and reaches the summary line
+  `CCSD(T)-F12/<basis> energy=` first, through its `vtz`/`vdz` branch or, for a larger basis, through its generic
+  `CCSD` / `energy=` fallback; it never reaches the `CCSD(T)-F12b` total-energy line above it. Molpro fills the
+  summary line with the F12b energy. ARC's own test
+  (`parser_test.py`, methylamine) asserts that value, and it is the F12b one on TCKDB's Molpro fixtures. The
+  rename is the adapter's knowledge of that parser, which `output.yml` does not state, so it is one of the
+  "Exceptions to rules 1 and 3". Any other case, an sp that is not Molpro's, a
+  multireference method with a reference stage (`casscf_mrci`, left as recorded: TCKDB cannot check its energy),
+  keeps the method as ARC recorded it. The
+  renamed method is the sp calculation's and the thermo and kinetics energy level declared from it; ARC's own stated
+  level stays the plain method and agrees with it (`levels_agree`, first argument the job's level). Each rename is
+  reported as `molpro_method_declared_as_taken` on every output version, a kept screened-conformer single point
+  included, and a kept method the log could not confirm as `molpro_method_not_confirmed`.
+  TCKDB keys `mrci+q` to the Davidson level `mrci+davidson` and `mrci-f12+q` to `mrci-f12+davidson`, as it does
+  `mrci(q)`, `mrci+q(davidson)` and the `mrcisd` forms (tckdb-schemas 0.195), so the declared method is one level with
+  every other spelling of the Davidson-corrected method, stored as the first depositor wrote it. Plain `mrci` and
+  `mrci-f12` are other levels.
 - No level carries `keywords`; TCKDB removed that field. The typed qualifiers that replaced
   it (`pno_truncation`, `ri_approximation`, `relativistic_hamiltonian`, `core_treatment`) are
   stated on a calculation's level, and only there, when the input-deck text ARC recorded for
@@ -238,7 +273,10 @@ contract defines the climbing-image flag for NEB.
   Hartree-Fock link ignores the correlation-only qualifiers `pno_truncation` and
   `core_treatment` (a one-electron HF atom whose deck has no `normalpno`, beside DLPNO
   participants whose decks do, is accepted as `one_electron_hf_substitution`). Links that differ
-  in another qualifier declare nothing and say so (`kinetics_energy_level_qualifiers_differ`).
+  in another qualifier declare nothing and say so (`kinetics_energy_level_qualifiers_differ`). Links that differ
+  only in the refinement of a Molpro method (`mrci+q` beside `mrci`: one single point's log shows the Davidson
+  energy and another's the plain one) also declare nothing, and say so with
+  `kinetics_energy_level_refinement_differs`, whichever of the two the reference level is.
   The adapter reports nothing about a qualifier stated on a calculation and not on a requested
   (stated) level.
 
@@ -250,6 +288,89 @@ Computed-species thermo and statmech name Arkane (`arkane_version`, `arkane_git_
 as their `software_release`. The block is assembled by the adapter and never through
 `tckdb_client.builders`, whose defaults would declare an enthalpy reference on ARC's
 behalf.
+
+### Thermodynamic target
+
+TCKDB requires every thermo block to state `thermodynamic_target`: `equilibrium_ensemble`
+(the values describe the thermally equilibrated ensemble of the species' conformers) or
+`single_conformer` naming a conformer of the same upload. ARC states none. The adapter does not
+keep a rule of its own: it calls TCKDB's function, `tckdb_schemas.chemistry.thermo_target_from_structure`
+(`tckdb-schemas` 0.198, behind the `chem` extra, so `tckdb-arc` needs RDKit), the one TCKDB's server and its own ARC
+builder run. A single-conformer target names the conformer the species upload is built from
+(`<key>_conf0` in a reaction bundle).
+
+TCKDB's order, which the adapter does not reimplement:
+
+| Order | What decides | Target | TCKDB's `branch` |
+|---|---|---|---|
+| 1 | The statistical mechanics used a rotor (`rotors_used` above 0), delocalised or not | `equilibrium_ensemble` | `rotor scan used by the statmech` |
+| 2 | None used, and `rotor_scans - delocalised_scans` is above 0 | `single_conformer` | `rotors, none used by the statmech` |
+| 3 | The species' structure: a rotor counted over its resonance forms | `single_conformer` | `rotors, none used by the statmech` (source `structure`) |
+| 3 | The structure: a ring and no rotor | `single_conformer` | `ring and no rotor` |
+| 3 | The structure: no rotor and no ring | `equilibrium_ensemble` | `no rotor and no ring` |
+
+Rows 1 and 2 have `source` `producer_facts`, row 3 `structure`.
+
+What ARC passes:
+
+- The species' `smiles` as `output.yml` records it. A species with no SMILES, or one RDKit does not
+  parse, is refused with `thermo_target_not_decidable`.
+- The rotors the statistical mechanics used (`rotors_used`), from a document of any schema version:
+  - From 1.3 on it is the largest of: the `statmech.torsions` entries whose `treatment` is in TCKDB's
+    `ROTOR_TREATMENTS` (`hindered_rotor`, `free_rotor`, `hindered_rotor_dos`; a `treatment` that is not a string
+    is none); `statmech.arkane_rotors_applied`; and 1 when `statmech.arkane_treatment` is `rrho_1d`, `rrho_nd`
+    or `rrho_1d_nd`. A torsion's `treatment` is null when Arkane used a multi-dimensional rotor, kept a
+    different number of rotors than ARC lists, or its output was not parsed, so the two Arkane keys state the
+    use then. Use is stated as none by `arkane_rotors_applied` 0, `arkane_treatment` `rrho`, or every listed
+    torsion having a treatment outside `ROTOR_TREATMENTS`, and it is 0 when no rotor succeeded and none is
+    listed (`succeeded` 0 with `failed` N counts as none used because ARC hands Arkane no failed rotor).
+    **When rotors were scanned and nothing states whether Arkane used them** (every treatment null or absent,
+    `arkane_rotors_applied` and `arkane_treatment` null or absent, or `statmech` missing), 0 is not passed as a
+    fact: no facts are passed and the structure decides (`rotor_facts_note` says why).
+  - **Before 1.3** the Arkane keys do not exist and `treatment` is a label ARC puts on every rotor whose scan
+    succeeded, not only those Arkane applied. It is read as use all the same, the way TCKDB's own script
+    reads it, but only when a freq Hessian was found: without one the statmech block sends no
+    `treatment_kind` (Arkane ignores every rotor without a force-constant matrix), the label is not read, and
+    `rotor_facts_note` says so. The reading is an interpretation: when it decides the target the sidecar's
+    `rotor_facts_note` says the label was read as Arkane's use, and the thermo `note` gets one sentence
+    ("thermodynamic_target read the pre-1.3 torsion treatment label as Arkane having used the rotor, which ARC
+    wrote on every successful rotor, not only those Arkane applied.").
+- `RotorFacts(rotors_used, rotor_scans, delocalised_scans)`, only from a document of schema 1.4 or
+  later whose `internal_rotors.searched` is true, with `rotors_used` as above:
+  - `rotor_scans` is `internal_rotors.succeeded + failed`, the scans that ran (`not_run` rotors were never
+    scanned; the three counts sum to `identified`, the species' `rotors_dict` entries). When they are all
+    null ARC ran no scans (the rotors counted were found on the 2D graph), so 0 scans and 0 delocalised scans
+    are passed and the structure decides.
+  - `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark (1.4) is
+    true, counted over `statmech.torsions` (the succeeded scans) and `statmech.rejected_torsions` (the failed
+    scans). A mark is true when the pivot bond is a multiple bond in at least one RMG resonance structure
+    (allyl 1 of 1, benzyl 1 of 1, ethane 0 of 1, 1,3-butadiene 0 of 1). When the two lists do not hold a
+    boolean mark for each succeeded and failed scan (an ion, or a document written before ARC stated the
+    marks) the count cannot be made and no scan count is passed. `internal_rotors.delocalised`, which also
+    counts `not_run` rotors, is checked (an integer, not above `identified`) and not used for the count.
+- Otherwise (a document older than 1.4, `searched` false, a delocalised count that cannot be made, or
+  nothing stating use) no scan count is passed. The one fact still kept is a used rotor: when the statements
+  above give `n` used rotors, `RotorFacts(n, n, 0)` is passed (each used rotor is a scanned rotor), because
+  the function decides on `rotors_used` alone and the structure cannot see a used rotor. With no used rotor
+  stated, `None` is passed and the structure decides.
+
+The remaining refusals are facts that contradict each other: a `delocalised` that is negative, not an
+integer or above `identified`; `succeeded`, `failed` and `not_run` partly null (ARC nulls them together);
+`succeeded + failed + not_run` that is not `identified`; more used rotors than scans that ran; a rotor
+treatment beside `arkane_rotors_applied` 0 or `arkane_treatment` `rrho`; or `arkane_rotors_applied` above 0
+beside `rrho`. A computed-reaction bundle fails when any participant with thermo is refused. A species
+without a thermo block needs no target, and no RDKit.
+
+This is TCKDB's own published rule applied to the species' SMILES and ARC's rotor counts, not a rule of this
+repository. Where ARC's facts do not decide, the structure decides, which is the function's documented
+fallback and a value the source does not state. It is listed under "Exceptions to rules 1 and 3" and
+reported as `thermo_target_declared`, whose context carries the kind, TCKDB's branch, the `source`
+(`producer_facts` or `structure`) and every fact passed (`rotor_facts`) or why none was (`rotor_facts_note`).
+When the `source` is `structure`, the thermo `note` also carries one sentence saying so ("thermodynamic_target
+was decided by TCKDB's thermo_target_from_structure from the species' SMILES, because the rotor facts
+output.yml states, if any, do not decide it."), appended to any note there, so the deposit shows the target
+is an interpretation. Importing `tckdb_arc` loads no RDKit: `tckdb_schemas.chemistry` is imported when a
+species with a thermo block is decided.
 
 ### Reference pressure
 
@@ -371,7 +492,22 @@ and any kinetics built on it are withheld
 - `tunneling` becomes `tunneling_model` as the contract's lowercase token (`eckart`;
   unknown methods `other`).
 - The `note` carries Arkane's comment, ARC's `ts_validation` text and the kinetics run's
-  atom-correction switch. `reversible` is sent as stated.
+  atom-correction switch.
+- No reaction-level `reversible` is sent: TCKDB refuses it on a reaction (computed-reaction bundle
+  and standalone transition state), and `direction` is `forward`. The kinetics record's own
+  `reversible` is sent as `true` only when Arkane's kinetics
+  `output.py` holds a reverse rate for the reaction, and is otherwise omitted:
+
+  | Case | Kinetics `reversible` | Sidecar |
+  |---|---|---|
+  | The fit is stamped and `output.py` has a `k_rev (TST+T)` Arrhenius fit for the reaction's label | `true` | `kinetics_reversible_read_from_arkane_output`, naming the file, the field and the fit |
+  | The fit has no Arkane `tunneling` stamp (the file is not read: it may be left from an earlier run) | omitted | `kinetics_reversible_not_stated`, reason `fit_not_from_arkane_run` |
+  | `output.py` is not found, or has no reverse fit for the label (a supplied rate) | omitted | `kinetics_reversible_not_stated`, reason `arkane_output_not_found` or `no_reverse_rate_for_reaction` |
+  | The reaction states `reversible: false` and `output.py` has a reverse fit | omitted | `kinetics_reversible_not_stated`, reason `reaction_states_one_way` |
+
+  A reaction is not sent as reversible on the strength of ARC's general treatment of
+  reactions. The reverse rate Arkane reports (a table of `Kc`, `k_rev (TST)` and
+  `k_rev (TST+T)`, and an Arrhenius fit of each as a comment line) is not uploaded.
 - Source calculations link the reactants', products' and transition state's energies, the
   TS freq and the IRC.
 
@@ -383,7 +519,7 @@ a string, which `output.yml` documents as stamped by ARC's Arkane kinetics run:
 
 | Field | Sent | Basis |
 |---|---|---|
-| `direction` | `forward` | ARC writes the kinetics run on the reaction as reactants to products and has no reverse fit. |
+| `direction` | `forward` | ARC writes the kinetics run on the reaction as reactants to products; the `kinetics` record of `output.yml` is that forward fit. |
 | `determination` | whole reaction, complete, with a key built from the project, the TS label and a digest of the fit, the levels and the energies in `output.yml` | The `tunneling` stamp. Two different fits of the same energies get different keys. |
 | `applicability` | rate coefficient, elementary coefficient, high-pressure limit, `claim_origin: depositor_interpretation` | ARC's kinetics job is its high-pressure-limit rate calculation. |
 | `phase` | `gas`, only when no level states solvation | Arkane's statistical mechanics is gas phase. Every level is read: the built calculations', the header levels, the levels inside `adaptive_levels` and each participant's own `levels` entry. A level states solvation when it sets `solvent`, `solvation_method` or `solvation_scheme_level`, or when its free-form `args` contain `scrf`, `cpcm`, `smd`, `pcm`, `cosmo`, `solvent` or `solvation` in any letter case. |
@@ -394,6 +530,33 @@ sidecar carries `kinetics_declarations_interpreted`. A fit without the stamp dec
 nothing. The reaction order, the rate-progress convention and every `protocol` field are
 not sent, because ARC states none of them.
 
+### Reaction family
+
+`reactions[].family` becomes `reaction_family` on the reaction block of a computed-reaction bundle and of a
+standalone transition state. The name is checked against the list `tckdb-schemas` ships (the list TCKDB
+validates with; `tckdb_core.reaction_family`):
+
+- A listed name is sent as the listed name (`find_canonical_reaction_family`), with no source note and no
+  `reaction_family_not_listed`. TCKDB reads a name as listed when it matches a listed name or one of its
+  aliases once case, spaces, hyphens and underscores are ignored, so `h abstraction` goes as `H_Abstraction`
+  and the alias `Surface_Proton_Reduction_Beta` as `Surface_Proton_Electron_Reduction_Beta`.
+- A name that is not listed but for which TCKDB's suggestion function
+  (`tckdb_schemas.reaction_family.suggest_reaction_families`) returns names is a near match, the criterion
+  TCKDB's `reaction_family_near_match` refusal uses. The adapter sends no `reaction_family`, no
+  `reaction_family_source_note` and no `reaction_family_not_listed` for it, uploads the rest of the
+  reaction, and the sidecar reports `reaction_family_near_match_omitted` with the reaction, the name as
+  `output.yml` states it and the suggestions. `reaction_family_not_listed: true` is a person's deliberate way
+  out for a genuinely new family and skips the near-match check, so it is not set for a name that may be a
+  misspelling; the name is not rewritten to a suggestion either. The decision is
+  `tckdb_core.reaction_family.classify_reaction_family`.
+- A name that is not listed and near no listed name is sent as stated with `reaction_family_not_listed: true`
+  and a `reaction_family_source_note` saying it is the name `output.yml` states (`reactions[].family`, with
+  `family_source` when stated). The sidecar reports `reaction_family_not_listed`.
+- A blank or absent family sends none of the three fields.
+
+The flag is never set for a listed name or a near match. Every family in the repository's fixtures
+(`H_Abstraction`, `intra_H_migration`, `R_Recombination`) is listed.
+
 ## Transition states
 
 - The TS record becomes the transition state of a reaction bundle, or a standalone upload
@@ -403,9 +566,7 @@ not sent, because ARC states none of them.
   normal-mode displacement check validated (`reaction_coordinate_mode_index`). When none is
   stated, TCKDB's 50 cm-1 noise floor picks the one mode above it. Two or more above it
   refuse the record.
-- `reversible` on a standalone TS is the value the reaction states in output 1.3. When
-  the reaction states none (earlier output, or a null), `true` is sent, because the route
-  requires the field. This is one of the exceptions listed at the top.
+- The reaction of a standalone TS states no `reversible`; TCKDB refuses it there.
 - An `irc_result` is sent only when every contributing log's direction is stated.
   Otherwise the result is withheld (`irc_direction_not_stated`) and the `irc` calculation
   is still sent.
@@ -442,6 +603,12 @@ are sent. How depends on the upload mode:
 | `computed_species`, `computed_reaction` | Encoded in base64 inside the bundle, under each calculation's `artifacts`. No separate request is made, and the standalone artifact call is suppressed in these modes. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
 | `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. |
+
+An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
+Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one
+and the backend accepts that log (GSM logs are not sent). A calculation whose log path the output does not state,
+or whose file is not on disk, goes without; TCKDB's evidence label `calculations_with_outputs` needs an
+`output_log` on the calculation cited for each energy and frequency role, so such a record stays reference tier.
 
 A file larger than `max_size_mb` is skipped in every mode. In `conformer` mode a response
 that carries no `calculation_ref` leaves that calculation's artifacts unposted
