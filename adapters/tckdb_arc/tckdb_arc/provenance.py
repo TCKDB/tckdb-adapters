@@ -54,7 +54,8 @@ def _is_output_schema_1_4_or_later(output_doc: Mapping[str, Any]) -> bool:
     """Whether the document is ARC output schema 1.4 or later (keyed on the version alone).
 
     1.4 adds, per species, ``is_cyclic`` and ``internal_rotors`` (what ARC's rotor search found);
-    a document of an earlier version never states them, so they are read from 1.4 documents only.
+    a document of an earlier version never states them, so ``internal_rotors`` is read from 1.4
+    documents only (``is_cyclic`` is not read).
     """
     return _output_schema_at_least(output_doc, (1, 4))
 

@@ -54,7 +54,9 @@ ARC or RMG conventions are not.
 - The ARC adapter has four documented exceptions to the two rules above: `formation_298k`
   for pre-1.2 output under the heuristic checks, the opt level on an IRC calculation
   (`irc_level_assumed_opt_level`), the `thermodynamic_target` where ARC states no rotor counts that decide it
-  (TCKDB's own function decides from the SMILES; `thermo_target_declared` records its `source`), and the method of a Molpro single point (`ccsd(t)-f12b`,
+  (TCKDB's own function decides from the SMILES; `thermo_target_declared` records its `source`) or only a
+  pre-1.3 torsion `treatment` label, read as Arkane's use when a freq Hessian was found (marked in the sidecar's
+  `rotor_facts_note` and in the thermo `note`), and the method of a Molpro single point (`ccsd(t)-f12b`,
   `mrci+q`), which the adapter names from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the
   recorded single-point energy and the attached log (`mrci+q`) and reports as
   `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method with
@@ -248,14 +250,16 @@ version bump changes its request body (not its idempotency keys).
   `adapters/tckdb_arc/tckdb_arc/thermo_target.py` calls `tckdb_schemas.chemistry.thermo_target_from_structure`
   with the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`: the rotors
   used are the largest of the `statmech.torsions[].treatment` entries in `ROTOR_TREATMENTS`, `arkane_rotors_applied`
-  and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (output 1.3 on; before 1.3 only the torsion treatment label, read as use, marked in the sidecar and in the thermo `note`); the scans are
+  and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (output 1.3 on; before 1.3 only the torsion treatment label, read as use when a freq Hessian was found, marked
+  in the sidecar and in the thermo `note`); the scans are
   `internal_rotors.succeeded + failed`; the delocalised scans are the per-entry `delocalised` marks of
   `statmech.torsions` and `rejected_torsions` (output 1.4). When rotors were scanned and nothing states whether
   Arkane used them, no rotor use is passed (0 would be a fact the source does not state). Do not add a branch of
   the adapter's own: a change to the rule belongs in TCKDB. When the `source` is `structure` the thermo `note`
   says so. The adapter refuses (`thermo_target_not_decidable`) only a SMILES that is missing or unreadable and
-  counts that contradict each other. `tckdb-arc` depends on `tckdb-schemas[chem]` (RDKit); the core does not, and importing
-  the ARC package loads no RDKit (the function is imported when a species is decided).
+  counts or use statements that contradict each other (a rotor treatment beside `arkane_rotors_applied` 0 or
+  `rrho`, partly null scan counts). `tckdb-arc` depends on `tckdb-schemas[chem]` (RDKit); the core does not, and
+  importing the ARC package loads no RDKit (the function is imported when a species is decided).
 - **`reaction_family_not_listed` is set only for a name that is absent from the list `tckdb-schemas`
   ships and near no listed name**, with a source note saying where the name came from. It is never set
   unconditionally, because it skips TCKDB's near-match check. A name TCKDB reads as listed (any spelling or

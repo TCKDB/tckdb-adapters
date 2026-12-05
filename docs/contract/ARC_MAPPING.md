@@ -29,7 +29,7 @@ deliberate decision, and each is described in full in its own section.
 |---|---|---|
 | `enthalpy_reference_kind: formation_298k` | Output before 1.2, which records no atom-correction switch, when the heuristic checks under "Thermo" pass. | Not marked in the payload or the sidecar. A stripped enthalpy is reported; a kept one is not. |
 | The opt level on an IRC calculation | The output states no IRC level. | `irc_level_assumed_opt_level` in the sidecar; nothing in the payload. |
-| The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it, or only a pre-1.3 torsion label | When the `source` is `structure`, or (output before 1.3) the target is decided by a torsion `treatment` label ARC wrote on every successful rotor and that is read as Arkane's use: TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure` and another when a pre-1.3 label is read as use (`rotor_facts_note` says so in the sidecar). |
+| The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it, or only a pre-1.3 torsion label | When the `source` is `structure`, or (output before 1.3) the target is decided by a torsion `treatment` label ARC wrote on every successful rotor and that is read as Arkane's use (only when a freq Hessian was found): TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure` and another when a pre-1.3 label is read as use (`rotor_facts_note` says so in the sidecar). |
 | The method of a Molpro single point: `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` | Every Molpro `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy, which `output.yml` does not say: the adapter knows it from ARC's source); an `mrci` / `mrci-f12` one whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm keeps the recorded method and is reported as `molpro_method_not_confirmed`. |
 
 ## What is read
@@ -315,24 +315,28 @@ What ARC passes:
 
 - The species' `smiles` as `output.yml` records it. A species with no SMILES, or one RDKit does not
   parse, is refused with `thermo_target_not_decidable`.
+- The rotors the statistical mechanics used (`rotors_used`), from a document of any schema version:
+  - From 1.3 on it is the largest of: the `statmech.torsions` entries whose `treatment` is in TCKDB's
+    `ROTOR_TREATMENTS` (`hindered_rotor`, `free_rotor`, `hindered_rotor_dos`; a `treatment` that is not a string
+    is none); `statmech.arkane_rotors_applied`; and 1 when `statmech.arkane_treatment` is `rrho_1d`, `rrho_nd`
+    or `rrho_1d_nd`. A torsion's `treatment` is null when Arkane used a multi-dimensional rotor, kept a
+    different number of rotors than ARC lists, or its output was not parsed, so the two Arkane keys state the
+    use then. Use is stated as none by `arkane_rotors_applied` 0, `arkane_treatment` `rrho`, or every listed
+    torsion having a treatment outside `ROTOR_TREATMENTS`, and it is 0 when no rotor succeeded and none is
+    listed (`succeeded` 0 with `failed` N counts as none used because ARC hands Arkane no failed rotor).
+    **When rotors were scanned and nothing states whether Arkane used them** (every treatment null or absent,
+    `arkane_rotors_applied` and `arkane_treatment` null or absent, or `statmech` missing), 0 is not passed as a
+    fact: no facts are passed and the structure decides (`rotor_facts_note` says why).
+  - **Before 1.3** the Arkane keys do not exist and `treatment` is a label ARC puts on every rotor whose scan
+    succeeded, not only those Arkane applied. It is read as use all the same, the way TCKDB's own script
+    reads it, but only when a freq Hessian was found: without one the statmech block sends no
+    `treatment_kind` (Arkane ignores every rotor without a force-constant matrix), the label is not read, and
+    `rotor_facts_note` says so. The reading is an interpretation: when it decides the target the sidecar's
+    `rotor_facts_note` says the label was read as Arkane's use, and the thermo `note` gets one sentence
+    ("thermodynamic_target read the pre-1.3 torsion treatment label as Arkane having used the rotor, which ARC
+    wrote on every successful rotor, not only those Arkane applied.").
 - `RotorFacts(rotors_used, rotor_scans, delocalised_scans)`, only from a document of schema 1.4 or
-  later whose `internal_rotors.searched` is true:
-  - `rotors_used` is what the statistical mechanics used, read from 1.3 on, the largest of: the
-    `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS` (`hindered_rotor`,
-    `free_rotor`, `hindered_rotor_dos`); `statmech.arkane_rotors_applied`; and 1 when
-    `statmech.arkane_treatment` is `rrho_1d`, `rrho_nd` or `rrho_1d_nd`. A torsion's `treatment` is null when
-    Arkane used a multi-dimensional rotor, kept a different number of rotors than ARC lists, or its output
-    was not parsed, so the two Arkane keys state the use then. **Before 1.3** the Arkane keys do not exist
-    and `treatment` is a label ARC puts on every rotor whose scan succeeded, not only those Arkane applied;
-    it is read as use all the same, the way TCKDB's own script reads it. That is an interpretation: the
-    sidecar's `rotor_facts_note` says the label was read as Arkane's use, and the thermo `note` gets one
-    closing sentence ("thermodynamic_target read the pre-1.3 torsion treatment label as Arkane having used
-    the rotor, which ARC wrote on every successful rotor, not only those Arkane applied."). Use is
-    stated as none by `arkane_rotors_applied` 0, `arkane_treatment` `rrho`, or every listed torsion having a
-    treatment outside `ROTOR_TREATMENTS`, and it is 0 when no rotor was scanned. **When rotors were scanned
-    and nothing states whether Arkane used them** (every treatment null or absent, `arkane_rotors_applied`
-    and `arkane_treatment` null or absent, or `statmech` missing), 0 is not passed as a fact: no facts are
-    passed and the structure decides (`rotor_facts_note` says why).
+  later whose `internal_rotors.searched` is true, with `rotors_used` as above:
   - `rotor_scans` is `internal_rotors.succeeded + failed`, the scans that ran (`not_run` rotors were never
     scanned; the three counts sum to `identified`, the species' `rotors_dict` entries). When they are all
     null ARC ran no scans (the rotors counted were found on the 2D graph), so 0 scans and 0 delocalised scans

@@ -142,11 +142,11 @@ class ArcWarning(CodedEnum):
     # --- thermo: target ------------------------------------------------------------------
     THERMO_TARGET_DECLARED = (
         "thermo_target_declared",
-        "A thermo record's thermodynamic_target is TCKDB's own rule (thermo_target_from_structure) applied to the species' SMILES and the rotor facts output.yml states; the sidecar entry names the kind, TCKDB's branch, the source (producer_facts or structure) and the facts passed, or why none were. When the source is structure the thermo note says so.",
+        "A thermo record's thermodynamic_target is TCKDB's own rule (thermo_target_from_structure) applied to the species' SMILES and the rotor facts output.yml states; the sidecar entry names the kind, TCKDB's branch, the source (producer_facts or structure) and the facts passed, or why none were. When the source is structure the thermo note says so. For output before 1.3 a torsion treatment label is read as Arkane's use only when a freq Hessian was found, and when it decides the target the sidecar and the thermo note say it was read as an interpretation.",
     )
     THERMO_TARGET_NOT_DECIDABLE = (
         "thermo_target_not_decidable",
-        "The adapter cannot ask TCKDB's rule for a species' thermodynamic_target (the SMILES is missing or RDKit cannot read it, or the rotor counts output.yml states contradict each other), so the species is not uploaded.",
+        "The adapter cannot ask TCKDB's rule for a species' thermodynamic_target (the SMILES is missing or RDKit cannot read it, or the rotor counts or Arkane use statements output.yml makes contradict each other: a rotor treatment beside arkane_rotors_applied 0 or an rrho arkane_treatment, partly null scan counts, more used rotors than scans that ran), so the species is not uploaded.",
     )
 
     # --- kinetics energy level ----------------------------------------------------------

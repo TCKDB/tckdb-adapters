@@ -420,6 +420,7 @@ from tckdb_arc.molpro_method import (  # noqa: F401
 from tckdb_arc.thermo_target import (  # noqa: F401
     _count,
     _ROTOR_ARKANE_TREATMENTS,
+    PRE_1_3_NOT_READ_NOTE,
     PRE_1_3_NOTE,
     PRE_1_3_SENTENCE,
     STRUCTURE_NOTE,
@@ -1079,12 +1080,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
             # Only a species with a thermo record needs a target (and RDKit to decide it).
-            thermodynamic_target=(
-                decide_thermo_target(
-                    species_record, conformer_key=conformer_key,
-                    schema_1_3=_is_output_schema_1_3_or_later(output_doc),
-                    schema_1_4=_is_output_schema_1_4_or_later(output_doc))
-                if isinstance(species_record.get("thermo"), Mapping) else None),
+            thermodynamic_target=self._decide_thermo_target(
+                output_doc, species_record, conformer_key=conformer_key),
         )
         # This route has no bundle-level analysis_software_release (the
         # reaction bundle does, and its thermo/statmech inherit it), so the
@@ -2089,6 +2086,20 @@ class TCKDBAdapter(TCKDBUploaderBase):
             label=species_record.get("label"),
         )
 
+    def _decide_thermo_target(
+        self, output_doc: Mapping[str, Any], species_record: Mapping[str, Any], *, conformer_key: str,
+    ) -> ThermoTargetDecision | None:
+        """The species' target decision, or ``None`` when it has no thermo record (no RDKit is needed)."""
+        if not isinstance(species_record.get("thermo"), Mapping):
+            return None
+        schema_1_3 = _is_output_schema_1_3_or_later(output_doc)
+        return decide_thermo_target(
+            species_record, conformer_key=conformer_key, schema_1_3=schema_1_3,
+            schema_1_4=_is_output_schema_1_4_or_later(output_doc),
+            # read only before 1.3, where a torsion label counts only if the statmech block keeps it
+            freq_hessian_available=schema_1_3 or self._freq_hessian_available(
+                output_doc=output_doc, species_record=species_record))
+
     def _freq_hessian_available(
         self,
         *,
@@ -2922,12 +2933,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
             legacy_cp_data=_is_output_schema_1_0(output_doc),
             electron_count=_participant_electron_count(species_record),
             # Only a species with a thermo record needs a target (and RDKit to decide it).
-            thermodynamic_target=(
-                decide_thermo_target(
-                    species_record, conformer_key=conf_key,
-                    schema_1_3=_is_output_schema_1_3_or_later(output_doc),
-                    schema_1_4=_is_output_schema_1_4_or_later(output_doc))
-                if isinstance(species_record.get("thermo"), Mapping) else None),
+            thermodynamic_target=self._decide_thermo_target(
+                output_doc, species_record, conformer_key=conf_key),
         )
         if thermo_block is not None:
             species_block["thermo"] = thermo_block

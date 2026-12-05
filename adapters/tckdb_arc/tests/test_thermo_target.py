@@ -39,9 +39,10 @@ RIGID = "no rotor and no ring"
 RING = "ring and no rotor"
 
 
-def decide(record, *, schema="1.4"):
+def decide(record, *, schema="1.4", hessian=True):
     """The decision for a record of a document of ``schema`` (``"1.0"``, ``"1.3"`` or ``"1.4"``)."""
-    return _decide(record, conformer_key=KEY, schema_1_3=schema in ("1.3", "1.4"), schema_1_4=schema == "1.4")
+    return _decide(record, conformer_key=KEY, schema_1_3=schema in ("1.3", "1.4"), schema_1_4=schema == "1.4",
+                   freq_hessian_available=hessian)
 
 
 def real(name):
@@ -105,7 +106,8 @@ def test_the_adapter_target_equals_a_direct_call_of_tckdbs_function(name, target
 
 def test_a_single_conformer_names_the_conformer_the_upload_is_built_from():
     record, schema = real("sec_propyl_scans_failed")
-    assert _decide(record, conformer_key="r3_conf0", schema_1_3=True, schema_1_4=True).target == {
+    assert _decide(record, conformer_key="r3_conf0", schema_1_3=True, schema_1_4=True,
+                   freq_hessian_available=True).target == {
         "kind": "single_conformer", "conformer_key": "r3_conf0"}
 
 
@@ -140,7 +142,7 @@ def test_a_1_0_documents_torsion_labels_are_read_as_used_and_the_reading_is_reco
     assert decision.facts["statmech.arkane_rotors_applied"] is None
     assert decision.facts["rotor_facts_note"] == (
         "output.yml is older than 1.4 and states no internal_rotors; "
-        "the used rotors output.yml states are passed alone, as scans of their own; " + PRE_1_3_NOTE)
+        + PRE_1_3_NOTE + "; those rotors are passed alone, as scans of their own")
 
 
 def test_a_1_0_document_matches_a_direct_call_of_tckdbs_function():
@@ -158,6 +160,54 @@ def test_the_pre_1_3_reading_is_marked_in_the_thermo_note_and_a_1_3_reading_is_n
     block = {}
     attach_thermo_target(block, decide(real("butane_used")[0], schema="1.3"), warnings=[], warning_field="thermo")
     assert "note" not in block
+
+
+PRE_1_3_NOT_READ_NOTE = (
+    "the pre-1.3 torsion treatment label was not read: no freq Hessian was found, so the statmech block sends "
+    "no treatment kind (Arkane ignores every rotor without a force-constant matrix)")
+
+
+def test_a_pre_1_3_label_is_not_read_when_no_freq_hessian_was_found():
+    # the statmech block withholds every treatment_kind without a Hessian; the target must not count it either
+    record, _ = real("butane_1_0")
+    decision = decide(record, schema="1.0", hessian=False)
+    assert decision.facts["rotors_used"] == 0
+    assert decision.facts["rotor_facts"] is None
+    assert decision.facts["statmech.torsions.treatment"] is None
+    assert decision.facts["rotor_facts_note"] == (
+        "output.yml is older than 1.4 and states no internal_rotors; " + PRE_1_3_NOT_READ_NOTE)
+    assert decision.target == SINGLE
+    assert (decision.branch, decision.source) == (UNUSED, "structure")
+    assert decision.pre_1_3_label_read is False
+
+
+def test_a_1_3_document_does_not_need_a_hessian_to_read_its_treatments():
+    record, _ = real("butane_used")
+    decision = decide(record, schema="1.3", hessian=False)
+    assert decision.target == ENSEMBLE and decision.source == "producer_facts"
+    assert PRE_1_3_NOT_READ_NOTE not in decision.facts["rotor_facts_note"]
+
+
+def test_a_pre_1_3_species_route_reads_the_label_only_with_a_freq_hessian(tmp_path):
+    for found, kind, note_sentence in ((True, "equilibrium_ensemble", PRE_1_3_SENTENCE), (False, "single_conformer", STRUCTURE_SENTENCE)):
+        record = _record("butane_1_0")
+        with mock.patch("tckdb_arc.adapter.TCKDBAdapter._freq_hessian_available", return_value=found), \
+                mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+            doc = _fake_output_doc()
+            doc["schema_version"] = "1.0"
+            outcome = _adapter(tmp_path / str(found)).submit_computed_species_from_output(
+                output_doc=doc, species_record=record)
+        payload = json.loads(outcome.payload_path.read_text())
+        assert payload["thermo"]["thermodynamic_target"]["kind"] == kind
+        assert payload["thermo"]["note"] == note_sentence
+
+
+@pytest.mark.parametrize("treatment", [["hindered_rotor"], {"a": 1}, 3.5, True])
+def test_a_treatment_that_is_not_a_string_is_not_a_rotor_treatment(treatment):
+    decision = decide(_built("CCCC", _counts(1, 0, succeeded=1), [treatment]))
+    assert decision.facts["rotors_used"] is None
+    assert decision.facts["statmech.torsions.treatment"] == [None]
+    assert decision.facts["rotor_facts"] is None
 
 
 def test_a_pre_1_3_torsion_outside_the_treatment_set_is_not_a_used_rotor():
@@ -198,7 +248,7 @@ def test_the_same_treatments_in_a_1_2_document_are_read_the_same_way():
     assert decision.facts["statmech.torsions.treatment"] == ["hindered_rotor"] * 3
     assert decision.facts["statmech.arkane_rotors_applied"] is None  # the Arkane keys are read from 1.3 on only
     assert decision.facts["statmech.arkane_treatment"] is None
-    assert decision.facts["rotor_facts_note"].endswith(PRE_1_3_NOTE)
+    assert PRE_1_3_NOTE in decision.facts["rotor_facts_note"]
 
 
 NOT_COUNTABLE = (
@@ -507,8 +557,10 @@ def _record(name="allyl", **changes):
     """The adapter test species given the real record's SMILES and rotor facts."""
     real_record, _ = real(name)
     record = _full_record()
-    record.update(label="ethanol", smiles=real_record["smiles"], is_cyclic=real_record["is_cyclic"],
-                  internal_rotors=real_record["internal_rotors"], statmech=real_record["statmech"])
+    record.update(label="ethanol", smiles=real_record["smiles"], statmech=real_record["statmech"])
+    record.pop("internal_rotors", None)
+    if "internal_rotors" in real_record:  # a schema 1.0 record states none
+        record["internal_rotors"] = real_record["internal_rotors"]
     record.update(changes)
     return record
 

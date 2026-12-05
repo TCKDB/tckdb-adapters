@@ -19,7 +19,7 @@ import pytest
 import yaml
 
 from tckdb_arc import adapter as adapter_module
-from tckdb_arc.thermo_target import PRE_1_3_SENTENCE
+from tckdb_arc.thermo_target import PRE_1_3_SENTENCE, STRUCTURE_NOTE
 from tckdb_arc.adapter import (
     _build_kinetics_block,
     _build_slim_torsions,
@@ -869,21 +869,31 @@ def test_the_dipole_moment_and_polarizability_have_no_home_on_these_routes(tmp_p
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("hessian", [True, False], ids=["hessian_found", "no_hessian"])
 @pytest.mark.parametrize("route", ["computed_species", "conformer", "computed_reaction"])
-def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route):
+def test_the_thermo_block_is_identical_under_1_2_and_1_3(tmp_path, route, hessian):
     newer = build(tmp_path, route, _doc("1.3"), "sBuOH")
-    older = build(tmp_path, route, _doc("1.2"), "sBuOH")
-    # sBuOH's rotors were used, so TCKDB's rule gives the ensemble from the producer's facts under both: 1.3
-    # states the treatments, and a 1.2 document's label is read as use. The only difference is the one
-    # closing sentence of the 1.2 note that says the label was read.
-    without_reading = lambda thermo: thermo and {  # noqa: E731
-        k: v for k, v in thermo.items() if not (k == "note" and v == PRE_1_3_SENTENCE)}
-    assert without_reading(newer.thermo) == without_reading(older.thermo)
+    with mock.patch.object(adapter_module.TCKDBAdapter, "_freq_hessian_available", return_value=hessian):
+        older = build(tmp_path, route, _doc("1.2"), "sBuOH")
+    # sBuOH's rotors were used. 1.3 states the treatments, so TCKDB's rule gives the ensemble from the
+    # producer's facts. A 1.2 document's label is read as use only when a freq Hessian was found (without one
+    # the statmech block sends no treatment kind and Arkane ignored every rotor), so then the target is the
+    # same ensemble plus the sentence that says the label was read; without one the structure decides
+    # (one conformer) and the note says so. Nothing else differs.
+    marks = (PRE_1_3_SENTENCE, STRUCTURE_NOTE)
+    without_marks = lambda thermo: thermo and {  # noqa: E731
+        k: v for k, v in thermo.items()
+        if not (k == "note" and v in marks) and not (k == "thermodynamic_target" and not hessian)}
+    assert without_marks(newer.thermo) == without_marks(older.thermo)
     if route != "conformer":  # the conformer route carries no target
-        assert newer.thermo["thermodynamic_target"] == older.thermo["thermodynamic_target"] == {
-            "kind": "equilibrium_ensemble"}
-        assert older.thermo["note"] == PRE_1_3_SENTENCE
+        assert newer.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}
         assert "note" not in newer.thermo
+        if hessian:
+            assert older.thermo["thermodynamic_target"] == {"kind": "equilibrium_ensemble"}
+            assert older.thermo["note"] == PRE_1_3_SENTENCE
+        else:
+            assert older.thermo["thermodynamic_target"]["kind"] == "single_conformer"
+            assert older.thermo["note"] == STRUCTURE_NOTE
     assert [w["code"] for w in newer.warnings if w["code"].startswith(("enthalpy", "thermo"))] == \
         [w["code"] for w in older.warnings if w["code"].startswith(("enthalpy", "thermo"))]
 

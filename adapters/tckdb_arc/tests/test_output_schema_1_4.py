@@ -52,6 +52,7 @@ def test_schema_1_4_is_a_supported_version():
 
 
 def _decide(record, **kwargs):
+    kwargs.setdefault("freq_hessian_available", True)
     return decide_thermo_target(record, conformer_key="c0", **kwargs)
 
 
@@ -136,7 +137,7 @@ def test_a_1_3_label_on_the_same_document_reads_the_treatments_and_not_the_rotor
     doc = _thermo_doc("1.3")
     decision = decide_thermo_target(
         _species(doc, "nBuOH"), conformer_key="c0", schema_1_3=_is_output_schema_1_3_or_later(doc),
-        schema_1_4=_is_output_schema_1_4_or_later(doc))
+        schema_1_4=_is_output_schema_1_4_or_later(doc), freq_hessian_available=True)
     assert isinstance(decision, ThermoTargetDecision)
     assert decision.target == {"kind": "single_conformer", "conformer_key": "c0"}
     assert (decision.branch, decision.source) == ("rotors, none used by the statmech", "structure")

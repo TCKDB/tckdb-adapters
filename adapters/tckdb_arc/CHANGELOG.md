@@ -68,11 +68,13 @@ Payload changes:
   the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`:
   `rotors_used` is the largest of the `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS`,
   `statmech.arkane_rotors_applied`, and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (read from 1.3
-  on; a document before 1.3 states no Arkane keys, and its torsion `treatment` is a label ARC puts on every rotor whose
-  scan succeeded, not only those Arkane applied, which is read as use all the same (the owner's decision, and how
-  TCKDB's own script reads it), recorded in the sidecar's `rotor_facts_note` and by one closing sentence of the thermo
-  `note`, so the payload hash of such a thermo block changes; a 1.3 or later torsion's `treatment` is null when Arkane used a multi-dimensional rotor, so the two Arkane keys
-  state that use); `rotor_scans` is the scans that ran, `internal_rotors.succeeded + failed` (a `not_run` rotor was
+  on; a 1.3 or later torsion's `treatment` is null when Arkane used a multi-dimensional rotor, so the two Arkane keys
+  state that use). A document before 1.3 states no Arkane keys, and its torsion `treatment` is a label ARC puts on
+  every rotor whose scan succeeded, not only those Arkane applied; it is read as use all the same, as TCKDB's own
+  script reads it, but only when a freq Hessian was found (without one the statmech block sends no treatment kind,
+  because Arkane ignores every rotor without a force-constant matrix, so the label is not read). The reading is
+  recorded in the sidecar's `rotor_facts_note` and by one sentence in the thermo `note`, so the payload hash of such a
+  thermo block changes. `rotor_scans` is the scans that ran, `internal_rotors.succeeded + failed` (a `not_run` rotor was
   never scanned); `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark is
   true, read from `statmech.torsions` and `rejected_torsions` (output 1.4, ARC PR 1059: the rotors whose pivot bond
   is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical). The function's order
@@ -83,17 +85,17 @@ Payload changes:
   rotor is passed alone; when rotors were scanned and nothing states whether Arkane used them (no torsion
   treatment, `arkane_rotors_applied` or `arkane_treatment`) no rotor use is passed, because 0 would state a fact
   the source does not, and the structure decides. The only refusals (`thermo_target_not_decidable`) are a species
-  with no SMILES or one RDKit cannot read, and counts that contradict each other (a `delocalised` negative, not an
+  with no SMILES or one RDKit cannot read, and counts or use statements that contradict each other (a `delocalised` negative, not an
   integer or above `identified`; `succeeded`, `failed` and `not_run` partly null; their sum not `identified`; more
   used rotors than scans that ran; a rotor treatment beside `arkane_rotors_applied` 0 or `rrho`); a computed-reaction
   bundle fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
   (`producer_facts` or `structure`) and every fact passed, or why none was. When the source is `structure` the thermo
   `note` gets one sentence saying the target was decided by TCKDB's function from the SMILES (the thermo `note` of
   such a payload changes, so its hash does, as every thermo payload's already does for the target). This replaces the
-  adapter's own rule (rotor and ring facts read from `is_cyclic`, `internal_rotors`, `arkane_rotors_applied` and
-  `arkane_treatment`), and so changes thermo payloads: a species of a document older than 1.4, or whose rotors ARC
-  states no counts for, now gets a target from its structure where it was refused, and `hindered_rotor_dos` counts as
-  a used rotor. `tckdb-arc` now needs RDKit, through `tckdb-schemas[chem]`; importing the package still loads none, and
+  adapter's own rule, which read `is_cyclic` (no longer read), `internal_rotors`, `arkane_rotors_applied` and
+  `arkane_treatment` (all still read, as above), and so changes thermo payloads: a species of a document older than
+  1.4, or whose rotors ARC states no counts for, now gets a target from its pre-1.3 torsion label or its structure
+  where it was refused, and `hindered_rotor_dos` counts as a used rotor. `tckdb-arc` now needs RDKit, through `tckdb-schemas[chem]`; importing the package still loads none, and
   a species with no thermo block loads none either (the function is imported when a species with thermo is decided).
   New code `thermo_target_declared` (the branch, source and facts) and `thermo_target_not_decidable`. The mapping is in
   `docs/contract/ARC_MAPPING.md`, "Thermodynamic target".
@@ -126,7 +128,7 @@ Payload changes:
   `mrci-f12+davidson`, one level with every other spelling of the method; the payload is unchanged.
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
 - Output schema 1.4 is accepted by the sweep. A 1.4 document gets every reading a 1.3 one gets (the version
-  checks compare numerically), and `is_cyclic` and `internal_rotors` are read from 1.4 documents only.
+  checks compare numerically), and `internal_rotors` is read from 1.4 documents only (`is_cyclic` is not read).
 
 ## 0.15.25
 

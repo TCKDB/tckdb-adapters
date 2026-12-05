@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 import yaml
 
+from tckdb_arc.thermo_target import STRUCTURE_NOTE
 from tckdb_arc.adapter import (
     _build_applied_energy_corrections,
     _correction_records_from_record,
@@ -319,6 +320,17 @@ def test_thermo_note_states_what_arc_exported_when_flag_absent(tmp_path):
     # No 1.2 flag: state what ARC exported, do not assert Arkane applied it.
     assert "ARC exported a Petersson bond additivity correction total" in note
     assert "applied by Arkane" not in note
+
+
+def test_a_bac_note_and_the_target_sentence_share_the_thermo_note(tmp_path):
+    # the structure decides this species' target (no rotor facts), so both sentences are in the one note,
+    # each whole and joined by "; ": the target sentence first (the target is attached when the block is
+    # built), the BAC sentence appended after it
+    payload = _species_with_bac_omitted(tmp_path)
+    note = payload["thermo"]["note"]
+    assert note.startswith(STRUCTURE_NOTE + "; ARC exported a Petersson bond additivity correction total")
+    assert note.count("; ") == 1
+    assert "not deposited as an applied correction" in note
 
 
 @pytest.mark.parametrize("flag,expected", [(True, "applied by Arkane"), (False, None)])

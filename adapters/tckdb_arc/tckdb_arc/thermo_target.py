@@ -23,15 +23,18 @@ What is passed, and from which keys (from output 1.3 on for the Arkane keys, 1.4
     ``treatment`` is null when Arkane used a multi-dimensional rotor, kept a different number of rotors
     than ARC lists, or its output was not parsed, so the two Arkane keys state the use then. Use is
     stated as none by ``arkane_rotors_applied`` 0, ``arkane_treatment`` ``rrho`` or every listed torsion
-    having a treatment outside ``ROTOR_TREATMENTS``; with no rotor scanned (no ``succeeded`` and no listed
-    torsion) it is 0 as well. When rotors were scanned and nothing states whether Arkane used them, 0 is
+    having a treatment outside ``ROTOR_TREATMENTS``; with no ``succeeded`` scan and no listed torsion it
+    is 0 as well (``succeeded`` 0 with ``failed`` N counts as no rotor used because ARC hands Arkane no failed
+    rotor, not because nothing was scanned). When rotors were scanned and nothing states whether Arkane used them, 0 is
     not passed as a fact: no facts are passed and the structure decides. A rotor treatment beside
     ``arkane_rotors_applied`` 0 or ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0
     beside ``rrho``, is a contradiction and is refused. Before 1.3 the Arkane keys do not
     exist and a torsion's ``treatment`` is a label ARC puts on every rotor whose scan succeeded, not
     only those Arkane applied. It is read as use all the same (as TCKDB's own script reads it), which
-    is an interpretation: the sidecar's ``rotor_facts_note`` and one closing sentence of the thermo
-    ``note`` say so.
+    is an interpretation: the sidecar's ``rotor_facts_note`` and one sentence of the thermo ``note``
+    say so. It is read only when a freq Hessian was found: without one the statmech block sends no
+    treatment kind (Arkane ignores every rotor without a force-constant matrix), so the label is not
+    read and the usual path decides.
 ``rotor_scans``
     The scans that ran: ``internal_rotors.succeeded + failed`` (``not_run`` rotors were never scanned).
     ``succeeded``, ``failed`` and ``not_run`` are null together when ARC ran no scans (the rotors counted
@@ -112,6 +115,9 @@ _ROTOR_ARKANE_TREATMENTS = frozenset({"rrho_1d", "rrho_nd", "rrho_1d_nd"})
 PRE_1_3_NOTE = (
     "the pre-1.3 torsion treatment label was read as Arkane having used the rotor: ARC wrote that label on "
     "every successful rotor, not only those Arkane applied")
+PRE_1_3_NOT_READ_NOTE = (
+    "the pre-1.3 torsion treatment label was not read: no freq Hessian was found, so the statmech block sends "
+    "no treatment kind (Arkane ignores every rotor without a force-constant matrix)")
 PRE_1_3_SENTENCE = (
     "thermodynamic_target read the pre-1.3 torsion treatment label as Arkane having used the rotor, which ARC "
     "wrote on every successful rotor, not only those Arkane applied.")
@@ -123,13 +129,16 @@ STRUCTURE_NOTE = (
 
 def decide_thermo_target(
     species_record: Mapping[str, Any], *, conformer_key: str, schema_1_3: bool, schema_1_4: bool,
+    freq_hessian_available: bool,
 ) -> ThermoTargetDecision:
     """The ``thermodynamic_target`` for ``species_record``'s thermo record, or the refusal.
 
     ``conformer_key`` is the key, in the same upload, of the conformer the species upload is built
     from (the one the thermo's source calculations belong to); a ``single_conformer`` names it.
     ``schema_1_3`` and ``schema_1_4`` say whether the document is of that version or later, which
-    decides which keys are read.
+    decides which keys are read. ``freq_hessian_available`` matters only before 1.3: a torsion's
+    ``treatment`` label is read as use only when the statmech block keeps the treatment kinds, which it
+    does only when a freq Hessian was found (Arkane ignores every rotor without one).
     """
     # Imported here, not at the top: tckdb_schemas.chemistry loads RDKit, and importing this package
     # (the CLI's --help, a run that uploads no thermo) must not.
@@ -143,6 +152,13 @@ def decide_thermo_target(
     statmech = species_record.get("statmech")
     statmech = statmech if isinstance(statmech, Mapping) else {}
     torsions = statmech.get("torsions")
+    labels_dropped = not schema_1_3 and not freq_hessian_available
+    if labels_dropped:
+        # the statmech block sends no treatment kind without a Hessian, so the label states nothing
+        dropped_label = any(isinstance(t, Mapping) and isinstance(t.get("treatment"), str)
+                            and t["treatment"] in ROTOR_TREATMENTS
+                            for t in (torsions if isinstance(torsions, list) else []))
+        torsions = None
     listed = [t if isinstance(t, Mapping) else {} for t in torsions] if isinstance(torsions, list) else None
     treatments = None if listed is None else [t.get("treatment") for t in listed]
     applied = _count(statmech.get("arkane_rotors_applied")) if schema_1_3 else None
@@ -150,7 +166,7 @@ def decide_thermo_target(
     arkane = arkane if isinstance(arkane, str) else None
     raw = {key: rotors.get(key) for key in ("searched", "identified", "delocalised", "succeeded", "failed", "not_run")}
 
-    treated = sum(1 for t in treatments or [] if t in ROTOR_TREATMENTS)
+    treated = sum(1 for t in treatments or [] if isinstance(t, str) and t in ROTOR_TREATMENTS)
     says_used = [
         text for present, text in (
             (treated > 0, "a statmech.torsions entry has a hindered_rotor or free_rotor treatment"),
@@ -270,13 +286,16 @@ def decide_thermo_target(
             else:
                 passed = RotorFacts(
                     rotors_used=rotors_used, rotor_scans=scans_run, delocalised_scans=delocalised_scans)
-    if passed is None and used > 0:
-        passed = RotorFacts(rotors_used=used, rotor_scans=used, delocalised_scans=0)
-        why_none = (why_none + "; " if why_none else "") + (
-            "the used rotors output.yml states are passed alone, as scans of their own")
     pre_1_3 = not schema_1_3 and used > 0
     if pre_1_3:
         why_none = (why_none + "; " if why_none else "") + PRE_1_3_NOTE
+    if labels_dropped and dropped_label:
+        why_none = (why_none + "; " if why_none else "") + PRE_1_3_NOT_READ_NOTE
+    if passed is None and used > 0:
+        passed = RotorFacts(rotors_used=used, rotor_scans=used, delocalised_scans=0)
+        why_none = (why_none + "; " if why_none else "") + (
+            "those rotors are passed alone, as scans of their own" if pre_1_3 else
+            "the used rotors output.yml states are passed alone, as scans of their own")
     facts["rotor_facts"] = (
         None if passed is None else
         {"rotors_used": passed.rotors_used, "rotor_scans": passed.rotor_scans,
