@@ -296,8 +296,8 @@ TCKDB requires every thermo block to state `thermodynamic_target`: `equilibrium_
 `output.yml` states and never from the species' SMILES, formula or geometry. A single-conformer
 target names the conformer the species upload is built from (`<key>_conf0` in a reaction bundle).
 
-Facts read: `is_cyclic` and `internal_rotors` (`searched`, `identified`, `succeeded`) of the species
-record, from documents of schema 1.4 or later only, and `statmech.torsions[].treatment`,
+Facts read: `is_cyclic` and `internal_rotors` (`searched`, `identified`, `delocalised`, `succeeded`) of the
+species record, from documents of schema 1.4 or later only, and `statmech.torsions[].treatment`,
 `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (from 1.3 only: before 1.3 a torsion's
 `treatment` is a label ARC puts on every rotor whose scan succeeded, not the treatment Arkane applied, so an older
 document states no treatment). A rotor ARC lists is not a rotor the statistical
@@ -305,16 +305,32 @@ mechanics used: only a stated treatment of `hindered_rotor` or `free_rotor`, an
 `arkane_rotors_applied` above zero, or an `arkane_treatment` of `rrho_1d`, `rrho_nd` or
 `rrho_1d_nd` says so.
 
-| Facts | Target | Branch in the sidecar |
-|---|---|---|
-| The statistical mechanics used a rotor (any of the three signs above) | `equilibrium_ensemble` | `rotor_used` |
-| ARC identified rotors, and none was used (`arkane_rotors_applied` is 0 or `arkane_treatment` is `rrho`; an empty `statmech.torsions` list is not a statement) | `single_conformer` | `rotors_identified_none_used` |
-| ARC searched, identified none, `is_cyclic` is `false` | `equilibrium_ensemble` | `no_rotor_no_ring` |
-| ARC searched, identified none, `is_cyclic` is `true` | `single_conformer` | `ring_no_rotor` |
+`internal_rotors.delocalised` counts the identified rotors whose pivot bond is a multiple bond in at least one
+RMG resonance structure (allyl 1 of 1, benzyl 1 of 1, ethane 0 of 1, 1,3-butadiene 0 of 1). A single bond from a
+radical centre to a pi system is not a rotor of the species' thermodynamics, so the adapter takes
+`identified - delocalised` as the rotors left to choose a target by. The rule is applied in this order, which is
+TCKDB's own (`RotorFacts` and `thermo_target_from_structure`: rotors used, then non-delocalised scans, then the
+ring), on the facts ARC states:
+
+| Order | Facts | Target | Branch in the sidecar |
+|---|---|---|---|
+| 1 | The statistical mechanics used a rotor (any of the three signs above), delocalised or not | `equilibrium_ensemble` | `rotor_used` |
+| 2 | None used (`arkane_rotors_applied` is 0 or `arkane_treatment` is `rrho`; an empty `statmech.torsions` list is not a statement), and `identified - delocalised` is above 0 | `single_conformer` | `rotors_identified_none_used` |
+| 3 | No rotor left that is not delocalised (none identified, or all identified ones delocalised, with none used), `is_cyclic` is `false` | `equilibrium_ensemble` | `no_rotor_no_ring` |
+| 3 | The same, `is_cyclic` is `true` | `single_conformer` | `ring_no_rotor` |
+
+Delocalised rotors only leave row 2: they never turn a used rotor into a non-rotor, and the per-torsion
+`delocalised` flags are not read. A document whose `internal_rotors` has no `delocalised` key (output 1.4 from
+before ARC wrote it) is read with no rotor excluded, as before, and the declaration's reason says so. A null
+`delocalised` (an ion, or resonance structures that could not be generated) matters only beside identified
+rotors with none used, where the count of rotors that are not delocalised is unknown and the species is
+refused; it does not matter when a rotor was used or none was identified. When none is identified, the species
+of row 3 is chosen as before. Rows 2 and 3 need a stated "none used" when rotors were identified.
 
 Anything else refuses the species with `thermo_target_not_decidable`, a message that names the
 species and the missing or contradicting fact, and no payload is written. A computed-reaction bundle
-fails when any participant with thermo does. The refused cases: no `internal_rotors` (a document older than 1.4 states none, so it is decided
+fails when any participant with thermo does. The refused cases: `internal_rotors.delocalised` above `identified`, negative or not an integer;
+`delocalised` null beside identified rotors with none used; no `internal_rotors` (a document older than 1.4 states none, so it is decided
 only when a 1.3 document's `arkane_rotors_applied`, `arkane_treatment` or torsion `treatment` says a rotor was
 used, which gives `equilibrium_ensemble`; a document older than 1.3 is refused); `internal_rotors.searched` false or no `identified` count; no rotor identified and `is_cyclic`
 null; rotors identified and no field stating whether any was used (a listed torsion with a null

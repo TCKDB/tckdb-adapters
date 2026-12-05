@@ -6,18 +6,30 @@ species' conformers (``equilibrium_ensemble``), or one conformer (``single_confo
 what ARC states about the species' rotors and graph and never from the species' SMILES or geometry,
 and only from the facts of output 1.3 and 1.4:
 
-* ``statmech`` used a rotor (a ``statmech.torsions`` entry whose ``treatment`` is ``hindered_rotor``
-  or ``free_rotor``, ``statmech.arkane_rotors_applied`` above zero, or an ``arkane_treatment`` that
-  names a rotor treatment): ``equilibrium_ensemble``.
-* ARC identified rotors (``internal_rotors.identified`` above zero) and ``statmech`` used none
-  (``arkane_rotors_applied`` is 0 or ``arkane_treatment`` is ``rrho``): ``single_conformer`` naming
-  the conformer the species upload is built from.
-* ARC searched (``internal_rotors.searched``), identified none, and ``is_cyclic`` is ``false``:
+* ``statmech`` used a rotor (a ``statmech.torsions`` entry whose ``treatment`` is ``hindered_rotor`` or
+  ``free_rotor``, ``statmech.arkane_rotors_applied`` above zero, or an ``arkane_treatment`` that names a rotor
+  treatment): ``equilibrium_ensemble``. A used rotor counts whether or not it is delocalised.
+* otherwise ARC identified rotors that are not delocalised (``internal_rotors.identified`` minus
+  ``internal_rotors.delocalised`` above zero) and ``statmech`` used none (``arkane_rotors_applied`` is 0 or
+  ``arkane_treatment`` is ``rrho``): ``single_conformer`` naming the conformer the species upload is built from.
+* otherwise ARC searched (``internal_rotors.searched``) and no rotor is left that is not delocalised: a ring
+  (``is_cyclic`` true) is ``single_conformer`` naming that conformer, and no ring (``is_cyclic`` false) is
   ``equilibrium_ensemble``.
-* ARC searched, identified none, and ``is_cyclic`` is ``true``: ``single_conformer`` naming that
-  conformer.
 
-``is_cyclic`` and ``internal_rotors`` are read from documents of schema 1.4 or later only, and
+This is the order of TCKDB's own rule (``RotorFacts``, ``thermo_target_from_structure``: rotors used, then
+non-delocalised scans, then the ring), applied to the facts ARC states. A single bond from a radical centre to
+a pi system (the C-CH2 bond of the allyl radical) is not a rotor of the species' thermodynamics, and ARC counts
+such bonds in ``internal_rotors.delocalised``: the identified rotors whose pivot bond is a multiple bond in some
+resonance structure. Delocalised rotors only leave the second branch; they never turn a used rotor into a
+non-rotor. A document whose ``internal_rotors`` has no ``delocalised`` key (output 1.4 from before ARC wrote it)
+is read with no rotor excluded, and the declaration says so. A ``delocalised`` that is null beside identified
+rotors (an ion, or resonance structures that could not be generated) does not say how many rotors are not
+delocalised, so a species whose statistical mechanics used no rotor is refused; one that used a rotor does not
+need the count. A ``delocalised`` above ``identified``, negative, or not an integer is a contradiction and is
+refused.
+
+``is_cyclic`` and ``internal_rotors`` (``delocalised`` included) are read from documents of schema 1.4 or later
+only, and
 ``statmech.arkane_rotors_applied``, ``statmech.arkane_treatment`` and a torsion's ``treatment`` from
 1.3 or later. Before 1.3 a torsion's ``treatment`` is a label ARC puts on every rotor whose scan succeeded
 (``free_rotor`` or ``hindered_rotor`` from the rotor type), not the treatment Arkane applied; only from 1.3 does
@@ -103,11 +115,28 @@ def _stated_facts(
     treatments = None if listed is None or not schema_1_3 else [t.get("treatment") for t in listed]
     is_cyclic = species_record.get("is_cyclic") if schema_1_4 else None
     searched = rotors.get("searched")
+    stated = "delocalised" in rotors
+    raw_delocalised = rotors.get("delocalised")
+    identified = _stated_count(rotors.get("identified"))
+    delocalised = _stated_count(raw_delocalised)
+    if identified is None:
+        effective = None
+    elif not stated:
+        effective = identified
+    elif delocalised is not None and delocalised <= identified:
+        effective = identified - delocalised
+    elif delocalised is None and identified == 0:
+        effective = 0
+    else:
+        effective = None
     return {
         "is_cyclic": is_cyclic if isinstance(is_cyclic, bool) else None,
         "internal_rotors.searched": searched if isinstance(searched, bool) else None,
-        "internal_rotors.identified": _stated_count(rotors.get("identified")),
+        "internal_rotors.identified": identified,
         "internal_rotors.succeeded": _stated_count(rotors.get("succeeded")),
+        "internal_rotors.delocalised_stated": stated,
+        "internal_rotors.delocalised": delocalised,
+        "internal_rotors.not_delocalised": effective,
         "statmech.torsions": None if listed is None else len(listed),
         "statmech.torsions.treatment": (
             None if treatments is None else
@@ -141,6 +170,9 @@ def decide_thermo_target(
     treatments = facts["statmech.torsions.treatment"]
     identified = facts["internal_rotors.identified"]
     searched = facts["internal_rotors.searched"]
+    delocalised_stated = facts["internal_rotors.delocalised_stated"]
+    delocalised = facts["internal_rotors.delocalised"]
+    not_delocalised = facts["internal_rotors.not_delocalised"]
 
     used = [
         text for present, text in (
@@ -164,6 +196,14 @@ def decide_thermo_target(
         return refuse(
             "output.yml contradicts itself about whether the statistical mechanics used a rotor ("
             + "; ".join(used) + ", but " + "; ".join(none_used) + ")")
+    stated_rotors = species_record.get("internal_rotors") if schema_1_4 else None
+    raw = stated_rotors.get("delocalised") if isinstance(stated_rotors, Mapping) else None
+    if raw is not None and (delocalised is None or (identified is not None and delocalised > identified)):
+        return refuse(
+            "output.yml states an internal_rotors.delocalised that contradicts the rotor count "
+            f"(internal_rotors.delocalised is {raw!r}, "
+            f"internal_rotors.identified is {_stated_text(identified)}): it must be a non-negative "
+            "integer not above the identified count")
     if used and identified == 0:
         return refuse(
             "output.yml states that ARC identified no rotor (internal_rotors.identified is 0) and "
@@ -192,29 +232,43 @@ def decide_thermo_target(
             "count")
 
     if identified > 0:
-        if none_used:
+        if not none_used:
+            return refuse(
+                f"ARC identified {identified} rotor(s) but output.yml does not state whether the "
+                "statistical mechanics used any: statmech.arkane_rotors_applied is "
+                f"{_stated_text(applied)}, statmech.arkane_treatment is {_stated_text(arkane_treatment)} and "
+                "no statmech.torsions treatment is stated as hindered_rotor or free_rotor")
+        if not_delocalised is None:
+            return refuse(
+                f"ARC identified {identified} rotor(s) and output.yml states internal_rotors.delocalised "
+                "as null (an ion, or resonance structures that could not be generated), so it does not "
+                "say how many of them are not delocalised rotors")
+        if not delocalised_stated:
+            counted = (f"ARC identified {identified} rotor(s), output.yml states no "
+                       "internal_rotors.delocalised so no rotor is excluded, and ")
+        elif delocalised:
+            counted = (f"ARC identified {identified} rotor(s), {delocalised} of them delocalised "
+                       f"(internal_rotors.delocalised), leaving {not_delocalised}, and ")
+        else:
+            counted = f"ARC identified {identified} rotor(s), none delocalised, and "
+        if not_delocalised > 0:
             return declare(
-                SINGLE_CONFORMER, BRANCH_ROTORS_NOT_USED,
-                f"ARC identified {identified} rotor(s) and " + "; ".join(none_used),
-                conformer=True)
-        return refuse(
-            f"ARC identified {identified} rotor(s) but output.yml does not state whether the "
-            "statistical mechanics used any: statmech.arkane_rotors_applied is "
-            f"{_stated_text(applied)}, statmech.arkane_treatment is {_stated_text(arkane_treatment)} and "
-            "no statmech.torsions treatment is stated as hindered_rotor or free_rotor")
+                SINGLE_CONFORMER, BRANCH_ROTORS_NOT_USED, counted + "; ".join(none_used), conformer=True)
+        lead = counted + "; ".join(none_used) + ", so no rotor that is not delocalised is left, and "
+    else:
+        lead = "ARC searched, identified no rotor, and "
 
     is_cyclic = facts["is_cyclic"]
     if is_cyclic is True:
         return declare(
-            SINGLE_CONFORMER, BRANCH_RING_NO_ROTOR,
-            "ARC searched, identified no rotor, and is_cyclic is true", conformer=True)
+            SINGLE_CONFORMER, BRANCH_RING_NO_ROTOR, lead + "is_cyclic is true", conformer=True)
     if is_cyclic is False:
         return declare(
-            EQUILIBRIUM_ENSEMBLE, BRANCH_NO_ROTOR_NO_RING,
-            "ARC searched, identified no rotor, and is_cyclic is false", conformer=False)
+            EQUILIBRIUM_ENSEMBLE, BRANCH_NO_ROTOR_NO_RING, lead + "is_cyclic is false", conformer=False)
     return refuse(
-        "ARC identified no rotor but output.yml states no is_cyclic (null or absent), so it "
-        "does not say whether the species has a ring")
+        ("ARC identified no rotor" if identified == 0 else "no rotor that is not delocalised is left")
+        + " but output.yml states no is_cyclic (null or absent), so it does not say whether the "
+        "species has a ring")
 
 
 def attach_thermo_target(

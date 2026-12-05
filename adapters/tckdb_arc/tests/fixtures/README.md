@@ -8,7 +8,9 @@ Hand-edited, therefore not real writer output of the version they are labelled: 
 `arc_1_3_samples/species_thermo.output.yml` are ARC 1.3 writer output with the two output 1.4 species keys
 `is_cyclic` and `internal_rotors` added by hand (the thermodynamic target is decided from them; the two butanols also
 get `unresolved_torsions` entries, below), and are labelled `schema_version: '1.4'` (and their evidence sidecars
-`output_schema_version: '1.4'`) because of them. Each fixture's own README says so.
+`output_schema_version: '1.4'`) because of them. Each fixture's own README says so. None of them states `internal_rotors.delocalised` (or a torsion's `delocalised`),
+which ARC's writer added later at 1.4; they are read as a document without it, and
+`tests/test_thermo_target_delocalised.py` builds its records in code with literal values.
 
 The values are literal in each file and always satisfy `identified == succeeded + failed + not_run`, which is the
 number of `statmech.torsions`, `rejected_torsions` and `unresolved_torsions` entries together. `arc_1_3_thermo`'s

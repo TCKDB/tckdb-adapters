@@ -67,9 +67,16 @@ Payload changes:
   `internal_rotors` (read from output 1.4 documents only) and, from 1.3 only, `statmech.torsions[].treatment`,
   `statmech.arkane_rotors_applied` and `statmech.arkane_treatment` (before 1.3 a torsion's `treatment` is a label ARC puts
   on every rotor whose scan succeeded, not the treatment Arkane applied, so it is not read): a rotor used is
-  `equilibrium_ensemble`; rotors identified and none used (`arkane_rotors_applied` 0 or `arkane_treatment` `rrho`;
-  an empty `statmech.torsions` list does not say it), or a ring without rotors, is `single_conformer` naming
-  the species' conformer; no ring and no rotor is `equilibrium_ensemble`. A species whose facts do not decide it
+  `equilibrium_ensemble`; rotors identified that are not delocalised and none used (`arkane_rotors_applied` 0 or
+  `arkane_treatment` `rrho`; an empty `statmech.torsions` list does not say it), or a ring without such rotors, is
+  `single_conformer` naming the species' conformer; no ring and no such rotor is `equilibrium_ensemble`. A rotor is
+  not delocalised by `internal_rotors.delocalised` (output 1.4, ARC PR #1059: the identified rotors whose pivot bond
+  is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical), counted as
+  `identified - delocalised`, in the order of TCKDB's own rule: a used rotor first (delocalised or not), then rotors
+  that are not delocalised, then the ring. A document with no `delocalised` key is read with no rotor excluded and
+  the declaration says so; a null `delocalised` beside identified rotors with none used (an ion) and a count above
+  `identified`, negative or not an integer are refused. The sidecar records `internal_rotors.delocalised`,
+  `internal_rotors.not_delocalised` and `internal_rotors.delocalised_stated` beside the branch. A species whose facts do not decide it
   (a document before 1.3, or a 1.3 document whose torsion treatments do not say a rotor was used, a null `is_cyclic`, a rotor list
   without a stated treatment, contradicting facts) is refused with `thermo_target_not_decidable`, and a
   computed-reaction bundle fails when one participant is. A 1.3 document whose torsion treatment states a rotor

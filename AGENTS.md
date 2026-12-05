@@ -246,7 +246,8 @@ version bump changes its request body (not its idempotency keys).
 - **The `thermodynamic_target` is decided from output facts, never from SMILES or geometry.**
   `adapters/tckdb_arc/tckdb_arc/thermo_target.py` reads `is_cyclic`, `internal_rotors` and the
   statmech treatment keys (`is_cyclic` and `internal_rotors` from output 1.4 documents only),
-  declares the target with the branch it came from, and refuses the species
+  declares the target with the branch it came from (a used rotor first, then rotors that are not delocalised,
+  `internal_rotors.identified - delocalised`, then the ring: TCKDB's own order), and refuses the species
   (`thermo_target_not_decidable`) when those facts do not decide it. A listed rotor is not a used
   one, and an empty `statmech.torsions` list is not a statement. Do not add a default.
 - **`reaction_family_not_listed` is set only for a name that is absent from the list `tckdb-schemas`

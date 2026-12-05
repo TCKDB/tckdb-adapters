@@ -277,7 +277,9 @@ def test_the_species_route_sends_the_ensemble_target_and_records_the_branch_and_
         "source": "tckdb_arc_self_check", "action": "thermo_target_declared", "label": "ethanol",
         "kind": "equilibrium_ensemble", "branch": "no_rotor_no_ring",
         "is_cyclic": False, "internal_rotors.searched": True, "internal_rotors.identified": 0,
-        "internal_rotors.succeeded": 0, "statmech.torsions": None, "statmech.torsions.treatment": None,
+        "internal_rotors.succeeded": 0, "internal_rotors.delocalised_stated": False,
+            "internal_rotors.delocalised": None, "internal_rotors.not_delocalised": 0,
+            "statmech.torsions": None, "statmech.torsions.treatment": None,
         "statmech.arkane_rotors_applied": None, "statmech.arkane_treatment": None}
     assert "depositor's declaration" in warning["message"]
 
