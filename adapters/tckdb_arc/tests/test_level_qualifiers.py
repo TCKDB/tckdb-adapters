@@ -612,6 +612,26 @@ def test_a_kept_molpro_conformer_single_point_is_renamed_and_reported_once_with_
     assert note["field"] == "sp.level_of_theory"
 
 
+@pytest.mark.parametrize("method", ["mrci", "MRCI"])
+def test_a_kept_molpro_mrci_conformer_single_point_is_reported_as_not_confirmed_with_its_conformer(tmp_path, method):
+    """A screened conformer's single point has no log of its own, so its MRCI method cannot be confirmed."""
+    doc = _project(tmp_path)
+    record = _record(doc, "nC3H7")
+    sp_level = {"method": method, "basis": "cc-pvtz"}
+    record["conformer_energy_level"] = sp_level
+    doc["conformer_sp_level"] = {**sp_level, "software": "molpro"}
+    overlay_decks(record, opt=GAUSSIAN_OPT, freq=GAUSSIAN_FREQ, sp=GAUSSIAN_SP,
+                  conformers=[GAUSSIAN_OPT, GAUSSIAN_OPT, None], conformer_energies=[None, None, None])
+    payload, warnings = _build_species(tmp_path, doc, "nC3H7")
+    (sp,) = payload["conformers"][1]["additional_calculations"]
+    assert sp["level_of_theory"]["method"] == method
+    assert not _finding(warnings, "molpro_method_declared_as_taken")
+    (note,) = _finding(warnings, "molpro_method_not_confirmed")
+    assert note["context"]["calculation"].startswith("screened conformer ")
+    assert note["context"]["detail"] == "mrci; no log is attached to the calculation"
+    assert note["field"] == "sp.level_of_theory"
+
+
 def test_a_conformer_single_point_that_is_not_molpros_is_not_reported_as_renamed(tmp_path):
     doc = _conformer_sp_doc(tmp_path, ORCA_SP_DLPNO_TIGHTPNO)
     _, warnings = _build_species(tmp_path, doc, "nC3H7")

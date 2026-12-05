@@ -163,7 +163,11 @@ contract defines the climbing-image flag for NEB.
   does not say which one ARC took. A recorded energy equal (within 1e-6 hartree) to the log's
   `Cluster corrected energies ... (Davidson, relaxed reference)` value and not to its plain value (`!MRCI STATE`
   or `MRCI/<basis> energy=`; `MRCI-F12/<basis> energy=` for `mrci-f12`) declares `mrci+q` or `mrci-f12+q`. An
-  energy equal to the plain value (or to both, as for a one-electron atom) keeps `mrci`. With no log attached or
+  energy equal to the plain value (or to both, as for a one-electron atom) keeps `mrci`. For `mrci-f12` the plain
+  value ARC records is the first column of the log's summary table, the MRCI-F12 energy without the singles
+  correction (-55.80867173 in TCKDB's NH2 log), not the `MRCI-F12/<basis> energy=` line (-55.809235529505), so it
+  equals no line the adapter compares: a plain `mrci-f12` is always reported as `molpro_method_not_confirmed` and
+  no method is declared for it. With no log attached or
   readable, no recorded energy, or an energy equal to neither value (a screened conformer's single point has no
   log), the recorded method is kept and `molpro_method_not_confirmed` names the calculation and the reason.
   `ccsd(t)-f12` becomes `ccsd(t)-f12b`
@@ -268,7 +272,10 @@ contract defines the climbing-image flag for NEB.
   Hartree-Fock link ignores the correlation-only qualifiers `pno_truncation` and
   `core_treatment` (a one-electron HF atom whose deck has no `normalpno`, beside DLPNO
   participants whose decks do, is accepted as `one_electron_hf_substitution`). Links that differ
-  in another qualifier declare nothing and say so (`kinetics_energy_level_qualifiers_differ`).
+  in another qualifier declare nothing and say so (`kinetics_energy_level_qualifiers_differ`). Links that differ
+  only in the refinement of a Molpro method (`mrci+q` beside `mrci`: one single point's log shows the Davidson
+  energy and another's the plain one) also declare nothing, and say so with
+  `kinetics_energy_level_refinement_differs`, whichever of the two the reference level is.
   The adapter reports nothing about a qualifier stated on a calculation and not on a requested
   (stated) level.
 

@@ -88,13 +88,18 @@ Payload changes:
   `output.yml` records equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain
   MRCI line (the deck's request for `E_mrci_Davidson=energd` does not say which energy ARC took; an energy equal to the
   plain line, or to both, keeps `mrci`; with no log, an unreadable log, no recorded energy or no matching line the
-  recorded method is kept and the new code `molpro_method_not_confirmed` names the calculation and the reason),
+  recorded method is kept and the new code `molpro_method_not_confirmed` names the calculation and the reason; for
+  `mrci-f12` the plain value ARC records is the first column of the log's summary table, the energy without the
+  singles correction, which equals no line compared, so a plain `mrci-f12` is always reported, never confirmed),
   and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
   whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which Molpro fills with it); the thermo and
   kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
   source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
-  screened-conformer single point as `molpro_method_declared_as_taken`. New codes `molpro_method_declared_as_taken` and
-  `molpro_method_not_confirmed`.
+  screened-conformer single point as `molpro_method_declared_as_taken`. New codes `molpro_method_declared_as_taken`,
+  `molpro_method_not_confirmed` and `kinetics_energy_level_refinement_differs` (a kinetics block left without an energy
+  level because its links are at a method and its refinement, `mrci` and `mrci+q`; the core reported such a
+  refinement-only difference as `kinetics_energy_level_qualifiers_differ`, and did not report a link the reference
+  level refines at all).
   TCKDB (tckdb-schemas 0.195) reads `mrci+q` and `mrci-f12+q` as the Davidson levels `mrci+davidson` and
   `mrci-f12+davidson`, one level with every other spelling of the method; the payload is unchanged.
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.

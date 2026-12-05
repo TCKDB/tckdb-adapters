@@ -98,8 +98,8 @@ _MAX_LOG_BYTES = 256 * 1024 * 1024
 def _attached_log_reader(output_doc: Mapping[str, Any], record: Mapping[str, Any], ess_job_key: str):
     """A callable returning the text of the log ``output.yml`` exports for a job, or ``None`` when it names none.
 
-    The callable raises ``OSError`` when the file is missing or unreadable. A relative path is resolved
-    against the project directory the document carries; a document without one names no readable log.
+    The callable raises ``OSError`` when the file is missing or unreadable, and ``LookupError`` when the
+    document carries no project directory to resolve the path against.
     """
     field = _JOB_LOG_FIELDS.get(ess_job_key)
     name = record.get(field) if field else None
@@ -108,7 +108,7 @@ def _attached_log_reader(output_doc: Mapping[str, Any], record: Mapping[str, Any
         return None
     if not isinstance(base, str):
         def unresolvable() -> str:
-            raise OSError("no project directory to resolve the log against")
+            raise LookupError("no project directory to resolve the log against")
         return unresolvable
 
     def read() -> str:

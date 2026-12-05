@@ -206,8 +206,6 @@ from tckdb_arc.calculations import (  # noqa: F401
     _conformer_observed_provenance,
     _attached_log_reader,
     _CONTRADICTIONS_KEY,
-    _JOB_LOG_FIELDS,
-    _MAX_LOG_BYTES,
     _designate_reaction_coordinate_index,
     _FINAL_SETTINGS_FIELD_BY_CALC_ROLE,
     _final_settings_for_calc,
@@ -412,16 +410,11 @@ from tckdb_arc.molpro_method import (  # noqa: F401
     UNCONFIRMED_LOG_UNREADABLE,
     UNCONFIRMED_NO_ENERGY,
     UNCONFIRMED_NO_LOG,
+    UNCONFIRMED_NO_PROJECT_DIRECTORY,
     UNCONFIRMED_NO_MATCH,
     MolproMethodReading,
-    _DAVIDSON_LINE,
-    _NUMBER,
-    _PLAIN_LINES,
     _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
     _W_MOLPRO_METHOD_NOT_CONFIRMED,
-    _last,
-    _mrci_reading,
-    _same,
     molpro_method_taken,
 )
 from tckdb_arc.thermo_target import (  # noqa: F401
@@ -1633,13 +1626,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         calc_type="sp", energy_hartree=sp_energy,
                         read_log=_attached_log_reader(output_doc, species_record, "conf_sp"))
                     recorded = str(sp_level["method"]).strip().lower()
-                    if taken is not None and taken.declared == sent:
+                    if taken is not None and taken.declared == str(sent).strip().lower():
                         _note_level_qualifiers(
                             output_doc, species_record, "sp",
                             [_level_qualifiers.QualifierNote(
                                 _W_MOLPRO_METHOD_DECLARED_AS_TAKEN, f"{recorded} -> {sent}; {taken.reason}")],
                             f"screened conformer {conformer_index}")
-                    elif taken is not None and taken.unconfirmed and sent == recorded:
+                    elif taken is not None and taken.unconfirmed and str(sent).strip().lower() == recorded:
                         _note_level_qualifiers(
                             output_doc, species_record, "sp",
                             [_level_qualifiers.QualifierNote(

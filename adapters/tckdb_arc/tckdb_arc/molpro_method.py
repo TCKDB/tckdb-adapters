@@ -14,8 +14,8 @@ the sidecar as ``molpro_method_declared_as_taken``:
 
   - the energy equals the log's ``Cluster corrected energies ... (Davidson, relaxed reference)`` value and
     not its plain MRCI value: the method is declared ``mrci+q`` (``mrci-f12+q``);
-  - it equals the plain MRCI value (``!MRCI STATE`` or the ``MRCI/<basis> energy=`` result line; the
-    ``MRCI-F12/<basis> energy=`` line for ``mrci-f12``) and not the Davidson one: the recorded method is
+  - it equals the plain MRCI value (``!MRCI STATE`` or the ``MRCI/<basis> energy=`` result line; for
+    ``mrci-f12`` only the ``MRCI-F12/<basis> energy=`` line) and not the Davidson one: the recorded method is
     kept;
   - it equals both (the two energies coincide, as for a one-electron atom): the recorded method is kept, since
     the energy is the plain energy whichever line ARC took;
@@ -23,9 +23,15 @@ the sidecar as ``molpro_method_declared_as_taken``:
     within :data:`ENERGY_TOLERANCE_HARTREE`: the recorded method is kept, and the sidecar reports
     ``molpro_method_not_confirmed`` naming the reason.
 
-  The log energies are printed to 1e-8 hartree at best and ARC converts hartree to kJ/mol and back exactly
-  (``E_h_kJmol``), so a tolerance of 1e-6 hartree separates the two energies of a real log (they differ by
-  more than 1e-4 hartree unless they coincide) from the recorded one.
+  The tolerance, 1e-6 hartree, is TCKDB's own ``SP_ENERGY_ABS_TOL_HARTREE``
+  (``backend/app/services/sp_energy_reconciliation.py`` at the pinned revision), so a match here is a match
+  in the server's check of the energy against the declared method's line.
+
+  For ``mrci-f12`` the plain branch of ARC's parser (a summary-table header with MRCI, MULTI and HF-SCF)
+  takes the first column of the summary table, which is the MRCI-F12 energy without the singles correction
+  (-55.80867173 in TCKDB's NH2 log), while the ``MRCI-F12/<basis> energy=`` line holds the corrected one
+  (-55.809235529505). A plain ``mrci-f12`` energy therefore equals no line of the log the adapter compares
+  against, and is always reported as ``molpro_method_not_confirmed``; no method is declared for that value.
 * ``ccsd(t)-f12``: whatever the basis, the parser ends on the F12b energy. It searches the log from the
   end and reaches the summary line ``CCSD(T)-F12/<basis> energy= <E>`` first: through its ``vtz``/``vdz``
   branch (which accepts that line) or, for a larger basis, through its generic ``CCSD`` / ``energy=``
@@ -56,6 +62,7 @@ REASON_F12B = "f12b_energy_taken_by_the_parser"
 
 UNCONFIRMED_NO_LOG = "no log is attached to the calculation"
 UNCONFIRMED_LOG_UNREADABLE = "the attached log cannot be read"
+UNCONFIRMED_NO_PROJECT_DIRECTORY = "the project directory the attached log is resolved against is not known"
 UNCONFIRMED_NO_ENERGY = "output.yml records no single-point energy for the calculation"
 UNCONFIRMED_NO_MATCH = "the recorded energy equals no MRCI energy line of the attached log"
 
@@ -105,6 +112,8 @@ def _mrci_reading(
         return MolproMethodReading(unconfirmed=UNCONFIRMED_NO_LOG)
     try:
         text = read_log()
+    except LookupError:
+        return MolproMethodReading(unconfirmed=UNCONFIRMED_NO_PROJECT_DIRECTORY)
     except (OSError, ValueError):
         return MolproMethodReading(unconfirmed=UNCONFIRMED_LOG_UNREADABLE)
     if text is None:
@@ -127,7 +136,7 @@ def molpro_method_taken(
 
     ``energy_hartree`` is the single-point energy ``output.yml`` records for the calculation. ``read_log``
     returns the text of the log ARC exports for it, ``None`` when none is attached, and raises ``OSError``
-    when it cannot be read; it is called only for an ``mrci`` or ``mrci-f12`` single point.
+    when it cannot be read or ``LookupError`` when the project directory it resolves against is not known; it is called only for an ``mrci`` or ``mrci-f12`` single point.
     """
     if calc_type != "sp" or str(program or "").strip().lower() != "molpro":
         return None

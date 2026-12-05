@@ -74,6 +74,12 @@ NH2_MRCI_F12_LOG = """\
     -55.80867173    -55.63498492    -55.58598661
 """
 NH2_F12_PLAIN, NH2_F12_DAVIDSON = -55.809235529505, -55.81675073
+# The same log with the summary header Molpro prints for a MULTI reference. ARC's plain branch then takes the first
+# column of the summary table, the MRCI-F12 energy without the singles correction, not the ``MRCI-F12/<basis> energy=``
+# line (which holds the corrected one).
+NH2_MRCI_F12_MULTI_LOG = NH2_MRCI_F12_LOG.replace(
+    "MRCI-F12          CASSCF          HF-SCF", "MRCI-F12          MULTI          HF-SCF")
+NH2_F12_SUMMARY_TABLE = -55.80867173
 
 # The fixture ``mrci/h_atom/input.out``: a one-electron atom, whose Davidson and plain energies coincide.
 H_ATOM_MRCI_LOG = """\
@@ -115,10 +121,22 @@ def test_an_energy_equal_to_the_davidson_line_declares_the_davidson_method(metho
 @pytest.mark.parametrize("method,log,energy", [
     ("mrci", NH2_MRCI_MULTI_LOG, NH2_PLAIN),
     ("mrci", NH2_MRCI_LOG, -55.786531070962),
-    ("mrci-f12", NH2_MRCI_F12_LOG, NH2_F12_PLAIN),
 ])
 def test_an_energy_equal_to_the_plain_line_keeps_the_recorded_method_without_a_warning(method, log, energy):
     assert _taken(method, energy=energy, log=_log(log)) is None
+
+
+def test_a_plain_mrci_f12_energy_is_the_summary_table_value_and_is_always_reported_not_confirmed():
+    """ARC's plain branch takes -55.80867173 (no singles correction), which no line the adapter compares holds."""
+    assert NH2_F12_SUMMARY_TABLE not in (NH2_F12_PLAIN, NH2_F12_DAVIDSON)
+    reading = _taken("mrci-f12", energy=NH2_F12_SUMMARY_TABLE, log=_log(NH2_MRCI_F12_MULTI_LOG))
+    assert (reading.declared, reading.reason, reading.unconfirmed) == (
+        None, None, "the recorded energy equals no MRCI energy line of the attached log")
+
+
+def test_the_corrected_mrci_f12_line_is_not_what_arc_records_but_still_keeps_the_method():
+    """An energy equal to the ``MRCI-F12/<basis> energy=`` line is the plain line: the method is kept, unreported."""
+    assert _taken("mrci-f12", energy=NH2_F12_PLAIN, log=_log(NH2_MRCI_F12_MULTI_LOG)) is None
 
 
 def test_coinciding_davidson_and_plain_energies_keep_the_recorded_method():
@@ -187,6 +205,59 @@ def test_nothing_else_is_renamed(kwargs):
                 read_log=_log(NH2_MRCI_LOG))
     call.update(kwargs)
     assert molpro_method_taken(**call) is None
+
+
+# Two states of one log: ARC scans from the end, so the energy it takes is the last matching line.
+TWO_STATE_LOG = """\
+ !MRCI STATE 1.2 Energy               -55.700000000000
+ Cluster corrected energies           -55.70900000 (Davidson, fixed reference)
+ Cluster corrected energies           -55.70800000 (Davidson, relaxed reference)
+ !MRCI STATE 2.2 Energy               -55.786531070962
+ Cluster corrected energies           -55.79354020 (Davidson, fixed reference)
+ Cluster corrected energies           -55.79346542 (Davidson, relaxed reference)
+"""
+
+
+def test_the_last_davidson_line_of_the_log_is_the_one_compared():
+    assert _taken("mrci", energy=NH2_DAVIDSON, log=_log(TWO_STATE_LOG)).declared == "mrci+q"
+    assert _taken("mrci", energy=-55.708, log=_log(TWO_STATE_LOG)).unconfirmed == (
+        "the recorded energy equals no MRCI energy line of the attached log")
+
+
+def test_the_last_plain_state_line_of_the_log_is_the_one_compared():
+    assert _taken("mrci", energy=-55.786531070962, log=_log(TWO_STATE_LOG)) is None
+    assert _taken("mrci", energy=-55.7, log=_log(TWO_STATE_LOG)).unconfirmed
+
+
+# Molpro prints the fixed-reference Davidson line before the relaxed one; this log has them the other way round,
+# so a pattern that also took the fixed line would end on it.
+FIXED_AFTER_RELAXED_LOG = """\
+ Cluster corrected energies           -55.79346542 (Davidson, relaxed reference)
+ Cluster corrected energies           -55.79354020 (Davidson, fixed reference)
+"""
+
+
+def test_only_the_relaxed_reference_davidson_line_is_compared():
+    assert _taken("mrci", energy=-55.79346542, log=_log(FIXED_AFTER_RELAXED_LOG)).declared == "mrci+q"
+    assert _taken("mrci", energy=-55.79354020, log=_log(FIXED_AFTER_RELAXED_LOG)).unconfirmed
+
+
+def test_a_plain_mrci_state_line_is_not_an_mrci_f12_plain_line():
+    """For ``mrci-f12`` only the ``MRCI-F12/<basis> energy=`` line is plain; an ``!MRCI STATE`` energy is not."""
+    log = " !MRCI STATE 1.2 Energy               -55.786531070962\n" + NH2_MRCI_F12_LOG
+    assert _taken("mrci-f12", energy=-55.786531070962, log=_log(log)).unconfirmed
+    assert _taken("mrci", energy=-55.786531070962, log=_log(log)) is None
+
+
+def test_a_log_with_no_project_directory_to_resolve_against_says_so():
+    from tckdb_arc.calculations import _attached_log_reader
+
+    record = {"sp_log": "calcs/x/sp.log"}
+    reader = _attached_log_reader({}, record, "sp")
+    reading = _taken("mrci", energy=NH2_DAVIDSON, log=reader)
+    assert reading.unconfirmed == "the project directory the attached log is resolved against is not known"
+    assert _attached_log_reader({}, {"sp_log": None}, "sp") is None
+    assert _attached_log_reader({"_tckdb_project_directory": "/nonexistent"}, record, "conf_sp") is None
 
 
 # ---------------------------------------------------------------------------
