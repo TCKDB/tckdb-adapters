@@ -464,7 +464,8 @@ def test_no_rotor_scanned_and_nothing_stated_is_zero_used():
 # refusals, each with its exact message
 # ---------------------------------------------------------------------------
 
-REFUSALS = [
+# A species with no usable SMILES: TCKDB's rule has nothing to read, so the thermo block is sent without a target.
+OMISSIONS = [
     pytest.param(
         {"label": "X", "internal_rotors": _counts(0, 0)},
         "output.yml states no smiles for the species, and TCKDB's rule decides from the structure whatever its "
@@ -479,6 +480,9 @@ REFUSALS = [
         _built("xx", _counts(0, 0)),
         "TCKDB's rule could not read the species: SMILES 'xx' does not parse",
         id="smiles_that_does_not_parse"),
+]
+
+REFUSALS = [
     pytest.param(
         _built("CCCC", _counts(1, 2, failed=1)),
         "output.yml states an internal_rotors.delocalised that contradicts the rotor count "
@@ -570,6 +574,54 @@ def test_the_refusal_names_the_species_and_the_reason(record, why):
     assert warning["context"]["label"] == "CH3NH2"
 
 
+def _omission_message(label, why):
+    return (f"[{CODE}] species '{label}': its thermodynamic_target cannot be decided: {why}; the thermo block is "
+            "sent without thermodynamic_target, so TCKDB records thermo_target_not_stated and holds the record "
+            "back from approval.")
+
+
+@pytest.mark.parametrize("record,why", OMISSIONS)
+def test_no_usable_smiles_is_an_omission_and_not_a_refusal(record, why):
+    decision = decide(dict(record, label="CH3NH2"))
+    assert decision.target is None and decision.branch is None and decision.source is None
+    assert decision.refusal is None
+    assert decision.omission == why
+    assert why.isascii()
+
+
+@pytest.mark.parametrize("record,why", OMISSIONS)
+def test_an_omitted_target_adds_no_key_no_note_and_one_coded_warning(record, why):
+    decision = decide(dict(record, label="CH3NH2"))
+    block, warnings = {"h298_kj_mol": -74.6}, []
+    attach_thermo_target(block, decision, warnings=warnings, warning_field="thermo")
+    assert block == {"h298_kj_mol": -74.6}
+    (warning,) = warnings
+    assert warning["code"] == CODE
+    assert warning["message"] == _omission_message("CH3NH2", why)
+    assert warning["message"].isascii()
+    assert warning["field"] == "thermo.thermodynamic_target"
+    assert warning["context"]["action"] == "thermodynamic_target_omitted"
+    assert warning["context"]["label"] == "CH3NH2"
+    assert warning["context"]["smiles"] == ((record.get("smiles") or "").strip() or None)
+
+
+def test_an_omitted_target_leaves_a_note_that_was_already_there_alone():
+    block = {"note": "ARC thermo"}
+    attach_thermo_target(block, decide({"label": "X", "smiles": "xx", "internal_rotors": _counts(0, 0)}),
+                         warnings=[], warning_field="thermo")
+    assert block == {"note": "ARC thermo"}
+
+
+@pytest.mark.parametrize("smiles", [None, "  ", "xx"])
+def test_contradictory_facts_refuse_whether_or_not_the_smiles_is_usable(smiles):
+    record = _built(smiles, BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=2, arkane_treatment="rrho")
+    decision = decide(dict(record, label="CH3NH2"))
+    assert decision.omission is None and decision.target is None
+    assert decision.refusal == (
+        "output.yml contradicts itself about whether the statistical mechanics used a rotor "
+        "(statmech.arkane_rotors_applied is 2, but statmech.arkane_treatment is rrho)")
+
+
 def test_the_schema_flags_have_no_default():
     record, _ = real("methane")
     with pytest.raises(TypeError):
@@ -586,8 +638,20 @@ THERMO = {"h298_kj_mol": -74.6, "s298_j_mol_k": 186.3, "tmin_k": 100.0, "tmax_k"
                              "s_j_mol_k": 186.5, "g_kj_mol": -130.5}]}
 
 
-def test_a_refused_species_leaves_no_thermo_block():
+def test_a_species_with_no_usable_smiles_keeps_its_thermo_block_without_a_target():
     decision = decide({"label": "X", "smiles": None})
+    warnings = []
+    block = _build_thermo_block(copy.deepcopy(THERMO), calc_keys_by_role={}, target_model="ThermoInBundle",
+                                warnings=warnings, energy_level={"method": "wb97xd", "basis": "def2tzvp"},
+                                thermodynamic_target=decision)
+    assert block is not None and "thermodynamic_target" not in block
+    assert block["h298_kj_mol"] == -74.6
+    assert [w["code"] for w in warnings if w["code"] == CODE] == [CODE]
+
+
+def test_a_species_with_contradictory_facts_leaves_no_thermo_block():
+    decision = decide(_built("CCCC", BUTANE_TWO_ROTORS, [None, None], arkane_rotors_applied=2,
+                              arkane_treatment="rrho"))
     with pytest.raises(ValueError):
         _build_thermo_block(copy.deepcopy(THERMO), calc_keys_by_role={}, target_model="ThermoInBundle",
                             warnings=[], energy_level={"method": "wb97xd", "basis": "def2tzvp"},
@@ -657,12 +721,45 @@ def test_the_species_route_names_its_conformer_for_a_single_conformer_target(tmp
 SMILES_NOT_READ = "TCKDB's rule could not read the species: SMILES 'xx' does not parse"
 
 
-def test_the_species_route_refuses_a_smiles_rdkit_cannot_read_and_writes_nothing(tmp_path):
-    # a species with no SMILES at all never reaches the target: the species entry itself refuses it
-    record = _record("allyl", smiles="xx")
+def test_the_species_route_sends_the_thermo_without_a_target_for_a_smiles_rdkit_cannot_read(tmp_path):
+    payload, outcome = _submit_species(tmp_path, _record("allyl", smiles="xx"))
+    assert "thermodynamic_target" not in payload["thermo"]
+    assert payload["thermo"]["h298_kj_mol"] is not None
+    assert STRUCTURE_SENTENCE not in payload["thermo"].get("note", "")
+    (warning,) = [w for w in outcome.warnings if w["code"] == CODE]
+    assert warning["message"] == _omission_message("ethanol", SMILES_NOT_READ)
+    assert warning["context"]["action"] == "thermodynamic_target_omitted"
+    assert not [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
+    assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
+
+
+def test_a_species_with_no_smiles_is_still_stopped_by_its_species_entry(tmp_path):
+    # TCKDB requires a SMILES on the species entry, so the thermo block is never built for such a species
+    with pytest.raises(ValueError, match="has no smiles"):
+        _submit_species(tmp_path, _record("allyl", smiles=None))
+    assert not list(tmp_path.rglob("*.json"))
+
+
+CONTRADICTION = (
+    "output.yml contradicts itself about whether the statistical mechanics used a rotor "
+    "(statmech.arkane_rotors_applied is 2, but statmech.arkane_treatment is rrho)")
+
+
+def test_the_species_route_refuses_contradictory_facts_and_writes_nothing(tmp_path):
+    record = _record("allyl")
+    record["statmech"] = dict(record["statmech"], arkane_rotors_applied=2, arkane_treatment="rrho")
     with pytest.raises(ValueError) as caught:
         _submit_species(tmp_path, record)
-    assert str(caught.value) == _message("ethanol", SMILES_NOT_READ)
+    assert str(caught.value) == _message("ethanol", CONTRADICTION)
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_contradictory_facts_on_a_species_with_an_unreadable_smiles_still_refuse(tmp_path):
+    record = _record("allyl", smiles="xx")
+    record["statmech"] = dict(record["statmech"], arkane_rotors_applied=2, arkane_treatment="rrho")
+    with pytest.raises(ValueError) as caught:
+        _submit_species(tmp_path, record)
+    assert str(caught.value) == _message("ethanol", CONTRADICTION)
     assert not list(tmp_path.rglob("*.json"))
 
 
@@ -766,11 +863,26 @@ def test_a_reaction_bundle_without_thermo_needs_no_rdkit(tmp_path):
     assert not any("thermo" in sp for sp in payload["species"])
 
 
-def test_one_participant_rdkit_cannot_read_fails_the_bundle_and_names_it(tmp_path):
+def test_one_participant_rdkit_cannot_read_is_sent_without_a_target_and_the_bundle_goes(tmp_path):
     doc = _reaction_doc()
     victim = doc["species"][2]
     victim["smiles"] = "xx"
+    payload, outcome = _submit_reaction(tmp_path, doc)
+    thermos = {sp["key"]: sp["thermo"] for sp in payload["species"] if "thermo" in sp}
+    without = [key for key, thermo in thermos.items() if "thermodynamic_target" not in thermo]
+    assert len(thermos) == len(doc["species"]) and len(without) == 1
+    (warning,) = [w for w in outcome.warnings if w["code"] == CODE]
+    assert warning["field"] == f"species[{without[0]}].thermo.thermodynamic_target"
+    assert warning["message"] == _omission_message(victim["label"], SMILES_NOT_READ)
+    declared = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
+    assert len(declared) == len(doc["species"]) - 1
+
+
+def test_one_participant_with_contradictory_facts_fails_the_bundle_and_names_it(tmp_path):
+    doc = _reaction_doc()
+    victim = doc["species"][2]
+    victim["statmech"] = {"torsions": [], "arkane_rotors_applied": 2, "arkane_treatment": "rrho"}
     with pytest.raises(ValueError) as caught:
         _submit_reaction(tmp_path, doc)
-    assert str(caught.value) == _message(victim["label"], SMILES_NOT_READ)
+    assert str(caught.value) == _message(victim["label"], CONTRADICTION)
     assert not list(tmp_path.rglob("*.json"))

@@ -307,9 +307,10 @@ behalf.
 
 ### Thermodynamic target
 
-TCKDB requires every thermo block to state `thermodynamic_target`: `equilibrium_ensemble`
+A thermo block states `thermodynamic_target`: `equilibrium_ensemble`
 (the values describe the thermally equilibrated ensemble of the species' conformers) or
-`single_conformer` naming a conformer of the same upload. ARC states none. The adapter does not
+`single_conformer` naming a conformer of the same upload. ARC states none. TCKDB accepts a thermo record that
+states no target, with the warning `thermo_target_not_stated`, and cannot approve it until one is stated. The adapter does not
 keep a rule of its own: it calls TCKDB's function, `tckdb_schemas.chemistry.thermo_target_from_structure`
 (`tckdb-schemas` 0.198, with the rotor-count rule of 0.200, behind the `chem` extra, so `tckdb-arc` needs RDKit), the one TCKDB's server and its own ARC
 builder run. A single-conformer target names the conformer the species upload is built from
@@ -330,7 +331,13 @@ Rows 1 and 2 have `source` `producer_facts`, row 3 `structure`.
 What ARC passes:
 
 - The species' `smiles` as `output.yml` records it. A species with no SMILES, or one RDKit does not
-  parse, is refused with `thermo_target_not_decidable`.
+  parse, gets its thermo block without `thermodynamic_target`: TCKDB's function has nothing to read, and the
+  adapter makes up no target and adds no default or note. The adapter reports `thermo_target_not_decidable` as
+  a warning that says the target is left out, so TCKDB records `thermo_target_not_stated` and holds the
+  record back from approval; the sidecar entry carries `action: thermodynamic_target_omitted` and the facts read.
+  The rest of the species and of its bundle is uploaded. (A species with no SMILES at all still stops at its
+  species entry, which TCKDB requires a SMILES for, before its thermo block is built, and a blank SMILES fails
+  the upload schema; the omission is reached in practice by a SMILES RDKit cannot read.)
 - The rotors the statistical mechanics used (`rotors_used`), from a document of any schema version:
   - From 1.3 on it is the largest of: the `statmech.torsions` entries whose `treatment` is in TCKDB's
     `ROTOR_TREATMENTS` (`hindered_rotor`, `free_rotor`, `hindered_rotor_dos`; a `treatment` that is not a string
@@ -373,12 +380,14 @@ What ARC passes:
   the function decides on `rotors_used` alone and the structure cannot see a used rotor. With no used rotor
   stated, `None` is passed and the structure decides.
 
-The remaining refusals are facts that contradict each other: a `delocalised` that is negative, not an
+The refusals are facts that contradict each other, checked before the SMILES, so they refuse whether or not
+the SMILES is usable: a `delocalised` that is negative, not an
 integer or above `identified`; `succeeded`, `failed` and `not_run` partly null (ARC nulls them together);
 `succeeded + failed + not_run` that is not `identified`; more used rotors than succeeded scans; a rotor
 treatment beside `arkane_rotors_applied` 0 or `arkane_treatment` `rrho`; or `arkane_rotors_applied` above 0
-beside `rrho`. A computed-reaction bundle fails when any participant with thermo is refused. A species
-without a thermo block needs no target, and no RDKit.
+beside `rrho`. Such a species is refused with `thermo_target_not_decidable` and is not uploaded (a
+`ValueError` naming the species and the contradiction; no payload is written), and a computed-reaction bundle
+fails when any participant with thermo is refused. A species without a thermo block needs no target, and no RDKit.
 
 This is TCKDB's own published rule applied to the species' SMILES and ARC's rotor counts, not a rule of this
 repository. Where ARC's facts do not decide, the structure decides, which is the function's documented

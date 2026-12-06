@@ -259,9 +259,12 @@ version bump changes its request body (not its idempotency keys).
   is not read). When rotors were scanned and nothing states whether
   Arkane used them, no rotor use is passed (0 would be a fact the source does not state). Do not add a branch of
   the adapter's own: a change to the rule belongs in TCKDB. When the `source` is `structure` the thermo `note`
-  says so. The adapter refuses (`thermo_target_not_decidable`) only a SMILES that is missing or unreadable and
-  counts or use statements that contradict each other (a rotor treatment beside `arkane_rotors_applied` 0 or
-  `rrho`, partly null scan counts). `tckdb-arc` depends on `tckdb-schemas[chem]` (RDKit); the core does not, and
+  says so. `thermo_target_not_decidable` has two causes and the adapter treats them differently. A SMILES that is
+  missing or unreadable gives a thermo block sent without `thermodynamic_target` (TCKDB records
+  `thermo_target_not_stated` and holds the record back from approval; the warning says the target is left out;
+  no default, no note). Counts or use statements that contradict each other (a rotor treatment beside
+  `arkane_rotors_applied` 0 or `rrho`, partly null scan counts) are refused and the species is not uploaded;
+  that check comes first, so a contradiction refuses whatever the SMILES. `tckdb-arc` depends on `tckdb-schemas[chem]` (RDKit); the core does not, and
   importing the ARC package loads no RDKit (the function is imported when a species is decided).
 - **`reaction_family_not_listed` is set only for a name that is absent from the list `tckdb-schemas`
   ships and near no listed name**, with a source note saying where the name came from. It is never set

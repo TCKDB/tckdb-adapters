@@ -8,7 +8,9 @@ function TCKDB's server and its own ARC builder run, and gives it two things ARC
 
 * The species' SMILES as ``output.yml`` records it. The structure decides every branch the run's facts
   do not (rotors counted over resonance forms, then a ring). A species whose ``smiles`` is absent, or
-  that RDKit does not parse, is refused with ``thermo_target_not_decidable``.
+  that RDKit does not parse, cannot be asked: its thermo block is sent without a
+  ``thermodynamic_target`` (TCKDB accepts that, records ``thermo_target_not_stated`` and holds the
+  record back from approval), and ``thermo_target_not_decidable`` says so. No target is made up.
 * :class:`tckdb_schemas.chemistry.RotorFacts`, when ``output.yml`` states what the run did with the
   species' rotors. The function's order is: a rotor the statistical mechanics used gives
   ``equilibrium_ensemble``; otherwise a rotor scan on a bond that is not delocalised gives
@@ -56,10 +58,11 @@ passed. The one fact kept is a used rotor: ``RotorFacts(n, n, 0)`` with ``n`` th
 because the function decides on ``rotors_used`` alone and the structure cannot see a used rotor. With
 nothing used and no scan counts, ``None`` is passed and the structure decides.
 
-A document whose counts contradict each other is refused as contradictory facts: an
+A document whose facts contradict each other is refused, and the species is not uploaded: an
 ``internal_rotors.delocalised`` that is negative, not an integer or above ``identified``,
-``succeeded + failed + not_run`` that is not ``identified``, partly null scan counts, or more rotors used
-than succeeded scans. The declaration reports the target, TCKDB's branch, the ``source``
+``succeeded + failed + not_run`` that is not ``identified``, partly null scan counts, more rotors used
+than succeeded scans, or a rotor treatment beside ``arkane_rotors_applied`` 0 or an ``rrho``
+``arkane_treatment``. A contradiction is refused whether or not the SMILES is usable. The declaration reports the target, TCKDB's branch, the ``source``
 (``producer_facts`` or ``structure``) and every fact passed, or why none was. When the source is
 ``structure`` the thermo ``note`` says so (:func:`attach_thermo_target`).
 
@@ -90,9 +93,12 @@ _W_THERMO_TARGET_NOT_DECIDABLE = ArcWarning.THERMO_TARGET_NOT_DECIDABLE.value
 class ThermoTargetDecision:
     """What TCKDB's rule says a species' thermo record states, or why the adapter cannot ask it.
 
-    ``target`` is the ``thermodynamic_target`` block; it is ``None`` exactly when ``refusal`` holds
-    the reason. ``branch`` and ``source`` are TCKDB's (``source`` is ``producer_facts`` or
-    ``structure``). ``facts`` are what was read and passed, as the sidecar records them.
+    ``target`` is the ``thermodynamic_target`` block; it is ``None`` exactly when ``refusal`` or
+    ``omission`` holds the reason. ``refusal`` is a contradiction in what ``output.yml`` states: the
+    species is not uploaded. ``omission`` is a SMILES that is missing or that RDKit does not parse:
+    the thermo block is sent without a target. ``branch`` and ``source`` are TCKDB's (``source`` is
+    ``producer_facts`` or ``structure``). ``facts`` are what was read and passed, as the sidecar
+    records them.
     """
 
     label: str
@@ -102,6 +108,7 @@ class ThermoTargetDecision:
     source: str | None = None
     reason: str | None = None
     refusal: str | None = None
+    omission: str | None = None
     # the used rotors come from a pre-1.3 torsion label, an interpretation the payload says so
     pre_1_3_label_read: bool = False
 
@@ -134,7 +141,11 @@ def decide_thermo_target(
     species_record: Mapping[str, Any], *, conformer_key: str, schema_1_3: bool, schema_1_4: bool,
     freq_hessian_available: bool,
 ) -> ThermoTargetDecision:
-    """The ``thermodynamic_target`` for ``species_record``'s thermo record, or the refusal.
+    """The ``thermodynamic_target`` for ``species_record``'s thermo record, or why there is none.
+
+    A decision with no target holds either a ``refusal`` (the facts contradict each other) or an
+    ``omission`` (no usable SMILES to ask TCKDB's rule about). A contradiction is checked before the
+    SMILES, so a species whose facts contradict each other is refused whatever its SMILES.
 
     ``conformer_key`` is the key, in the same upload, of the conformer the species upload is built
     from (the one the thermo's source calculations belong to); a ``single_conformer`` names it.
@@ -206,10 +217,9 @@ def decide_thermo_target(
     def refuse(why: str) -> ThermoTargetDecision:
         return ThermoTargetDecision(label=label, facts=facts, refusal=why)
 
-    if smiles is None:
-        return refuse(
-            "output.yml states no smiles for the species, and TCKDB's rule decides from the structure "
-            "whatever its rotor facts do not decide")
+    def omit(why: str) -> ThermoTargetDecision:
+        return ThermoTargetDecision(label=label, facts=facts, omission=why)
+
     if says_used and says_none:
         return refuse(
             "output.yml contradicts itself about whether the statistical mechanics used a rotor ("
@@ -302,10 +312,14 @@ def decide_thermo_target(
          "delocalised_scans": passed.delocalised_scans})
     facts["rotor_facts_note"] = why_none
 
+    if smiles is None:
+        return omit(
+            "output.yml states no smiles for the species, and TCKDB's rule decides from the structure "
+            "whatever its rotor facts do not decide")
     try:
         decided = thermo_target_from_structure(smiles, rotor_facts=passed)
     except ValueError as error:
-        return refuse(f"TCKDB's rule could not read the species: {error}")
+        return omit(f"TCKDB's rule could not read the species: {error}")
     ensemble = decided.kind == "equilibrium_ensemble"
     target = thermodynamic_target(decided.kind, conformer_key=None if ensemble else conformer_key)
     return ThermoTargetDecision(
@@ -322,13 +336,28 @@ def attach_thermo_target(
     warnings: list[dict[str, Any]] | None,
     warning_field: str,
 ) -> None:
-    """Put ``decision``'s target on ``thermo_block`` and report it, or refuse the species.
+    """Put ``decision``'s target on ``thermo_block`` and report it, leave it out, or refuse the species.
+
+    A decision with an ``omission`` adds no key and no note to the block and reports
+    ``thermo_target_not_decidable`` as a warning that says the target is left out; the block is sent.
 
     :raises ValueError: the decision is a refusal. The refusal is appended to ``warnings`` first,
         and the message starts with its registered code so a sweep that reports only the exception
         text names it.
     """
     field_name = f"{warning_field}.thermodynamic_target"
+    if decision.omission is not None:
+        message = (
+            f"[{_W_THERMO_TARGET_NOT_DECIDABLE}] species {decision.label!r}: its "
+            f"thermodynamic_target cannot be decided: {decision.omission}; the thermo block is sent "
+            "without thermodynamic_target, so TCKDB records thermo_target_not_stated and holds the "
+            "record back from approval.")
+        logger.warning("TCKDB %s: %s", _W_THERMO_TARGET_NOT_DECIDABLE, message)
+        if warnings is not None:
+            warnings.append(_self_check(
+                _W_THERMO_TARGET_NOT_DECIDABLE, message, field_name,
+                {"action": "thermodynamic_target_omitted", "label": decision.label, **decision.facts}))
+        return
     if decision.target is None:
         message = (
             f"[{_W_THERMO_TARGET_NOT_DECIDABLE}] species {decision.label!r}: its "

@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 83d4612 (schemas 0.200.0, client 0.244.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB eba386d (schemas 0.202.0, client 0.246.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,9 +46,10 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
-family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`), a Molpro `mrci`,
+family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`, and none for a species
+with no usable SMILES), a Molpro `mrci`,
 `mrci-f12` or `ccsd(t)-f12` single point (the declared method) or a calculation at a Hartree-Fock or density-functional
 level whose deck states a PNO truncation (the level carries no `pno_truncation`). Such a payload has a new hash, so a re-upload of an
 earlier run of it is a new deposit. A conformer-route payload (it has no thermo slot) without such a single point is
@@ -64,7 +65,7 @@ Payload changes:
   such fit, a run with no such file, a fit without the stamp, and a reaction `output.yml` states one-way are sent
   without it. The reverse rate is not uploaded. New codes `kinetics_reversible_read_from_arkane_output` and
   `kinetics_reversible_not_stated`.
-- Thermodynamic target. Every thermo block carries `thermodynamic_target`, decided by TCKDB's own function,
+- Thermodynamic target. A thermo block carries `thermodynamic_target`, decided by TCKDB's own function,
   `tckdb_schemas.chemistry.thermo_target_from_structure` (tckdb-schemas 0.198), not by a rule of the adapter. It gets
   the species' SMILES as `output.yml` records it and, where the document states them, `RotorFacts`:
   `rotors_used` is the largest of the `statmech.torsions` entries whose `treatment` is in TCKDB's `ROTOR_TREATMENTS`,
@@ -88,11 +89,16 @@ Payload changes:
   passed; when the delocalised scans cannot be counted (an ion, a missing mark) no scan count is passed and a used
   rotor is passed alone; when rotors were scanned and nothing states whether Arkane used them (no torsion
   treatment, `arkane_rotors_applied` or `arkane_treatment`) no rotor use is passed, because 0 would state a fact
-  the source does not, and the structure decides. The only refusals (`thermo_target_not_decidable`) are a species
-  with no SMILES or one RDKit cannot read, and counts or use statements that contradict each other (a `delocalised` negative, not an
-  integer or above `identified`; `succeeded`, `failed` and `not_run` partly null; their sum not `identified`; more
-  used rotors than succeeded scans; a rotor treatment beside `arkane_rotors_applied` 0 or `rrho`); a computed-reaction
-  bundle fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
+  the source does not, and the structure decides. `thermo_target_not_decidable` has two causes, handled differently.
+  A species with no SMILES, or one RDKit cannot read, has TCKDB's function nothing to read: its thermo block is
+  sent without `thermodynamic_target` (no default, no note), TCKDB records `thermo_target_not_stated` and holds the
+  record back from approval, and the warning says the target is left out (its sidecar entry has `action:
+  thermodynamic_target_omitted`). The thermo payload of such a species therefore differs from one that carries a
+  target, and so does the idempotency key built from it. Counts or use statements that contradict each other (a
+  `delocalised` negative, not an integer or above `identified`; `succeeded`, `failed` and `not_run` partly null;
+  their sum not `identified`; more used rotors than succeeded scans; a rotor treatment beside
+  `arkane_rotors_applied` 0 or `rrho`) refuse the species, whatever its SMILES: the species is not uploaded, and a
+  computed-reaction bundle fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
   (`producer_facts` or `structure`) and every fact passed, or why none was. When the source is `structure` the thermo
   `note` gets one sentence saying the target was decided by TCKDB's function from the SMILES (the thermo `note` of
   such a payload changes, so its hash does, as every thermo payload's already does for the target). This replaces the

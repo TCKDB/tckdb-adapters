@@ -1,8 +1,8 @@
 """Thermo blocks declare their enthalpy basis and entropy reference pressure.
 
-TCKDB #520 refuses thermo that carries enthalpy content without
-``enthalpy_reference_kind`` (and a declaration without content); TCKDB #529
-never defaults ``reference_pressure_bar``. The adapter declares the
+TCKDB refuses an enthalpy declaration that has no content, and accepts enthalpy content with no
+``enthalpy_reference_kind`` only with the warning ``thermo_enthalpy_reference_not_stated``, holding
+the record back from approval; TCKDB #529 never defaults ``reference_pressure_bar``. The adapter declares the
 enthalpy basis from ARC's conventions, states the pressure only when ARC
 recorded it (omitting it, with a warning, otherwise), and checks every
 block with the shared ``enthalpy_reference_error`` rule before emitting it.
