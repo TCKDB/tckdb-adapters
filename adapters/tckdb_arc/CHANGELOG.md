@@ -171,15 +171,15 @@ Payload changes:
   `ri_approximation` (or `none`), `aux_basis` or `cabs_basis` where the correlated level the others share states it:
   an energy computed with exact integrals uses none of them, and TCKDB 0.204 accepts that one way only (a value the
   Hartree-Fock level states must equal the declared one). A kinetics block whose H atom ran at Hartree-Fock with no RI
-  token in its deck, beside participants at DLPNO-CCSD(T)-F12 with RIJCOSX, now declares `energy_level_of_theory` (the
+  token in its deck, beside participants at DLPNO-CCSD(T)-F12 with RIJCOSX, declares `energy_level_of_theory` (the
   correlated level, with its `ri_approximation`, and the open-shell spin treatment) and reports
-  `one_electron_hf_substitution`; before, it declared nothing and reported `kinetics_energy_level_qualifiers_differ`.
+  `one_electron_hf_substitution`.
   A thermo block applies the same one-way omission of `aux_basis` and `cabs_basis` to the comparison of its energy
   level with its atom-corrections level (ARC's levels carry no `ri_approximation`). The warning names what the
   Hartree-Fock level left out. An H atom whose HF deck states an RI approximation that the others do not, or another
-  one, still declares nothing, and a two-electron participant at HF is not accepted. The H atom's own level never
+  one, declares nothing, and a two-electron participant at HF is not accepted. The H atom's own level never
   takes the declared level's `ri_approximation`: it states none. This changes the payload of such a kinetics block
-  (a new `energy_level_of_theory`), so the payload hash and idempotency key change; every other payload is as before.
+  (a new `energy_level_of_theory`), so the payload hash and idempotency key change; a payload without such a block is not affected.
   The rule is `tckdb_core.rules.kinetics_energy_level_assessment` (core 0.5.24).
 - Error and warning text. The refusal "no level of theory available for ... calculation" and the
   `*_level_adaptive_not_attributable` warnings named "output.yml 1.3" for every document that states levels; they now

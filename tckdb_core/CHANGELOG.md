@@ -44,8 +44,8 @@ and the testing kit, and changes to existing functions in `level_rules` and `rul
   its stated level, may leave out `ri_approximation` (or state `none`), `aux_basis` and `cabs_basis` where the
   declared correlated level states them: an energy computed with exact integrals uses none of them. It runs one way:
   a value the Hartree-Fock level states must equal the declared one, so an `ri_approximation` it states that the
-  declared level does not, or another one, still declares nothing. The method, `pno_truncation` and `core_treatment`
-  are ignored as before; the basis, dispersion, solvent and `relativistic_hamiltonian` are compared. Every correlation
+  declared level does not, or another one, declares nothing. The method, `pno_truncation` and `core_treatment`
+  are ignored; the basis, dispersion, solvent and `relativistic_hamiltonian` are compared. Every correlation
   term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same orbital basis;
   an F12 level's HF energy lacks the CABS singles correction (small: about 0.05 mEh for H in cc-pVTZ-F12), and an
   `ri_approximation` the Hartree-Fock level states leaves a nonzero two-electron energy for one electron (about

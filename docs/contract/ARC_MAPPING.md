@@ -284,7 +284,7 @@ contract defines the climbing-image flag for NEB.
   `aux_basis` or `cabs_basis` where the correlated level states them (an energy computed with exact integrals,
   which uses none of them): that is accepted, and the warning names what the HF level left out. It runs one way
   only: a value the HF level states must equal the correlated level's, so an `ri_approximation` the HF level states
-  and the correlated level does not, or a different one, still declares nothing. The basis, dispersion, solvent and
+  and the correlated level does not, or a different one, declares nothing. The basis, dispersion, solvent and
   `relativistic_hamiltonian` are always compared.
 - A declared `energy_level_of_theory` is the linked calculation's level as sent, qualifiers
   included, because TCKDB requires it to be that level's row. The comparison with ARC's
