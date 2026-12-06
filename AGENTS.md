@@ -252,8 +252,9 @@ version bump changes its request body (not its idempotency keys).
   used are the largest of the `statmech.torsions[].treatment` entries in `ROTOR_TREATMENTS`, `arkane_rotors_applied`
   and 1 for an `rrho_1d`, `rrho_nd` or `rrho_1d_nd` `arkane_treatment` (output 1.3 on; before 1.3 only the torsion treatment label, read as use when a freq Hessian was found, marked
   in the sidecar and in the thermo `note`); the scans are
-  `internal_rotors.succeeded + failed`; the delocalised scans are the per-entry `delocalised` marks of
-  `statmech.torsions` and `rejected_torsions` (output 1.4). When rotors were scanned and nothing states whether
+  `internal_rotors.succeeded` (TCKDB counts only succeeded scans; a failed scan is not one); the delocalised scans
+  are the per-entry `delocalised` marks of the succeeded scans, `statmech.torsions` (output 1.4; `rejected_torsions`
+  is not read). When rotors were scanned and nothing states whether
   Arkane used them, no rotor use is passed (0 would be a fact the source does not state). Do not add a branch of
   the adapter's own: a change to the rule belongs in TCKDB. When the `source` is `structure` the thermo `note`
   says so. The adapter refuses (`thermo_target_not_decidable`) only a SMILES that is missing or unreadable and

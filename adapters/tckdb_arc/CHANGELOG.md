@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 2884800 (schemas 0.198.0, client 0.242.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 83d4612 (schemas 0.200.0, client 0.244.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,10 +46,11 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`) or a Molpro `mrci`,
-`mrci-f12` or `ccsd(t)-f12` single point (the declared method). Such a payload has a new hash, so a re-upload of an
+`mrci-f12` or `ccsd(t)-f12` single point (the declared method). The payload of a species with a failed rotor
+scan also changes against a build that counted that scan (see "Thermodynamic target", below). Such a payload has a new hash, so a re-upload of an
 earlier run of it is a new deposit. A conformer-route payload (it has no thermo slot) without such a single point is
 unchanged, and so is a computed-species payload with neither a thermo block nor such a single point.
 
@@ -74,10 +75,19 @@ Payload changes:
   script reads it, but only when a freq Hessian was found (without one the statmech block sends no treatment kind,
   because Arkane ignores every rotor without a force-constant matrix, so the label is not read). The reading is
   recorded in the sidecar's `rotor_facts_note` and by one sentence in the thermo `note`, so the payload hash of such a
-  thermo block changes. `rotor_scans` is the scans that ran, `internal_rotors.succeeded + failed` (a `not_run` rotor was
-  never scanned); `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark is
-  true, read from `statmech.torsions` and `rejected_torsions` (output 1.4, ARC PR 1059: the rotors whose pivot bond
-  is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical). The function's order
+  thermo block changes. `rotor_scans` is the succeeded scans, `internal_rotors.succeeded`: TCKDB's rule (tckdb-schemas
+  0.200) counts only the succeeded rotor scans a deposit carries for the species, so a failed scan is not counted and
+  a `not_run` rotor was never scanned; `delocalised_scans` is the number of those succeeded scans whose per-entry
+  `delocalised` mark is true, read from `statmech.torsions` alone (output 1.4, ARC PR 1059: the rotors whose pivot
+  bond is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical);
+  `rejected_torsions` and its marks are not read. A species whose scans all failed passes 0 scans, and the structure
+  says whether a rotor exists. A species with a failed rotor scan therefore differs from what an adapter that counted
+  `succeeded + failed` scans built. A failed scan that was not delocalised made the target `single_conformer` from the
+  facts (`producer_facts`); now the structure decides, so the thermodynamic target can change and the thermo `note`
+  gets the structure sentence, which changes the payload, its hash and so its idempotency key: TCKDB records a
+  re-upload as a new deposit. Where a used rotor still decides, or the structure decided both times (allyl), the
+  payload is the same and only the sidecar's `rotor_facts` (the scan counts) and `rotor_facts_note` change. A species
+  with no failed scan is unchanged. The function's order
   is a used rotor (`equilibrium_ensemble`), then a scan on a bond that is not delocalised (`single_conformer`, naming
   the species' conformer), then the structure (rotors over resonance forms, then a ring). Facts are passed only for a
   1.4 document whose `searched` is true; with scans not run (`succeeded`, `failed` and `not_run` null) 0 scans are
@@ -87,7 +97,7 @@ Payload changes:
   the source does not, and the structure decides. The only refusals (`thermo_target_not_decidable`) are a species
   with no SMILES or one RDKit cannot read, and counts or use statements that contradict each other (a `delocalised` negative, not an
   integer or above `identified`; `succeeded`, `failed` and `not_run` partly null; their sum not `identified`; more
-  used rotors than scans that ran; a rotor treatment beside `arkane_rotors_applied` 0 or `rrho`); a computed-reaction
+  used rotors than succeeded scans; a rotor treatment beside `arkane_rotors_applied` 0 or `rrho`); a computed-reaction
   bundle fails when one participant is refused. `thermo_target_declared` records the kind, TCKDB's branch, the source
   (`producer_facts` or `structure`) and every fact passed, or why none was. When the source is `structure` the thermo
   `note` gets one sentence saying the target was decided by TCKDB's function from the SMILES (the thermo `note` of
