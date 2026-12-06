@@ -382,6 +382,7 @@ from tckdb_arc.level_payloads import (  # noqa: F401
     _ARC_TO_TCKDB_LOT_FIELDS,
     _E_H_KJ_MOL_KIND,
     _energy_level_declaration,
+    _one_electron_hf_energy_note,
     _same_arc_job_level,
     _stated_conformer_level,
     _stated_conformer_opt_result,
@@ -772,6 +773,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
             ArcWarning.LEVEL_QUALIFIERS_CONFLICTING.value: (
                 "A typed level qualifier is left out of the level of theory of the {kind} calculation "
                 "of {label!r}{where}: {detail}."),
+            ArcWarning.LEVEL_QUALIFIERS_NOT_APPLICABLE.value: (
+                "A typed level qualifier was read from the recorded deck of the {kind} calculation of "
+                "{label!r}{where} and is not stated on its level of theory: {detail}."),
         }
         for label, kind, code, detail, ref in (qualifier_notes if isinstance(qualifier_notes, list) else ()):
             if code not in qualifier_messages:
@@ -1612,7 +1616,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         output_doc, species_record, calc_type,
                         _level_qualifiers.read_job_qualifiers(
                             species_record, program=calc["software_release"]["name"], calc_type=calc_type,
-                            ess_job_key=job_key, job_input_options=decks).notes,
+                            ess_job_key=job_key, job_input_options=decks,
+                            method=calc["level_of_theory"].get("method")).notes,
                         f"screened conformer {conformer_index}")
                 # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it, from the
                 # method the calculation actually carries (the rule is run on the method the calculation was
@@ -4204,7 +4209,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # calculation's level alone; the requested level they are compared with states none.
         job_qualifiers = _level_qualifiers.read_job_qualifiers(
             record, program=str(software_name), calc_type=calc_type, ess_job_key=ess_job_key,
-            job_input_options=job_input_options)
+            job_input_options=job_input_options, method=level_of_theory.get("method"))
         level_of_theory.update(job_qualifiers.values)
         if job_qualifiers.notes and qualifier_note_ref is not None:
             _note_level_qualifiers(output_doc, record, calc_type, job_qualifiers.notes, qualifier_note_ref)

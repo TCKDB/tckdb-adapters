@@ -15,7 +15,8 @@ from _contract import contract_validate
 from _input_options import (
     GAUSSIAN_COMPOSITE_DKH2, GAUSSIAN_FREQ, GAUSSIAN_FREQ_DKH2, GAUSSIAN_IRC_FORWARD, GAUSSIAN_IRC_FORWARD_DKH2,
     GAUSSIAN_IRC_REVERSE, GAUSSIAN_IRC_REVERSE_DKH2, GAUSSIAN_OPT, GAUSSIAN_OPT_DKH2, GAUSSIAN_SP,
-    GAUSSIAN_SP_DKH2, ORCA_BLOCK_FC_EWIN, ORCA_SP_DLPNO_TIGHTPNO, ORCA_SP_HF_NO_PNO, ORCA_SP_HF_TIGHTPNO,
+    GAUSSIAN_SP_DKH2, ORCA_BLOCK_FC_EWIN, ORCA_SP_DFT_TIGHTPNO_RIJCOSX, ORCA_SP_DLPNO_TIGHTPNO, ORCA_SP_HF_NO_PNO,
+    ORCA_SP_HF_TIGHTPNO, ORCA_SP_HF_TIGHTPNO_RIJCOSX,
     ORCA_SP_NORMALPNO, ORCA_SP_TIGHTPNO, ORCA_SP_TIGHTPNO_RIJCOSX, overlay_decks, without_decks)
 from _backend_level_rules import calculations_by_key, energy_level_verdict
 from test_arc_schema_1_3_levels import (
@@ -90,6 +91,49 @@ def test_a_deck_that_states_nothing_adds_nothing(tmp_path):
     calcs = _calcs(_build_species(tmp_path, doc, label)[0])
     assert calcs["opt"]["level_of_theory"] == LVL and calcs["freq"]["level_of_theory"] == LVL
     assert calcs["sp"]["level_of_theory"] == SP_LVL
+
+
+def _sp_level_of(tmp_path, deck, level):
+    """The sp calculation's level when the record's sp level is ``level`` and the sp deck is ``deck``."""
+    doc, label = _doc_with_decks(opt=GAUSSIAN_OPT, freq=GAUSSIAN_FREQ, sp=deck)
+    record = doc["species"][0]
+    record["levels"]["sp"] = dict(level)
+    record["sp_route"] = None                      # the log echo is silent: the deck is the only source
+    payload, warnings = _build_species(tmp_path, doc, label)
+    return _calcs(payload)["sp"]["level_of_theory"], warnings
+
+
+def test_a_hartree_fock_level_states_no_pno_truncation_whatever_the_deck_says(tmp_path):
+    """ORCA ignores TightPNO for HF, so the HF level keeps RIJCOSX and the token read is reported, not sent."""
+    level, warnings = _sp_level_of(tmp_path, ORCA_SP_HF_TIGHTPNO_RIJCOSX, {"method": "hf", "basis": "cc-pvtz-f12"})
+    assert _qualifiers(level) == {"ri_approximation": "rijcosx"}
+    (finding,) = _finding(warnings, "level_qualifiers_not_applicable")
+    assert finding["field"] == "sp.level_of_theory"
+    assert finding["context"]["action"] == "level_qualifier_not_sent"
+    assert "pno_truncation" in finding["context"]["detail"] and "tight" in finding["context"]["detail"]
+    assert "pno_truncation" in finding["message"]
+    assert not _finding(warnings, "level_qualifiers_conflicting")
+
+
+def test_a_density_functional_level_states_no_pno_truncation_either(tmp_path):
+    level, warnings = _sp_level_of(
+        tmp_path, ORCA_SP_DFT_TIGHTPNO_RIJCOSX, {"method": "wb97x-d3", "basis": "def2-tzvp"})
+    assert _qualifiers(level) == {"ri_approximation": "rijcosx"}
+    (finding,) = _finding(warnings, "level_qualifiers_not_applicable")
+    assert "pno_truncation" in finding["context"]["detail"]
+
+
+def test_a_dlpno_level_from_the_same_deck_still_states_its_pno_truncation(tmp_path):
+    level, warnings = _sp_level_of(
+        tmp_path, ORCA_SP_TIGHTPNO_RIJCOSX, {"method": "dlpno-ccsd(t)-f12", "basis": "cc-pvtz-f12"})
+    assert _qualifiers(level) == {"pno_truncation": "tight", "ri_approximation": "rijcosx"}
+    assert not _finding(warnings, "level_qualifiers_not_applicable")
+
+
+def test_a_hartree_fock_deck_that_states_no_pno_reports_nothing(tmp_path):
+    level, warnings = _sp_level_of(tmp_path, ORCA_SP_HF_NO_PNO, {"method": "hf", "basis": "cc-pvtz-f12"})
+    assert _qualifiers(level) == {}
+    assert not _finding(warnings, "level_qualifiers_not_applicable")
 
 
 def test_a_missing_key_means_the_same_as_null(tmp_path):
@@ -451,14 +495,34 @@ def test_the_realistic_h_atom_hf_deck_has_no_pno_keyword_beside_participants_wit
 def test_hypothetical_h_atom_hf_deck_with_the_same_pno_as_the_others_declares_the_level_with_it(tmp_path):
     """Hypothetical: ARC never writes a PNO keyword into an HF deck unless the user's args carry one.
 
-    It pins the arithmetic of the equal-qualifier case: every link states ``tightpno``, so the
-    one-electron exemption applies and the declared level carries it.
+    The H atom's HF level states no ``pno_truncation`` whatever its deck says (a level at HF has no
+    PNO-truncated step), and the others state ``tight``: a qualifier stated on one side only agrees, the
+    one-electron exemption applies and the declared level carries ``tight``.
     """
     payload, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_TIGHTPNO, others=ORCA_SP_TIGHTPNO))
     (block,) = payload["kinetics"]
     assert block["energy_level_of_theory"] == {**DLPNO, "spin_treatment": "unrestricted", "pno_truncation": "tight"}
     assert len(_finding(warnings, "one_electron_hf_substitution")) == 1
     assert not _finding(warnings, "kinetics_energy_level_qualifiers_differ")
+
+
+def test_a_stated_ri_approximation_on_the_hf_level_adds_the_self_interaction_sentence(tmp_path):
+    """The H atom's HF job states RIJCOSX: its two-electron energy is not exactly zero, and the message says so."""
+    payload, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_TIGHTPNO_RIJCOSX, others=ORCA_SP_TIGHTPNO_RIJCOSX))
+    (block,) = payload["kinetics"]
+    assert block["energy_level_of_theory"]["ri_approximation"] == "rijcosx"
+    (finding,) = _finding(warnings, "one_electron_hf_substitution")
+    message = finding["message"]
+    assert "states ri_approximation rijcosx" in message
+    assert "nonzero two-electron (self-interaction) energy for one electron" in message
+    assert "not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12)" in message
+    assert "0.76" not in message
+
+
+def test_no_ri_sentence_when_the_hf_level_states_no_ri_approximation(tmp_path):
+    _, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_NO_PNO))
+    (finding,) = _finding(warnings, "one_electron_hf_substitution")
+    assert "ri_approximation" not in finding["message"] and "self-interaction" not in finding["message"]
 
 
 def test_a_kinetics_level_is_declared_when_no_calculation_states_a_qualifier(tmp_path):

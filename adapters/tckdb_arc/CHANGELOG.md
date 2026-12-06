@@ -48,8 +48,9 @@ of tracked releases.
 
 Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
-family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`) or a Molpro `mrci`,
-`mrci-f12` or `ccsd(t)-f12` single point (the declared method). Such a payload has a new hash, so a re-upload of an
+family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`), a Molpro `mrci`,
+`mrci-f12` or `ccsd(t)-f12` single point (the declared method) or a calculation at a Hartree-Fock or density-functional
+level whose deck states a PNO truncation (the level carries no `pno_truncation`). Such a payload has a new hash, so a re-upload of an
 earlier run of it is a new deposit. A conformer-route payload (it has no thermo slot) without such a single point is
 unchanged, and so is a computed-species payload with neither a thermo block nor such a single point.
 
@@ -132,6 +133,32 @@ Payload changes:
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
 - Output schema 1.4 is accepted by the sweep. A 1.4 document gets every reading a 1.3 one gets (the version
   checks compare numerically), and `internal_rotors` is read from 1.4 documents only (`is_cyclic` is not read).
+- Level qualifiers. A level whose method is Hartree-Fock (`hf`, `uhf`, `rhf`, `rohf`, with or without a dispersion
+  suffix) or a density functional (family `dft` on TCKDB's table) states no `pno_truncation`, whatever its job's deck
+  says: ORCA ignores `TightPNO` there, because there is no PNO-truncated correlation step. ARC passes a level's `args`
+  to every job at that level, so the deck of an H atom's Hartree-Fock job can carry `tightpno rijcosx`; its level is
+  sent with `ri_approximation: rijcosx` alone. `ri_approximation`, the other qualifiers and the bases are stated as
+  the deck states them, and a level at any other method (a DLPNO level, MP2, a composite or an unclassified name, a
+  double hybrid TCKDB does not classify) states the `pno_truncation` its deck states. The token that was read and not
+  stated is reported as the new code `level_qualifiers_not_applicable`, which names the calculation, the field and the
+  value. The rule is `tckdb_core.deck_qualifiers.stateable_qualifiers` (core 0.5.24). It decides the level of every
+  calculation at a Hartree-Fock or density-functional level whose deck states a PNO truncation, so the payload hash,
+  and the idempotency key with it, of a payload that holds such a calculation is the hash of a level without
+  `pno_truncation`; TCKDB records a re-upload of an earlier run of it as a new deposit. A payload with no such
+  calculation is not affected. The one-electron Hartree-Fock acceptance ignores `pno_truncation` on the
+  Hartree-Fock side, so it does not depend on the rule.
+- One-electron Hartree-Fock text. The warning `one_electron_hf_substitution` (kinetics and thermo) says that every
+  correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same
+  orbital basis; that for an F12 level this HF energy lacks the F12 CABS singles correction, which is small (about
+  0.05 mEh for H in cc-pVTZ-F12, an example for that basis and not a bound); and, when the HF level states an
+  `ri_approximation`, that a density-fitting or chain-of-spheres approximation leaves a nonzero two-electron
+  (self-interaction) energy for one electron, so the HF energy is not the exact one-electron energy (about 0.7 mEh
+  for H with RIJCOSX in cc-pVTZ-F12). The basis of those figures is an ORCA log of the H atom at
+  `uHF hf cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs tightpno rijcosx defgrid3 uno tightscf`: its two-electron energy is
+  -0.000718 Eh (exactly 0 for one electron) and E is -0.499243 Eh, against -0.4999456 Eh with exact integrals and the
+  same basis. The warning's `ri_approximation` sentence reads the value from the substituted calculations' own levels
+  (kinetics) or from the declared energy level (thermo). The message, the registry description and the context keys
+  are text; the acceptance rule and every payload are not affected.
 - Error and warning text. The refusal "no level of theory available for ... calculation" and the
   `*_level_adaptive_not_attributable` warnings named "output.yml 1.3" for every document that states levels; they now
   name the document's own `schema_version` (`output.yml 1.4` for a 1.4 document, `output.yml 1.2` for a 1.2 one), or

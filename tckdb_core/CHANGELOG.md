@@ -25,6 +25,18 @@ functions in `level_rules` and `rules`:
 - `thermo_target`: `thermodynamic_target(kind, conformer_key=..., conformer_group_ref=..., declared_by=...)`
   builds the `thermodynamic_target` block every thermo record must state (TCKDB 0.187.0) and refuses a block
   `tckdb-schemas`' own rule refuses.
+- `deck_qualifiers.stateable_qualifiers(method, values)` returns the qualifiers a level at `method` states and the
+  fields read but not stated: `pno_truncation` is held back from a Hartree-Fock or density-functional method, which has
+  no PNO-truncated step. `method_families` gains `is_hartree_fock(name)` (`hf`, `uhf`, `rhf`, `rohf`, a dispersion
+  suffix read through; TCKDB's table gives all of them the family `wavefunction`, so the family alone cannot tell
+  Hartree-Fock from a correlated method) and `pno_truncation_applies(name)`. `qualifiers_from_deck` reads syntax
+  whatever the method; the method rule is `stateable_qualifiers`. A producer that passes its result to a level states
+  no `pno_truncation` for such a level, so the hash of a payload that holds one is the hash of a level without it.
+- The `rules.kinetics_energy_level_assessment` docstring says that HF with exact integrals equals the correlated
+  energy in the same orbital basis for one electron, that an F12 level's HF energy lacks the CABS singles correction
+  (small: about 0.05 mEh for H in cc-pVTZ-F12), and that a density-fitting or chain-of-spheres approximation leaves a
+  nonzero two-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12). Docstring only; the rule is not
+  affected.
 - `testing.contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line` takes `extras` (default none), the extras the
   `tckdb-schemas` dependency names: the ARC adapter's is `tckdb-schemas[chem]`. Core itself needs no RDKit.
 - `level_rules.levels_agree` (an existing function): a method that names a Molpro energy line more closely

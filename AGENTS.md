@@ -243,7 +243,9 @@ version bump changes its request body (not its idempotency keys).
   correction-scheme levels, header levels) state none, and no job's qualifiers are copied onto
   them. Explicit negations (`NoRI`, `NoDKH`) are not sent, and the
   comparison of a calculation's level with a requested level treats a qualifier stated on one side
-  only as agreeing (`level_rules.levels_agree`). The token table is in
+  only as agreeing (`level_rules.levels_agree`). A level at a Hartree-Fock or density-functional
+  method states no `pno_truncation` (ORCA ignores `TightPNO` there; the rule is
+  `deck_qualifiers.stateable_qualifiers`, reported as `level_qualifiers_not_applicable`). The token table is in
   `docs/contract/ARC_MAPPING.md`, "Levels of theory"; it must not state more than TCKDB's own
   parsers read.
 - **The `thermodynamic_target` is TCKDB's own function, not a rule of this repository.**

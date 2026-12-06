@@ -18,7 +18,10 @@ the adapter reports once the build is done:
 * ``level_qualifiers_conflicting``: a field is left out because the deck states two values, a negation or the
   log echo contradicts it, a numeric threshold overrides the PNO preset, or the decks of an IRC pair disagree;
 * ``level_qualifiers_deck_not_read``: the deck's shape does not match the program, it holds several jobs, or it
-  is a Gaussian route with a ``!`` comment.
+  is a Gaussian route with a ``!`` comment;
+* ``level_qualifiers_not_applicable``: a field the deck states is not stated because the calculation's method
+  cannot carry it (``pno_truncation`` on a Hartree-Fock or density-functional level, where ORCA ignores
+  ``TightPNO``; the rule is :func:`tckdb_core.deck_qualifiers.stateable_qualifiers`).
 
 A deck that is absent states nothing and is not reported.
 """
@@ -31,7 +34,7 @@ from typing import Any
 
 from tckdb_arc import arc13
 from tckdb_arc.warning_codes import ArcWarning
-from tckdb_core.deck_qualifiers import DeckQualifiers, agree_with_echo, qualifiers_from_deck
+from tckdb_core.deck_qualifiers import DeckQualifiers, agree_with_echo, qualifiers_from_deck, stateable_qualifiers
 
 #: ``job_input_options`` value meaning "the job behind this calculation's own kind": the calculation reads its
 #: deck from the record, by the job key its program is read from. Any sequence of deck texts (or ``None``
@@ -40,6 +43,7 @@ AUTO_JOB_OPTIONS: Any = object()
 
 _CODE_CONFLICTING = ArcWarning.LEVEL_QUALIFIERS_CONFLICTING.value
 _CODE_NOT_READ = ArcWarning.LEVEL_QUALIFIERS_DECK_NOT_READ.value
+_CODE_NOT_APPLICABLE = ArcWarning.LEVEL_QUALIFIERS_NOT_APPLICABLE.value
 
 _NOT_READ_REASONS = {
     "deck_shape_mismatch": "the deck does not have the shape of the job's program",
@@ -95,6 +99,7 @@ def read_job_qualifiers(
     calc_type: str,
     ess_job_key: str,
     job_input_options: Any = AUTO_JOB_OPTIONS,
+    method: str | None = None,
 ) -> JobQualifiers:
     """The qualifiers of the calculation ``calc_type`` run as ``program``, from the deck(s) of its job.
 
@@ -107,6 +112,10 @@ def read_job_qualifiers(
     * an opt, freq or sp calculation run under its own kind reads ``ess_input_options`` at the job key its
       program is read from (:func:`tckdb_arc.arc13.input_options_for`);
     * every other calculation (rotor scans, path searches) states none, because ARC records no deck for them.
+
+    ``method`` is the method of the calculation's level. A qualifier its method cannot carry is read and not
+    stated: ``pno_truncation`` on a Hartree-Fock or density-functional level (``level_qualifiers_not_applicable``).
+    With ``None`` the method is not known and nothing is held back.
 
     A record before 1.3 states none.
     """
@@ -153,4 +162,10 @@ def read_job_qualifiers(
             _CODE_CONFLICTING,
             f"the IRC decks disagree on {', '.join(differing)}, so no qualifier is stated for the IRC level"))
         return JobQualifiers({}, tuple(notes))
-    return JobQualifiers(stated[0], tuple(notes))
+    values, not_stated = stateable_qualifiers(method, stated[0])
+    if not_stated:
+        held_back = ", ".join(f"{name}={stated[0][name]}" for name in not_stated)
+        notes.append(QualifierNote(
+            _CODE_NOT_APPLICABLE,
+            f"{held_back}: read from the deck, not stated; the {method} level has no PNO-truncated step"))
+    return JobQualifiers(values, tuple(notes))

@@ -5,7 +5,7 @@ levels a conformer states for its optimisation and single point.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from tckdb_schemas.fragments.refs import correction_table_method_stem
@@ -48,6 +48,33 @@ def _energy_level_declaration(
         role_order=(_CALC_KEY_SP, _CALC_KEY_OPT),
         log=logger,
     )
+
+
+def _one_electron_hf_energy_note(f12_level: bool, ri_approximations: Sequence[str] = ()) -> str:
+    """What the one-electron Hartree-Fock substitution does to the energy, for the warning message.
+
+    Every correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in
+    the same orbital basis. An F12 level adds the CABS singles correction, which that HF energy lacks and which
+    is small: about 0.05 mEh for H in cc-pVTZ-F12, an example for that basis and not a bound. When the HF
+    level states an ``ri_approximation`` (``ri_approximations``, the distinct values), a density-fitting or
+    chain-of-spheres approximation leaves a nonzero two-electron (self-interaction) energy for one electron, so the
+    HF energy is not the exact one-electron energy: about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12 (measured as
+    the two-electron energy of an ORCA log of the H atom, which is exactly 0 with exact integrals).
+    """
+    if f12_level:
+        note = ("Every correlation term vanishes for one electron, so HF with exact integrals equals the "
+                "correlated energy in the same orbital basis; for an F12 level that HF energy lacks the F12 "
+                "CABS singles correction, which is small: about 0.05 mEh for H in cc-pVTZ-F12 (an example "
+                "for that basis, not a bound).")
+    else:
+        note = ("Every correlation term vanishes for one electron, so HF with exact integrals equals the "
+                "correlated energy in the same orbital basis.")
+    if ri_approximations:
+        note += (f" The Hartree-Fock level states ri_approximation {', '.join(ri_approximations)}: a "
+                 "density-fitting or chain-of-spheres approximation leaves a nonzero two-electron "
+                 "(self-interaction) energy for one electron, so this HF energy is not the exact one-electron "
+                 "energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12).")
+    return note
 
 
 # Field-name translation from ARC's Level (output.yml shape) to TCKDB's

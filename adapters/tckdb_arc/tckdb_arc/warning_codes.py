@@ -49,6 +49,10 @@ class ArcWarning(CodedEnum):
         "level_qualifiers_deck_not_read",
         "A job's recorded deck was not read for typed level qualifiers because its shape does not match the job's program, it holds several jobs, or it is a Gaussian route with a ! comment; the calculation's level states none.",
     )
+    LEVEL_QUALIFIERS_NOT_APPLICABLE = (
+        "level_qualifiers_not_applicable",
+        "A typed level qualifier the job's deck states is read and not stated on the calculation's level because the level's method cannot carry it: a PNO truncation (TightPNO, NormalPNO, LoosePNO) on a Hartree-Fock or density-functional level, where ORCA ignores it; the other qualifiers the deck states are kept.",
+    )
     MOLPRO_METHOD_DECLARED_AS_TAKEN = (
         "molpro_method_declared_as_taken",
         "A Molpro single point is sent with the method ARC's parser took the energy for (mrci+q, mrci-f12+q or ccsd(t)-f12b) rather than the method string ARC recorded: the single-point energy output.yml records equals the Davidson (relaxed reference) line of the attached log and not its plain MRCI line, or ARC's parser ends on the F12b energy, which the adapter knows from ARC's source and output.yml does not state.",
@@ -181,7 +185,7 @@ class ArcWarning(CodedEnum):
 
     ONE_ELECTRON_HF_SUBSTITUTION = (
         "one_electron_hf_substitution",
-        "A one-electron species' energy was computed at Hartree-Fock in the same basis and is accepted under the correlated level (the kinetics energy level, or the thermo atom-corrections level), because every correlation term vanishes for one electron; for an F12 level the HF energy omits the CABS singles correction (about 0.05 to 0.1 mEh for H).",
+        "A one-electron species' energy was computed at Hartree-Fock in the same basis and is accepted under the correlated level (the kinetics energy level, or the thermo atom-corrections level). Every correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same orbital basis; for an F12 level that HF energy lacks the F12 CABS singles correction, which is small (about 0.05 mEh for H in cc-pVTZ-F12). When the HF level states an ri_approximation, a density-fitting or chain-of-spheres approximation leaves a nonzero two-electron (self-interaction) energy for one electron, so the HF energy is not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12), and the message says so.",
     )
 
     # --- energy corrections -------------------------------------------------------------
