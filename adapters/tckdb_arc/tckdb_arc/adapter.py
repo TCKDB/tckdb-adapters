@@ -309,6 +309,8 @@ from tckdb_arc.provenance import (  # noqa: F401
     _is_output_schema_1_3_or_later,
     _is_output_schema_1_4_or_later,
     _output_schema_at_least,
+    _output_schema_label,
+    _output_schema_pair,
     _rmg_database_data_revision,
     _RMG_DATABASE_SCHEME_KINDS,
     _scheme_data_revisions,
@@ -743,7 +745,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         """One warning per level kind that ``adaptive_levels`` left unattributed."""
         marker = _adaptive_marker(output_doc)
         if marker is not None:
-            _warn_adaptive_omissions(warnings, marker)
+            _warn_adaptive_omissions(warnings, marker, schema_label=_output_schema_label(output_doc))
         noted = output_doc.get(_CONTRADICTIONS_KEY)
         for label, kind, detail in (noted if isinstance(noted, list) else ()):
             message = (
@@ -4121,7 +4123,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             )
             if arc13.has_levels(record) and not adaptive:
                 adaptive = (
-                    f" ARC output.yml 1.3 states no level for the {calc_type} job of this "
+                    f" ARC {_output_schema_label(output_doc)} states no level for the {calc_type} job of this "
                     "record (its levels entry is null and no log of that job is exported, "
                     "or the level was not recorded); a header level is not borrowed for it.")
             raise ValueError(

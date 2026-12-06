@@ -129,6 +129,10 @@ Payload changes:
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.
 - Output schema 1.4 is accepted by the sweep. A 1.4 document gets every reading a 1.3 one gets (the version
   checks compare numerically), and `internal_rotors` is read from 1.4 documents only (`is_cyclic` is not read).
+- Error and warning text. The refusal "no level of theory available for ... calculation" and the
+  `*_level_adaptive_not_attributable` warnings named "output.yml 1.3" for every document that states levels; they now
+  name the document's own `schema_version` (`output.yml 1.4` for a 1.4 document), or "output.yml (schema 1.3 or
+  later)" when it cannot be read. This changes message text only, no payload and no idempotency key.
 
 ## 0.15.25
 

@@ -222,8 +222,12 @@ _W_ADAPTIVE_LEVEL_NOT_ATTRIBUTABLE: Mapping[str, str] = ADAPTIVE_LEVEL_NOT_ATTRI
 
 def _warn_adaptive_omissions(
     warnings: list[dict[str, Any]] | None, marker: Mapping[str, Any],
+    *, schema_label: str = "output.yml (schema 1.3 or later)",
 ) -> None:
-    """One warning per job kind whose level could not be attributed (and was left out)."""
+    """One warning per job kind whose level could not be attributed (and was left out).
+
+    ``schema_label`` names the document's schema in the message (``output.yml 1.4``, say).
+    """
     sources = ", ".join(marker["sources"])
     for kind, labels in sorted(marker["omitted"].items()):
         code = _W_ADAPTIVE_LEVEL_NOT_ATTRIBUTABLE.get(kind)
@@ -235,7 +239,7 @@ def _warn_adaptive_omissions(
             # an adaptive run are header levels left null when an entry names them.
             message = (
                 f"ARC ran with adaptive_levels (found in {sources}), which assigns the "
-                f"{kind} level per species by heavy-atom count, and output.yml 1.3 "
+                f"{kind} level per species by heavy-atom count, and {schema_label} "
                 f"states no {kind} level for {', '.join(sorted(labels))} (the record's "
                 f"levels entry is null, or the header {kind}_level is null because an "
                 "adaptive entry names it). TCKDB requires a level on every "
