@@ -394,8 +394,9 @@ def _kinetics_energy_level(
     (``kinetics_energy_level_spin_mixed``).
 
     A one-electron participant computed at Hartree-Fock in the same basis (ORCA cannot run a
-    correlated method on one electron; every correlation term vanishes, and an F12 level's HF energy
-    lacks the CABS singles correction) may differ from the
+    correlated method on one electron; every correlation term vanishes, so HF with exact integrals equals
+    the correlated energy in the same orbital basis, less the CABS singles correction of an F12 level)
+    may differ from the
     declared correlated level in ``method`` and the correlation-only qualifiers ``pno_truncation`` and
     ``core_treatment`` alone; ``electron_counts`` (calculation key to the
     owner's electrons) and the stated levels' own counts gate it, and using it is reported
@@ -425,11 +426,17 @@ def _kinetics_energy_level(
             "action": "one_electron_hf_energy_accepted",
             "calculation_keys": list(assessment.one_electron_hf_calculations)}
         f12_level = "f12" in method_identity_key(str(assessment.level.get("method") or ""))
+        # The ri_approximation the substituted calculations' own levels state (from their decks); text only.
+        ri_approximations = tuple(dict.fromkeys(
+            str(level["ri_approximation"])
+            for key in assessment.one_electron_hf_calculations
+            for level in [(calculations.get(key) or {}).get("level_of_theory")]
+            if isinstance(level, Mapping) and level.get("ri_approximation")))
         message = (
             "The kinetics energy level is declared as the correlated level the other participants "
             "share; the energies of the one-electron participants (calculations "
             f"{', '.join(assessment.one_electron_hf_calculations)}) were computed at Hartree-Fock in "
-            f"the same basis. {_one_electron_hf_energy_note(f12_level)}")
+            f"the same basis. {_one_electron_hf_energy_note(f12_level, ri_approximations)}")
         if f12_level:
             context["cabs_singles_correction"] = "absent"
         warnings.append(_self_check(

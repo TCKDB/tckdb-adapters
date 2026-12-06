@@ -506,6 +506,25 @@ def test_hypothetical_h_atom_hf_deck_with_the_same_pno_as_the_others_declares_th
     assert not _finding(warnings, "kinetics_energy_level_qualifiers_differ")
 
 
+def test_a_stated_ri_approximation_on_the_hf_level_adds_the_self_interaction_sentence(tmp_path):
+    """The H atom's HF job states RIJCOSX: its two-electron energy is not exactly zero, and the message says so."""
+    payload, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_TIGHTPNO_RIJCOSX, others=ORCA_SP_TIGHTPNO_RIJCOSX))
+    (block,) = payload["kinetics"]
+    assert block["energy_level_of_theory"]["ri_approximation"] == "rijcosx"
+    (finding,) = _finding(warnings, "one_electron_hf_substitution")
+    message = finding["message"]
+    assert "states ri_approximation rijcosx" in message
+    assert "nonzero two-electron (self-interaction) energy for one electron" in message
+    assert "not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12)" in message
+    assert "0.76" not in message
+
+
+def test_no_ri_sentence_when_the_hf_level_states_no_ri_approximation(tmp_path):
+    _, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_NO_PNO))
+    (finding,) = _finding(warnings, "one_electron_hf_substitution")
+    assert "ri_approximation" not in finding["message"] and "self-interaction" not in finding["message"]
+
+
 def test_a_kinetics_level_is_declared_when_no_calculation_states_a_qualifier(tmp_path):
     doc = _h_atom_doc()
     payload, warnings = _build_reaction(tmp_path, doc)

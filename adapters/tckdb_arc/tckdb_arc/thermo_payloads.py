@@ -619,8 +619,10 @@ def _one_electron_hf_substitution(
     ``wavefunction`` or ``multireference`` (``tckdb_core.method_families``), and every other
     identity field of the two levels (basis, auxiliary and CABS basis, dispersion, solvent and
     solvent model) is equal on TCKDB's projection. Every correlation term vanishes for one
-    electron, so for a level that is not F12 the atom energy subtracted at the correlated level is
-    the HF energy in the same basis; an F12 level's HF energy lacks the CABS singles correction.
+    electron, so HF with exact integrals equals the correlated energy in the same orbital basis; an
+    F12 level's HF energy lacks the CABS singles correction (small: about 0.05 mEh for H in
+    cc-pVTZ-F12), and a density-fitting or chain-of-spheres approximation leaves a nonzero
+    two-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12).
     """
     if isinstance(electron_count, bool) or electron_count != 1:
         return False
@@ -957,10 +959,16 @@ def _build_thermo_block(
             "energy_level": _describe_level(energy_level),
             "atom_corrections_level": _describe_level(thermo_record.get("atom_corrections_level"))}
         f12_level = "f12" in method_identity_key(str(corrections.get("method") or ""))
+        # The ri_approximation the energy calculation's own level states (from its deck); text only.
+        declared = energy_declaration[1] if energy_declaration is not None else {}
+        ri_approximations = (
+            (str(declared["ri_approximation"]),)
+            if declared.get("ri_approximation") and method_identity_key(str(declared.get("method") or "")) == "hf"
+            else ())
         message = (
             "This one-electron species' energy was computed at Hartree-Fock in the same basis as the "
             "atom-corrections level, and the enthalpy is kept as a formation enthalpy. "
-            f"{_one_electron_hf_energy_note(f12_level)}")
+            f"{_one_electron_hf_energy_note(f12_level, ri_approximations)}")
         if f12_level:
             context["cabs_singles_correction"] = "absent"
         warnings.append(_self_check(

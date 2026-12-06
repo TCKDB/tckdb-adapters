@@ -70,9 +70,9 @@ def test_the_h_atom_at_hf_under_dlpno_f12_corrections_keeps_its_enthalpy():
         "cabs_singles_correction": "absent"}
     assert "CABS singles" in warning["message"]
     message = warning["message"]
-    assert "0.05" not in message and "0.1 mEh" not in message
-    assert "0.76 mEh" in message and "2 kJ/mol" in message and "not negligible" in message
-    assert "equals the correlated energy" not in message
+    assert "lacks the F12 CABS singles correction, which is small: about 0.05 mEh for H in cc-pVTZ-F12" in message
+    assert "0.76" not in message and "0.1 mEh" not in message and "not negligible" not in message
+    assert "approximation" not in message                      # no ri_approximation is stated on this level
     assert message.isascii()
 
 
@@ -82,7 +82,7 @@ def test_a_non_f12_correlated_level_is_accepted_without_the_cabs_caveat():
     assert _kept(block)
     (warning,) = warnings
     assert warning["code"] == CODE and "cabs_singles_correction" not in warning["context"]
-    assert "the HF energy equals the correlated energy in the same basis" in warning["message"]
+    assert "HF with exact integrals equals the correlated energy in the same orbital basis" in warning["message"]
     assert "CABS" not in warning["message"] and "mEh" not in warning["message"]
 
 
@@ -181,3 +181,35 @@ def test_the_species_route_still_refuses_a_hydride(tmp_path):
     thermo, warnings = _h_submission(tmp_path, charge=-1)
     assert "h298_kj_mol" not in thermo
     assert MISMATCH in _codes(warnings) and CODE not in _codes(warnings)
+
+
+def _hf_declaration(**qualifiers):
+    return "sp", {"method": "hf", "basis": "cc-pvtz-f12", "aux_basis": "aug-cc-pvtz/c",
+                  "cabs_basis": "cc-pvtz-f12-cabs", "spin_treatment": "unrestricted", **qualifiers}
+
+
+def test_a_stated_ri_approximation_adds_the_self_interaction_sentence_to_the_thermo_message():
+    warnings = []
+    _build_thermo_block(
+        _thermo(F12), calc_keys_by_role={"sp": "sp"}, target_model="BundleThermoIn", warnings=warnings,
+        energy_level=HF, electron_count=1, thermodynamic_target={"kind": "equilibrium_ensemble"},
+        energy_declaration=_hf_declaration(ri_approximation="rijcosx"))
+    (warning,) = warnings
+    message = warning["message"]
+    assert "states ri_approximation rijcosx" in message
+    assert "nonzero two-electron (self-interaction) energy for one electron" in message
+    assert "not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12)" in message
+    assert warning["context"]["cabs_singles_correction"] == "absent"
+    assert message.isascii()
+
+
+def test_no_ri_sentence_without_a_stated_ri_approximation_and_acceptance_is_the_same():
+    with_ri, without_ri = [], []
+    for sink, declaration in ((with_ri, _hf_declaration(ri_approximation="rijcosx")), (without_ri, _hf_declaration())):
+        block = _build_thermo_block(
+            _thermo(F12), calc_keys_by_role={"sp": "sp"}, target_model="BundleThermoIn", warnings=sink,
+            energy_level=HF, electron_count=1, thermodynamic_target={"kind": "equilibrium_ensemble"},
+            energy_declaration=declaration)
+        assert _kept(block)
+    assert "self-interaction" in with_ri[0]["message"] and "self-interaction" not in without_ri[0]["message"]
+    assert [w["code"] for w in with_ri] == [w["code"] for w in without_ri] == [CODE]

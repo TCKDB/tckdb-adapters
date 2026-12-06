@@ -185,7 +185,7 @@ class ArcWarning(CodedEnum):
 
     ONE_ELECTRON_HF_SUBSTITUTION = (
         "one_electron_hf_substitution",
-        "A one-electron species' energy was computed at Hartree-Fock in the same basis and is accepted under the correlated level (the kinetics energy level, or the thermo atom-corrections level). Every correlation term vanishes for one electron, so for a non-F12 level the HF energy equals the correlated energy in the same basis; for an F12 level the HF energy lacks the F12 CABS singles (basis-set) correction, which is not negligible (measured for the H atom in cc-pVTZ-F12: about 0.76 mEh, about 2 kJ/mol).",
+        "A one-electron species' energy was computed at Hartree-Fock in the same basis and is accepted under the correlated level (the kinetics energy level, or the thermo atom-corrections level). Every correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same orbital basis; for an F12 level that HF energy lacks the F12 CABS singles correction, which is small (about 0.05 mEh for H in cc-pVTZ-F12). When the HF level states an ri_approximation, a density-fitting or chain-of-spheres approximation leaves a nonzero two-electron (self-interaction) energy for one electron, so the HF energy is not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12), and the message says so.",
     )
 
     # --- energy corrections -------------------------------------------------------------

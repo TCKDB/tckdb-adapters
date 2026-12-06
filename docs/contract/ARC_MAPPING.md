@@ -275,10 +275,12 @@ contract defines the climbing-image flag for NEB.
   never constrain it, and the open-shell links must share one reference
   (`kinetics_energy_level_spin_mixed` otherwise). A one-electron species computed at
   Hartree-Fock under a correlated level is accepted (`one_electron_hf_substitution`). Every
-  correlation term vanishes for one electron, so for a level that is not F12 the HF energy equals the
-  correlated energy in the same basis. For an F12 level it lacks the F12 CABS singles (basis-set)
-  correction, which is not negligible (measured for the H atom in cc-pVTZ-F12: about 0.76 mEh, about
-  2 kJ/mol), and the warning says so; the acceptance does not depend on it.
+  correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in the
+  same orbital basis. For an F12 level that HF energy lacks the F12 CABS singles correction, which is small
+  (about 0.05 mEh for H in cc-pVTZ-F12). When the HF level states an `ri_approximation`, a density-fitting or
+  chain-of-spheres approximation leaves a nonzero two-electron (self-interaction) energy for one electron, so the
+  HF energy is not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12). The warning
+  says both; the acceptance does not depend on either.
 - A declared `energy_level_of_theory` is the linked calculation's level as sent, qualifiers
   included, because TCKDB requires it to be that level's row. The comparison with ARC's
   stated (requested) energy level treats a qualifier stated on one side only as agreeing, and

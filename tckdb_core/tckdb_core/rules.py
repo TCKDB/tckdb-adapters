@@ -288,9 +288,11 @@ def kinetics_energy_level_assessment(
     ``None`` when not known, which grants no exemption), its method identifies as Hartree-Fock
     (:func:`_is_hartree_fock`) and every other identity field except ``spin_treatment``, ``pno_truncation`` and
     ``core_treatment`` equals the declared level's. ``ri_approximation``, ``relativistic_hamiltonian``, the bases,
-    dispersion and solvent are still compared. Every correlation term vanishes for one electron, so for a level that is not
-    F12 the HF energy is the correlated one in the same basis; an F12 level's HF energy lacks the CABS singles
-    (basis-set) correction, which is not negligible (measured for H in cc-pVTZ-F12: about 0.76 mEh). The declared level
+    dispersion and solvent are still compared. Every correlation term vanishes for one electron, so HF with exact
+    integrals equals the correlated energy in the same orbital basis. An F12 level's HF energy lacks the CABS singles
+    correction (small: about 0.05 mEh for H in cc-pVTZ-F12), and a density-fitting or chain-of-spheres
+    approximation (``ri_approximation``) leaves a nonzero two-electron energy for one electron (about 0.7 mEh for H
+    with RIJCOSX in cc-pVTZ-F12), so such an HF energy is not the exact one. The declared level
     is the correlated one the other links share, never HF; when every link is a one-electron HF
     link there is nothing to exempt and the rule runs as before. The exemption also needs the
     declared level's method to classify as ``wavefunction`` or ``multireference`` on TCKDB's

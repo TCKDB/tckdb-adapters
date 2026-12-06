@@ -148,13 +148,17 @@ Payload changes:
   calculation is not affected. The one-electron Hartree-Fock acceptance ignores `pno_truncation` on the
   Hartree-Fock side, so it does not depend on the rule.
 - One-electron Hartree-Fock text. The warning `one_electron_hf_substitution` (kinetics and thermo) says that every
-  correlation term vanishes for one electron, so for a level that is not F12 the HF energy equals the correlated
-  energy in the same basis, and that for an F12 level the HF energy lacks the F12 CABS singles (basis-set)
-  correction, which is not negligible: about 0.76 mEh, about 2 kJ/mol, measured for the H atom in cc-pVTZ-F12 (an
-  example for that basis, not a bound). The measurement: ARC's H atom at HF/cc-pVTZ-F12 under
-  DLPNO-CCSD(T)-F12/cc-pVTZ-F12 is -0.4992432 Eh and Arkane's atom energy for that level is -0.500004 Eh. The
-  message, the registry description and the context keys are text; the acceptance rule and every payload are not
-  affected.
+  correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same
+  orbital basis; that for an F12 level this HF energy lacks the F12 CABS singles correction, which is small (about
+  0.05 mEh for H in cc-pVTZ-F12, an example for that basis and not a bound); and, when the HF level states an
+  `ri_approximation`, that a density-fitting or chain-of-spheres approximation leaves a nonzero two-electron
+  (self-interaction) energy for one electron, so the HF energy is not the exact one-electron energy (about 0.7 mEh
+  for H with RIJCOSX in cc-pVTZ-F12). The basis of those figures is an ORCA log of the H atom at
+  `uHF hf cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs tightpno rijcosx defgrid3 uno tightscf`: its two-electron energy is
+  -0.000718 Eh (exactly 0 for one electron) and E is -0.499243 Eh, against -0.4999456 Eh with exact integrals and the
+  same basis. The warning's `ri_approximation` sentence reads the value from the substituted calculations' own levels
+  (kinetics) or from the declared energy level (thermo). The message, the registry description and the context keys
+  are text; the acceptance rule and every payload are not affected.
 - Error and warning text. The refusal "no level of theory available for ... calculation" and the
   `*_level_adaptive_not_attributable` warnings named "output.yml 1.3" for every document that states levels; they now
   name the document's own `schema_version` (`output.yml 1.4` for a 1.4 document, `output.yml 1.2` for a 1.2 one), or

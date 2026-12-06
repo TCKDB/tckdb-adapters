@@ -5,7 +5,7 @@ levels a conformer states for its optimisation and single point.
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from tckdb_schemas.fragments.refs import correction_table_method_stem
@@ -50,20 +50,31 @@ def _energy_level_declaration(
     )
 
 
-def _one_electron_hf_energy_note(f12_level: bool) -> str:
+def _one_electron_hf_energy_note(f12_level: bool, ri_approximations: Sequence[str] = ()) -> str:
     """What the one-electron Hartree-Fock substitution does to the energy, for the warning message.
 
-    Every correlation term vanishes for one electron. For a level that is not F12, the HF energy is therefore
-    the correlated energy in the same basis. An F12 level adds the CABS singles (basis-set) correction, which
-    the HF energy lacks and which is not negligible: ARC measured 0.761 mEh (2.0 kJ/mol) for the H atom in
-    cc-pVTZ-F12, an example for that basis and not a bound for others.
+    Every correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in
+    the same orbital basis. An F12 level adds the CABS singles correction, which that HF energy lacks and which
+    is small: about 0.05 mEh for H in cc-pVTZ-F12, an example for that basis and not a bound. When the HF
+    level states an ``ri_approximation`` (``ri_approximations``, the distinct values), a density-fitting or
+    chain-of-spheres approximation leaves a nonzero two-electron (self-interaction) energy for one electron, so the
+    HF energy is not the exact one-electron energy: about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12 (measured as
+    the two-electron energy of an ORCA log of the H atom, which is exactly 0 with exact integrals).
     """
-    if not f12_level:
-        return ("Every correlation term vanishes for one electron, so the HF energy equals the correlated "
-                "energy in the same basis.")
-    return ("Every correlation term vanishes for one electron, but the HF energy lacks the F12 CABS singles "
-            "(basis-set) correction. That correction is not negligible: measured for the H atom in "
-            "cc-pVTZ-F12 it is about 0.76 mEh, about 2 kJ/mol.")
+    if f12_level:
+        note = ("Every correlation term vanishes for one electron, so HF with exact integrals equals the "
+                "correlated energy in the same orbital basis; for an F12 level that HF energy lacks the F12 "
+                "CABS singles correction, which is small: about 0.05 mEh for H in cc-pVTZ-F12 (an example "
+                "for that basis, not a bound).")
+    else:
+        note = ("Every correlation term vanishes for one electron, so HF with exact integrals equals the "
+                "correlated energy in the same orbital basis.")
+    if ri_approximations:
+        note += (f" The Hartree-Fock level states ri_approximation {', '.join(ri_approximations)}: a "
+                 "density-fitting or chain-of-spheres approximation leaves a nonzero two-electron "
+                 "(self-interaction) energy for one electron, so this HF energy is not the exact one-electron "
+                 "energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12).")
+    return note
 
 
 # Field-name translation from ARC's Level (output.yml shape) to TCKDB's

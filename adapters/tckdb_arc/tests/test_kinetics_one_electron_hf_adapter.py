@@ -104,26 +104,26 @@ def test_the_substitution_is_reported_with_the_h_sp_key_and_the_cabs_caveat(tmp_
     assert warning["context"]["source"] == "tckdb_arc_self_check"
 
 
-def test_the_f12_message_gives_the_measured_cabs_singles_size_not_a_general_bound(tmp_path):
-    """The HF energy lacks the F12 CABS singles term: 0.76 mEh (about 2 kJ/mol) for H in cc-pVTZ-F12, measured."""
+def test_the_f12_message_gives_the_small_cabs_singles_size_as_an_example_for_one_basis(tmp_path):
+    """The HF energy lacks the F12 CABS singles correction: small, about 0.05 mEh for H in cc-pVTZ-F12."""
     _, warnings = _build(_doc(), tmp_path)
     (warning,) = _substitutions(warnings)
     message = warning["message"]
-    assert "0.05" not in message and "0.1 mEh" not in message
-    assert "lacks the F12 CABS singles" in message
-    assert "0.76 mEh" in message and "2 kJ/mol" in message
-    assert "cc-pVTZ-F12" in message and "not negligible" in message
+    assert "lacks the F12 CABS singles correction" in message
+    assert "which is small: about 0.05 mEh for H in cc-pVTZ-F12" in message
+    assert "not a bound" in message
+    assert "0.76" not in message and "0.1 mEh" not in message and "not negligible" not in message
     assert message.isascii()
 
 
-def test_the_message_does_not_say_the_hf_energy_equals_the_correlated_one_for_an_f12_level(tmp_path):
+def test_the_f12_message_says_the_equality_holds_for_exact_integrals_and_names_the_missing_singles(tmp_path):
     _, warnings = _build(_doc(), tmp_path)
     (warning,) = _substitutions(warnings)
-    assert "equals the correlated energy" not in warning["message"]
+    assert "HF with exact integrals equals the correlated energy in the same orbital basis" in warning["message"]
     assert "Every correlation term vanishes for one electron" in warning["message"]
 
 
-def test_a_non_f12_level_message_says_the_hf_energy_equals_the_correlated_one_in_the_same_basis(tmp_path):
+def test_a_non_f12_level_message_says_hf_with_exact_integrals_equals_the_correlated_energy(tmp_path):
     doc = _doc()
     for record in (*doc["species"], *doc["transition_states"]):
         sp = (record.get("levels") or {}).get("sp")
@@ -135,16 +135,17 @@ def test_a_non_f12_level_message_says_the_hf_energy_equals_the_correlated_one_in
     (warning,) = _substitutions(warnings)
     assert "cabs_singles_correction" not in warning["context"]
     assert "CABS" not in warning["message"] and "mEh" not in warning["message"]
-    assert "the HF energy equals the correlated energy in the same basis" in warning["message"]
+    assert "HF with exact integrals equals the correlated energy in the same orbital basis" in warning["message"]
+    assert "approximation" not in warning["message"]
 
 
-def test_the_registered_description_states_the_same_rule_without_the_old_bound():
+def test_the_registered_description_states_the_same_facts():
     from tckdb_arc.warning_codes import ArcWarning
 
     text = ArcWarning.ONE_ELECTRON_HF_SUBSTITUTION.description
-    assert "0.05" not in text and "0.1 mEh" not in text
-    assert "0.76 mEh" in text and "not negligible" in text
-    assert "non-F12" in text and text.isascii()
+    assert "0.76" not in text and "0.1 mEh" not in text and "not negligible" not in text
+    assert "0.05 mEh for H in cc-pVTZ-F12" in text and "0.7 mEh for H with RIJCOSX" in text
+    assert "ri_approximation" in text and "self-interaction" in text and text.isascii()
 
 
 def test_no_substitution_when_the_h_atom_is_at_the_shared_level(tmp_path):
