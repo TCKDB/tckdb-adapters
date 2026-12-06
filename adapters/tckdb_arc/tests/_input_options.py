@@ -54,6 +54,12 @@ ORCA_SP_TIGHTPNO_RIJCOSX = f"!uhf {_ORCA_F12} tightscf tightpno rijcosx\n!sp\n%s
 #: The H atom ARC runs at HF under a DLPNO level: ARC adds ``normalpno`` only for a ``dlpno`` method.
 ORCA_SP_HF_NO_PNO = "!uhf hf cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs tightscf\n!sp\n%scf\nMaxIter 999\nend"
 ORCA_SP_HF_TIGHTPNO = "!uhf hf cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs tightscf tightpno\n!sp\n%scf\nMaxIter 999\nend"
+#: The H atom's deck as ARC wrote it in a measured run: the level's ``tightpno rijcosx`` args reach an HF job.
+ORCA_SP_HF_TIGHTPNO_RIJCOSX = (
+    "!uhf hf cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs tightscf tightpno rijcosx\n!sp\n%scf\nMaxIter 999\nend")
+#: The same args on a density-functional job.
+ORCA_SP_DFT_TIGHTPNO_RIJCOSX = (
+    "!uks wb97x-d3 def2-tzvp def2/j tightscf tightpno rijcosx\n!sp\n%scf\nMaxIter 999\nend")
 #: The ``%method`` block of an ORCA job with frozen-core window options.
 ORCA_BLOCK_FC_EWIN = "%method\nFrozenCore FC_EWIN\nend"
 ORCA_SP_DLPNO_TIGHTPNO = ("!rHF dlpno-ccsd(t) cc-pvtz cc-pvtz/c tightpno tightscf\n!sp\n%scf\nMaxIter 999\nend")

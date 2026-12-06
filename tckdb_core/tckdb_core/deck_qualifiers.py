@@ -43,6 +43,9 @@ chain of spheres off) and any two different ``ri_approximation`` tokens, bare ``
 and list it in ``conflicting``. Not read: ``DKH1``, ``DLU-X2C`` and numeric PNO thresholds. Recognised only as a
 negation: ``NoRI``.
 
+What a deck states is read as syntax, whatever method the job ran. :func:`stateable_qualifiers` then holds back
+``pno_truncation`` from a level at a Hartree-Fock or density-functional method, which has no PNO-truncated step.
+
 Gaussian (the first line of the text, the route):
 
 * The route is split on a space outside parentheses only, as TCKDB splits it, and ``Int`` / ``Integral`` with the option ``DKH``, ``DKH2`` or ``DouglasKrollHess`` -> ``relativistic_hamiltonian``
@@ -62,6 +65,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 
 from tckdb_schemas.hessian_method_detection import orca_keyword_lines
+
+from tckdb_core.method_families import pno_truncation_applies
 
 #: The four typed qualifier fields of a level of theory.
 QUALIFIER_FIELDS = ("pno_truncation", "ri_approximation", "relativistic_hamiltonian", "core_treatment")
@@ -104,6 +109,24 @@ def qualifiers_from_deck(program: str | None, text: str | None) -> DeckQualifier
     lines = [line.strip() for line in text.splitlines()]
     lines = [line for line in lines if line]
     return reader(lines)
+
+
+def stateable_qualifiers(method: str | None, values: Mapping[str, str]) -> tuple[dict[str, str], tuple[str, ...]]:
+    """The values a level at ``method`` states, and the fields that were read but are not stated.
+
+    A deck is read as syntax, so ``TightPNO`` on the keyword line of a Hartree-Fock or density-functional job is
+    read like any other token; ORCA ignores it there, because there is no PNO-truncated correlation step to
+    control. ``pno_truncation`` is therefore left out of a level whose method is Hartree-Fock or a density
+    functional (:func:`tckdb_core.method_families.pno_truncation_applies`) and named in the second item, so the
+    caller can say that the token was read and not stated. The other fields are kept (``ri_approximation`` is a
+    real approximation of a Hartree-Fock or DFT job). ``values`` is not changed.
+    """
+    kept = dict(values)
+    not_stated: list[str] = []
+    if "pno_truncation" in kept and not pno_truncation_applies(method):
+        del kept["pno_truncation"]
+        not_stated.append("pno_truncation")
+    return kept, tuple(not_stated)
 
 
 def agree_with_echo(deck: DeckQualifiers, echo: DeckQualifiers) -> DeckQualifiers:

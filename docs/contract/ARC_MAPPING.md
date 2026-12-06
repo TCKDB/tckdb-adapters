@@ -222,6 +222,16 @@ contract defines the climbing-image flag for NEB.
       in an ORCA `%mdci` or `%mp2` block is a numeric threshold that overrides the PNO preset,
       so a stated `pno_truncation` is not sent; the finding is reported under
       `level_qualifiers_conflicting` with the reason "a numeric threshold overrides the preset".
+    - `pno_truncation` is stated only on a level whose method can carry it. A Hartree-Fock level
+      (`hf`, `uhf`, `rhf`, `rohf`, a dispersion suffix read through) or a density-functional one (family
+      `dft` on TCKDB's table) states none, whatever the deck says, because ORCA ignores `TightPNO`,
+      `NormalPNO` and `LoosePNO` where there is no PNO-truncated correlation step: the H atom's
+      Hartree-Fock job can carry `tightpno rijcosx` (ARC passes the level's `args` to every job at that
+      level), and its level states `ri_approximation` alone. The other qualifiers are stated as the deck
+      states them, and any other method (DLPNO, MP2, a composite, an unclassified name) keeps
+      `pno_truncation`. The token that was read and not stated is reported as
+      `level_qualifiers_not_applicable`. The rule is `stateable_qualifiers` in
+      `tckdb_core/tckdb_core/deck_qualifiers.py`.
     - A deck is not read when it does not have the shape of its program (an ORCA deck starts
       with `!`, `%` or `$`, a Gaussian one with the `#` route), when it holds more than one job
       (`$new_job`, `--Link1--`) or when a Gaussian route has a `!` comment
@@ -264,15 +274,19 @@ contract defines the climbing-image flag for NEB.
   every identity field. Spin is judged per participant, as TCKDB does: closed-shell links
   never constrain it, and the open-shell links must share one reference
   (`kinetics_energy_level_spin_mixed` otherwise). A one-electron species computed at
-  Hartree-Fock under a correlated level is accepted (`one_electron_hf_substitution`).
+  Hartree-Fock under a correlated level is accepted (`one_electron_hf_substitution`). Every
+  correlation term vanishes for one electron, so for a level that is not F12 the HF energy equals the
+  correlated energy in the same basis. For an F12 level it lacks the F12 CABS singles (basis-set)
+  correction, which is not negligible (measured for the H atom in cc-pVTZ-F12: about 0.76 mEh, about
+  2 kJ/mol), and the warning says so; the acceptance does not depend on it.
 - A declared `energy_level_of_theory` is the linked calculation's level as sent, qualifiers
   included, because TCKDB requires it to be that level's row. The comparison with ARC's
   stated (requested) energy level treats a qualifier stated on one side only as agreeing, and
   two different stated values as two levels. The linked energies of a kinetics block are
   compared with one another strictly, as TCKDB does, except that a one-electron
   Hartree-Fock link ignores the correlation-only qualifiers `pno_truncation` and
-  `core_treatment` (a one-electron HF atom whose deck has no `normalpno`, beside DLPNO
-  participants whose decks do, is accepted as `one_electron_hf_substitution`). Links that differ
+  `core_treatment` (a one-electron HF atom, whose level states no `pno_truncation`, beside DLPNO
+  participants whose levels do, is accepted as `one_electron_hf_substitution`). Links that differ
   in another qualifier declare nothing and say so (`kinetics_energy_level_qualifiers_differ`). Links that differ
   only in the refinement of a Molpro method (`mrci+q` beside `mrci`: one single point's log shows the Davidson
   energy and another's the plain one) also declare nothing, and say so with

@@ -69,6 +69,11 @@ def test_the_h_atom_at_hf_under_dlpno_f12_corrections_keeps_its_enthalpy():
         "energy_level": "hf/cc-pvtz-f12", "atom_corrections_level": "dlpno-ccsd(t)-f12/cc-pvtz-f12",
         "cabs_singles_correction": "absent"}
     assert "CABS singles" in warning["message"]
+    message = warning["message"]
+    assert "0.05" not in message and "0.1 mEh" not in message
+    assert "0.76 mEh" in message and "2 kJ/mol" in message and "not negligible" in message
+    assert "equals the correlated energy" not in message
+    assert message.isascii()
 
 
 def test_a_non_f12_correlated_level_is_accepted_without_the_cabs_caveat():
@@ -77,6 +82,8 @@ def test_a_non_f12_correlated_level_is_accepted_without_the_cabs_caveat():
     assert _kept(block)
     (warning,) = warnings
     assert warning["code"] == CODE and "cabs_singles_correction" not in warning["context"]
+    assert "the HF energy equals the correlated energy in the same basis" in warning["message"]
+    assert "CABS" not in warning["message"] and "mEh" not in warning["message"]
 
 
 def test_the_warning_names_the_species_field_on_a_reaction_participant():

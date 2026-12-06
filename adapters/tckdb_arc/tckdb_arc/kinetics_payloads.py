@@ -21,7 +21,7 @@ from tckdb_arc.kinetics import (
 from tckdb_arc._logging import get_logger
 
 from tckdb_arc.core_aliases import arc_to_tckdb_a_units, arc_to_tckdb_ea_units
-from tckdb_arc.level_payloads import _arc_level_to_tckdb_lot
+from tckdb_arc.level_payloads import _arc_level_to_tckdb_lot, _one_electron_hf_energy_note
 
 logger = get_logger()
 
@@ -394,7 +394,8 @@ def _kinetics_energy_level(
     (``kinetics_energy_level_spin_mixed``).
 
     A one-electron participant computed at Hartree-Fock in the same basis (ORCA cannot run a
-    correlated method on one electron, and every correlation term vanishes) may differ from the
+    correlated method on one electron; every correlation term vanishes, and an F12 level's HF energy
+    lacks the CABS singles correction) may differ from the
     declared correlated level in ``method`` and the correlation-only qualifiers ``pno_truncation`` and
     ``core_treatment`` alone; ``electron_counts`` (calculation key to the
     owner's electrons) and the stated levels' own counts gate it, and using it is reported
@@ -423,16 +424,14 @@ def _kinetics_energy_level(
         context: dict[str, Any] = {
             "action": "one_electron_hf_energy_accepted",
             "calculation_keys": list(assessment.one_electron_hf_calculations)}
+        f12_level = "f12" in method_identity_key(str(assessment.level.get("method") or ""))
         message = (
             "The kinetics energy level is declared as the correlated level the other participants "
             "share; the energies of the one-electron participants (calculations "
             f"{', '.join(assessment.one_electron_hf_calculations)}) were computed at Hartree-Fock in "
-            "the same basis, which equals the correlated energy for one electron because every "
-            "correlation term vanishes.")
-        if "f12" in method_identity_key(str(assessment.level.get("method") or "")):
+            f"the same basis. {_one_electron_hf_energy_note(f12_level)}")
+        if f12_level:
             context["cabs_singles_correction"] = "absent"
-            message += (" The HF energy omits the F12 CABS singles correction "
-                        "(about 0.05 to 0.1 mEh for H).")
         warnings.append(_self_check(
             ArcWarning.ONE_ELECTRON_HF_SUBSTITUTION.value, message,
             "kinetics[0].energy_level_of_theory", context))

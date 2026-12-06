@@ -17,6 +17,7 @@ from tckdb_core.deck_qualifiers import (
     DeckQualifiers,
     agree_with_echo,
     qualifiers_from_deck,
+    stateable_qualifiers,
 )
 
 
@@ -349,3 +350,43 @@ def test_every_value_stated_is_a_value_the_backend_reads(program, text):
     stated = qualifiers_from_deck(program, text)
     for name, value in stated.values.items():
         assert value in backend.get(name, set()), (name, value, backend)
+
+
+# ---------------------------------------------------------------- what a method can carry
+
+_TIGHT_RIJCOSX = {"pno_truncation": "tight", "ri_approximation": "rijcosx"}
+
+
+@pytest.mark.parametrize("method", ["hf", "HF", " Hf ", "uhf", "rhf", "rohf", "hf-d3bj"])
+def test_a_hartree_fock_method_states_no_pno_truncation(method):
+    values, not_stated = stateable_qualifiers(method, _TIGHT_RIJCOSX)
+    assert values == {"ri_approximation": "rijcosx"}
+    assert not_stated == ("pno_truncation",)
+
+
+@pytest.mark.parametrize("method", ["b3lyp", "wb97x-d3", "wB97X-D", "b3lyp-d3bj", "m062x", "b97-d3", "pbe0"])
+def test_a_density_functional_states_no_pno_truncation(method):
+    values, not_stated = stateable_qualifiers(method, _TIGHT_RIJCOSX)
+    assert values == {"ri_approximation": "rijcosx"}
+    assert not_stated == ("pno_truncation",)
+
+
+@pytest.mark.parametrize("method", [
+    "dlpno-ccsd(t)", "dlpno-ccsd(t)-f12", "dlpno-mp2", "ccsd(t)", "mp2", "caspt2", "cbs-qb3",
+    "dlpno-b2plyp", "hf-3c", "unknownmethod", "", None])
+def test_every_other_method_keeps_its_pno_truncation(method):
+    values, not_stated = stateable_qualifiers(method, _TIGHT_RIJCOSX)
+    assert values == _TIGHT_RIJCOSX and not_stated == ()
+
+
+def test_only_pno_truncation_is_held_back_and_only_when_stated():
+    values, not_stated = stateable_qualifiers(
+        "hf", {"ri_approximation": "rijk", "relativistic_hamiltonian": "dkh2", "core_treatment": "frozen_core"})
+    assert values == {"ri_approximation": "rijk", "relativistic_hamiltonian": "dkh2", "core_treatment": "frozen_core"}
+    assert not_stated == ()
+
+
+def test_the_values_given_are_not_changed():
+    given = dict(_TIGHT_RIJCOSX)
+    stateable_qualifiers("hf", given)
+    assert given == _TIGHT_RIJCOSX

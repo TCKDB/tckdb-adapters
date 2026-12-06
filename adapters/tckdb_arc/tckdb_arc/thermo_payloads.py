@@ -37,7 +37,7 @@ from tckdb_arc.thermo_target import ThermoTargetDecision, attach_thermo_target
 from tckdb_arc._logging import get_logger
 
 from tckdb_arc.core_aliases import _build_nasa_block, _build_thermo_points
-from tckdb_arc.level_payloads import _arc_level_to_tckdb_lot
+from tckdb_arc.level_payloads import _arc_level_to_tckdb_lot, _one_electron_hf_energy_note
 
 logger = get_logger()
 
@@ -619,8 +619,8 @@ def _one_electron_hf_substitution(
     ``wavefunction`` or ``multireference`` (``tckdb_core.method_families``), and every other
     identity field of the two levels (basis, auxiliary and CABS basis, dispersion, solvent and
     solvent model) is equal on TCKDB's projection. Every correlation term vanishes for one
-    electron, so the atom energy subtracted at the correlated level is the HF energy in the same
-    basis (an F12 level's CABS singles term aside).
+    electron, so for a level that is not F12 the atom energy subtracted at the correlated level is
+    the HF energy in the same basis; an F12 level's HF energy lacks the CABS singles correction.
     """
     if isinstance(electron_count, bool) or electron_count != 1:
         return False
@@ -956,14 +956,13 @@ def _build_thermo_block(
             "action": "one_electron_hf_enthalpy_accepted",
             "energy_level": _describe_level(energy_level),
             "atom_corrections_level": _describe_level(thermo_record.get("atom_corrections_level"))}
+        f12_level = "f12" in method_identity_key(str(corrections.get("method") or ""))
         message = (
             "This one-electron species' energy was computed at Hartree-Fock in the same basis as the "
-            "atom-corrections level, so the atom energy Arkane subtracted equals it (every correlation "
-            "term vanishes for one electron) and the enthalpy is kept as a formation enthalpy.")
-        if "f12" in method_identity_key(str(corrections.get("method") or "")):
+            "atom-corrections level, and the enthalpy is kept as a formation enthalpy. "
+            f"{_one_electron_hf_energy_note(f12_level)}")
+        if f12_level:
             context["cabs_singles_correction"] = "absent"
-            message += (" The HF energy omits the F12 CABS singles correction "
-                        "(about 0.05 to 0.1 mEh for H).")
         warnings.append(_self_check(
             ArcWarning.ONE_ELECTRON_HF_SUBSTITUTION.value, message, warning_field, context))
     if keep and pressure_unstated is not None:

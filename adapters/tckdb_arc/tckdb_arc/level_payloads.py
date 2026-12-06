@@ -50,6 +50,22 @@ def _energy_level_declaration(
     )
 
 
+def _one_electron_hf_energy_note(f12_level: bool) -> str:
+    """What the one-electron Hartree-Fock substitution does to the energy, for the warning message.
+
+    Every correlation term vanishes for one electron. For a level that is not F12, the HF energy is therefore
+    the correlated energy in the same basis. An F12 level adds the CABS singles (basis-set) correction, which
+    the HF energy lacks and which is not negligible: ARC measured 0.761 mEh (2.0 kJ/mol) for the H atom in
+    cc-pVTZ-F12, an example for that basis and not a bound for others.
+    """
+    if not f12_level:
+        return ("Every correlation term vanishes for one electron, so the HF energy equals the correlated "
+                "energy in the same basis.")
+    return ("Every correlation term vanishes for one electron, but the HF energy lacks the F12 CABS singles "
+            "(basis-set) correction. That correction is not negligible: measured for the H atom in "
+            "cc-pVTZ-F12 it is about 0.76 mEh, about 2 kJ/mol.")
+
+
 # Field-name translation from ARC's Level (output.yml shape) to TCKDB's
 # LevelOfTheoryRef. ARC's Level.as_dict() emits `auxiliary_basis` / `cabs` /
 # `solvation_method`; TCKDB's LoT uses `aux_basis` / `cabs_basis` /
