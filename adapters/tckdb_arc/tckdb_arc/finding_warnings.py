@@ -222,7 +222,7 @@ _W_ADAPTIVE_LEVEL_NOT_ATTRIBUTABLE: Mapping[str, str] = ADAPTIVE_LEVEL_NOT_ATTRI
 
 def _warn_adaptive_omissions(
     warnings: list[dict[str, Any]] | None, marker: Mapping[str, Any],
-    *, schema_label: str = "output.yml (schema 1.3 or later)",
+    *, schema_label: str = "output.yml",
 ) -> None:
     """One warning per job kind whose level could not be attributed (and was left out).
 

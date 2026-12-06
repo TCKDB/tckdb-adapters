@@ -44,14 +44,14 @@ def _output_schema_at_least(output_doc: Mapping[str, Any], minimum: tuple[int, i
 def _output_schema_label(output_doc: Mapping[str, Any]) -> str:
     """How a message names the document it reads levels from: ``output.yml 1.4``, say.
 
-    For a schema 1.3 or later document whose ``schema_version`` reads, the version is the document's own.
-    Otherwise (missing, malformed, or earlier than 1.3) the label is ``output.yml (schema 1.3 or
-    later)``, because the messages that use it describe what output.yml 1.3 and later state.
+    The version is the document's own ``schema_version`` whatever it is (``output.yml 1.0``,
+    ``output.yml 1.2``), because a message that uses the label can be about a document of any version.
+    When the version cannot be read the label is plain ``output.yml``, with no version claim.
     """
     pair = _output_schema_pair(output_doc)
-    if pair is not None and pair[0] == 1 and pair >= (1, 3):
+    if pair is not None:
         return f"output.yml {pair[0]}.{pair[1]}"
-    return "output.yml (schema 1.3 or later)"
+    return "output.yml"
 
 
 def _is_output_schema_1_3_or_later(output_doc: Mapping[str, Any]) -> bool:
