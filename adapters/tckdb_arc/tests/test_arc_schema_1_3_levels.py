@@ -1012,3 +1012,83 @@ def test_legacy_restart_sample_states_nothing_and_nothing_is_invented(tmp_path):
     warnings = []
     with pytest.raises(ValueError):
         _reaction_payload(_adapter(tmp_path), doc, warnings)
+
+
+def _doc_with_an_unattributable_opt_level(version):
+    """A plain run whose first species states a null opt level, with an opt log and no header opt level."""
+    doc = _doc13()
+    doc["schema_version"] = version
+    doc["opt_level"] = None
+    record = doc["species"][0]
+    record["levels"]["opt"] = None
+    return doc, record["label"]
+
+
+@pytest.mark.parametrize("version", ["1.3", "1.4"])
+def test_no_level_message_names_the_documents_own_schema_version(tmp_path, version):
+    doc, label = _doc_with_an_unattributable_opt_level(version)
+    with pytest.raises(ValueError) as caught:
+        _species_payload(_adapter(tmp_path), doc, label)
+    message = str(caught.value)
+    assert f"ARC output.yml {version} states no level for the opt job of this record" in message
+    other = "1.4" if version == "1.3" else "1.3"
+    assert f"output.yml {other}" not in message
+    assert message.isascii()
+
+
+def test_no_level_message_without_a_readable_version_names_no_version(tmp_path):
+    doc, label = _doc_with_an_unattributable_opt_level("1.4")
+    adapter = _adapter(tmp_path)
+    marked = adapter._with_adaptive_levels(doc, [])
+    marked["schema_version"] = "not-a-version"
+    record = _record(marked, label)
+    with pytest.raises(ValueError) as caught:
+        adapter._build_computed_species_payload(
+            output_doc=marked, species_record=record, conformer_key="c0", warnings=[])
+    assert "ARC output.yml states no level for the opt job" in str(caught.value)
+
+
+@pytest.mark.parametrize("version", ["1.3", "1.4"])
+def test_adaptive_omission_warning_names_the_documents_own_schema_version(tmp_path, version):
+    doc = _scan_doc()
+    doc["schema_version"] = version
+    doc["scan_level"] = None
+    doc["adaptive_levels"] = [{"atom_range": [1, "inf"], "levels": {"scan": LVL}}]
+    adapter = _adapter(tmp_path)
+    marked = adapter._with_adaptive_levels(doc, [])
+    adapter._build_computed_species_payload(
+        output_doc=marked, species_record=marked["species"][0], conformer_key="c0", warnings=[])
+    warnings = []
+    adapter._report_adaptive_omissions(marked, warnings)
+    assert f"output.yml {version} states no scan level" in warnings[0]["message"]
+
+
+@pytest.mark.parametrize("version", ["1.0", "1.2"])
+def test_adaptive_omission_warning_of_a_pre_1_3_document_names_its_own_version(tmp_path, version):
+    doc = _scan_doc()
+    doc["schema_version"] = version
+    doc["scan_level"] = None
+    doc["adaptive_levels"] = [{"atom_range": [1, "inf"], "levels": {"scan": LVL}}]
+    adapter = _adapter(tmp_path)
+    marked = adapter._with_adaptive_levels(doc, [])
+    adapter._build_computed_species_payload(
+        output_doc=marked, species_record=marked["species"][0], conformer_key="c0", warnings=[])
+    warnings = []
+    adapter._report_adaptive_omissions(marked, warnings)
+    message = warnings[0]["message"]
+    assert f"output.yml {version} states no scan level" in message
+    assert "1.3" not in message
+
+
+def test_adaptive_omission_warning_without_a_readable_version_names_none(tmp_path):
+    doc = _scan_doc()
+    doc["schema_version"] = "not-a-version"
+    doc["scan_level"] = None
+    doc["adaptive_levels"] = [{"atom_range": [1, "inf"], "levels": {"scan": LVL}}]
+    adapter = _adapter(tmp_path)
+    marked = adapter._with_adaptive_levels(doc, [])
+    adapter._build_computed_species_payload(
+        output_doc=marked, species_record=marked["species"][0], conformer_key="c0", warnings=[])
+    warnings = []
+    adapter._report_adaptive_omissions(marked, warnings)
+    assert "and output.yml states no scan level" in warnings[0]["message"]
