@@ -5,17 +5,20 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires
-`tckdb-client>=0.246,<0.247` and `tckdb-schemas>=0.202,<0.203` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.202. The 0.202 contract makes
+Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires
+`tckdb-client>=0.248,<0.249` and `tckdb-schemas>=0.204,<0.205` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.204. The 0.204 contract accepts a one-electron
+Hartree-Fock energy that states no `ri_approximation` (or `none`), `aux_basis` or `cabs_basis` where the declared
+kinetics level states them, one way only (a value the Hartree-Fock level states must equal the declared one), and adds the server
+warning `one_electron_hf_ri_approximation`, which the core does not use. The 0.202 contract makes
 `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record (TCKDB accepts a record without
 either, with the warning `thermo_target_not_stated` or `thermo_enthalpy_reference_not_stated`, and cannot approve
 it until the field is stated) and drops `require_thermo_target`, `W_THERMO_TARGET_REQUIRED` and
 `W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and its upload contract is otherwise unchanged
 (see the ARC adapter's changelog for the rules that moved).
 
-New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
-functions in `level_rules` and `rules`:
+New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, new names in `level_rules`
+and the testing kit, and changes to existing functions in `level_rules` and `rules`:
 
 - `reaction_family`: `classify_reaction_family(name)` sorts a name as TCKDB does, as a `ReactionFamilyStatus`
   whose `kind` is `ReactionFamilyKind.ABSENT`, `LISTED` (with the listed spelling in `canonical`), `NEAR_MATCH`
@@ -37,11 +40,22 @@ functions in `level_rules` and `rules`:
   Hartree-Fock from a correlated method) and `pno_truncation_applies(name)`. `qualifiers_from_deck` reads syntax
   whatever the method; the method rule is `stateable_qualifiers`. A producer that passes its result to a level states
   no `pno_truncation` for such a level, so the hash of a payload that holds one is the hash of a level without it.
-- The `rules.kinetics_energy_level_assessment` docstring says that HF with exact integrals equals the correlated
-  energy in the same orbital basis for one electron, that an F12 level's HF energy lacks the CABS singles correction
-  (small: about 0.05 mEh for H in cc-pVTZ-F12), and that a density-fitting or chain-of-spheres approximation leaves a
-  nonzero two-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12). Docstring only; the rule is not
-  affected.
+- `rules.kinetics_energy_level_assessment` (an existing function). A one-electron participant's Hartree-Fock link, and
+  its stated level, may leave out `ri_approximation` (or state `none`), `aux_basis` and `cabs_basis` where the
+  declared correlated level states them: an energy computed with exact integrals uses none of them. It runs one way:
+  a value the Hartree-Fock level states must equal the declared one, so an `ri_approximation` it states that the
+  declared level does not, or another one, still declares nothing. The method, `pno_truncation` and `core_treatment`
+  are ignored as before; the basis, dispersion, solvent and `relativistic_hamiltonian` are compared. Every correlation
+  term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same orbital basis;
+  an F12 level's HF energy lacks the CABS singles correction (small: about 0.05 mEh for H in cc-pVTZ-F12), and an
+  `ri_approximation` the Hartree-Fock level states leaves a nonzero two-electron energy for one electron (about
+  0.7 mEh for H with RIJCOSX in cc-pVTZ-F12).
+- `level_rules` gains `HF_OMISSIBLE_FIELDS` (TCKDB's constant of the same name; `tckdb-schemas` does not ship it, and a
+  test compares it with the backend's source), `hf_omitted_fields(hf, declared)` (the fields a Hartree-Fock level
+  leaves unstated and the declared level states) and `drop_hf_unstated(hf, declared)` (both levels without the
+  omissible fields the Hartree-Fock level leaves unstated).
+  `testing.backend_import.backend_level_rule_constants(*names)` reads tuple constants from the backend's
+  `app/services/calculation_levels.py` as text. `tools/fetch_tckdb_backend.sh` fetches that file.
 - `testing.contract_pin.assert_pyproject_bounds_schemas_to_the_targeted_line` takes `extras` (default none), the extras the
   `tckdb-schemas` dependency names: the ARC adapter's is `tckdb-schemas[chem]`. Core itself needs no RDKit.
 - `level_rules.levels_agree` (an existing function): a method that names a Molpro energy line more closely

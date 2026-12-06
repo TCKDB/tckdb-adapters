@@ -154,6 +154,8 @@ PARSER_FILES = (
     "app/__init__.py", "app/parser_registry.py", "app/versioning.py", "app/services/__init__.py",
     "app/services/parameter_closed_values.py", "app/services/orca_parameter_parser.py",
     "app/services/gaussian_parameter_parser.py",
+    # Read as text for the constants of the one-electron Hartree-Fock rule, never imported.
+    "app/services/calculation_levels.py",
     # What the species identity key (app/chemistry/species.py) imports at module level.
     "app/api/__init__.py", "app/api/error_contract.py", "app/api/code_catalogue.py", "app/db/__init__.py",
     "app/db/models/common.py", "app/scientific_checks/__init__.py", "app/schemas/__init__.py",

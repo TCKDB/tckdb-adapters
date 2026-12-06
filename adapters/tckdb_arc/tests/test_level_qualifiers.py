@@ -519,6 +519,36 @@ def test_a_stated_ri_approximation_on_the_hf_level_adds_the_self_interaction_sen
     assert "0.76" not in message
 
 
+def test_an_exact_integral_h_atom_beside_rijcosx_participants_declares_the_level_with_the_ri(tmp_path):
+    """The H atom's HF deck states no RI token, the others RIJCOSX: TCKDB accepts the exact-integral energy.
+
+    The declared level is the correlated one with its ``ri_approximation``; the H atom's own level states none
+    (it is not copied onto it), and the message says what the HF level left out.
+    """
+    payload, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_NO_PNO, others=ORCA_SP_TIGHTPNO_RIJCOSX))
+    (block,) = payload["kinetics"]
+    assert block["energy_level_of_theory"] == {
+        **DLPNO, "spin_treatment": "unrestricted", "pno_truncation": "tight", "ri_approximation": "rijcosx"}
+    assert not _finding(warnings, "kinetics_energy_level_qualifiers_differ")
+    (finding,) = _finding(warnings, "one_electron_hf_substitution")
+    assert "states no ri_approximation where the declared level does" in finding["message"]
+    assert "self-interaction" not in finding["message"]
+    h_levels = [c["level_of_theory"] for s in payload["species"]
+                for c in [s["conformers"][0]["calculation"], *s.get("calculations", ())]
+                if c["type"] == "sp" and c["level_of_theory"]["method"] == "hf"]
+    assert len(h_levels) == 1 and "ri_approximation" not in h_levels[0]
+    contract_validate(ComputedReactionUploadRequest, payload)
+
+
+def test_an_h_atom_with_rijcosx_beside_participants_without_ri_still_declares_nothing(tmp_path):
+    """One way only: the HF deck states an RI approximation the others' decks do not."""
+    payload, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_TIGHTPNO_RIJCOSX, others=ORCA_SP_TIGHTPNO))
+    (block,) = payload["kinetics"]
+    assert "energy_level_of_theory" not in block
+    assert len(_finding(warnings, "kinetics_energy_level_qualifiers_differ")) == 1
+    assert not _finding(warnings, "one_electron_hf_substitution")
+
+
 def test_no_ri_sentence_when_the_hf_level_states_no_ri_approximation(tmp_path):
     _, warnings = _build_reaction(tmp_path, _h_doc(ORCA_SP_HF_NO_PNO))
     (finding,) = _finding(warnings, "one_electron_hf_substitution")

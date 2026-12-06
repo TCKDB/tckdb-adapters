@@ -222,6 +222,39 @@ LEVEL_QUALIFIERS = (*METHOD_QUALIFIERS, "core_treatment")
 #: Qualifiers that act only on the correlation step; a Hartree-Fock energy does not depend on them.
 CORRELATION_ONLY_QUALIFIERS = ("pno_truncation", "core_treatment")
 
+#: Level fields an exact-integral Hartree-Fock energy does not use; TCKDB's ``HF_OMISSIBLE_FIELDS``
+#: (``app.services.calculation_levels``, not shipped in ``tckdb-schemas``; ``test_hf_omissible_fields_match_the_backend``
+#: compares it with the backend's). The Hartree-Fock level of a one-electron participant may leave them
+#: unstated where the declared correlated level states them, never the other way round.
+HF_OMISSIBLE_FIELDS = ("ri_approximation", "aux_basis", "cabs_basis")
+
+
+def _states(field: str, value: Any) -> bool:
+    """Whether ``value`` states ``field``: not ``None``, and for ``ri_approximation`` not the token ``none``."""
+    value = getattr(value, "value", value)
+    if value is None:
+        return False
+    return not (field == "ri_approximation" and str(value).strip().lower() == "none")
+
+
+def hf_omitted_fields(hf: Mapping[str, Any], declared: Mapping[str, Any]) -> tuple[str, ...]:
+    """The :data:`HF_OMISSIBLE_FIELDS` the Hartree-Fock level ``hf`` leaves unstated and ``declared`` states."""
+    return tuple(
+        field for field in HF_OMISSIBLE_FIELDS
+        if not _states(field, hf.get(field)) and _states(field, declared.get(field)))
+
+
+def drop_hf_unstated(hf: Mapping[str, Any], declared: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """``hf`` and ``declared`` without every omissible field ``hf`` leaves unstated (or states ``none`` for RI).
+
+    TCKDB's one-electron rule (``is_one_electron_hf_substitute``) removes such a field from both levels
+    before comparing them, so a field the Hartree-Fock level states is still compared and must equal the
+    declared one. The inputs are not changed.
+    """
+    left_out = {field for field in HF_OMISSIBLE_FIELDS if not _states(field, hf.get(field))}
+    return ({k: v for k, v in hf.items() if k not in left_out},
+            {k: v for k, v in declared.items() if k not in left_out})
+
 
 #: A Molpro single point's method spelled for the energy line TCKDB reads, and the method a producer
 #: states for it before naming that line (the Davidson correction, or the F12 convention).

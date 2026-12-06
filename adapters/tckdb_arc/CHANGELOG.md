@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB eba386d (schemas 0.202.0, client 0.246.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 3be5484 (schemas 0.204.0, client 0.248.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,8 +46,10 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
-A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
+Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+A payload changes where one of the items below applies to it: it carries a kinetics block whose one-electron
+Hartree-Fock link leaves out an RI approximation the others state (the block declares its `energy_level_of_theory`),
+a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`, and none for a species
 with no usable SMILES), a Molpro `mrci`,
 `mrci-f12` or `ccsd(t)-f12` single point (the declared method) or a calculation at a Hartree-Fock or density-functional
@@ -164,7 +166,21 @@ Payload changes:
   -0.000718 Eh (exactly 0 for one electron) and E is -0.499243 Eh, against -0.4999456 Eh with exact integrals and the
   same basis. The warning's `ri_approximation` sentence reads the value from the substituted calculations' own levels
   (kinetics) or from the declared energy level (thermo). The message, the registry description and the context keys
-  are text; the acceptance rule and every payload are not affected.
+  are text.
+- One-electron Hartree-Fock energy with exact integrals. A one-electron participant's Hartree-Fock link may state no
+  `ri_approximation` (or `none`), `aux_basis` or `cabs_basis` where the correlated level the others share states it:
+  an energy computed with exact integrals uses none of them, and TCKDB 0.204 accepts that one way only (a value the
+  Hartree-Fock level states must equal the declared one). A kinetics block whose H atom ran at Hartree-Fock with no RI
+  token in its deck, beside participants at DLPNO-CCSD(T)-F12 with RIJCOSX, now declares `energy_level_of_theory` (the
+  correlated level, with its `ri_approximation`, and the open-shell spin treatment) and reports
+  `one_electron_hf_substitution`; before, it declared nothing and reported `kinetics_energy_level_qualifiers_differ`.
+  A thermo block applies the same one-way omission of `aux_basis` and `cabs_basis` to the comparison of its energy
+  level with its atom-corrections level (ARC's levels carry no `ri_approximation`). The warning names what the
+  Hartree-Fock level left out. An H atom whose HF deck states an RI approximation that the others do not, or another
+  one, still declares nothing, and a two-electron participant at HF is not accepted. The H atom's own level never
+  takes the declared level's `ri_approximation`: it states none. This changes the payload of such a kinetics block
+  (a new `energy_level_of_theory`), so the payload hash and idempotency key change; every other payload is as before.
+  The rule is `tckdb_core.rules.kinetics_energy_level_assessment` (core 0.5.24).
 - Error and warning text. The refusal "no level of theory available for ... calculation" and the
   `*_level_adaptive_not_attributable` warnings named "output.yml 1.3" for every document that states levels; they now
   name the document's own `schema_version` (`output.yml 1.4` for a 1.4 document, `output.yml 1.2` for a 1.2 one), or

@@ -124,6 +124,37 @@ def backend_deck_qualifier_parsers():
     return {"orca": reader(orca_parameter_parser), "gaussian": reader(gaussian_parameter_parser)}, None
 
 
+def backend_level_rule_constants(*names: str) -> dict[str, tuple[str, ...]]:
+    """The tuple constants ``names`` of the backend's ``app/services/calculation_levels.py``, read from its source.
+
+    The module imports sqlalchemy, so it is parsed with ``ast`` and never imported: each name must be assigned
+    a tuple of string literals at module level (``HF_OMISSIBLE_FIELDS = ("ri_approximation", ...)``). Skips (fails
+    under ``TCKDB_REQUIRE_BACKEND=1``) when ``TCKDB_BACKEND_PATH`` or the file is missing, and fails when a name
+    is not assigned such a tuple: the rule moved and the replica has to follow.
+    """
+    import ast
+
+    backend = os.environ.get("TCKDB_BACKEND_PATH")
+    if not backend:
+        _unavailable("set TCKDB_BACKEND_PATH to TCKDB's backend/ to compare against its level rules")
+    path = os.path.join(backend, "app", "services", "calculation_levels.py")
+    if not os.path.isfile(path):
+        _unavailable(f"the backend level rules are not at {path}")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    found: dict[str, tuple[str, ...]] = {}
+    for node in tree.body:
+        target = (node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1
+                  else node.target if isinstance(node, ast.AnnAssign) else None)
+        if isinstance(target, ast.Name) and target.id in names and getattr(node, "value", None) is not None:
+            value = ast.literal_eval(node.value)
+            if isinstance(value, tuple) and all(isinstance(item, str) for item in value):
+                found[target.id] = value
+    missing = [name for name in names if name not in found]
+    assert not missing, f"{path} no longer assigns a tuple of strings to {missing}: the replica must follow it"
+    return found
+
+
 def backend_level_hash(level: dict) -> str:
     """The backend's hash of ``level``: the real function when importable, else the
     same payload built from the backend's own identity keys (a replica of the payload

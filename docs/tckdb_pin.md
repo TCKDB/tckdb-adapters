@@ -61,7 +61,8 @@ branch of the TCKDB repository named in `tckdb-pin.toml`. On a newer line it:
 2. installs both TCKDB packages from the new commit and every package of this repository;
 3. fetches TCKDB's `backend/app/chemistry` and the ORCA and Gaussian deck parsers
    (`backend/app/services/orca_parameter_parser.py`, `gaussian_parameter_parser.py` and the few modules
-   they import) at that new commit (`tools/fetch_tckdb_backend.sh`,
+   they import) and the source of `backend/app/services/calculation_levels.py` (read as text for the
+   constants of the one-electron Hartree-Fock rule, never imported) at that new commit (`tools/fetch_tckdb_backend.sh`,
    the script `ci.yml` uses at the old one), together with what the species identity key imports
    (`backend/app/api/{__init__,error_contract,code_catalogue}.py`, `backend/app/db/__init__.py`,
    `backend/app/db/models/common.py`, `backend/app/scientific_checks/__init__.py` and
@@ -104,7 +105,7 @@ look at every one: the cause may be in this repository's pins, in the job, or in
   move up (`--bump --allow-downgrade` moves every package to the target). Any other failure of
   the bump is reported with the tool's error text alone.
 - `--list-packages` failed or printed nothing.
-- TCKDB's `backend/app/chemistry`, its deck parser modules or the modules its species identity key imports
+- TCKDB's `backend/app/chemistry`, its deck parser modules, `calculation_levels.py` or the modules its species identity key imports
   (`tools/fetch_tckdb_backend.sh` names them)
   could not be fetched at the new commit. If TCKDB moved or removed them, the adapter's comparisons with
   TCKDB's identity rules and deck parsers have to follow.

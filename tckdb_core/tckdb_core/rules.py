@@ -16,7 +16,8 @@ from typing import Any
 from tckdb_schemas.stationary_point import TAU_PROTOCOL_NOT_RECORDED_CM1
 
 from tckdb_core._logging import resolve_log
-from tckdb_core.level_rules import CORRELATION_ONLY_QUALIFIERS, levels_agree, method_identity_key
+from tckdb_core.level_rules import (
+    CORRELATION_ONLY_QUALIFIERS, drop_hf_unstated, levels_agree, method_identity_key)
 from tckdb_core.method_families import ONE_ELECTRON_EXEMPT_FAMILIES, method_family
 
 # ---------------------------------------------------------------------------
@@ -287,12 +288,17 @@ def kinetics_energy_level_assessment(
     ``stated_electron_counts`` is parallel to ``stated_levels``: atomic numbers minus net charge,
     ``None`` when not known, which grants no exemption), its method identifies as Hartree-Fock
     (:func:`_is_hartree_fock`) and every other identity field except ``spin_treatment``, ``pno_truncation`` and
-    ``core_treatment`` equals the declared level's. ``ri_approximation``, ``relativistic_hamiltonian``, the bases,
-    dispersion and solvent are still compared. Every correlation term vanishes for one electron, so HF with exact
-    integrals equals the correlated energy in the same orbital basis. An F12 level's HF energy lacks the CABS singles
-    correction (small: about 0.05 mEh for H in cc-pVTZ-F12), and a density-fitting or chain-of-spheres
-    approximation (``ri_approximation``) leaves a nonzero two-electron energy for one electron (about 0.7 mEh for H
-    with RIJCOSX in cc-pVTZ-F12), so such an HF energy is not the exact one. The declared level
+    ``core_treatment`` equals the declared level's. The Hartree-Fock level may also leave out
+    ``ri_approximation`` (or state ``none``), ``aux_basis`` and ``cabs_basis`` where the declared level states them
+    (:data:`tckdb_core.level_rules.HF_OMISSIBLE_FIELDS`): an energy computed with exact integrals uses none of them.
+    That runs one way: a value the Hartree-Fock level states must equal the declared one, so an
+    ``ri_approximation`` it states and the declared level does not, or another one, is still a difference.
+    ``relativistic_hamiltonian``, the basis, dispersion and solvent are always compared. Every correlation term
+    vanishes for one electron, so HF with exact integrals equals the correlated energy in the same orbital basis.
+    An F12 level's HF energy lacks the CABS singles correction (small: about 0.05 mEh for H in cc-pVTZ-F12), and a
+    density-fitting or chain-of-spheres approximation (``ri_approximation``) that the HF level states leaves a
+    nonzero two-electron energy for one electron (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12), so such an HF
+    energy is not the exact one. The declared level
     is the correlated one the other links share, never HF; when every link is a one-electron HF
     link there is nothing to exempt and the rule runs as before. The exemption also needs the
     declared level's method to classify as ``wavefunction`` or ``multireference`` on TCKDB's
@@ -344,6 +350,19 @@ def kinetics_energy_level_assessment(
         b = {k: v for k, v in b.items() if k not in skip}
         return levels_agree(a, b, ignore=()) if tolerant else a == b
 
+    def _hf_same(hf: Mapping[str, Any], declared: Mapping[str, Any], *, tolerant: bool,
+                 declared_first: bool = False) -> bool:
+        """``hf`` is ``declared`` but for what an exact-integral Hartree-Fock energy leaves out.
+
+        The method and the correlation-only qualifiers are ignored, and so is every omissible field (RI
+        approximation, auxiliary basis, CABS basis) that ``hf`` does not state; one it states is compared.
+        ``declared_first`` puts the declared level first in a ``tolerant`` comparison, where the first side
+        may name its method more closely.
+        """
+        hf, declared = drop_hf_unstated(hf, declared)
+        a, b = (declared, hf) if declared_first else (hf, declared)
+        return _same(a, b, tolerant=tolerant, ignore=_HF_IGNORED)
+
     substituted: list[str] = []
     qualifier_differing: list[str] = []
     refinement_differing: list[str] = []
@@ -357,14 +376,14 @@ def kinetics_energy_level_assessment(
         if not _same(level, reference, tolerant=False):
             # The exemption: only method and the correlation-only qualifiers differ.
             count = electron_counts.get(key)
-            if not (_exempt(count, level) and _same(level, reference, tolerant=False, ignore=_HF_IGNORED)):
+            if not (_exempt(count, level) and _hf_same(level, reference, tolerant=False)):
                 if _same(level, reference, tolerant=True):
                     # The method itself differs only when one names the other's more closely, which is a
                     # difference of method and not of a typed qualifier.
                     (refinement_differing if _method_text(level) != _method_text(reference)
                      else qualifier_differing).append(key)
                     continue
-                if _exempt(count, level) and _same(level, reference, tolerant=True, ignore=_HF_IGNORED):
+                if _exempt(count, level) and _hf_same(level, reference, tolerant=True):
                     qualifier_differing.append(key)
                     continue
                 if _same(reference, level, tolerant=True):
@@ -389,7 +408,7 @@ def kinetics_energy_level_assessment(
         if _same(bare, stated, tolerant=True):
             continue
         count = stated_counts[index] if index < len(stated_counts) else None
-        if not (_exempt(count, stated) and _same(bare, stated, tolerant=True, ignore=_HF_IGNORED)):
+        if not (_exempt(count, stated) and _hf_same(stated, bare, tolerant=True, declared_first=True)):
             return KineticsLevelAssessment(None)
 
     open_shell: dict[str, list[str]] = {}
