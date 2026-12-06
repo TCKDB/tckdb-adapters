@@ -5,10 +5,11 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires
-`tckdb-client>=0.244,<0.245` and `tckdb-schemas>=0.200,<0.201` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). Package code is unchanged. The payload records the adapter version, so its
-request body differs from 0.9.12's; the idempotency keys do not.
+Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires
+`tckdb-client>=0.246,<0.247` and `tckdb-schemas>=0.202,<0.203` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). Package code is unchanged. It sends no thermo record, so the optional
+`thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here. The payload records
+the adapter version, so its request body differs from 0.9.12's; the idempotency keys do not.
 
 ## 0.9.12
 

@@ -546,8 +546,9 @@ _THERMO_FIELDS_BY_TARGET: dict[str, frozenset[str]] = {
     }),
 }
 
-# TCKDB #520: a thermo record carrying enthalpy content must declare its
-# enthalpy basis. Arkane's H298 and NASA a6/b6 (and the H/G points ARC
+# A thermo record carrying enthalpy content states its enthalpy basis (TCKDB accepts one that
+# states none, with the warning ``thermo_enthalpy_reference_not_stated``, and cannot approve
+# it; it refuses a declaration that contradicts the content). Arkane's H298 and NASA a6/b6 (and the H/G points ARC
 # evaluates from that fit) are formation enthalpies from the elements at
 # 298.15 K, which is exactly ``formation_298k``.
 _THERMO_ENTHALPY_REFERENCE_KIND = "formation_298k"

@@ -89,8 +89,8 @@ _THERMO_TARGET = {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format
 def thermo_withheld_reason(entry: ThermoEntry) -> str | None:
     """Why a card's thermo is not sent, or ``None`` when it is.
 
-    A card whose phase column is blank is read as gas phase and is sent. TCKDB requires
-    ``thermodynamic_target`` on every thermo block and accepts ``declared_by: chemkin_format`` only on a
+    A card whose phase column is blank is read as gas phase and is sent. Every thermo block this adapter
+    sends states ``thermodynamic_target``, and TCKDB accepts ``declared_by: chemkin_format`` only on a
     gas-phase NASA-7 record (``tckdb_schemas.thermo_declarations.thermo_declaration_error``, the rule TCKDB runs
     on the upload). The file states no target for any other card (liquid, solid or another letter), and none is
     made up here, so the block is not sent.
@@ -118,8 +118,8 @@ def build_thermo_payload(
 ) -> dict:
     """Build a ``ThermoUploadRequest`` dict for one species.
 
-    :raises ValueError: when the card is not gas phase (see :func:`thermo_withheld_reason`); its thermo has no
-        thermodynamic target to state, and TCKDB refuses a thermo block without one.
+    :raises ValueError: when the card is not gas phase (see :func:`thermo_withheld_reason`); the file states
+        no thermodynamic target for it, and none is made up.
     """
     reason = thermo_withheld_reason(entry)
     if reason is not None:

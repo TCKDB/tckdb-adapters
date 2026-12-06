@@ -5,9 +5,11 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires
-`tckdb-client>=0.244,<0.245` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.200,<0.201` (now a direct
+Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires
+`tckdb-client>=0.246,<0.247` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.202,<0.203` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
+TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
+adapter states both on every thermo block it sends, so no payload of it changes.
 
 Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in
 every record; a thermo payload of a gas card does not.
@@ -28,8 +30,9 @@ every record; a thermo payload of a gas card does not.
   `falloff.low_a_units`). On the RMG formic acid model (3002 reactions, 2986 kinetics records) 1674 records,
   all Chebyshev, had no unit; none has one missing now. TCKDB's export listed one `kinetics_units_assumed`
   gap for each of those 1674.
-- Every thermo block carries `thermodynamic_target`, which TCKDB requires (422 `thermo_target_required`) and
-  accepts as `declared_by: chemkin_format` only for a gas-phase NASA-7 record. A card whose phase column is
+- Every thermo block carries `thermodynamic_target`, which TCKDB accepts as `declared_by: chemkin_format` only
+  for a gas-phase NASA-7 record (a record without a target is accepted with the warning
+  `thermo_target_not_stated` and cannot be approved; this adapter never sends one). A card whose phase column is
   `G` (either case) or blank (empty or only whitespace, a tab included) is read as gas phase and sent with `"phase": "gas"` and
   `{"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}`, a card from a separate `--thermo`
   file included; 0.7.22 sent a blank-phase card with no phase and no target. The import reports the blank-phase

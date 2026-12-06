@@ -1,10 +1,11 @@
-"""The ``thermodynamic_target`` block every thermo record must state.
+"""The ``thermodynamic_target`` block of a thermo record.
 
-TCKDB refuses a thermo block with no target (``thermo_target_required``) and never defaults or
-infers one. ``equilibrium_ensemble`` says the values describe the species' thermally equilibrated
-conformer ensemble; ``single_conformer`` says they describe one conformer, named by
-``conformer_key`` (a conformer of the same upload) or, on the standalone thermo route only, by
-``conformer_group_ref``. The rule that each kind names a conformer or none is the one
+TCKDB accepts a thermo record that states no target, with the warning ``thermo_target_not_stated``,
+and holds it back from approval until one is stated. It never defaults or infers one, and it still
+refuses a block that contradicts itself. ``equilibrium_ensemble`` says the values describe the
+species' thermally equilibrated conformer ensemble; ``single_conformer`` says they describe one
+conformer, named by ``conformer_key`` (a conformer of the same upload) or, on the standalone thermo
+route only, by ``conformer_group_ref``. The rule that each kind names a conformer or none is the one
 ``tckdb-schemas`` ships; this module builds the block and asks that rule.
 
 Deciding which kind a record states is the producer's job; it reads facts only its own source has.

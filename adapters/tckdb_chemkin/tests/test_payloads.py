@@ -385,9 +385,11 @@ def test_thermo_payloads_validate_against_the_shipped_schema(built):
     for p in built.thermo:
         validator.validate(p)
         assert thermo_declaration_error(p) is None
+        # the adapter states both, although TCKDB accepts a record that states neither
+        assert p["thermodynamic_target"] == {"kind": "equilibrium_ensemble", "declared_by": "chemkin_format"}
+        assert p["enthalpy_reference_kind"] == "formation_298k"
     without = {k: v for k, v in built.thermo[0].items() if k != "thermodynamic_target"}
-    with pytest.raises(jsonschema.ValidationError, match="thermodynamic_target"):
-        validator.validate(without)
+    validator.validate(without)  # optional in the shipped contract: TCKDB warns and holds the record back
 
 
 @pytest.mark.parametrize("letter", ["L", "S", "X"])
