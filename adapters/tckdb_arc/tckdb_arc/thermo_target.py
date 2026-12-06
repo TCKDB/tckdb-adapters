@@ -25,10 +25,11 @@ What is passed, and from which keys (from output 1.3 on for the Arkane keys, 1.4
     stated as none by ``arkane_rotors_applied`` 0, ``arkane_treatment`` ``rrho`` or every listed torsion
     having a treatment outside ``ROTOR_TREATMENTS``; with no ``succeeded`` scan and no listed torsion it
     is 0 as well (``succeeded`` 0 with ``failed`` N counts as no rotor used because ARC hands Arkane no failed
-    rotor, not because nothing was scanned; the failed scans are not counted as rotor scans either). When rotors were scanned and nothing states whether Arkane used them, 0 is
-    not passed as a fact: no facts are passed and the structure decides. A rotor treatment beside
-    ``arkane_rotors_applied`` 0 or ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0
-    beside ``rrho``, is a contradiction and is refused. Before 1.3 the Arkane keys do not
+    rotor, not because nothing was scanned; the failed scans are not counted as rotor scans either). When
+    rotors were scanned and nothing states whether Arkane used them, 0 is not passed as a fact: no facts are
+    passed and the structure decides. A rotor treatment beside ``arkane_rotors_applied`` 0 or
+    ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0 beside ``rrho``, is a contradiction
+    and is refused. Before 1.3 the Arkane keys do not
     exist and a torsion's ``treatment`` is a label ARC puts on every rotor whose scan succeeded, not
     only those Arkane applied. It is read as use all the same (as TCKDB's own script reads it), which
     is an interpretation: the sidecar's ``rotor_facts_note`` and one sentence of the thermo ``note``

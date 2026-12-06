@@ -49,8 +49,7 @@ of tracked releases.
 Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 A payload changes where one of the items below applies to it: it carries a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`) or a Molpro `mrci`,
-`mrci-f12` or `ccsd(t)-f12` single point (the declared method). The payload of a species with a failed rotor
-scan also changes against a build that counted that scan (see "Thermodynamic target", below). Such a payload has a new hash, so a re-upload of an
+`mrci-f12` or `ccsd(t)-f12` single point (the declared method). Such a payload has a new hash, so a re-upload of an
 earlier run of it is a new deposit. A conformer-route payload (it has no thermo slot) without such a single point is
 unchanged, and so is a computed-species payload with neither a thermo block nor such a single point.
 
@@ -81,13 +80,7 @@ Payload changes:
   `delocalised` mark is true, read from `statmech.torsions` alone (output 1.4, ARC PR 1059: the rotors whose pivot
   bond is a multiple bond in some resonance structure, such as the C-C bond of the allyl radical);
   `rejected_torsions` and its marks are not read. A species whose scans all failed passes 0 scans, and the structure
-  says whether a rotor exists. A species with a failed rotor scan therefore differs from what an adapter that counted
-  `succeeded + failed` scans built. A failed scan that was not delocalised made the target `single_conformer` from the
-  facts (`producer_facts`); now the structure decides, so the thermodynamic target can change and the thermo `note`
-  gets the structure sentence, which changes the payload, its hash and so its idempotency key: TCKDB records a
-  re-upload as a new deposit. Where a used rotor still decides, or the structure decided both times (allyl), the
-  payload is the same and only the sidecar's `rotor_facts` (the scan counts) and `rotor_facts_note` change. A species
-  with no failed scan is unchanged. The function's order
+  says whether a rotor exists. The function's order
   is a used rotor (`equilibrium_ensemble`), then a scan on a bond that is not delocalised (`single_conformer`, naming
   the species' conformer), then the structure (rotors over resonance forms, then a ring). Facts are passed only for a
   1.4 document whose `searched` is true; with scans not run (`succeeded`, `failed` and `not_run` null) 0 scans are
