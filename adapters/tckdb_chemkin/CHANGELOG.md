@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 2884800 (tckdb-schemas 0.198.0, tckdb-client 0.242.0). Requires
-`tckdb-client>=0.242,<0.243` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.198,<0.199` (now a direct
+Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires
+`tckdb-client>=0.244,<0.245` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.200,<0.201` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 
 Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in

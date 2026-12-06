@@ -65,7 +65,8 @@ ALLYL = {"label": "X", "smiles": "[CH2]C=C", "is_cyclic": False,
 
 def test_the_rotor_counts_are_read_from_a_1_4_document_only():
     newer = _decide(ALLYL, schema_1_3=True, schema_1_4=True)
-    assert newer.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 1, "delocalised_scans": 1}
+    # its one scan failed, so it is not a rotor scan and its delocalised mark is not counted
+    assert newer.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}
     older = _decide(ALLYL, schema_1_3=True, schema_1_4=False)
     assert older.facts["rotor_facts"] is None
     assert older.facts["internal_rotors.identified"] is None and older.facts["internal_rotors.delocalised"] is None

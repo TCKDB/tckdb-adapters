@@ -146,7 +146,7 @@ class ArcWarning(CodedEnum):
     )
     THERMO_TARGET_NOT_DECIDABLE = (
         "thermo_target_not_decidable",
-        "The adapter cannot ask TCKDB's rule for a species' thermodynamic_target (the SMILES is missing or RDKit cannot read it, or the rotor counts or Arkane use statements output.yml makes contradict each other: a rotor treatment beside arkane_rotors_applied 0 or an rrho arkane_treatment, partly null scan counts, more used rotors than scans that ran), so the species is not uploaded.",
+        "The adapter cannot ask TCKDB's rule for a species' thermodynamic_target (the SMILES is missing or RDKit cannot read it, or the rotor counts or Arkane use statements output.yml makes contradict each other: a rotor treatment beside arkane_rotors_applied 0 or an rrho arkane_treatment, partly null scan counts, more used rotors than succeeded scans), so the species is not uploaded.",
     )
 
     # --- kinetics energy level ----------------------------------------------------------

@@ -295,7 +295,7 @@ TCKDB requires every thermo block to state `thermodynamic_target`: `equilibrium_
 (the values describe the thermally equilibrated ensemble of the species' conformers) or
 `single_conformer` naming a conformer of the same upload. ARC states none. The adapter does not
 keep a rule of its own: it calls TCKDB's function, `tckdb_schemas.chemistry.thermo_target_from_structure`
-(`tckdb-schemas` 0.198, behind the `chem` extra, so `tckdb-arc` needs RDKit), the one TCKDB's server and its own ARC
+(`tckdb-schemas` 0.198, with the rotor-count rule of 0.200, behind the `chem` extra, so `tckdb-arc` needs RDKit), the one TCKDB's server and its own ARC
 builder run. A single-conformer target names the conformer the species upload is built from
 (`<key>_conf0` in a reaction bundle).
 
@@ -304,7 +304,7 @@ TCKDB's order, which the adapter does not reimplement:
 | Order | What decides | Target | TCKDB's `branch` |
 |---|---|---|---|
 | 1 | The statistical mechanics used a rotor (`rotors_used` above 0), delocalised or not | `equilibrium_ensemble` | `rotor scan used by the statmech` |
-| 2 | None used, and `rotor_scans - delocalised_scans` is above 0 | `single_conformer` | `rotors, none used by the statmech` |
+| 2 | None used, and `rotor_scans - delocalised_scans` (succeeded scans only) is above 0 | `single_conformer` | `rotors, none used by the statmech` |
 | 3 | The species' structure: a rotor counted over its resonance forms | `single_conformer` | `rotors, none used by the statmech` (source `structure`) |
 | 3 | The structure: a ring and no rotor | `single_conformer` | `ring and no rotor` |
 | 3 | The structure: no rotor and no ring | `equilibrium_ensemble` | `no rotor and no ring` |
@@ -337,17 +337,20 @@ What ARC passes:
     wrote on every successful rotor, not only those Arkane applied.").
 - `RotorFacts(rotors_used, rotor_scans, delocalised_scans)`, only from a document of schema 1.4 or
   later whose `internal_rotors.searched` is true, with `rotors_used` as above:
-  - `rotor_scans` is `internal_rotors.succeeded + failed`, the scans that ran (`not_run` rotors were never
-    scanned; the three counts sum to `identified`, the species' `rotors_dict` entries). When they are all
-    null ARC ran no scans (the rotors counted were found on the 2D graph), so 0 scans and 0 delocalised scans
-    are passed and the structure decides.
-  - `delocalised_scans` is the number of those scanned rotors whose per-entry `delocalised` mark (1.4) is
-    true, counted over `statmech.torsions` (the succeeded scans) and `statmech.rejected_torsions` (the failed
-    scans). A mark is true when the pivot bond is a multiple bond in at least one RMG resonance structure
-    (allyl 1 of 1, benzyl 1 of 1, ethane 0 of 1, 1,3-butadiene 0 of 1). When the two lists do not hold a
-    boolean mark for each succeeded and failed scan (an ion, or a document written before ARC stated the
-    marks) the count cannot be made and no scan count is passed. `internal_rotors.delocalised`, which also
-    counts `not_run` rotors, is checked (an integer, not above `identified`) and not used for the count.
+  - `rotor_scans` is `internal_rotors.succeeded`, the scans that succeeded. TCKDB counts only the succeeded
+    rotor scans a deposit carries for the species (`tckdb-schemas` 0.200): a `failed` scan is not counted, and a
+    `not_run` rotor was never scanned (the three counts sum to `identified`, the species' `rotors_dict`
+    entries). A species whose scans all failed passes 0 scans, and the structure says whether a rotor exists.
+    When the three counts are all null ARC ran no scans (the rotors counted were found on the 2D graph), so 0
+    scans and 0 delocalised scans are passed and the structure decides.
+  - `delocalised_scans` is the number of those succeeded scans whose per-entry `delocalised` mark (1.4) is
+    true, counted over `statmech.torsions` (the succeeded scans). `statmech.rejected_torsions` (the failed
+    scans) and its marks are not read. A mark is true when the pivot bond is a multiple bond in at least one RMG
+    resonance structure (allyl 1 of 1, benzyl 1 of 1, ethane 0 of 1, 1,3-butadiene 0 of 1). When
+    `statmech.torsions` does not hold a boolean mark for each succeeded scan (an ion, or a document written
+    before ARC stated the marks) the count cannot be made and no scan count is passed.
+    `internal_rotors.delocalised`, which also counts failed and `not_run` rotors, is checked (an integer, not
+    above `identified`) and not used for the count.
 - Otherwise (a document older than 1.4, `searched` false, a delocalised count that cannot be made, or
   nothing stating use) no scan count is passed. The one fact still kept is a used rotor: when the statements
   above give `n` used rotors, `RotorFacts(n, n, 0)` is passed (each used rotor is a scanned rotor), because
@@ -356,7 +359,7 @@ What ARC passes:
 
 The remaining refusals are facts that contradict each other: a `delocalised` that is negative, not an
 integer or above `identified`; `succeeded`, `failed` and `not_run` partly null (ARC nulls them together);
-`succeeded + failed + not_run` that is not `identified`; more used rotors than scans that ran; a rotor
+`succeeded + failed + not_run` that is not `identified`; more used rotors than succeeded scans; a rotor
 treatment beside `arkane_rotors_applied` 0 or `arkane_treatment` `rrho`; or `arkane_rotors_applied` above 0
 beside `rrho`. A computed-reaction bundle fails when any participant with thermo is refused. A species
 without a thermo block needs no target, and no RDKit.

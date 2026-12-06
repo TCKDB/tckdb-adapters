@@ -25,10 +25,11 @@ What is passed, and from which keys (from output 1.3 on for the Arkane keys, 1.4
     stated as none by ``arkane_rotors_applied`` 0, ``arkane_treatment`` ``rrho`` or every listed torsion
     having a treatment outside ``ROTOR_TREATMENTS``; with no ``succeeded`` scan and no listed torsion it
     is 0 as well (``succeeded`` 0 with ``failed`` N counts as no rotor used because ARC hands Arkane no failed
-    rotor, not because nothing was scanned). When rotors were scanned and nothing states whether Arkane used them, 0 is
-    not passed as a fact: no facts are passed and the structure decides. A rotor treatment beside
-    ``arkane_rotors_applied`` 0 or ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0
-    beside ``rrho``, is a contradiction and is refused. Before 1.3 the Arkane keys do not
+    rotor, not because nothing was scanned; the failed scans are not counted as rotor scans either). When
+    rotors were scanned and nothing states whether Arkane used them, 0 is not passed as a fact: no facts are
+    passed and the structure decides. A rotor treatment beside ``arkane_rotors_applied`` 0 or
+    ``arkane_treatment`` ``rrho``, or ``arkane_rotors_applied`` above 0 beside ``rrho``, is a contradiction
+    and is refused. Before 1.3 the Arkane keys do not
     exist and a torsion's ``treatment`` is a label ARC puts on every rotor whose scan succeeded, not
     only those Arkane applied. It is read as use all the same (as TCKDB's own script reads it), which
     is an interpretation: the sidecar's ``rotor_facts_note`` and one sentence of the thermo ``note``
@@ -36,16 +37,18 @@ What is passed, and from which keys (from output 1.3 on for the Arkane keys, 1.4
     treatment kind (Arkane ignores every rotor without a force-constant matrix), so the label is not
     read and the usual path decides.
 ``rotor_scans``
-    The scans that ran: ``internal_rotors.succeeded + failed`` (``not_run`` rotors were never scanned).
+    The succeeded scans: ``internal_rotors.succeeded``. TCKDB counts only the scans a deposit carries as
+    succeeded (tckdb-schemas 0.200, ``RotorFacts``): a ``failed`` scan is not one and a ``not_run`` rotor
+    never was, so neither is counted, and the structure, not a failed scan, says whether a rotor exists.
     ``succeeded``, ``failed`` and ``not_run`` are null together when ARC ran no scans (the rotors counted
     were found on the 2D graph); then 0 is passed. Partly null counts are refused.
 ``delocalised_scans``
-    Of the scanned rotors, those whose per-entry ``delocalised`` mark is true: the entries of
-    ``statmech.torsions`` (succeeded scans) and ``statmech.rejected_torsions`` (failed scans), whose
-    marks say that the pivot bond is a multiple bond in at least one RMG resonance structure (the C-C bond
-    of allyl). When a mark is missing or null (an ion, a document written before ARC stated it) or the
-    lists do not hold ``succeeded`` and ``failed`` entries, the count cannot be made and no facts are
-    passed.
+    Of the succeeded scans, those whose per-entry ``delocalised`` mark is true: the entries of
+    ``statmech.torsions`` (the succeeded scans), whose marks say that the pivot bond is a multiple bond in
+    at least one RMG resonance structure (the C-C bond of allyl). A ``statmech.rejected_torsions`` entry (a
+    failed scan) is not read, nor is its mark. When a mark on a succeeded scan is missing or null (an ion,
+    a document written before ARC stated it) or ``statmech.torsions`` does not hold ``succeeded`` entries,
+    the count cannot be made and no scan count is passed (a used rotor still is, alone).
 
 The facts are built only from a document of schema 1.4 or later whose ``internal_rotors.searched`` is
 true. Otherwise (an older document, ``searched`` false, a count that cannot be made) no scan count is
@@ -56,7 +59,7 @@ nothing used and no scan counts, ``None`` is passed and the structure decides.
 A document whose counts contradict each other is refused as contradictory facts: an
 ``internal_rotors.delocalised`` that is negative, not an integer or above ``identified``,
 ``succeeded + failed + not_run`` that is not ``identified``, partly null scan counts, or more rotors used
-than scans that ran. The declaration reports the target, TCKDB's branch, the ``source``
+than succeeded scans. The declaration reports the target, TCKDB's branch, the ``source``
 (``producer_facts`` or ``structure``) and every fact passed, or why none was. When the source is
 ``structure`` the thermo ``note`` says so (:func:`attach_thermo_target`).
 
@@ -239,7 +242,7 @@ def decide_thermo_target(
                 "output.yml states internal_rotors.succeeded, failed and not_run as "
                 f"{raw['succeeded']!r}, {raw['failed']!r} and {raw['not_run']!r}: ARC states them all or "
                 "none (null when no scan was run), so these contradict each other")
-        scans_run: int | None
+        succeeded_scans: int | None
         if all(count is not None for count in counts):
             if identified is None:
                 return refuse(
@@ -249,34 +252,31 @@ def decide_thermo_target(
                 return refuse(
                     f"output.yml states internal_rotors.succeeded + failed + not_run = {sum(counts)} but "
                     f"internal_rotors.identified = {identified}")
-            scans_run = counts[0] + counts[1]
-            rejected = statmech.get("rejected_torsions")
-            rejected = rejected if isinstance(rejected, list) else ([] if counts[1] == 0 else None)
-            marks_from = [(listed, counts[0]), (rejected, counts[1])]
-            flags = []
-            for entries, expected in marks_from:
-                entries = [] if entries is None and expected == 0 else entries
-                if entries is None or len(entries) != expected:
-                    flags = None
-                    break
-                flags.extend(e.get("delocalised") if isinstance(e, Mapping) else None for e in entries)
+            # TCKDB counts only the scans the deposit carries as succeeded (tckdb-schemas 0.200): a failed or
+            # not-run scan is not a rotor scan, and its delocalised mark (a rejected torsion's) is not read.
+            succeeded_scans = counts[0]
+            entries = [] if listed is None and succeeded_scans == 0 else listed
+            if entries is None or len(entries) != succeeded_scans:
+                flags = None
+            else:
+                flags = [e.get("delocalised") if isinstance(e, Mapping) else None for e in entries]
             if flags is None or any(not isinstance(flag, bool) for flag in flags):
                 delocalised_scans = None
                 why_none = (
-                    "the delocalised scans cannot be counted: statmech.torsions and rejected_torsions do not "
-                    "hold a boolean delocalised mark for each of the succeeded and failed scans (an ion, or "
-                    "a document written before ARC stated the marks)")
+                    "the delocalised scans cannot be counted: statmech.torsions does not hold a boolean "
+                    "delocalised mark for each succeeded scan (an ion, or a document written before ARC "
+                    "stated the marks)")
             else:
                 delocalised_scans = sum(flags)
         else:
-            scans_run, delocalised_scans = 0, 0
+            succeeded_scans, delocalised_scans = 0, 0
             why_none = (
                 "ARC ran no rotor scans (internal_rotors.succeeded, failed and not_run are null), so 0 "
                 "scans and 0 delocalised scans are passed and the structure decides")
-        if rotors_used is not None and rotors_used > scans_run:
+        if rotors_used is not None and rotors_used > succeeded_scans:
             return refuse(
                 f"output.yml states {rotors_used} rotor(s) the statistical mechanics used but only "
-                f"{scans_run} rotor scan(s) that ran (internal_rotors.succeeded + failed)")
+                f"{succeeded_scans} succeeded rotor scan(s) (internal_rotors.succeeded)")
         if delocalised_scans is not None:
             if rotors_used is None:
                 why_none = (why_none + "; " if why_none else "") + (
@@ -285,7 +285,7 @@ def decide_thermo_target(
                     "facts are passed")
             else:
                 passed = RotorFacts(
-                    rotors_used=rotors_used, rotor_scans=scans_run, delocalised_scans=delocalised_scans)
+                    rotors_used=rotors_used, rotor_scans=succeeded_scans, delocalised_scans=delocalised_scans)
     pre_1_3 = not schema_1_3 and used > 0
     if pre_1_3:
         why_none = (why_none + "; " if why_none else "") + PRE_1_3_NOTE

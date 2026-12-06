@@ -59,19 +59,20 @@ def _message(label, why):
 # ---------------------------------------------------------------------------
 
 REAL = [
-    # name, target, TCKDB branch, source, RotorFacts passed (rotors_used, rotor_scans, delocalised_scans)
-    pytest.param("allyl", ENSEMBLE, RIGID, "structure", (0, 1, 1),
-                 id="allyl_one_scan_failed_and_delocalised_so_the_structure_decides"),
-    pytest.param("sec_propyl_scans_failed", SINGLE, UNUSED, "producer_facts", (0, 2, 0),
-                 id="two_scans_failed_none_delocalised_is_one_conformer_from_the_facts"),
+    # name, target, TCKDB branch, source, RotorFacts passed (rotors_used, rotor_scans, delocalised_scans).
+    # rotor_scans counts the succeeded scans only (TCKDB's rule, tckdb-schemas 0.200): a failed scan is not one.
+    pytest.param("allyl", ENSEMBLE, RIGID, "structure", (0, 0, 0),
+                 id="allyl_its_one_scan_failed_so_no_scan_counts_and_the_structure_decides"),
+    pytest.param("sec_propyl_scans_failed", SINGLE, UNUSED, "structure", (0, 0, 0),
+                 id="two_scans_failed_pass_no_scan_so_the_structure_counts_the_rotors"),
     pytest.param("butane_used", ENSEMBLE, USED, "producer_facts", (3, 3, 0),
                  id="three_rotors_used_is_the_ensemble_from_the_facts"),
-    pytest.param("butyl_two_used_one_failed", ENSEMBLE, USED, "producer_facts", (2, 3, 0),
-                 id="two_rotors_used_one_failed"),
-    pytest.param("radical_aldehyde_one_delocalised", ENSEMBLE, USED, "producer_facts", (2, 3, 1),
-                 id="a_rotor_used_beside_a_delocalised_failed_one"),
-    pytest.param("radical_not_run_scans", SINGLE, UNUSED, "structure", None,
-                 id="one_scan_failed_and_two_not_run_and_nothing_states_use_so_the_structure_decides"),
+    pytest.param("butyl_two_used_one_failed", ENSEMBLE, USED, "producer_facts", (2, 2, 0),
+                 id="two_rotors_used_the_failed_one_is_not_counted"),
+    pytest.param("radical_aldehyde_one_delocalised", ENSEMBLE, USED, "producer_facts", (2, 2, 0),
+                 id="a_rotor_used_beside_a_delocalised_failed_one_that_is_not_counted"),
+    pytest.param("radical_not_run_scans", SINGLE, UNUSED, "structure", (0, 0, 0),
+                 id="one_scan_failed_and_two_not_run_so_zero_scans_are_passed"),
     pytest.param("methane", ENSEMBLE, RIGID, "structure", (0, 0, 0),
                  id="methane_no_rotor_no_ring_is_decided_by_the_structure"),
     pytest.param("hydroxyl_no_rotor", ENSEMBLE, RIGID, "structure", (0, 0, 0),
@@ -252,24 +253,60 @@ def test_the_same_treatments_in_a_1_2_document_are_read_the_same_way():
 
 
 NOT_COUNTABLE = (
-    "the delocalised scans cannot be counted: statmech.torsions and rejected_torsions do not hold a boolean "
-    "delocalised mark for each of the succeeded and failed scans (an ion, or a document written before ARC "
-    "stated the marks)")
+    "the delocalised scans cannot be counted: statmech.torsions does not hold a boolean delocalised mark "
+    "for each succeeded scan (an ion, or a document written before ARC stated the marks)")
 
 
-def test_a_1_4_document_whose_entries_state_no_delocalised_mark_passes_no_scan_counts():
-    record, _ = real("allyl")
-    del record["statmech"]["rejected_torsions"][0]["delocalised"]
+def test_a_1_4_document_whose_succeeded_entries_state_no_delocalised_mark_passes_no_scan_counts():
+    record, _ = real("butyl_two_used_one_failed")
+    del record["statmech"]["torsions"][1]["delocalised"]
     decision = decide(record)
-    assert decision.facts["rotor_facts"] is None
-    assert decision.facts["rotor_facts_note"] == NOT_COUNTABLE
-    assert decision.target == ENSEMBLE and decision.source == "structure"
+    assert decision.facts["rotor_facts"] == {"rotors_used": 2, "rotor_scans": 2, "delocalised_scans": 0}
+    assert decision.facts["rotor_facts_note"] == (
+        NOT_COUNTABLE + "; the used rotors output.yml states are passed alone, as scans of their own")
+    assert decision.target == ENSEMBLE
 
 
-def test_the_delocalised_scans_are_counted_from_the_entries_not_from_internal_rotors_delocalised():
+def test_the_delocalised_scans_are_counted_from_the_succeeded_entries_not_from_internal_rotors_delocalised():
+    record, _ = real("butane_used")
+    record["internal_rotors"]["delocalised"] = 0
+    record["statmech"]["torsions"][2]["delocalised"] = True  # one succeeded scan is delocalised
+    assert decide(record).facts["rotor_facts"] == {"rotors_used": 3, "rotor_scans": 3, "delocalised_scans": 1}
+
+
+def test_a_species_with_two_failed_scans_and_no_succeeded_one_passes_zero_rotor_scans():
+    record, _ = real("sec_propyl_scans_failed")
+    assert (record["internal_rotors"]["succeeded"], record["internal_rotors"]["failed"]) == (0, 2)
+    decision = decide(record)
+    assert decision.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}
+    assert decision.facts["rotor_facts_note"] is None
+
+
+def test_a_failed_delocalised_scan_is_not_counted():
     record, _ = real("radical_aldehyde_one_delocalised")
-    record["internal_rotors"]["delocalised"] = 0  # the per-entry marks say one scanned rotor is delocalised
-    assert decide(record).facts["rotor_facts"] == {"rotors_used": 2, "rotor_scans": 3, "delocalised_scans": 1}
+    assert [e["delocalised"] for e in record["statmech"]["rejected_torsions"]] == [True]  # the failed scan
+    assert decide(record).facts["rotor_facts"] == {"rotors_used": 2, "rotor_scans": 2, "delocalised_scans": 0}
+
+
+def test_a_delocalised_mark_on_a_rejected_torsion_does_not_make_the_count_depend_on_it():
+    record, _ = real("butyl_two_used_one_failed")
+    record["statmech"]["rejected_torsions"][0]["delocalised"] = True
+    unmarked, _ = real("butyl_two_used_one_failed")
+    del unmarked["statmech"]["rejected_torsions"][0]["delocalised"]
+    expected = {"rotors_used": 2, "rotor_scans": 2, "delocalised_scans": 0}
+    assert decide(record).facts["rotor_facts"] == decide(unmarked).facts["rotor_facts"] == expected
+
+
+def test_all_scans_failed_on_a_structure_with_no_rotor_and_no_ring_is_the_ensemble_from_the_structure():
+    """The case the two readings gave different targets: a failed scan used to make ``rotor_scans`` 1."""
+    record = _built("C", _counts(1, 0, failed=1))  # built here: the counts alone, on a structure with no rotor
+    decision = decide(record)
+    assert decision.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}
+    assert decision.target == ENSEMBLE
+    assert (decision.branch, decision.source) == (RIGID, "structure")
+    # what the failed scan used to say: one scan, not delocalised, so one conformer from the facts
+    old = thermo_target_from_structure("C", rotor_facts=RotorFacts(0, 1, 0))
+    assert (old.kind, old.branch, old.source) == ("single_conformer", UNUSED, "producer_facts")
 
 
 def test_searched_false_passes_no_facts():
@@ -307,13 +344,21 @@ def test_a_ring_with_no_rotor_is_one_conformer_from_the_structure():
     assert decision.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}
 
 
-def test_an_ion_with_a_null_delocalised_is_decided_from_the_structure():
-    ion = _counts(1, None, failed=1)
+def test_an_ion_with_a_null_delocalised_and_a_succeeded_scan_is_decided_from_the_structure():
+    ion = _counts(1, None, succeeded=1)
     decision = decide(_built("CC[NH3+]", ion))
     assert decision.facts["rotor_facts"] is None
     assert decision.facts["rotor_facts_note"] == NOT_COUNTABLE
     assert decision.target == SINGLE
     assert (decision.branch, decision.source) == (UNUSED, "structure")
+
+
+def test_an_ion_whose_only_scan_failed_has_no_scan_to_mark_so_zero_scans_are_passed():
+    ion = _counts(1, None, failed=1)
+    decision = decide(_built("CC[NH3+]", ion))
+    assert decision.facts["rotor_facts"] == {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}
+    assert decision.facts["rotor_facts_note"] is None
+    assert (decision.target, decision.branch, decision.source) == (SINGLE, UNUSED, "structure")
 
 
 def test_an_ion_whose_torsion_states_a_used_rotor_is_the_ensemble_from_the_facts():
@@ -463,14 +508,19 @@ REFUSALS = [
         id="the_scan_counts_do_not_sum_to_identified"),
     pytest.param(
         _built("CCCC", _counts(1, 0, succeeded=1), ["hindered_rotor", "free_rotor"]),
-        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 rotor scan(s) that ran "
-        "(internal_rotors.succeeded + failed)",
+        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 succeeded rotor scan(s) "
+        "(internal_rotors.succeeded)",
         id="more_rotors_used_than_scans"),
     pytest.param(
         _built("CCCC", _counts(2, 0, succeeded=1, not_run=1), arkane_rotors_applied=2),
-        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 rotor scan(s) that ran "
-        "(internal_rotors.succeeded + failed)",
-        id="more_rotors_applied_than_scans_that_ran"),
+        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 succeeded rotor scan(s) "
+        "(internal_rotors.succeeded)",
+        id="more_rotors_applied_than_succeeded_scans"),
+    pytest.param(
+        _built("CCCC", _counts(2, 0, succeeded=1, failed=1), arkane_rotors_applied=2),
+        "output.yml states 2 rotor(s) the statistical mechanics used but only 1 succeeded rotor scan(s) "
+        "(internal_rotors.succeeded)",
+        id="a_failed_scan_is_not_a_scan_the_rotors_used_can_come_from"),
     pytest.param(
         _built("CCCC", {"searched": True, "identified": 2, "delocalised": 0, "succeeded": 1, "failed": None,
                         "not_run": 1}),
@@ -579,7 +629,7 @@ def test_the_species_route_sends_the_target_and_records_kind_branch_source_and_f
         "internal_rotors.succeeded": 0, "internal_rotors.failed": 1, "internal_rotors.not_run": 0,
         "statmech.torsions.treatment": [], "statmech.arkane_rotors_applied": 0, "statmech.arkane_treatment": "rrho",
         "rotors_used": 0,
-        "rotor_facts": {"rotors_used": 0, "rotor_scans": 1, "delocalised_scans": 1}, "rotor_facts_note": None}
+        "rotor_facts": {"rotors_used": 0, "rotor_scans": 0, "delocalised_scans": 0}, "rotor_facts_note": None}
     assert "TCKDB's own rule" in warning["message"]
 
 
@@ -598,8 +648,10 @@ def test_the_species_route_names_its_conformer_for_a_single_conformer_target(tmp
     assert target["kind"] == "single_conformer"
     assert target["conformer_key"] in {c["key"] for c in payload["conformers"]}
     (warning,) = [w for w in outcome.warnings if w["code"] == "thermo_target_declared"]
-    assert (warning["context"]["branch"], warning["context"]["source"]) == (UNUSED, "producer_facts")
+    # its two failed scans are not scans, so the structure (not a scan count) decides it
+    assert (warning["context"]["branch"], warning["context"]["source"]) == (UNUSED, "structure")
     assert warning["context"]["conformer_key"] == target["conformer_key"]
+    assert payload["thermo"]["note"].endswith(STRUCTURE_SENTENCE)
 
 
 SMILES_NOT_READ = "TCKDB's rule could not read the species: SMILES 'xx' does not parse"
@@ -633,7 +685,7 @@ def test_a_target_decided_by_the_structure_is_appended_to_a_note_already_there()
 
 
 def test_a_target_decided_from_the_facts_adds_no_sentence_to_the_note(tmp_path):
-    payload, _ = _submit_species(tmp_path, _record("sec_propyl_scans_failed"))
+    payload, _ = _submit_species(tmp_path, _record("butyl_two_used_one_failed"))
     assert STRUCTURE_SENTENCE not in payload["thermo"].get("note", "")
     block = {}
     attach_thermo_target(block, decide(real("butane_used")[0]), warnings=[], warning_field="thermo")
