@@ -5,10 +5,14 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 83d4612 (tckdb-schemas 0.200.0, tckdb-client 0.244.0). Requires
-`tckdb-client>=0.244,<0.245` and `tckdb-schemas>=0.200,<0.201` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.200. Moving from 0.198 to 0.200 changes no
-core code: the upload contract is unchanged (see the ARC adapter's changelog for the one rule that moved).
+Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires
+`tckdb-client>=0.246,<0.247` and `tckdb-schemas>=0.202,<0.203` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.202. The 0.202 contract makes
+`thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record (TCKDB accepts a record without
+either, with the warning `thermo_target_not_stated` or `thermo_enthalpy_reference_not_stated`, and cannot approve
+it until the field is stated) and drops `require_thermo_target`, `W_THERMO_TARGET_REQUIRED` and
+`W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and its upload contract is otherwise unchanged
+(see the ARC adapter's changelog for the rules that moved).
 
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, and two changes to existing
 functions in `level_rules` and `rules`:
@@ -23,8 +27,9 @@ functions in `level_rules` and `rules`:
   that exists to catch a misspelling and without it TCKDB refuses the name. The flag is never set for a listed
   name or a near match. `is_listed_reaction_family` and `suggested_reaction_families` expose the same list.
 - `thermo_target`: `thermodynamic_target(kind, conformer_key=..., conformer_group_ref=..., declared_by=...)`
-  builds the `thermodynamic_target` block every thermo record must state (TCKDB 0.187.0) and refuses a block
-  `tckdb-schemas`' own rule refuses.
+  builds the `thermodynamic_target` block of a thermo record and refuses a block `tckdb-schemas`' own rule
+  refuses. A producer that states no target leaves the block out; TCKDB then records `thermo_target_not_stated`.
+  The module docstring says so (it cited a refusal code TCKDB no longer has).
 - `deck_qualifiers.stateable_qualifiers(method, values)` returns the qualifiers a level at `method` states and the
   fields read but not stated: `pno_truncation` is held back from a Hartree-Fock or density-functional method, which has
   no PNO-truncated step. `method_families` gains `is_hartree_fock(name)` (`hf`, `uhf`, `rhf`, `rohf`, a dispersion

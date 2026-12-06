@@ -177,7 +177,8 @@ def test_a_contradictory_target_is_refused_with_tckdbs_code(kwargs, code):
     assert str(caught.value).startswith(code + ":")
 
 
-def test_a_thermo_payload_without_a_target_is_refused_by_the_shipped_contract():
-    """What the block is for: the route's own contract refuses its absence."""
+def test_the_shipped_contract_takes_a_thermo_payload_without_a_target():
+    """TCKDB accepts the record without a target (and cannot approve it), so the route does not require one."""
     schema = contract.json_schema("ThermoUploadRequest")
-    assert "thermodynamic_target" in schema["required"]
+    assert "thermodynamic_target" not in schema["required"]
+    assert "thermodynamic_target" in schema["properties"]
