@@ -280,7 +280,12 @@ contract defines the climbing-image flag for NEB.
   (about 0.05 mEh for H in cc-pVTZ-F12). When the HF level states an `ri_approximation`, a density-fitting or
   chain-of-spheres approximation leaves a nonzero two-electron (self-interaction) energy for one electron, so the
   HF energy is not the exact one-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12). The warning
-  says both; the acceptance does not depend on either.
+  says both; the acceptance does not depend on either. The HF level may also state no `ri_approximation`,
+  `aux_basis` or `cabs_basis` where the correlated level states them (an energy computed with exact integrals,
+  which uses none of them): that is accepted, and the warning names what the HF level left out. It runs one way
+  only: a value the HF level states must equal the correlated level's, so an `ri_approximation` the HF level states
+  and the correlated level does not, or a different one, declares nothing. The basis, dispersion, solvent and
+  `relativistic_hamiltonian` are always compared.
 - A declared `energy_level_of_theory` is the linked calculation's level as sent, qualifiers
   included, because TCKDB requires it to be that level's row. The comparison with ARC's
   stated (requested) energy level treats a qualifier stated on one side only as agreeing, and
@@ -288,7 +293,10 @@ contract defines the climbing-image flag for NEB.
   compared with one another strictly, as TCKDB does, except that a one-electron
   Hartree-Fock link ignores the correlation-only qualifiers `pno_truncation` and
   `core_treatment` (a one-electron HF atom, whose level states no `pno_truncation`, beside DLPNO
-  participants whose levels do, is accepted as `one_electron_hf_substitution`). Links that differ
+  participants whose levels do, is accepted as `one_electron_hf_substitution`) and may leave out
+  `ri_approximation`, `aux_basis` and `cabs_basis` where the others state them (a one-electron HF atom
+  whose deck names no RI token, beside participants at RIJCOSX, is accepted the same way and the declared
+  level carries the `ri_approximation`). Links that differ
   in another qualifier declare nothing and say so (`kinetics_energy_level_qualifiers_differ`). Links that differ
   only in the refinement of a Molpro method (`mrci+q` beside `mrci`: one single point's log shows the Davidson
   energy and another's the plain one) also declare nothing, and say so with
@@ -432,7 +440,9 @@ The enthalpy is stripped when:
   hyphens, spaces and a trailing refit year are ignored, `ccsd(t)` and `ccsdt` stay
   distinct, and the program is ignored. One exception: a one-electron species at
   Hartree-Fock under a wavefunction or multireference corrections level that is otherwise
-  identical keeps its enthalpy (`one_electron_hf_substitution`);
+  identical keeps its enthalpy (`one_electron_hf_substitution`); its energy level may also
+  state no auxiliary or CABS basis where the corrections level states one, but not state one
+  the corrections level lacks or another one;
 - either level sets `dispersion` or `solvation_method`, which ARC's atom-energy matching
   ignores, so a match proves nothing (`enthalpy_atom_corrections_level_unverifiable`);
 - a value is not finite (`enthalpy_not_finite`), or H298, a point H or the NASA H at

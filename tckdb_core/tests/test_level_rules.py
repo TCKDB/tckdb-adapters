@@ -291,3 +291,56 @@ def test_a_stated_level_that_is_the_refined_spelling_is_not_the_plain_job_level(
     assessment = rules.kinetics_energy_level_assessment(
         links, calculations=calculations, stated_levels=[refined_stated], multiplicities={"r0_sp": 1})
     assert assessment.level is None
+
+
+# ---- the Hartree-Fock omission of the exact-integral rule (TCKDB 0.204 ``HF_OMISSIBLE_FIELDS``)
+
+def test_the_omissible_fields_are_the_ones_an_exact_integral_hf_energy_does_not_use():
+    from tckdb_core.level_rules import HF_OMISSIBLE_FIELDS
+
+    assert HF_OMISSIBLE_FIELDS == ("ri_approximation", "aux_basis", "cabs_basis")
+
+
+_DECLARED = {"method": "dlpno-ccsd(t)-f12", "basis": "cc-pvtz-f12", "aux_basis": "aug-cc-pvtz/c",
+             "cabs_basis": "cc-pvtz-f12-cabs", "ri_approximation": "rijcosx"}
+
+
+@pytest.mark.parametrize("hf,left", [
+    ({"method": "hf", "basis": "cc-pvtz-f12"}, ("ri_approximation", "aux_basis", "cabs_basis")),
+    ({"method": "hf", "basis": "cc-pvtz-f12", "ri_approximation": "none"}, ("ri_approximation", "aux_basis", "cabs_basis")),
+    ({"method": "hf", "basis": "cc-pvtz-f12", "ri_approximation": None, "aux_basis": None}, ("ri_approximation", "aux_basis", "cabs_basis")),
+    ({"method": "hf", "basis": "cc-pvtz-f12", "aux_basis": "aug-cc-pvtz/c", "cabs_basis": "cc-pvtz-f12-cabs"}, ("ri_approximation",)),
+    ({"method": "hf", "basis": "cc-pvtz-f12", "ri_approximation": "rijcosx", "aux_basis": "aug-cc-pvtz/c",
+      "cabs_basis": "cc-pvtz-f12-cabs"}, ()),
+])
+def test_hf_omitted_fields_are_those_the_hf_level_leaves_out_and_the_declared_level_states(hf, left):
+    from tckdb_core.level_rules import hf_omitted_fields
+
+    assert hf_omitted_fields(hf, _DECLARED) == left
+
+
+def test_nothing_is_omitted_that_the_declared_level_does_not_state_either():
+    from tckdb_core.level_rules import hf_omitted_fields
+
+    declared = {"method": "dlpno-ccsd(t)", "basis": "cc-pvtz", "ri_approximation": "none"}
+    assert hf_omitted_fields({"method": "hf", "basis": "cc-pvtz"}, declared) == ()
+
+
+def test_dropping_the_omitted_fields_removes_them_from_both_levels_and_never_a_stated_one():
+    from tckdb_core.level_rules import drop_hf_unstated
+
+    hf = {"method": "hf", "basis": "cc-pvtz-f12", "cabs_basis": "cc-pvtz-f12-cabs", "ri_approximation": "none"}
+    left, right = drop_hf_unstated(hf, _DECLARED)
+    assert left == {"method": "hf", "basis": "cc-pvtz-f12", "cabs_basis": "cc-pvtz-f12-cabs"}
+    assert right == {"method": "dlpno-ccsd(t)-f12", "basis": "cc-pvtz-f12", "cabs_basis": "cc-pvtz-f12-cabs"}
+    assert hf["ri_approximation"] == "none" and _DECLARED["aux_basis"]          # inputs are not mutated
+
+
+def test_the_one_electron_hf_field_lists_match_the_backend():
+    """Kills: a replica of ``HF_OMISSIBLE_FIELDS`` or ``CORRELATION_ONLY_QUALIFIERS`` that drifts from TCKDB's."""
+    from tckdb_core.level_rules import CORRELATION_ONLY_QUALIFIERS, HF_OMISSIBLE_FIELDS
+    from tckdb_core.testing.backend_import import backend_level_rule_constants
+
+    backend = backend_level_rule_constants("HF_OMISSIBLE_FIELDS", "CORRELATION_ONLY_QUALIFIERS")
+    assert HF_OMISSIBLE_FIELDS == backend["HF_OMISSIBLE_FIELDS"]
+    assert CORRELATION_ONLY_QUALIFIERS == backend["CORRELATION_ONLY_QUALIFIERS"]

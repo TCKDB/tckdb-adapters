@@ -9,7 +9,7 @@ from typing import Any
 
 from tckdb_schemas.utils import normalize_tunneling_model
 from tckdb_arc.warning_codes import ArcWarning
-from tckdb_core.level_rules import method_identity_key
+from tckdb_core.level_rules import HF_OMISSIBLE_FIELDS, hf_omitted_fields as _hf_omitted_fields, method_identity_key
 from tckdb_core import rules as _rules
 from tckdb_arc.self_check import _self_check
 from tckdb_arc.levels import _thermo_energy_level
@@ -397,8 +397,10 @@ def _kinetics_energy_level(
     correlated method on one electron; every correlation term vanishes, so HF with exact integrals equals
     the correlated energy in the same orbital basis, less the CABS singles correction of an F12 level)
     may differ from the
-    declared correlated level in ``method`` and the correlation-only qualifiers ``pno_truncation`` and
-    ``core_treatment`` alone; ``electron_counts`` (calculation key to the
+    declared correlated level in ``method``, the correlation-only qualifiers ``pno_truncation`` and
+    ``core_treatment``, and the ``ri_approximation``, ``aux_basis`` and ``cabs_basis`` it leaves unstated where
+    the declared level states them (an exact-integral energy; a value it states must equal the declared one);
+    ``electron_counts`` (calculation key to the
     owner's electrons) and the stated levels' own counts gate it, and using it is reported
     (``one_electron_hf_substitution``).
     """
@@ -432,11 +434,18 @@ def _kinetics_energy_level(
             for key in assessment.one_electron_hf_calculations
             for level in [(calculations.get(key) or {}).get("level_of_theory")]
             if isinstance(level, Mapping) and level.get("ri_approximation")))
+        # What those levels leave out of the declared level (an exact-integral energy), by field, in the rule's order.
+        left_out = {
+            field for key in assessment.one_electron_hf_calculations
+            for level in [(calculations.get(key) or {}).get("level_of_theory")]
+            if isinstance(level, Mapping)
+            for field in _hf_omitted_fields(level, assessment.level)}
+        omitted = tuple(field for field in HF_OMISSIBLE_FIELDS if field in left_out)
         message = (
             "The kinetics energy level is declared as the correlated level the other participants "
             "share; the energies of the one-electron participants (calculations "
             f"{', '.join(assessment.one_electron_hf_calculations)}) were computed at Hartree-Fock in "
-            f"the same basis. {_one_electron_hf_energy_note(f12_level, ri_approximations)}")
+            f"the same basis. {_one_electron_hf_energy_note(f12_level, ri_approximations, omitted)}")
         if f12_level:
             context["cabs_singles_correction"] = "absent"
         warnings.append(_self_check(

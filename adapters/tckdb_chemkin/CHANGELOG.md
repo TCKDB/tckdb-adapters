@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB eba386d (tckdb-schemas 0.202.0, tckdb-client 0.246.0). Requires
-`tckdb-client>=0.246,<0.247` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.202,<0.203` (now a direct
+Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires
+`tckdb-client>=0.248,<0.249` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.204,<0.205` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes.

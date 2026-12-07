@@ -8,7 +8,9 @@
 # app/db/models/common.py, app/scientific_checks/__init__.py and app/schemas/{__init__,
 # fragments/{__init__,identity,geometry}}.py. None of them needs sqlalchemy or fastapi; the heavier
 # services modules (calculation_resolution, ...) are not fetched, and the tests that need them skip
-# or are told so.
+# or are told so. The one exception is app/services/calculation_levels.py, which is fetched to be
+# read as text, never imported (it imports sqlalchemy): the tests take the constants of the one-electron
+# Hartree-Fock rule (HF_OMISSIBLE_FIELDS, CORRELATION_ONLY_QUALIFIERS) from its source.
 #
 # app/db/models/__init__.py is never fetched, and the script fails if it turns up. It registers every
 # ORM model and imports sqlalchemy; without it app.db.models is a namespace package, so common.py's
@@ -48,6 +50,7 @@ git -C "$dest" sparse-checkout set --no-cone \
   /backend/app/__init__.py /backend/app/parser_registry.py /backend/app/versioning.py \
   /backend/app/services/__init__.py /backend/app/services/parameter_closed_values.py \
   /backend/app/services/orca_parameter_parser.py /backend/app/services/gaussian_parameter_parser.py \
+  /backend/app/services/calculation_levels.py \
   /backend/app/api/__init__.py /backend/app/api/error_contract.py /backend/app/api/code_catalogue.py \
   /backend/app/db/__init__.py /backend/app/db/models/common.py \
   /backend/app/scientific_checks/__init__.py \
@@ -60,9 +63,9 @@ if [ ! -d "$dest/backend/app/chemistry" ]; then
 fi
 for file in app/__init__.py app/parser_registry.py app/versioning.py app/services/__init__.py \
     app/services/parameter_closed_values.py app/services/orca_parameter_parser.py \
-    app/services/gaussian_parameter_parser.py; do
+    app/services/gaussian_parameter_parser.py app/services/calculation_levels.py; do
   if [ ! -f "$dest/backend/$file" ]; then
-    echo "fetch_tckdb_backend.sh: $repo at $sha has no backend/$file (the deck parsers the comparison tests import)" >&2
+    echo "fetch_tckdb_backend.sh: $repo at $sha has no backend/$file (a deck parser or the level rules the comparison tests read)" >&2
     exit 1
   fi
 done

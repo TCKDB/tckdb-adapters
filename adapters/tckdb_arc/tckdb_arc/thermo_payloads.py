@@ -11,7 +11,7 @@ from typing import Any, Literal
 from tckdb_schemas.enthalpy_reference import enthalpy_reference_error
 from tckdb_schemas.fragments.refs import correction_table_method_stem
 from tckdb_arc.warning_codes import ArcWarning
-from tckdb_core.level_rules import method_identity_key
+from tckdb_core.level_rules import drop_hf_unstated, hf_omitted_fields, method_identity_key
 from tckdb_core.method_families import ONE_ELECTRON_EXEMPT_FAMILIES, method_family
 from tckdb_arc.self_check import _self_check
 from tckdb_arc.levels import _describe_level, _level_identity
@@ -619,8 +619,10 @@ def _one_electron_hf_substitution(
     level's method identifies as Hartree-Fock, the atom-corrections level's method classifies as
     ``wavefunction`` or ``multireference`` (``tckdb_core.method_families``), and every other
     identity field of the two levels (basis, auxiliary and CABS basis, dispersion, solvent and
-    solvent model) is equal on TCKDB's projection. Every correlation term vanishes for one
-    electron, so HF with exact integrals equals the correlated energy in the same orbital basis; an
+    solvent model) is equal on TCKDB's projection. The energy level may leave out the auxiliary or
+    CABS basis the corrections level states (an energy computed with exact integrals uses neither,
+    ``tckdb_core.level_rules.HF_OMISSIBLE_FIELDS``) but not state one it lacks or another one. Every
+    correlation term vanishes for one electron, so HF with exact integrals equals the correlated energy in the same orbital basis; an
     F12 level's HF energy lacks the CABS singles correction (small: about 0.05 mEh for H in
     cc-pVTZ-F12), and a density-fitting or chain-of-spheres approximation leaves a nonzero
     two-electron energy (about 0.7 mEh for H with RIJCOSX in cc-pVTZ-F12).
@@ -633,6 +635,7 @@ def _one_electron_hf_substitution(
         return False
     if method_family(corrections.get("method")) not in ONE_ELECTRON_EXEMPT_FAMILIES:
         return False
+    energy, corrections = drop_hf_unstated(energy, corrections)
     return ({k: v for k, v in energy.items() if k != "method"}
             == {k: v for k, v in corrections.items() if k != "method"})
 
@@ -966,10 +969,11 @@ def _build_thermo_block(
             (str(declared["ri_approximation"]),)
             if declared.get("ri_approximation") and method_identity_key(str(declared.get("method") or "")) == "hf"
             else ())
+        energy_lot = _arc_level_to_tckdb_lot(energy_level) or {}
         message = (
             "This one-electron species' energy was computed at Hartree-Fock in the same basis as the "
             "atom-corrections level, and the enthalpy is kept as a formation enthalpy. "
-            f"{_one_electron_hf_energy_note(f12_level, ri_approximations)}")
+            f"{_one_electron_hf_energy_note(f12_level, ri_approximations, hf_omitted_fields(energy_lot, corrections), 'atom-corrections level')}")
         if f12_level:
             context["cabs_singles_correction"] = "absent"
         warnings.append(_self_check(

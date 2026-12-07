@@ -112,10 +112,9 @@ def test_h2_at_hf_is_refused():
     {"basis": "cc-pvdz-f12"},
     {"auxiliary_basis": "aug-cc-pvqz/c"},
     {"cabs": "cc-pvdz-f12-cabs"},
-    {"auxiliary_basis": None},
     {"dispersion": "d3bj"},
     {"solvent": "water", "solvation_method": "cpcm"},
-], ids=["basis", "aux", "cabs", "aux_absent", "dispersion", "solvent"])
+], ids=["basis", "aux", "cabs", "dispersion", "solvent"])
 def test_hf_in_another_identity_field_is_refused(changed):
     energy = {**HF, **changed}
     block, warnings = _build(energy, F12, 1)
@@ -213,3 +212,47 @@ def test_no_ri_sentence_without_a_stated_ri_approximation_and_acceptance_is_the_
         assert _kept(block)
     assert "self-interaction" in with_ri[0]["message"] and "self-interaction" not in without_ri[0]["message"]
     assert [w["code"] for w in with_ri] == [w["code"] for w in without_ri] == [CODE]
+
+
+# ---- the exact-integral exemption (TCKDB 0.204): the HF energy level may leave out aux_basis and cabs_basis ----
+
+@pytest.mark.parametrize("left_out", [("auxiliary_basis",), ("cabs",), ("auxiliary_basis", "cabs")])
+def test_an_hf_energy_level_without_the_aux_or_cabs_basis_keeps_the_enthalpy(left_out):
+    """Kills: aux_basis or cabs_basis not omissible on the energy level of the atom-corrections check."""
+    energy = {k: v for k, v in HF.items() if k not in left_out}
+    block, warnings = _build(energy, F12, 1)
+    assert _kept(block)
+    assert _codes(warnings) == [CODE]
+    contract_validate(BundleThermoIn, block)
+
+
+@pytest.mark.parametrize("field,value", [("auxiliary_basis", "def2/c"), ("cabs", "other-cabs")])
+def test_a_stated_aux_or_cabs_basis_must_equal_the_corrections_one(field, value):
+    """Kills: a stated value dropped from the comparison with the unstated ones."""
+    block, warnings = _build({**HF, field: value}, F12, 1)
+    assert "h298_kj_mol" not in block
+    assert _codes(warnings) == [MISMATCH]
+
+
+@pytest.mark.parametrize("field", ["auxiliary_basis", "cabs"])
+def test_an_hf_energy_level_stating_a_basis_the_corrections_level_lacks_is_refused(field):
+    """Kills: the omission made two-way."""
+    corrections = {k: v for k, v in F12.items() if k != field}
+    block, warnings = _build(HF, corrections, 1)
+    assert "h298_kj_mol" not in block
+    assert _codes(warnings) == [MISMATCH]
+
+
+def test_the_omission_needs_one_electron_and_hartree_fock_and_a_correlated_corrections_level():
+    energy = {k: v for k, v in HF.items() if k != "auxiliary_basis"}
+    assert _one_electron_hf_substitution(energy, F12, 1) is True
+    assert _one_electron_hf_substitution(energy, F12, 2) is False
+    assert _one_electron_hf_substitution({**energy, "method": "mp2"}, F12, 1) is False
+    assert _one_electron_hf_substitution(energy, {**F12, "method": "b3lyp", "method_type": "dft"}, 1) is False
+
+
+def test_the_message_says_what_the_hf_level_left_out():
+    energy = {k: v for k, v in HF.items() if k not in ("auxiliary_basis", "cabs")}
+    _, (warning,) = _build(energy, F12, 1)
+    assert "states no aux_basis or cabs_basis where the atom-corrections level does" in warning["message"]
+    assert warning["message"].isascii()
