@@ -12,6 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
+- Adapter 0.15.27: tracked TCKDB e643492 (schemas 0.205.0, client 0.249.0); requires tckdb-adapters-core>=0.5.25.
 - Adapter 0.15.26: tracked TCKDB 3be5484 (schemas 0.204.0, client 0.248.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
