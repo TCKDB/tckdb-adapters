@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tckdb-chemkin"
-version = "0.7.23"
+version = "0.7.24"
 description = "CHEMKIN mechanism importer adapter for TCKDB (parser + identity + payload builder + uploader)."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -37,8 +37,8 @@ dependencies = [
     # tckdb-client and tckdb-schemas are 0.x and a minor may break, so each
     # window holds the line this release was tested with. Move them, and bump
     # this package, before releasing against newer ones.
-    "tckdb-client>=0.248,<0.249",
-    "tckdb-schemas>=0.204,<0.205",
+    "tckdb-client>=0.255,<0.256",
+    "tckdb-schemas>=0.207,<0.208",
     # Every import resolves species identity, and identity needs RDKit.
     "rdkit>=2024.3",
 ]
