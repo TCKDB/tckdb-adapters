@@ -3,6 +3,12 @@
 Releases are listed newest first. Each `tckdb-arc` release names the core version it needs in its
 own changelog.
 
+## 0.5.25
+
+Tracks TCKDB b95b035 (tckdb-schemas 0.207.6, tckdb-client 0.258.0). Requires
+`tckdb-client>=0.258,<0.259` and `tckdb-schemas>=0.207,<0.208` (were `>=0.248,<0.249` and
+`>=0.204,<0.205`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.207. Package code is unchanged.
+
 ## 0.5.24
 
 Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires
