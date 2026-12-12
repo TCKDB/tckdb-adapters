@@ -210,7 +210,11 @@ class LiveTCKDB:
 
     def counts(self):
         snapshot = {path: self.total(path) for path in COUNTED}
-        species = self._get("/scientific/species/browse", {"limit": 200})
+        # A species browse leaves out an entry that holds no data (no calculation, conformer group, thermo, statmech or
+        # transport record of any tier) unless asked, and counts it in ``request.without_data.not_shown``: the switch
+        # lists those entries again, so a species entry that a replay added still moves the count. The reaction browse has
+        # no such switch; it leaves out only the entries that hold reference-tier records alone.
+        species = self._get("/scientific/species/browse", {"limit": 200, "include_without_data": "true"})
         reactions = self._get("/scientific/reactions/browse", {"limit": 200})
         if len(species["records"]) >= 200 or len(reactions["records"]) >= 200:
             raise RuntimeError("too many species or reactions to count on one page")

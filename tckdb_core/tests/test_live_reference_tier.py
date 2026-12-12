@@ -109,3 +109,29 @@ def test_a_snapshot_counts_the_species_and_reaction_entries_the_wall_left_out(mo
     assert snapshot["species_entries_reference_only"] == 4
     assert snapshot["reaction_entries_reference_only"] == 1
 
+
+
+def test_the_species_browse_is_asked_for_the_entries_that_hold_no_data_and_they_are_counted():
+    """A species entry no record of any tier is filed on is left out of a browse unless the switch is passed."""
+    bare = {"entries": [{"species_entry_ref": "se_bare"}]}
+    held = {"entries": [{"species_entry_ref": "se_a"}, {"species_entry_ref": "se_b"}]}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith("/scientific/species/browse"):
+            records = [held, bare] if request.url.params.get("include_without_data") == "true" else [held]
+            return httpx.Response(200, json={**_browse(0), "records": records})
+        if path.endswith("/scientific/reactions/browse"):
+            return httpx.Response(200, json=_browse(0))
+        if path.endswith("/scientific/artifacts/search"):
+            return httpx.Response(200, json={"pagination": {"total": 0}})
+        return httpx.Response(200, json={"items": [], "total": 0})
+
+    gate, seen = _gate(handler)
+    snapshot = gate.counts()
+
+    species_requests = [r for r in seen if r.url.path.endswith("/scientific/species/browse")]
+    assert species_requests and all(r.url.params["include_without_data"] == "true" for r in species_requests)
+    assert snapshot["species_entries"] == 3
+    # The reaction browse takes no such switch.
+    assert all("include_without_data" not in r.url.params for r in seen if r.url.path.endswith("/reactions/browse"))

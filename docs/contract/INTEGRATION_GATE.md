@@ -147,6 +147,12 @@ the species and reaction entries a browse leaves out (`species_entries_reference
 `reaction_entries_reference_only`), and does not wait on the 404 of a reference-tier read as it does on one that
 lags a commit (`tckdb_core.testing.live`).
 
+A species browse also leaves out an entry that holds no data at all (no calculation, conformer group, thermo,
+statmech or transport record of any tier; being named by a reaction is not data) and counts those in
+`request.without_data.not_shown`. The gate's species snapshot passes `include_without_data=true`, so such an entry
+is listed and counted in `species_entries` like any other. The reaction browse has no such switch: the only entries
+it leaves out are the reference-tier ones counted above.
+
 ## Tear down
 
 ```bash
