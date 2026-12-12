@@ -143,19 +143,25 @@ against the electron count. An RMG dictionary block is checked the same way
 `i0` is refused like `[0C]`. Text that states the atoms RDKit sends (`[H]O[H]`,
 `[H][H]`, `[H+]`, `C[H-]`, `C[2H+]`, `[OH-]`) is accepted and sent as before.
 
-A dative bond is refused when TCKDB's SMILES reading refuses it in the text the adapter sends, which
-is the one RDKit writes, not the one the source states. Two rules, copied from TCKDB's backend (neither is in
+A dative bond is refused when TCKDB's SMILES reading refuses it. Two rules, copied from TCKDB's backend (neither is in
 `tckdb-schemas`; `tests/test_dative_acceptor.py` compares them with the backend's own functions):
 a hydrogen atom with charge 0 or above cannot donate a dative bond, so `[2H]->[Fe]`, `C[H]->[Fe]` and
-`[H][H]->[Fe]` are refused (`species_smiles_hydrogen_dative_donor`; a hydride, `[H-]->[Fe+]`, may donate); and
-an acceptor written without brackets whose hydrogen count RDKit changes by counting the dative bond toward its
-valence is refused (`species_smiles_dative_acceptor_hydrogens`): `N->B` reads as H3N->BH2, not as ammonia
-borane, and `N->[BH2]` is written by RDKit as `B<-N`, so a bracketed acceptor does not help when RDKit writes
-it without brackets; `C->O` is refused the same way. A bracketed acceptor that RDKit keeps in brackets
-(`[NH3]->[Cu]`, `N->[Cu]`), a charge-separated spelling (`[NH3+][BH3-]`) and an N-oxide's oxygen
-(`CN->O`, stored by TCKDB as `[N+][O-]`) are sent as RDKit writes them. The message names the species, the
-text, what RDKit writes, the atom and its two hydrogen counts (or the donor's charge), and the TCKDB code, and
-ends "The species is not sent."
+`[H][H]->[Fe]` are refused (`species_smiles_hydrogen_dative_donor`; a hydride, `[H-]->[Fe+]`, may donate; this one is
+checked on the text sent); and an acceptor written without brackets whose hydrogen count RDKit changes by counting the
+dative bond toward its valence is refused (`species_smiles_dative_acceptor_hydrogens`: `N->B` reads as H3N->BH2, not
+as ammonia borane, and `C->O` is refused the same way). That second rule is for a depositor's text, so it is applied to
+the text the source states. A bracketed acceptor passes it (`N->[BH2]`, `CN->[BH2]`, `N->[CH3]`, `[NH3]->[Cu]`), as do a
+charge-separated spelling (`[NH3+][BH3-]`) and an N-oxide's oxygen (`CN->O`, stored by TCKDB as `[N+][O-]`).
+
+TCKDB applies the same rule to the SMILES it receives, and RDKit writes `N->[BH2]` as `B<-N`, which would be refused. So
+for a species whose canonical text would trip the rule, and for that species only, the adapter sends the same molecule in
+RDKit's all-hydrogens-explicit spelling: `[BH2]<-[NH3]` for `N->[BH2]`, `[BH2]<-[NH2][CH3]` for `CN->[BH2]`,
+`[CH3]<-[NH3]` for `N->[CH3]`. It sends that spelling only after it checks it: it reads back as the molecule the
+source states and as the same canonical text, it passes TCKDB's text rules and both dative rules; if not, the species is
+refused. Every other species is sent as RDKit writes it. The species identity key (the FixedH InChI of the skeleton) and
+so the idempotency keys read the molecule, not the spelling, and are the same for the two. The message of a
+refusal names the species, the source text, the atom and its two hydrogen counts (or the donor's charge), and the TCKDB
+code, and ends "The species is not sent."
 
 A species-map row has four cells. A non-empty cell after the fourth is refused,
 and the message names the row and the cell position; trailing empty cells
@@ -573,11 +579,15 @@ The reference-tier wall keeps such a record out of every default read and out of
 
 - A list, search, count or selection of thermo, transport, kinetics or statmech records does not
   include it. The answer says how many it left out (`reference_tier.not_shown` in the `request` echo, or
-  `reference_tier` on a legacy list). `include_reference=True` lists the records apart, under
-  `reference_records`, never in `records`; on a select or export-selected route it changes nothing, because a
-  selection never considers a reference-tier record.
+  `reference_tier` on a legacy list). `include_reference=True` lists the records apart, never among the
+  ordinary ones, under a name that depends on the route: `reference_records` on a scientific list or search,
+  `reference_items` on a legacy list (`/thermo`, `/kinetics`), `reference_entries` on a species or reaction list.
+  On a select or export-selected route it changes nothing, because a selection never considers a
+  reference-tier record.
 - A read by ref of one answers 404 `record_is_reference_tier` (`TCKDBReferenceTierError` in the client)
-  unless the request says `include_reference=True`; the record then comes under `reference_record`.
+  unless the request says `include_reference=True`. A scientific detail read then returns the record under
+  `reference_record`; a legacy read by id (`/thermo/{id}`, `/kinetics/{id}`) returns the plain body with the
+  response header `X-TCKDB-Record-Tier: reference`.
 - A CHEMKIN or Cantera export leaves it out whatever `min_review_status` says, and counts it under
   `export_summary.reference_tier`. A mechanism that was only imported therefore has no species an export can
   write: the default export is refused with 422 `export_no_species_entry`, whose context gives

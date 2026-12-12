@@ -11,14 +11,18 @@ dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_de
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes.
 
-Dative bonds. A species whose SMILES, as RDKit writes it, TCKDB refuses is not sent, and the message names the
-species, the text, what RDKit writes and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that
-exist only in TCKDB's backend, compared with it in `tests/test_dative_acceptor.py`). An unbracketed acceptor whose
-hydrogen count RDKit changes by counting the dative bond toward its valence is refused
-(`species_smiles_dative_acceptor_hydrogens`): `N->B` and `C->O`, and `N->[BH2]`, which RDKit writes as `B<-N`; a bracketed
-acceptor RDKit keeps in brackets (`[NH3]->[Cu]`), the charge-separated spelling and an N-oxide's oxygen are sent. A hydrogen
-with charge 0 or above that donates a dative bond is refused (`species_smiles_hydrogen_dative_donor`): `[2H]->[Fe]`,
-`C[H]->[Fe]`, `[H][H]->[Fe]`; a hydride (`[H-]->[Fe+]`) is sent. No payload TCKDB accepts changes.
+Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
+text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,
+compared with it in `tests/test_dative_acceptor.py`, which `ci.yml`'s chemkin job now runs against the fetched backend).
+An unbracketed acceptor whose hydrogen count RDKit changes by counting the dative bond toward its valence is refused
+(`species_smiles_dative_acceptor_hydrogens`) on the text the source states: `N->B`, `C->O`. A bracketed acceptor
+(`N->[BH2]`, `CN->[BH2]`, `N->[CH3]`) passes that rule, but RDKit writes it without brackets (`B<-N`), a text TCKDB
+refuses; for such a species only, the adapter sends RDKit's all-hydrogens-explicit spelling of the same molecule
+(`[BH2]<-[NH3]`), after checking that it reads back as the molecule stated and as the same canonical text and passes
+TCKDB's text and dative rules (otherwise the species is refused). Every other species keeps RDKit's canonical text. The
+species identity key and the idempotency keys are the same for both spellings. A hydrogen with charge 0 or above that
+donates a dative bond is refused on the text sent (`species_smiles_hydrogen_dative_donor`): `[2H]->[Fe]`, `C[H]->[Fe]`,
+`[H][H]->[Fe]`; a hydride (`[H-]->[Fe+]`) is sent.
 
 Imported records are reference tier. TCKDB's reference-tier wall keeps a record with no calculation behind it out of
 every default read, selection and export; the README's "What TCKDB makes of an imported mechanism" says what a reader

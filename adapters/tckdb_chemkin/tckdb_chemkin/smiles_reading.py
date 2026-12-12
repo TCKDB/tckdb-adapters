@@ -9,8 +9,11 @@ it is copied here, and ``tests/test_dative_acceptor.py`` compares it with the ba
 A dative bond donated by a hydrogen atom with charge 0 or above is refused too (``species_smiles_hydrogen_dative_donor``):
 the hydrogen has no lone pair to donate.
 
-The text TCKDB reads is the SMILES the adapter sends, which is the one RDKit writes. RDKit writes a bracketed
-acceptor such as ``N->[BH2]`` as ``B<-N``, which TCKDB refuses, so the rule is run on the text RDKit writes.
+TCKDB applies the acceptor rule to a depositor's text, and to the SMILES it receives. RDKit writes a bracketed
+acceptor such as ``N->[BH2]`` as ``B<-N``, which the rule refuses, so :mod:`tckdb_chemkin.identity` runs the rule on the
+source text (a refusal), and again on the text it will send: when RDKit's canonical text would trip it, the same molecule
+is sent in RDKit's all-hydrogens-explicit spelling (``[BH2]<-[NH3]``), which does not. The donor rule is run on the text
+sent.
 """
 
 from __future__ import annotations
