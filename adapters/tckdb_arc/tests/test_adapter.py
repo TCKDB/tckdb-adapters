@@ -3032,6 +3032,11 @@ class TestComputedSpeciesBundle(unittest.TestCase):
             (proj / name).write_bytes(contents[name])
         record = _full_record()
         record["opt_log"], record["freq_log"], record["sp_log"] = "opt.out", "freq.out", "sp.out"
+        # The jobs ran in Q-Chem: every level states it, and ARC recorded Q-Chem's own banner for each job.
+        doc = _fake_output_doc()
+        for key in ("opt_level", "freq_level", "sp_level"):
+            doc[key] = {"method": "wb97x-d3", "basis": "def2-tzvp", "software": "qchem"}
+        record["ess_versions"] = {"opt": "Q-Chem 6.1", "freq": "Q-Chem 6.1", "sp": "Q-Chem 6.1"}
         cfg = TCKDBConfig(
             enabled=True,
             base_url=self.cfg.base_url,
@@ -3041,10 +3046,14 @@ class TestComputedSpeciesBundle(unittest.TestCase):
             upload_mode="computed_species",
             artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",), max_size_mb=50),
         )
-        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg)
+        _, _, payload = self._submit(output_doc=doc, record=record, project_directory=str(proj), cfg=cfg)
         primary = payload["conformers"][0]["primary_calculation"]
         freq, sp = payload["conformers"][0]["additional_calculations"]
         for calc, name in ((primary, "opt.out"), (freq, "freq.out"), (sp, "sp.out")):
+            # The program sent is the one the level states, with the banner ARC recorded for the job. "Q-Chem 6.1"
+            # names the program as "Q-Chem" where the release is "qchem", so the shared splitter leaves it whole,
+            # as TCKDB does (software_release_name_looks_wrong); the adapter does not guess.
+            self.assertEqual(calc["software_release"], {"name": "qchem", "version": "Q-Chem 6.1"})
             (artifact,) = calc["artifacts"]
             self.assertEqual(artifact["kind"], "output_log")
             self.assertEqual(artifact["filename"], name)
