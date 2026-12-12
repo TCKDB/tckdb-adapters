@@ -293,6 +293,7 @@ def _cmd_export(args: argparse.Namespace) -> int:
     import os
 
     from tckdb_client import TCKDBClient, TCKDBError  # lazy
+    from tckdb_client.retry import RetryPolicy
 
     from .exporter import export_calculation
 
@@ -305,7 +306,9 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return _emit_missing_base_url(as_json=args.json)
     api_key = os.environ.get("TCKDB_API_KEY")
     try:
-        with TCKDBClient(base_url, api_key=api_key) as client:
+        # Every request of an export is a GET, so the client may replay one that met a 503 (a statement timeout is
+        # 503 ``query_timeout``): the same page is asked for again and a scan's walk is not started over.
+        with TCKDBClient(base_url, api_key=api_key, retry=RetryPolicy()) as client:
             document = export_calculation(client, calculation_ref)
     except QCSchemaAdapterError as exc:
         return _emit_error(exc, as_json=args.json)

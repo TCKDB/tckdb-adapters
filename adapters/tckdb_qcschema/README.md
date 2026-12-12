@@ -24,6 +24,9 @@ tckdb-qcschema export  <calc_ref or id> [--out FILE]
 `--upload` and `export` need the API root in `--base-url` or `$TCKDB_BASE_URL`
 (for example `https://<host>/api/v1`) and, for writes, `$TCKDB_API_KEY`.
 `report` never touches the network.
+An export only reads calculations, geometries and Hessians, which are not behind TCKDB's reference-tier wall,
+so it sends no `include_reference`. It asks again for a request that met a 503 (up to three attempts), which
+is how a statement timeout while a page of a scan is read is answered, and continues the walk from that page.
 
 Exit status: 0 success, 2 the adapter refused the data (`REFUSED [code]: ...`),
 1 the API could not be used (`ERROR [...]: ...`).
