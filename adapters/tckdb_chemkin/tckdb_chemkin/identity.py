@@ -69,6 +69,7 @@ from rdkit.Chem import rdMolDescriptors
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
 from .species_smiles import SpeciesSmilesError, check_no_wildcard_atom, check_species_smiles
+from .smiles_reading import acceptor_hydrogen_loss, hydrogen_donor_charges
 
 _BOM = "\ufeff"  # a UTF-8 byte-order mark left at the top of a decoded file
 
@@ -619,6 +620,36 @@ def _check_tckdb_text(smiles: str, where: str) -> None:
         ) from None
 
 
+def _check_dative_bonds(canonical: str, smiles: str, where: str) -> None:
+    """Refuse a SMILES whose sent text has a dative bond TCKDB's SMILES reading refuses.
+
+    TCKDB reads the text the adapter sends (the one RDKit writes): a hydrogen with charge 0 or above that donates
+    a dative bond is ``species_smiles_hydrogen_dative_donor``, and an unbracketed acceptor that changes its
+    hydrogen count is ``species_smiles_dative_acceptor_hydrogens``. The rules are in :mod:`.smiles_reading`; the
+    donor is checked first, as TCKDB does.
+    """
+    sent = Chem.MolFromSmiles(canonical)
+    if sent is None:
+        return
+    donors = hydrogen_donor_charges(sent)
+    if donors:
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)}, written by RDKit as {ascii(canonical)}, has a dative bond donated by "
+            f"a hydrogen atom with charge {donors[0]}, which has no lone pair to donate, and TCKDB refuses such a "
+            "SMILES (species_smiles_hydrogen_dative_donor). The species is not sent."
+        )
+    loss = acceptor_hydrogen_loss(sent)
+    if loss is None:
+        return
+    element, have, without = loss
+    raise StructureValueError(
+        f"{where}: SMILES {ascii(smiles)}, written by RDKit as {ascii(canonical)}, ends a dative bond on an "
+        f"unbracketed {element} atom that reads with {have} {'hydrogen' if have == 1 else 'hydrogens'} where it "
+        f"has {without} without the bond, and TCKDB refuses such a SMILES "
+        "(species_smiles_dative_acceptor_hydrogens). The species is not sent."
+    )
+
+
 @_quiet_rdkit
 def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
     """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula.
@@ -646,6 +677,7 @@ def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str,
             "so the molecule it states cannot be checked against the one RDKit sends. The species is not sent."
         )
     _check_same_molecule(stated, canonical, where, f"SMILES {ascii(smiles)}")
+    _check_dative_bonds(canonical, smiles, where)
     return mol, canonical, Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 

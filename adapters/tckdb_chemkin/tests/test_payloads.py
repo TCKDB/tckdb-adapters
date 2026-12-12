@@ -810,3 +810,29 @@ def test_a_rule_line_in_the_thermo_section_is_reported_in_the_payload_warnings()
         "[thermo_rule_lines_skipped] Thermo section: 1 line made only of the characters # - = * ~ _ was skipped where a card's first line "
         "belongs (line 6)"
     )
+
+
+# --- an import has no calculations behind it: TCKDB files each record as reference tier ---------------------
+
+
+def _keys(value):
+    if isinstance(value, dict):
+        for key, inner in value.items():
+            yield key
+            yield from _keys(inner)
+    elif isinstance(value, list):
+        for inner in value:
+            yield from _keys(inner)
+
+
+def test_no_payload_names_a_calculation_so_every_record_is_reference_tier(built):
+    """TCKDB's reference-tier wall reads a record's evidence from the calculations it names; none is named here.
+
+    A thermo, transport or kinetics record of a mechanism import is stored as reference tier, so TCKDB's default
+    reads and exports leave it out and it cannot be approved (README, "What TCKDB makes of an imported mechanism").
+    A key that links a calculation (``*calculation*``, ``source_calculations``, ``*_calculation_key``) would
+    change that, so it would have to change the README.
+    """
+    payloads = [*built.thermo, *built.transport, *built.kinetics]
+    assert payloads
+    assert [key for payload in payloads for key in _keys(payload) if "calculation" in key] == []

@@ -135,13 +135,27 @@ bond and says RDKit reads it as a single bond. `[H]:[Fe]` is refused too (on an 
 with its hydrogens kept, the refusal says so instead). An aromatic bond that RDKit's own sanitisation
 already turns into a single bond (`c1ccccc1:[H]`) is not refused by this check; whether RDKit reads such a
 text at all depends on its version. A hydrogen RDKit keeps as an
-atom states its bond as written (`[2H]->[Fe]`, `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`) and is
-accepted. Unpaired
+atom states its bond as written (`[2H]->[Fe]`, `C[H]->[Fe]`, `[H-]->[Fe+]`, `[H][H]->[Fe]`); the
+dative bonds TCKDB refuses are the next paragraph's. Unpaired
 electrons are not compared: the multiplicity is stated separately and checked
 against the electron count. An RMG dictionary block is checked the same way
 (the built molecule against the SMILES written for it), and an atom line with
 `i0` is refused like `[0C]`. Text that states the atoms RDKit sends (`[H]O[H]`,
 `[H][H]`, `[H+]`, `C[H-]`, `C[2H+]`, `[OH-]`) is accepted and sent as before.
+
+A dative bond is refused when TCKDB's SMILES reading refuses it in the text the adapter sends, which
+is the one RDKit writes, not the one the source states. Two rules, copied from TCKDB's backend (neither is in
+`tckdb-schemas`; `tests/test_dative_acceptor.py` compares them with the backend's own functions):
+a hydrogen atom with charge 0 or above cannot donate a dative bond, so `[2H]->[Fe]`, `C[H]->[Fe]` and
+`[H][H]->[Fe]` are refused (`species_smiles_hydrogen_dative_donor`; a hydride, `[H-]->[Fe+]`, may donate); and
+an acceptor written without brackets whose hydrogen count RDKit changes by counting the dative bond toward its
+valence is refused (`species_smiles_dative_acceptor_hydrogens`): `N->B` reads as H3N->BH2, not as ammonia
+borane, and `N->[BH2]` is written by RDKit as `B<-N`, so a bracketed acceptor does not help when RDKit writes
+it without brackets; `C->O` is refused the same way. A bracketed acceptor that RDKit keeps in brackets
+(`[NH3]->[Cu]`, `N->[Cu]`), a charge-separated spelling (`[NH3+][BH3-]`) and an N-oxide's oxygen
+(`CN->O`, stored by TCKDB as `[N+][O-]`) are sent as RDKit writes them. The message names the species, the
+text, what RDKit writes, the atom and its two hydrogen counts (or the donor's charge), and the TCKDB code, and
+ends "The species is not sent."
 
 A species-map row has four cells. A non-empty cell after the fourth is refused,
 and the message names the row and the cell position; trailing empty cells
@@ -507,7 +521,7 @@ of a TCKDB checkout of that commit (or a later one), from `adapters/tckdb_chemki
 
 ```
 PYTHONDONTWRITEBYTECODE=1 TCKDB_BACKEND_PATH=/path/to/TCKDB/backend TCKDB_REQUIRE_BACKEND=1 \
-    PYTHONPATH=/path/to/TCKDB/schemas/python/tckdb-schemas python -m pytest tests/test_identity_key.py
+    PYTHONPATH=/path/to/TCKDB/schemas/python/tckdb-schemas python -m pytest tests/test_identity_key.py tests/test_dative_acceptor.py
 ```
 
 The backend imports `tckdb_schemas.species_smiles`, so `tckdb-schemas` must be the checkout's own (or a
@@ -550,17 +564,44 @@ depend on Python's hash seed.
 
 A mechanism import has no calculations behind it: a record has no optimisation, frequency or energy
 calculation and no output file, only the numbers the file states. TCKDB files such a record as
-reference tier: it is stored and readable, and it can never be approved (an approval request answers
-409 `reference_record_not_approvable`). An export or a selection returns it only when the request lowers
-`min_review_status`.
+reference tier (a product record whose stored evidence basis is not calculations with output files). It is
+stored and readable, and it can never be approved (an approval request answers 409
+`reference_record_not_approvable`). The adapter itself reads nothing from TCKDB; this is what a reader of
+the import meets.
 
-TCKDB's CHEMKIN export takes records at or above `min_review_status`, which is `approved` unless the
-request sets another. A mechanism that was only imported has no approved record, so its default export is
-not an empty file: when no species of the export has a thermo record at or above the floor, TCKDB answers
-422 `export_no_species_entry`, with `min_review_status` and `species_with_thermo_below_floor` in the
-error's context. The floors run `approved`, `under_review`, `not_reviewed`, `deprecated`, `rejected`, and a
-new record starts as `not_reviewed`, so an export of it names that floor or one further down that list, for example
-`TCKDBClient.export_chemkin(seed, min_review_status="not_reviewed")`.
+The reference-tier wall keeps such a record out of every default read and out of every export:
+
+- A list, search, count or selection of thermo, transport, kinetics or statmech records does not
+  include it. The answer says how many it left out (`reference_tier.not_shown` in the `request` echo, or
+  `reference_tier` on a legacy list). `include_reference=True` lists the records apart, under
+  `reference_records`, never in `records`; on a select or export-selected route it changes nothing, because a
+  selection never considers a reference-tier record.
+- A read by ref of one answers 404 `record_is_reference_tier` (`TCKDBReferenceTierError` in the client)
+  unless the request says `include_reference=True`; the record then comes under `reference_record`.
+- A CHEMKIN or Cantera export leaves it out whatever `min_review_status` says, and counts it under
+  `export_summary.reference_tier`. A mechanism that was only imported therefore has no species an export can
+  write: the default export is refused with 422 `export_no_species_entry`, whose context gives
+  `species_with_only_reference_thermo`, and lowering `min_review_status` (the floors run `approved`,
+  `under_review`, `not_reviewed`, `deprecated`, `rejected`, and a new record starts as `not_reviewed`) does not
+  change that.
+- The one way to write an imported record back is to name it. Pass its refs in `thermo_refs`,
+  `transport_refs` and `kinetics_refs`, send `include_reference=True`, and lower `min_review_status` to a floor
+  its status meets (the floor still applies to it). Naming a reference-tier record without the switch is
+  refused with 422 `export_ref_reference_tier`. The written file marks the record `tier=reference` and
+  the manifest lists it under `reference_records`.
+
+```python
+client.export_chemkin(
+    {"species_refs": species_refs},
+    thermo_refs=thermo_refs,
+    kinetics_refs=kinetics_refs,
+    include_reference=True,
+    min_review_status="not_reviewed",
+)
+```
+
+The refs are those of the records a read with `include_reference=True` lists under `reference_records`.
+Compare a round trip by identity, not by text (above): the file prints the drawing TCKDB stored.
 
 ## Python API
 
