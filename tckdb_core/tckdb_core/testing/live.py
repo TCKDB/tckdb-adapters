@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from tckdb_client import TCKDBClient
-from tckdb_client.errors import TCKDBHTTPError
+from tckdb_client.errors import TCKDBHTTPError, TCKDBReferenceTierError
 
 API_KEY_ENV = "TCKDB_INTEGRATION_API_KEY"
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -134,6 +134,11 @@ COUNTED = ("/calculations", "/thermo", "/kinetics", "/conformer-observations",
            "/transition-states", "/applied-energy-corrections", "/geometries")
 
 
+def _not_shown(body: dict) -> int:
+    """``request.reference_tier.not_shown`` of a scientific read: what the reference-tier wall left out."""
+    return ((body.get("request") or {}).get("reference_tier") or {}).get("not_shown") or 0
+
+
 @dataclass
 class LiveTCKDB:
     url: str
@@ -143,12 +148,20 @@ class LiveTCKDB:
         return self.client.request_json("GET", path, params=params or None).data
 
     def get(self, path, **params):
-        """GET, retrying a 404 with backoff for up to ``READ_TIMEOUT_S``."""
+        """GET, retrying a 404 with backoff for up to ``READ_TIMEOUT_S``.
+
+        A read by id of a thermo, kinetics, statmech, transport or network solve record that no calculation with an
+        output file backs (reference tier) answers 404 ``record_is_reference_tier`` however long it is awaited: that
+        is raised at once. Pass ``include_reference="true"`` to read such a record; the gate reads back what an
+        upload stored, whatever its tier.
+        """
         deadline = time.monotonic() + READ_TIMEOUT_S
         delay = 0.05
         while True:
             try:
                 return self._get(path, params)
+            except TCKDBReferenceTierError:
+                raise
             except TCKDBHTTPError as exc:
                 if exc.status_code != 404 or time.monotonic() > deadline:
                     raise
@@ -172,7 +185,13 @@ class LiveTCKDB:
         self.get(probe)
 
     def total(self, path, **params):
-        return self._get(path, {"limit": 1, **params})["total"]
+        """The rows of a list, the reference-tier records the wall left out of it included.
+
+        A list of product records counts only the calculation-backed ones in ``total`` and says how many it left out
+        in ``reference_tier.not_shown``; a replay that added a reference-tier row must still move this count.
+        """
+        body = self._get(path, {"limit": 1, **params})
+        return body["total"] + ((body.get("reference_tier") or {}).get("not_shown") or 0)
 
     def _hessian_count(self):
         freq = self._get("/calculations", {"type": "freq", "limit": LIST_LIMIT})
@@ -198,6 +217,9 @@ class LiveTCKDB:
         snapshot["species_entries"] = sum(len(r["entries"]) for r in species["records"])
         entry_refs = sorted({r["reaction_entry_ref"] for r in reactions["records"]})
         snapshot["reaction_entries"] = len(entry_refs)
+        # An entry that holds only reference-tier records is left out of a browse and counted apart.
+        snapshot["species_entries_reference_only"] = _not_shown(species)
+        snapshot["reaction_entries_reference_only"] = _not_shown(reactions)
         # An atom map is written once per reaction entry's transition state: a replay must not add pairs.
         snapshot["atom_map_pairs"] = sum(
             len(atom_map["pairs"])

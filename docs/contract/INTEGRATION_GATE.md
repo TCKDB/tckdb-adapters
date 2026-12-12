@@ -136,6 +136,17 @@ just named. The gate therefore waits for each upload's rows to become visible be
 reads them, and takes row counts only once two consecutive snapshots agree. The same
 effect is why the bring-up script retries the API-key request after logging in.
 
+## Reference-tier records (the wall)
+
+TCKDB files a thermo, kinetics, statmech, transport or network solve record as reference tier when no
+calculation with an output log backs it (a corpus that uploads no artifacts makes every record one). Its lists
+leave such a record out and count it in `reference_tier.not_shown`, and a read of it by id answers 404
+`record_is_reference_tier`. The gate reads back what it uploaded whatever the tier, so it reads `/thermo/{id}` and
+`/kinetics/{id}` with `include_reference=true`, adds `reference_tier.not_shown` to the counts of those lists, counts
+the species and reaction entries a browse leaves out (`species_entries_reference_only`,
+`reaction_entries_reference_only`), and does not wait on the 404 of a reference-tier read as it does on one that
+lags a commit (`tckdb_core.testing.live`).
+
 ## Tear down
 
 ```bash
