@@ -449,6 +449,16 @@ Other limits of the core that an adapter author should know:
   `Idempotency-Receipt: failed` means it did not, and a later run executes the write again.
   Inject a client through `client_factory`, which is the supported way: a subclass that
   overrides `_make_client` instead gets no second client for the probe, so its own client does it.
+- **Reads and the reference-tier wall.** The core uploads and reads nothing. An adapter that reads TCKDB
+  (an exporter, the live gate) meets TCKDB's reference-tier wall: a thermo, kinetics, statmech, transport or
+  network solve record that no calculation with an output log backs is left out of every list and search
+  (`request.reference_tier.not_shown`, or `reference_tier` on a legacy list, counts what was left out), and a read of
+  one by ref answers 404 `record_is_reference_tier` (`TCKDBReferenceTierError`). `include_reference=True` lists them apart
+  under `reference_records` (or `reference_entries`) and, on a read by ref, serves one under `reference_record`;
+  a select or export-selected route never considers one, whatever the switch. Calculations, geometries and
+  conformers are not behind the wall, so a read of those sends no switch. Check `not_shown` before treating a
+  list as complete, and give an exporter's client a `RetryPolicy`: a statement timeout on a page is 503
+  `query_timeout`, the same page is asked for again, and only `invalid_cursor` means the walk starts over.
 - **Failure codes.** When a failed upload's exception carries a `code` (`TCKDBHTTPError.code`,
   the server's own error code), the sidecar's `server_error_code` and the outcome's
   `server_error_code` hold it, for conformer and bundle uploads, the standalone routes and

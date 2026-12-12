@@ -5,10 +5,18 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires
-`tckdb-client>=0.248,<0.249` and `tckdb-schemas>=0.204,<0.205` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). Package code is unchanged. It sends no thermo record, so the optional
-`thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here. The payload records
+Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
+`tckdb-client>=0.264,<0.265` and `tckdb-schemas>=0.207,<0.208` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). It sends no thermo record, so the optional
+`thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here.
+
+Reads. An export reads a calculation, its geometries, its Hessian and a same-level single point, none of which is a
+product record, so TCKDB's reference-tier wall does not apply and no request carries `include_reference`
+(`tests/test_read_walk.py` runs the real client over a mock transport and checks every request). The `export` command's
+client carries the client's `RetryPolicy`: every request of an export is a GET, so one that meets 503 (a statement
+timeout is 503 `query_timeout`) is asked for again with the same parameters, and a scan's walk over its points
+continues from that page instead of starting over. The walk pages by `offset`, not by cursor, so `invalid_cursor` cannot
+arise; it is not replayed. A timeout that outlasts the three attempts ends the export with one error line. The payload records
 the adapter version, so its request body differs from 0.9.12's; the idempotency keys do not.
 
 ## 0.9.12

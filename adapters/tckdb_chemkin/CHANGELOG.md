@@ -5,11 +5,27 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires
-`tckdb-client>=0.248,<0.249` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.204,<0.205` (now a direct
+Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
+`tckdb-client>=0.264,<0.265` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.207,<0.208` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes.
+
+Dative bonds. A species whose SMILES, as RDKit writes it, TCKDB refuses is not sent, and the message names the
+species, the text, what RDKit writes and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that
+exist only in TCKDB's backend, compared with it in `tests/test_dative_acceptor.py`). An unbracketed acceptor whose
+hydrogen count RDKit changes by counting the dative bond toward its valence is refused
+(`species_smiles_dative_acceptor_hydrogens`): `N->B` and `C->O`, and `N->[BH2]`, which RDKit writes as `B<-N`; a bracketed
+acceptor RDKit keeps in brackets (`[NH3]->[Cu]`), the charge-separated spelling and an N-oxide's oxygen are sent. A hydrogen
+with charge 0 or above that donates a dative bond is refused (`species_smiles_hydrogen_dative_donor`): `[2H]->[Fe]`,
+`C[H]->[Fe]`, `[H][H]->[Fe]`; a hydride (`[H-]->[Fe+]`) is sent. No payload TCKDB accepts changes.
+
+Imported records are reference tier. TCKDB's reference-tier wall keeps a record with no calculation behind it out of
+every default read, selection and export; the README's "What TCKDB makes of an imported mechanism" says what a reader
+meets (404 `record_is_reference_tier` on a read by ref, `export_no_species_entry` with
+`species_with_only_reference_thermo` from a default export) and shows the one export that writes such records back
+(named refs, `include_reference=True`, a lowered `min_review_status`); `tests/test_readme_export_call.py` binds that call
+to the pinned client and a test of the payloads checks that none names a calculation. The adapter reads nothing from TCKDB.
 
 Payloads change, so a re-upload of a mechanism is a request with a new body. Kinetics payloads change in
 every record; a thermo payload of a gas card does not.
