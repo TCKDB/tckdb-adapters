@@ -453,9 +453,11 @@ Other limits of the core that an adapter author should know:
   (an exporter, the live gate) meets TCKDB's reference-tier wall: a thermo, kinetics, statmech, transport or
   network solve record that no calculation with an output log backs is left out of every list and search
   (`request.reference_tier.not_shown`, or `reference_tier` on a legacy list, counts what was left out), and a read of
-  one by ref answers 404 `record_is_reference_tier` (`TCKDBReferenceTierError`). `include_reference=True` lists them apart
-  under `reference_records` (or `reference_entries`) and, on a read by ref, serves one under `reference_record`;
-  a select or export-selected route never considers one, whatever the switch. Calculations, geometries and
+  one by ref answers 404 `record_is_reference_tier` (`TCKDBReferenceTierError`). `include_reference=True` lists them apart,
+  under a name that depends on the route: `reference_records` on a scientific list or search, `reference_items` on a
+  legacy list, `reference_entries` on a species or reaction list. A scientific detail read then serves one under
+  `reference_record`; a legacy read by id returns the plain body with `X-TCKDB-Record-Tier: reference`.
+  A select or export-selected route never considers one, whatever the switch. Calculations, geometries and
   conformers are not behind the wall, so a read of those sends no switch. Check `not_shown` before treating a
   list as complete, and give an exporter's client a `RetryPolicy`: a statement timeout on a page is 503
   `query_timeout`, the same page is asked for again, and only `invalid_cursor` means the walk starts over.
