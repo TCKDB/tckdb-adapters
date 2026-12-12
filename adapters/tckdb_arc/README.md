@@ -7,7 +7,7 @@ parser evidence file when there is one, and builds TCKDB species, reaction and
 transition-state uploads. Each payload is written to disk before any request is made, so
 it can be inspected and replayed.
 
-Requires Python 3.11+, `tckdb-client` 0.248.x and `tckdb-schemas` 0.204.x, and
+Requires Python 3.11+, `tckdb-client` 0.264.x and `tckdb-schemas` 0.207.x, and
 `tckdb-adapters-core` from this repository. Install instructions are in the
 [repository README](https://github.com/TCKDB/tckdb-adapters/blob/main/README.md).
 
@@ -76,7 +76,7 @@ run_upload_sweep(adapter=adapter, project_directory=project_directory, tckdb_con
 | `retry_max_attempts` | `3` | Attempts at one request, the first included, when it fails with a connection error, a timeout, or a 429, 502, 503 or 504. Each replay carries the same idempotency key, so TCKDB stores the upload once. A refusal is not replayed. `1` turns retrying off. An integer from 1 to 10. |
 | `retry_backoff_seconds` | `1.0` | Each wait is jittered and capped at 30 s: the first is between 0.5 and 1 times this, and the un-jittered wait doubles each time (each wait is jittered separately). A `Retry-After` from the server is honoured, up to 120 s per wait. A number of at least 0. |
 | `project_label` | the project name in `output.yml` | Part of every idempotency key. |
-| `artifacts` | off | `{upload: true, kinds: [output_log, input], max_size_mb: 50}` sends calculation logs and input decks. In `computed_species` and `computed_reaction` mode they travel inside the bundle; in `conformer` mode they are posted separately after each upload; `computed_ts` mode sends none. Files over `max_size_mb` are skipped. |
+| `artifacts` | off | `{upload: true, kinds: [output_log, input], max_size_mb: 50}` sends calculation logs and input decks. In `computed_species` and `computed_reaction` mode they travel inside the bundle; in `conformer` mode they are posted separately after each upload; `computed_ts` mode sends none. Files over `max_size_mb` are skipped. With no log on the calculations a record rests on, TCKDB files the record as reference tier: its default reads leave it out and it cannot be approved. |
 | `allow_partial_uploads` | `true` | Write a `.partial` sidecar for a reaction whose transition state did not converge. A partial sidecar is never posted. |
 | `rights` | unset | The upload's `rights` fragment (licence, the depositor's attestation, optional source terms), validated against `tckdb_schemas.rights.DepositRights`. Without it no rights are sent. |
 
