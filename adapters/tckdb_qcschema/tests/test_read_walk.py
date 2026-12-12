@@ -146,9 +146,10 @@ def test_a_timeout_that_persists_ends_the_export_with_one_error_line(serve, caps
     assert "query_timeout" in err
 
 
-def test_invalid_cursor_is_not_replayed(serve, capsys):
-    # Only a cursor whose values do not fit the sort answers it, and that page can never succeed: the
-    # request is made once.
+def test_a_422_on_a_page_is_requested_once_and_not_replayed(serve, capsys):
+    # TCKDB answers 422 ``invalid_cursor`` for a cursor whose values do not fit the sort; such a page can never
+    # succeed, so the client's policy (which replays only a 503) requests it once. This export pages by offset, so
+    # the body is served on its scan route to stand for any 422.
     class _Invalid(_Backend):
         def answer(self, path):
             status, body = super().answer(path)
@@ -176,19 +177,22 @@ READS = Path(__file__).parent / "fixtures" / "reads"
 WALL_PARAMETERS = {"include_reference", "include_reported", "reference_offset", "reference_limit", "reference_cursor"}
 
 
-def _mock_backend(case: str, requests: list[tuple[str, dict]]):
+def _mock_backend(case: str, requests: list[tuple[str, dict]], search=None, methods: list[str] | None = None):
+    """The read bodies of ``case`` over ``httpx.MockTransport``; ``search(request)`` answers the single-point search."""
     import httpx
 
     calculation = json.loads((READS / case / "calculation.json").read_text())
     geometries = json.loads((READS / case / "geometries.json").read_text())
     hessian = json.loads((READS / case / "hessian.json").read_text())
     legacy = json.loads((READS / case / "legacy_geometry.json").read_text())
+    methods = methods if methods is not None else []  # the HTTP method of each request, in order
 
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/api/v1")
         requests.append((path, dict(request.url.params)))
+        methods.append(request.method)
         if path.startswith("/scientific/calculations/search"):
-            return httpx.Response(200, json={"records": []})
+            return search(request) if search else httpx.Response(200, json={"records": []})
         if path.startswith("/scientific/calculations/"):
             return httpx.Response(200, json=calculation)
         if path.startswith("/scientific/geometries/"):
@@ -245,3 +249,83 @@ def test_an_export_reads_no_product_record_and_sends_no_wall_parameter(case, cal
         assert not WALL_PARAMETERS & set(params), (path, params)
         assert not any(segment in path for segment in ("/thermo", "/kinetics", "/statmech", "/transport", "/solves")), path
         assert any(path.startswith(route) for route in routes), path
+
+
+# --- the single-point search of a freq export -----------------------------------------------------------------
+#
+# A freq export looks for an sp calculation at the same level on the same conformer observation, to state
+# ``properties.return_energy``. The client's ``search_calculations`` defaults to POST, which its RetryPolicy never
+# replays, so the export asks with GET.
+
+SP_FOUND = {"records": [{"results": {"sp": {"electronic_energy_hartree": -154.321}}}]}
+SEARCH_PATH = "/scientific/calculations/search"
+
+
+def _freq_export(search):
+    from tckdb_client import TCKDBClient
+    from tckdb_client.retry import RetryPolicy
+
+    from tckdb_qcschema.exporter import export_calculation
+
+    requests: list[tuple[str, dict]] = []
+    methods: list[str] = []
+    transport = _mock_backend("hessian_v1", requests, search, methods)
+    with TCKDBClient(
+        "http://tckdb.invalid/api/v1", api_key="test-key", transport=transport, retry=RetryPolicy(sleep=lambda _s: None)
+    ) as client:
+        document = export_calculation(client, 2)
+    searches = [(m, p) for m, (path, p) in zip(methods, requests) if path == SEARCH_PATH]
+    return document, searches
+
+
+def test_a_503_on_the_single_point_search_is_replayed_and_the_energy_is_kept():
+    import httpx
+
+    answers = iter([httpx.Response(503, json=TIMEOUT_BODY), httpx.Response(200, json=SP_FOUND)])
+    document, searches = _freq_export(lambda _request: next(answers))
+
+    assert document["properties"]["return_energy"] == -154.321
+    assert [method for method, _ in searches] == ["GET", "GET"]
+    first = searches[0][1]
+    assert first["calculation_type"] == "sp" and first["include"] == "results"
+    assert {"conformer_observation_ref", "lot_ref"} <= set(first)
+    assert searches[1][1] == first
+
+
+def test_a_search_that_keeps_failing_leaves_the_energy_out_and_says_so(caplog):
+    import httpx
+
+    with caplog.at_level("WARNING", logger="tckdb_qcschema.exporter"):
+        document, searches = _freq_export(lambda _request: httpx.Response(503, json=TIMEOUT_BODY))
+
+    assert "return_energy" not in document["properties"]
+    assert len(searches) == 3
+    (message,) = [r.getMessage() for r in caplog.records if r.name == "tckdb_qcschema.exporter"]
+    assert "return_energy" in message and "TCKDBHTTPError" in message
+    assert message.isascii()
+
+
+def test_a_422_from_the_search_is_not_replayed():
+    import httpx
+
+    document, searches = _freq_export(
+        lambda _request: httpx.Response(422, json={"code": "invalid_query", "message": "no"})
+    )
+    assert "return_energy" not in document["properties"]
+    assert len(searches) == 1
+
+
+def test_a_defect_in_the_search_is_not_hidden(monkeypatch):
+    from tckdb_client import TCKDBClient
+
+    from tckdb_qcschema.exporter import export_calculation
+
+    requests: list[tuple[str, dict]] = []
+
+    def broken(*_args, **_kwargs):
+        raise TypeError("search_calculations() got an unexpected keyword argument")
+
+    with TCKDBClient("http://tckdb.invalid/api/v1", api_key="test-key", transport=_mock_backend("hessian_v1", requests)) as client:
+        monkeypatch.setattr(client, "search_calculations", broken)
+        with pytest.raises(TypeError):
+            export_calculation(client, 2)

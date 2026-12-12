@@ -13,10 +13,14 @@ Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
 Reads. An export reads a calculation, its geometries, its Hessian and a same-level single point, none of which is a
 product record, so TCKDB's reference-tier wall does not apply and no request carries `include_reference`
 (`tests/test_read_walk.py` runs the real client over a mock transport and checks every request). The `export` command's
-client carries the client's `RetryPolicy`: every request of an export is a GET, so one that meets 503 (a statement
+client carries the client's `RetryPolicy`: every request of an export is a GET (the search for a same-level single
+point asks with `method_http="GET"`; the client's default POST is never replayed), so one that meets 503 (a statement
 timeout is 503 `query_timeout`) is asked for again with the same parameters, and a scan's walk over its points
-continues from that page instead of starting over. The walk pages by `offset`, not by cursor, so `invalid_cursor` cannot
-arise; it is not replayed. A timeout that outlasts the three attempts ends the export with one error line. The payload records
+continues from that page instead of starting over. A single-point search that still fails after the replays leaves
+`properties.return_energy` out and logs a warning; only a `TCKDBError` is treated so, any other exception is raised. The walk pages by `offset`, not by cursor, so `invalid_cursor` cannot
+arise; it is not replayed. A timeout that outlasts the three attempts ends the export with one error line.
+`--smiles` is passed to TCKDB verbatim, with no RDKit reading of its own, so a SMILES TCKDB refuses (an unbracketed
+dative acceptor such as `N->B`: `species_smiles_dative_acceptor_hydrogens`) reaches the user as TCKDB's 422. The payload records
 the adapter version, so its request body differs from 0.9.12's; the idempotency keys do not.
 
 ## 0.9.12

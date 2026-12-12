@@ -306,8 +306,9 @@ def _cmd_export(args: argparse.Namespace) -> int:
         return _emit_missing_base_url(as_json=args.json)
     api_key = os.environ.get("TCKDB_API_KEY")
     try:
-        # Every request of an export is a GET, so the client may replay one that met a 503 (a statement timeout is
-        # 503 ``query_timeout``): the same page is asked for again and a scan's walk is not started over.
+        # Every request of an export is a GET (the single-point search asks with method_http="GET", because the
+        # client replays only a GET), so one that met a 503 (a statement timeout is 503 ``query_timeout``) is asked
+        # for again and a scan's walk is not started over.
         with TCKDBClient(base_url, api_key=api_key, retry=RetryPolicy()) as client:
             document = export_calculation(client, calculation_ref)
     except QCSchemaAdapterError as exc:

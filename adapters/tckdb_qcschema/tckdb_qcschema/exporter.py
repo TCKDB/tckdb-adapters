@@ -127,6 +127,7 @@ refused ``export_calculation_id_unavailable`` rather than guessed.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import qcelemental as qcel
@@ -148,6 +149,8 @@ from .errors import (
 )
 from .hessian import unpack_lower_triangle
 from .molecule import BOHR_TO_ANGSTROM
+
+logger = logging.getLogger(__name__)
 
 _periodic_table = qcel.periodictable
 
@@ -508,7 +511,9 @@ def _same_level_sp_energy(
     method/basis text, which case-fragments identity across programs --
     see the C1 mapping table); returns the first one found with a
     recorded energy, or ``None`` when none exists. A search failure is
-    never fatal to the export -- this field is optional.
+    never fatal to the export -- this field is optional -- but it is
+    reported (a logged warning), and only a ``TCKDBError`` counts as a search
+    failure; any other exception is a defect and is raised.
     """
     conformer = record.get("conformer")
     conformer_observation_ref = (
@@ -517,14 +522,26 @@ def _same_level_sp_energy(
     if not conformer_observation_ref or not level_of_theory_ref:
         return None
 
+    from tckdb_client import TCKDBError  # lazy, as in cli.py
+
     try:
+        # GET, not the client's default POST: the client replays only a GET that meets a 503 (RetryPolicy), and
+        # a search that failed once would otherwise drop the energy. TCKDB serves both forms of this search.
         search = client.search_calculations(
+            method_http="GET",
             conformer_observation_ref=conformer_observation_ref,
             calculation_type="sp",
             lot_ref=level_of_theory_ref,
             include=["results"],
         )
-    except Exception:  # noqa: BLE001 - opportunistic; never fails the export
+    except TCKDBError as exc:
+        # A request that failed after the client's replays (a timeout, a refusal) leaves the field out of this
+        # export; any other exception is a defect and is raised, not hidden. The omission is reported.
+        logger.warning(
+            "tckdb-qcschema: no properties.return_energy for this export: the same-level single-point "
+            "search failed (%s).",
+            exc.__class__.__name__,
+        )
         return None
 
     records = search.get("records") if isinstance(search, dict) else None
