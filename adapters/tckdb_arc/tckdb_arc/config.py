@@ -17,9 +17,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from tckdb_client.builders import artifact as client_artifact
+
 from tckdb_arc._logging import get_logger
 from tckdb_core.config import (  # noqa: F401  (re-exported for backward compatibility)
     DEFAULT_API_KEY_ENV,
+    DEFAULT_ARTIFACT_CONTENT_ENCODING,
     DEFAULT_ARTIFACT_KINDS,
     DEFAULT_ARTIFACT_MAX_SIZE_MB,
     DEFAULT_PAYLOAD_DIR,
@@ -86,10 +89,17 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
             raise ValueError(
                 f"tckdb.artifacts.max_size_mb must be > 0; got {max_size_mb}."
             )
+        content_encoding = raw.get("content_encoding", DEFAULT_ARTIFACT_CONTENT_ENCODING)
+        if content_encoding not in client_artifact.CONTENT_ENCODINGS:
+            raise ValueError(
+                f"tckdb.artifacts.content_encoding must be one of {sorted(client_artifact.CONTENT_ENCODINGS)}; "
+                f"got {content_encoding!r}."
+            )
         return cls(
             upload=bool(raw.get("upload", True)),
             kinds=kinds,
             max_size_mb=max_size_mb,
+            content_encoding=content_encoding,
         )
 
 

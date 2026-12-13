@@ -67,7 +67,6 @@ Relative energies are not in the document and are not computed here.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
 import math
@@ -84,6 +83,7 @@ from tckdb_schemas.enums import (
 )
 from tckdb_schemas.fragments.calculation import CalculationParameterObservation
 from tckdb_schemas.fragments.refs import SoftwareReleaseRef, WorkflowToolReleaseRef
+from tckdb_schemas.fragments.artifact import WIRE_FORM_CONTEXT_KEY
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
 
 from .errors import (
@@ -106,6 +106,7 @@ from .mapping import (
     _tckdb_qcschema_block,
     _unsupported_fields,
     build_conformer_upload_payload,
+    raw_document_artifact,
 )
 from .molecule import _flatten, check_no_ghost_atoms, check_single_fragment, to_geometry_payload
 from .reader import QCRecord
@@ -516,13 +517,7 @@ class ScanBundle:
 
 
 def _artifact(raw_bytes: bytes, filename: str, sha256: str) -> dict:
-    return {
-        "kind": "ancillary",
-        "filename": filename,
-        "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
-        "sha256": sha256,
-        "bytes": len(raw_bytes),
-    }
+    return raw_document_artifact(raw_bytes, filename, sha256)
 
 
 def scan_calculation_key(index: int) -> str:
@@ -633,7 +628,9 @@ def build_scan_bundle_payload(
         ],
     }
     validated = ComputedSpeciesUploadRequest.model_validate(bundle)
-    wire = validated.model_dump(mode="json", exclude_none=True)
+    # The model decodes a zstd artifact to the file it holds; the dump context makes it write the frame it
+    # arrived as, which is what goes on the wire (the default dump would send the raw file, identity).
+    wire = validated.model_dump(mode="json", exclude_none=True, context={WIRE_FORM_CONTEXT_KEY: True})
     return ScanBundle(payload=wire, parent_report=parent_report, drives=tuple(mapped))
 
 

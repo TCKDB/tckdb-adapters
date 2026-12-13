@@ -25,8 +25,9 @@ import shlex
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
+from tckdb_client.builders import artifact as client_artifact
 from tckdb_schemas.enums import ArtifactKind
 
 
@@ -87,6 +88,8 @@ IMPLEMENTED_ARTIFACT_KINDS = frozenset({"output_log", "input"})
 
 DEFAULT_ARTIFACT_KINDS: tuple[str, ...] = ("output_log",)
 DEFAULT_ARTIFACT_MAX_SIZE_MB = 50
+#: How a file travels: ``zstd`` is one zstd frame of it (TCKDB 0.208 on); ``identity`` is the file as it is.
+DEFAULT_ARTIFACT_CONTENT_ENCODING = "zstd"
 
 
 @dataclass(frozen=True)
@@ -100,11 +103,22 @@ class TCKDBArtifactConfig:
     ``artifacts:`` sub-block of the ``tckdb`` config turns it off. The
     top-level ``TCKDBConfig.upload`` (offline) is separate and still sends
     nothing.
+
+    ``content_encoding`` is how a file travels: ``zstd`` (the default) sends one zstd frame of it
+    with the raw file's ``sha256`` and ``bytes`` beside it; ``identity`` sends the file as it is.
+    ``max_size_mb`` is always the size of the raw file, whatever the encoding.
     """
 
     upload: bool = True
     kinds: tuple[str, ...] = DEFAULT_ARTIFACT_KINDS
     max_size_mb: int = DEFAULT_ARTIFACT_MAX_SIZE_MB
+    content_encoding: Literal["identity", "zstd"] = DEFAULT_ARTIFACT_CONTENT_ENCODING  # type: ignore[assignment]
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.content_encoding, str) or self.content_encoding not in client_artifact.CONTENT_ENCODINGS:
+            raise ValueError(
+                f"artifacts content_encoding must be one of {sorted(client_artifact.CONTENT_ENCODINGS)}; "
+                f"got {self.content_encoding!r}.")
 
 
 @dataclass(frozen=True)

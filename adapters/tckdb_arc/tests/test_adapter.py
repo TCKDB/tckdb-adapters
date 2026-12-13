@@ -39,6 +39,7 @@ from tckdb_arc.adapter import (
 from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 
 import pytest
+from tckdb_schemas.fragments.artifact import decode_zstd_frame
 
 # ARC is an optional (conda/PYTHONPATH) dependency — not pip-installable. A few
 # tests below reparse real ESS logs from ARC's `arc/testing/` corpus or import
@@ -789,7 +790,10 @@ class TestArtifactUpload(unittest.TestCase):
         self.assertEqual(a["filename"], "output.log")
         self.assertEqual(a["bytes"], len(_GAUSSIAN_LOG_HEADER))
         self.assertRegex(a["sha256"], r"^[0-9a-f]{64}$")
-        self.assertEqual(base64.b64decode(a["content_base64"]), _GAUSSIAN_LOG_HEADER)
+        # The default is a zstd frame of the file; sha256 and bytes are the raw file's.
+        self.assertEqual(a["content_encoding"], "zstd")
+        self.assertEqual(decode_zstd_frame(base64.b64decode(a["content_base64"]), a["bytes"]), _GAUSSIAN_LOG_HEADER)
+        self.assertEqual(a["sha256"], hashlib.sha256(_GAUSSIAN_LOG_HEADER).hexdigest())
         # Sidecar
         sc = json.loads(outcome.sidecar_path.read_text())
         self.assertEqual(sc["status"], "uploaded")

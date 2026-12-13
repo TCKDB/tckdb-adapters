@@ -46,6 +46,7 @@ from functools import lru_cache
 from itertools import islice
 from typing import TYPE_CHECKING, Any
 
+from tckdb_core import artifact_wire
 from tckdb_core.adapter_warnings import AdapterWarning
 from tckdb_core.constants import (
     ARTIFACTS_ENDPOINT_TEMPLATE,
@@ -135,6 +136,10 @@ def clip(text: str, limit: int = MAX_FINDING_CHARS) -> str:
 
 def _one_line(text: str) -> str:
     return " ".join(str(text).split())
+
+
+def _ascii(text: str) -> str:
+    return text.encode("ascii", "replace").decode("ascii")
 
 
 @lru_cache(maxsize=None)
@@ -256,6 +261,15 @@ def _model_lines(model: Any, wire: Any, prefix: Iterable[Any] = ()) -> list[str]
     return []
 
 
+def artifact_item_findings(entry: Any, index: int) -> list[str]:
+    """What the published ``ArtifactIn`` model refuses in one artifact entry, located at ``artifacts/<index>``.
+
+    A request to the artifact routes is decided item by item (``request_findings`` does exactly this for each
+    entry of ``artifacts``), so an entry can be checked alone, at its own index, while the others are not held.
+    """
+    return _model_lines(artifact_item_model(), entry, ("artifacts", index))
+
+
 def schema_findings(schema_name: str, payload: Any, *, round_trip: bool = True) -> list[str]:
     """Every way ``payload`` fails the shipped JSON Schema ``schema_name``, as ``"<path>: <message>"``.
 
@@ -301,7 +315,7 @@ def request_findings(endpoint: str, payload: Any, *, round_trip: bool = True) ->
             return ["artifacts: a non-empty list of artifacts is required"]
         lines: list[str] = []
         for index, item in enumerate(items):
-            lines.extend(_model_lines(artifact_item_model(), item, ("artifacts", index)))
+            lines.extend(artifact_item_findings(item, index))
         return _capped(lines)
     model = request_model(schema_name)
     if model is not None:
@@ -428,10 +442,13 @@ class PreUploadValidationMixin:
     def _refuse_invalid_artifact_batch(self, prepared: list[Any]) -> "list[ArtifactUploadOutcome] | None":
         """The failed outcomes for an artifact plan whose items the contract refuses, else ``None``.
 
-        Each item is checked with what ``ArtifactIn`` validates (kind, filename, sha256, byte
-        count, non-empty content) taken from the prepared metadata, so no file is read or encoded
-        a second time. Every item is checked before the first request is posted, so a plan
-        with a refused item sends no request at all.
+        An item sent as it is is checked with what ``ArtifactIn`` validates (kind, filename, sha256, byte
+        count, non-empty content) taken from the prepared metadata, so its file is not read or encoded a
+        second time. An item sent as a zstd frame is checked in the form it will be posted in: the published
+        model decodes the frame and compares the raw file with the declared ``sha256`` and ``bytes``, so the
+        file is read and compressed for the check (a stand-in cannot be a frame of the declared file), and a
+        file that is no longer the one that was planned is a finding. Every item is checked before the first
+        request is posted, so a plan with a refused item sends no request at all.
         """
         if not self._config.validate_before_upload:  # type: ignore[attr-defined]
             return None
@@ -441,15 +458,28 @@ class PreUploadValidationMixin:
         try:
             errors: list[str] = []
             for handle, group in groups.items():
-                body = {"artifacts": [
-                    {"kind": item.kind, "filename": item.filename, "content_base64": _CONTENT_PLACEHOLDER,
-                     "sha256": item.sha256, "bytes": item.bytes}
-                    for item in group
-                ]}
-                errors.extend(
-                    f"{handle}/{line}" if len(groups) > 1 else line
-                    for line in request_findings(ARTIFACTS_ENDPOINT_TEMPLATE, body, round_trip=False)
-                )
+                lines: list[str] = []
+                for index, item in enumerate(group):
+                    if artifact_wire.is_zstd(item):
+                        try:
+                            fields = artifact_wire.item_zstd_fields(item)
+                        except ValueError as exc:  # the file changed since it was planned
+                            lines.append(f"artifacts/{index}: {exc}")
+                            continue
+                        except OSError as exc:  # the file is gone or unreadable since it was planned
+                            lines.append(
+                                f"artifacts/{index}: artifact {item.filename} could not be read after it was "
+                                f"planned ({type(exc).__name__}: {_ascii(exc.strerror or 'no reason given')}).")
+                            continue
+                        entry = {"kind": item.kind, "filename": item.filename, **fields}
+                        del fields  # only this item's frame is held while it is checked
+                    else:
+                        entry = {
+                            "kind": item.kind, "filename": item.filename, "content_base64": _CONTENT_PLACEHOLDER,
+                            "sha256": item.sha256, "bytes": item.bytes}
+                    lines.extend(artifact_item_findings(entry, index))
+                    del entry
+                errors.extend(f"{handle}/{line}" if len(groups) > 1 else line for line in lines)
         except Exception as exc:  # a checker bug must not block an upload
             warning = self._unavailable_warning(ARTIFACTS_ENDPOINT_TEMPLATE, exc)
             for item in prepared:
@@ -465,6 +495,7 @@ class PreUploadValidationMixin:
 
 __all__ = [
     "ARTIFACT_ITEM_MODEL",
+    "artifact_item_findings",
     "CHECK_SOURCE",
     "LOCAL_VALIDATION_CODE",
     "LOCAL_VALIDATION_UNAVAILABLE_CODE",

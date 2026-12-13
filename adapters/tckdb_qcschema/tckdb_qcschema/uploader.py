@@ -56,7 +56,6 @@ artifact POST proceeds for the first time.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import uuid
 from collections.abc import Sequence
@@ -69,6 +68,7 @@ from .errors import (
     E_SCAN_PARENT_ALREADY_IMPORTED,
     QCSchemaAdapterError,
 )
+from .mapping import raw_document_artifact
 from .reader import QCRecord
 
 #: Refused above this size, per the plan's stated artifact cap.
@@ -211,17 +211,8 @@ def upload_record(
             calculation_id=calculation_id,
         )
 
-    artifact_payload = {
-        "artifacts": [
-            {
-                "kind": "ancillary",
-                "filename": artifact_filename,
-                "content_base64": base64.b64encode(raw_bytes).decode("ascii"),
-                "sha256": raw_sha256,
-                "bytes": raw_bytes_len,
-            }
-        ]
-    }
+    # One zstd frame of the file, with the raw file's digest and size: what TCKDB stores and searches is the file.
+    artifact_payload = {"artifacts": [raw_document_artifact(raw_bytes, artifact_filename, raw_sha256)]}
     artifact_response = client.request_json(
         "POST",
         _artifact_path(calculation_ref),

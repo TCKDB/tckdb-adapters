@@ -5,11 +5,12 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
-`tckdb-client>=0.264,<0.265` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.207,<0.208` (now a direct
+Tracks TCKDB e9ebf7e (tckdb-schemas 0.208.0, tckdb-client 0.265.0). Requires
+`tckdb-client>=0.265,<0.266` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.208,<0.209` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
-adapter states both on every thermo block it sends, so no payload of it changes.
+adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
+be sent as a zstd frame) changes nothing here: this adapter attaches no artifact.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,

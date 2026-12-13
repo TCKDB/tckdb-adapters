@@ -63,7 +63,7 @@ REQUEST_MODELS = request_models()
 #: The tckdb-schemas release line the suites were run against. Keep it equal
 #: to the ``tckdb-schemas`` bound in each ``pyproject.toml``; moving it means
 #: reading ``python -m tckdb_schemas.contract --since <old>`` first.
-TARGET_SCHEMAS_LINE = (0, 207)
+TARGET_SCHEMAS_LINE = (0, 208)
 
 
 def installed_schemas_version() -> str:
@@ -143,16 +143,18 @@ def artifacts_request_bodies(prepared: Any) -> list[dict[str, Any]]:
 
     Mirrors ``TCKDBClient.upload_artifacts(batch_by_calculation=True)``: one
     body per calculation (by its ``calc_`` ref, else its id), cut into several
-    when its files exceed the client's inline budget, each item carrying the
-    kind, filename, base64 content and the declared sha256/bytes the adapter
-    prepared.
+    when its files exceed the client's inline budget (counted in frame bytes for
+    a file sent as a zstd frame) or the API's cap on the raw files of one request,
+    each item carrying the kind, filename, content (base64 of the file, or of one
+    zstd frame of it with ``content_encoding: "zstd"``) and the declared sha256/bytes
+    the adapter prepared (the raw file's, under zstd).
     """
-    import base64
     from pathlib import Path
 
     from tckdb_client.builders import artifact as client_artifact
 
-    budget = client_artifact.INLINE_TOTAL_BUDGET_BYTES
+    from tckdb_core import artifact_wire
+
     groups: dict[Any, list[Any]] = {}
     for item in prepared:
         # The core addresses a calculation by its ref, so a plan of refs alone is cut by ref.
@@ -160,22 +162,19 @@ def artifacts_request_bodies(prepared: Any) -> list[dict[str, Any]]:
     bodies: list[dict[str, Any]] = []
     for items in groups.values():
         current: list[dict[str, Any]] = []
-        used = 0
+        used_wire = used_raw = 0
         for item in items:
-            size = Path(item.path).stat().st_size
-            if current and used + size > budget:
+            raw = Path(item.path).stat().st_size
+            fields = artifact_wire.item_zstd_fields(item) if artifact_wire.is_zstd(item) else None
+            wire = raw if fields is None else artifact_wire.frame_bytes(fields["content_base64"])
+            if current and (
+                used_wire + wire > client_artifact.INLINE_TOTAL_BUDGET_BYTES
+                or used_raw + raw > client_artifact.MAX_TOTAL_UPLOAD_BYTES
+            ):
                 bodies.append({"artifacts": current})
-                current, used = [], 0
-            artifact = {
-                "kind": item.kind,
-                "filename": getattr(item, "filename", None) or Path(item.path).name,
-                "content_base64": base64.b64encode(Path(item.path).read_bytes()).decode("ascii"),
-            }
-            if getattr(item, "sha256", None) is not None:
-                artifact["sha256"] = item.sha256
-            if getattr(item, "bytes", None) is not None:
-                artifact["bytes"] = item.bytes
-            current.append(artifact)
-            used += size
+                current, used_wire, used_raw = [], 0, 0
+            current.append(artifact_wire.artifact_body(item, fields))
+            used_wire += wire
+            used_raw += raw
         bodies.append({"artifacts": current})
     return bodies

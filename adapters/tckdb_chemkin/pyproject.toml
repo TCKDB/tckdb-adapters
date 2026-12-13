@@ -37,8 +37,8 @@ dependencies = [
     # tckdb-client and tckdb-schemas are 0.x and a minor may break, so each
     # window holds the line this release was tested with. Move them, and bump
     # this package, before releasing against newer ones.
-    "tckdb-client>=0.264,<0.265",
-    "tckdb-schemas>=0.207,<0.208",
+    "tckdb-client>=0.265,<0.266",
+    "tckdb-schemas>=0.208,<0.209",
     # Every import resolves species identity, and identity needs RDKit.
     "rdkit>=2024.3",
 ]

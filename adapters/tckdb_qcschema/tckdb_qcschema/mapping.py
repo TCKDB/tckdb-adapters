@@ -449,6 +449,23 @@ def _tckdb_qcschema_block(
     }
 
 
+def raw_document_artifact(raw_bytes: bytes, filename: str, sha256: str) -> dict:
+    """The ``ArtifactIn`` of a raw QCSchema document: one zstd frame of the file, with the raw file's digest and size.
+
+    TCKDB stores and serves the raw file and finds it by the raw digest, whichever way it travelled; a
+    frame (``content_encoding: "zstd"``) is a transport form only. The frame and its fields are the client's
+    (``zstd_wire_fields`` at ``DEFAULT_ZSTD_LEVEL``), imported here and not at module level so the mapping
+    stages need no client until a request is built. ``sha256`` is the digest the caller computed; a file
+    that does not hash to it is refused.
+    """
+    from tckdb_client.builders.artifact import DEFAULT_ZSTD_LEVEL, zstd_wire_fields
+
+    fields = zstd_wire_fields(raw_bytes, DEFAULT_ZSTD_LEVEL)
+    if fields["sha256"] != sha256:
+        raise ValueError(f"the sha256 given for {filename} is not the digest of its bytes.")
+    return {"kind": "ancillary", "filename": filename, **fields}
+
+
 def _parser_stamp() -> dict[str, str]:
     """This adapter's own parser stamp: its name, and its version (the adapter's and the qcelemental it ran)."""
     return {"name": "tckdb-qcschema", "version": f"{_ADAPTER_VERSION};qcelemental/{qcelemental.__version__}"}

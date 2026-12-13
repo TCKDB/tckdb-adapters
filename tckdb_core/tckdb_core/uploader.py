@@ -22,9 +22,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from tckdb_client import TCKDBClient
+from tckdb_client.builders import artifact as client_artifact
 from tckdb_client.errors import TCKDBError
 from tckdb_client.retry import RetryPolicy
 
+from tckdb_core import artifact_wire
 from tckdb_core._logging import CORE_LOGGER_NAME, get_logger, resolve_log
 from tckdb_core.config import (
     IMPLEMENTED_ARTIFACT_KINDS,
@@ -43,6 +45,7 @@ from tckdb_core.idempotency import (
     IdempotencyInputs,
     build_artifact_idempotency_key,
     build_idempotency_key,
+    carries_files,
 )
 from tckdb_core.outcomes import (
     ArtifactPlanItem,
@@ -98,7 +101,12 @@ _coerce_artifact_filename = coerce_artifact_filename  # earlier name
 
 
 def artifact_batch_digest(items: list[PreparedArtifactUpload]) -> str:
-    """Content digest for a calculation-scoped artifact batch idempotency key."""
+    """Content digest for a calculation-scoped artifact batch idempotency key.
+
+    It is over each file's calculation, kind, name, raw sha256 and raw size, and not over the body that is sent,
+    so it does not depend on the encoding, the level or the ``zstandard`` release that made a frame. TCKDB hashes a
+    request as sent: the same key with the same files in the other encoding is 409 ``idempotency_conflict``.
+    """
     h = hashlib.sha256()
     for item in items:
         h.update(str(item.handle).encode("utf-8"))
@@ -164,41 +172,57 @@ class _ArtifactPlanError(Exception):
 
 def _artifact_batch_requests(
     prepared: list[PreparedArtifactUpload],
+    frames: dict[int, dict[str, Any]] | None = None,
 ) -> Iterator[tuple[int | str, list[PreparedArtifactUpload]]]:
     """The artifact requests a plan becomes: one per calculation, more when its files are large.
 
     Items are grouped by calculation (first-seen order) and each group is cut into requests the
     way ``TCKDBClient.upload_artifacts(batch_by_calculation=True)`` cuts it: a request starts
-    again when adding the next file would take the group's running total of file sizes on disk
-    (``stat().st_size``, not the encoded size or the prepared ``bytes``) past the client's inline
-    budget (``tckdb_client.builders.artifact.INLINE_TOTAL_BUDGET_BYTES``, read at call time). A file
-    over the budget on its own is sent alone. Item order is kept.
+    again when adding the next file would take the group's running total past the client's inline
+    budget (``tckdb_client.builders.artifact.INLINE_TOTAL_BUDGET_BYTES``, read at call time) or past
+    the API's cap on the raw files of one request (``MAX_TOTAL_UPLOAD_BYTES``, 200 MiB, also read at call
+    time). A file sent as it is counts as its size on disk (``stat().st_size``, not the encoded size or the
+    prepared ``bytes``) against both. A file sent as a zstd frame counts as the frame's bytes against the
+    wire budget (what the request carries, before base64) and as its size on disk against the API's cap (the
+    server counts raw bytes). A file over a limit on its own is sent alone. Item order is kept.
 
-    Requests are produced one at a time, and a file is sized when its turn comes, so the requests
-    that closed before a file that has gone missing are already out. Such a file raises
+    A zstd file has to be compressed to be counted; its fields are put in ``frames`` (item id to the fields
+    of :func:`tckdb_core.artifact_wire.item_zstd_fields`) for the body to use, so a file is compressed once
+    here. The caller takes an item's entry when it builds that item's body.
+
+    Requests are produced one at a time, and a file is sized (and, as a frame, made) when its turn comes,
+    so the requests that closed before a file that has gone missing are already out. Such a file raises
     :class:`_ArtifactPlanError` carrying the items of the request it would have joined: that
     request's cut is not known without the file's size, and a request sent without it would carry
-    a different set of files under the key the complete plan uses.
+    a different set of files under the key the complete plan uses. So does a zstd file that no longer is
+    the file that was planned (a changed digest or size).
     """
-    from tckdb_client.builders import artifact as client_artifact
-
-    budget = client_artifact.INLINE_TOTAL_BUDGET_BYTES
     groups: dict[int | str, list[PreparedArtifactUpload]] = {}
     for item in prepared:
         groups.setdefault(item.handle, []).append(item)
     for handle, items in groups.items():
         current: list[PreparedArtifactUpload] = []
-        used = 0
+        used_wire = used_raw = 0
         for item in items:
             try:
-                size = item.path.stat().st_size
+                raw = item.path.stat().st_size
+                wire = raw
+                if artifact_wire.is_zstd(item):
+                    fields = artifact_wire.item_zstd_fields(item)
+                    if frames is not None:
+                        frames[id(item)] = fields
+                    wire = artifact_wire.frame_bytes(fields["content_base64"])
             except Exception as exc:
                 raise _ArtifactPlanError([*current, item]) from exc
-            if current and used + size > budget:
+            if current and (
+                used_wire + wire > client_artifact.INLINE_TOTAL_BUDGET_BYTES
+                or used_raw + raw > client_artifact.MAX_TOTAL_UPLOAD_BYTES
+            ):
                 yield handle, current
-                current, used = [], 0
+                current, used_wire, used_raw = [], 0, 0
             current.append(item)
-            used += size
+            used_wire += wire
+            used_raw += raw
         yield handle, current
 
 
@@ -208,22 +232,16 @@ def _artifact_batch_bodies(
     """Each request of a plan with its ``ArtifactsUploadRequest`` body, built one at a time.
 
     Requests are those of :func:`_artifact_batch_requests`; each artifact carries its kind,
-    filename, base64 content and the declared sha256 and byte count. A body is read and encoded
-    only when it is asked for, so one calculation's several requests are not all in memory together.
-    A file that cannot be read raises :class:`_ArtifactPlanError` for its request.
+    filename, content and the declared sha256 and byte count (the content base64 of the file,
+    or, under ``content_encoding: "zstd"``, of one zstd frame of it with the raw file's sha256
+    and byte count). A body is read and encoded only when it is asked for, so one calculation's
+    several requests are not all in memory together. A file that cannot be read raises
+    :class:`_ArtifactPlanError` for its request.
     """
-    for handle, group in _artifact_batch_requests(prepared):
+    frames: dict[int, dict[str, Any]] = {}
+    for handle, group in _artifact_batch_requests(prepared, frames):
         try:
-            artifacts = [
-                {
-                    "kind": item.kind,
-                    "filename": item.filename,
-                    "content_base64": base64.b64encode(item.path.read_bytes()).decode("ascii"),
-                    "sha256": item.sha256,
-                    "bytes": item.bytes,
-                }
-                for item in group
-            ]
+            artifacts = [artifact_wire.artifact_body(item, frames.pop(id(item), None)) for item in group]
         except Exception as exc:
             raise _ArtifactPlanError(group) from exc
         yield handle, group, {"artifacts": artifacts}
@@ -323,6 +341,55 @@ def _server_error_code(raised: BaseException) -> str | None:
     """
     code = getattr(raised, "code", None)
     return code if isinstance(code, str) and code else None
+
+
+#: What a 409 ``idempotency_conflict`` says, by what the request carried. TCKDB holds a request under the key
+#: with another body; which request it was is not something the 409 tells, so the text names the causes that
+#: can apply to this kind of request and no single one.
+_CONFLICT_HEAD = (
+    "TCKDB answered 409 idempotency_conflict{subject}: it already holds {a_request} under this key with another "
+    "body; it kept that one and stored nothing from this request. ")
+_CONFLICT_FILES = (
+    "The key covers the files' raw sha256 and size, not how they travelled, so either an earlier run sent the same "
+    "files in another artifacts.content_encoding or as another zstd frame (a server that hashes the body as sent), "
+    "or a client timeout let this request race its own replay and the other attempt was stored. Run the upload "
+    "again (with the earlier artifacts.content_encoding if you changed it): it replays the stored response")
+_CONFLICT_NO_FILES = (
+    "The key covers the whole request, so the other body is this request's own other attempt after a client "
+    "timeout, which was stored. Run the upload again: it replays the stored response")
+
+#: ``scope`` of :func:`_idempotency_conflict_finding`.
+_SCOPE_BUNDLE_FILES = "request_with_files"
+_SCOPE_NO_FILES = "request_without_files"
+_SCOPE_POSTED_FILES = "posted_files"
+
+
+def _idempotency_conflict_finding(
+    server_error_code: str | None, context: dict[str, Any], *, scope: str,
+) -> dict[str, Any] | None:
+    """The ``upload_idempotency_conflict`` finding for a 409 ``idempotency_conflict``, else ``None``.
+
+    ``scope`` is what the refused request carried: ``request_with_files`` (a bundle or record with an inline
+    file), ``request_without_files`` (the key covers the whole body) or ``posted_files`` (the files of one
+    calculation, posted on their own after a bundle or in conformer mode).
+    """
+    if server_error_code != _IDEMPOTENCY_CONFLICT:
+        return None
+    if scope == _SCOPE_NO_FILES:
+        message = _CONFLICT_HEAD.format(subject="", a_request="a request") + _CONFLICT_NO_FILES + (
+            " (and, for a bundle, posts its logs).")
+    elif scope == _SCOPE_POSTED_FILES:
+        message = _CONFLICT_HEAD.format(
+            subject=" for the files posted to this calculation", a_request="an earlier request") + (
+            _CONFLICT_FILES + ".")
+    else:
+        message = _CONFLICT_HEAD.format(subject="", a_request="a request") + _CONFLICT_FILES + (
+            ", and for a bundle it then posts the logs this run did not.")
+    return AdapterWarning(
+        _W_UPLOAD_IDEMPOTENCY_CONFLICT, message, None,
+        {"action": "upload_idempotency_conflict", "server_error_code": server_error_code,
+         "carried_files": scope != _SCOPE_NO_FILES, **context},
+    ).to_dict(CHECK_SOURCE)
 
 
 def _readyz_body_is_ready(body: Any) -> bool:
@@ -559,6 +626,9 @@ _W_CALCULATION_REF_NOT_RETURNED = CoreWarning.CALCULATION_REF_NOT_RETURNED.value
 _W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
 _W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 _W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
+_W_UPLOAD_IDEMPOTENCY_CONFLICT = CoreWarning.UPLOAD_IDEMPOTENCY_CONFLICT.value
+#: The server code of a request whose key was seen with another body.
+_IDEMPOTENCY_CONFLICT = "idempotency_conflict"
 
 #: Skip reasons that start with this name a file (missing, or over the cap): a planned file that is no longer
 #: postable is not attached. The other skip reasons are the configuration's or a pre-0.10 run's.
@@ -822,7 +892,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         label: Any,
         warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
-        """Resolve, read, hash and base64-encode one file for a bundle's inline ``artifacts``.
+        """Resolve, read and encode one file for a bundle's inline ``artifacts``.
+
+        The file is base64-encoded as it is, or, when ``artifacts.content_encoding`` is ``zstd`` (the
+        default), as one zstd frame of it; ``sha256`` and ``bytes`` are the raw file's either way, and
+        ``artifacts.max_size_mb`` is a limit on the raw file.
 
         For a file that travels inside the bundle (an input deck: small, and the published request
         model reads it to check the recorded Hessian method). A calculation's log never does: it is
@@ -834,13 +908,17 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         if resolved is None:
             return None
         content = resolved.read_bytes()
-        return {
-            "kind": kind,
-            "filename": coerce_artifact_filename(resolved.name, kind),
+        entry = {"kind": kind, "filename": coerce_artifact_filename(resolved.name, kind)}
+        if self._config.artifacts.content_encoding == artifact_wire.ZSTD:
+            # One frame of the file, with the raw file's digest and size beside it.
+            entry.update(client_artifact.zstd_wire_fields(content, client_artifact.DEFAULT_ZSTD_LEVEL))
+            return entry
+        entry.update({
             "content_base64": base64.b64encode(content).decode("ascii"),
             "sha256": hashlib.sha256(content).hexdigest(),
             "bytes": len(content),
-        }
+        })
+        return entry
 
     # ------------------------------------------------------------------
     # Upload + sidecar finalization
@@ -909,7 +987,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             )
         except Exception as exc:
             _close_quietly(client, "after upload failure", self._log)
-            return self._record_failure(written, str(exc), exc)
+            return self._record_failure(written, str(exc), exc, carried_files=carries_files(payload))
         else:
             _close_quietly(client, "after upload success", self._log)
 
@@ -960,8 +1038,13 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         )
 
     def _record_failure(
-        self, written: WrittenPayload, message: str, raised: BaseException
+        self, written: WrittenPayload, message: str, raised: BaseException, *, carried_files: bool = False,
     ) -> UploadOutcome:
+        """Record a failed request on the sidecar; raise ``raised`` in strict mode.
+
+        ``carried_files`` says whether the request held an attached file: a 409 ``idempotency_conflict``
+        is reported with the text that fits (see :func:`_idempotency_conflict_finding`).
+        """
         sc = written.sidecar
         sc.status = "failed"
         # Pull structured HTTP details off the exception when present
@@ -1001,6 +1084,12 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             else message
         )
         sc.server_error_code = _server_error_code(raised)
+        conflict = _idempotency_conflict_finding(
+            sc.server_error_code, {"endpoint": sc.endpoint},
+            scope=_SCOPE_BUNDLE_FILES if carried_files else _SCOPE_NO_FILES)
+        if conflict is not None:
+            sc.warnings.append(conflict)
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_IDEMPOTENCY_CONFLICT, conflict["message"])
         self._writer.update_sidecar(written.sidecar_path, sc)
         self._log.warning(
             "TCKDB upload failed (strict=%s): %s key=%s err=%s",
@@ -1280,6 +1369,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             bytes=size_bytes,
             filename=resolved.name,
             calculation_ref=calculation_ref,
+            content_encoding=artifact_cfg.content_encoding,
+            zstd_level=client_artifact.DEFAULT_ZSTD_LEVEL,
         )
 
     def submit_artifacts_for_calculation(
@@ -1644,7 +1735,18 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         reason: str,
         server_error_code: str | None,
     ) -> None:
-        """Add the ``artifact_not_attached`` finding to the bundle's sidecar and log it."""
+        """Add the ``artifact_not_attached`` finding to the bundle's sidecar and log it.
+
+        A 409 ``idempotency_conflict`` is not that: TCKDB holds an earlier request under the key, so the
+        finding is ``upload_idempotency_conflict`` (naming the same calculation and file).
+        """
+        conflict = _idempotency_conflict_finding(server_error_code, {
+            "calculation_key": calculation_key, "calculation_ref": calculation_ref, "kind": item.kind,
+            "filename": item.path.name, "label": item.label, "status": status}, scope=_SCOPE_POSTED_FILES)
+        if conflict is not None:
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_IDEMPOTENCY_CONFLICT, conflict["message"])
+            written.sidecar.warnings.append(conflict)
+            return
         message = (
             f"The {item.kind} {item.path.name} of calculation {calculation_key} ({item.label}) was not attached "
             f"({status}): {reason}. The calculation is deposited without it, so a record that cites it for an "
@@ -1856,6 +1958,12 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         sc.status = "failed"
         sc.last_error = message
         sc.server_error_code = _server_error_code(raised)
+        conflict = _idempotency_conflict_finding(
+            sc.server_error_code, {"endpoint": sc.endpoint, "kind": sc.kind, "filename": sc.filename},
+            scope=_SCOPE_POSTED_FILES)
+        if conflict is not None:
+            sc.warnings.append(conflict)
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_IDEMPOTENCY_CONFLICT, conflict["message"])
         status_code = getattr(raised, "status_code", None)
         response_json = getattr(raised, "response_json", None)
         response_text = getattr(raised, "response_text", None)

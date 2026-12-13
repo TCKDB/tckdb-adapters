@@ -6,12 +6,67 @@ adapter, because they decide what "the same logical upload" means. Stable
 across retries, distinct across logically-different inputs.
 """
 
+import base64
+import binascii
 import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
 
 from tckdb_client import make_idempotency_key
+
+
+#: What a file attached to a request is identified by in a key: not how it travels.
+_ARTIFACT_IDENTITY_FIELDS = ("kind", "filename", "sha256", "bytes")
+
+
+def _raw_artifact(entry: dict[str, Any]) -> dict[str, Any]:
+    """An attached file reduced to ``kind``, ``filename`` and the raw file's ``sha256`` and ``bytes``.
+
+    A ``zstd`` entry (and an ``identity`` one) states the raw digest and size beside ``content_base64``;
+    an ``identity`` entry that states neither has them taken from its content, so a changed file still
+    changes the key.
+    """
+    reduced = {name: entry[name] for name in _ARTIFACT_IDENTITY_FIELDS if name in entry}
+    if ("sha256" not in reduced or "bytes" not in reduced) and entry.get("content_encoding", "identity") == "identity":
+        try:
+            raw = base64.b64decode(entry["content_base64"], validate=True)
+        except (binascii.Error, ValueError):
+            return reduced
+        reduced.setdefault("sha256", hashlib.sha256(raw).hexdigest())
+        reduced.setdefault("bytes", len(raw))
+    return reduced
+
+
+def raw_content_view(payload: Any) -> Any:
+    """``payload`` with every attached file reduced to what it is, not how it is sent.
+
+    Any mapping that holds a ``content_base64`` string is an attached file (an inline ``ArtifactIn`` of
+    a bundle). It becomes ``{kind, filename, sha256, bytes}``: the raw file's digest and size, whether the
+    file travels as it is or as a zstd frame, so the key of a request does not depend on the encoding or the
+    level of a frame, or on the ``zstandard`` build that made it. A changed file, a renamed one or a file of
+    another kind is another key. The payload itself is not changed; this is the copy that is hashed.
+    """
+    if isinstance(payload, dict):
+        if isinstance(payload.get("content_base64"), str):
+            return _raw_artifact(payload)
+        return {key: raw_content_view(value) for key, value in payload.items()}
+    if isinstance(payload, (list, tuple)):
+        return [raw_content_view(value) for value in payload]
+    return payload
+
+
+def carries_files(payload: Any) -> bool:
+    """Whether ``payload`` holds an attached file anywhere (a mapping with a ``content_base64`` string).
+
+    The same test :func:`raw_content_view` reduces by: a request with such an entry has a key over the
+    files' raw content, a request without one has a key over its whole body.
+    """
+    if isinstance(payload, dict):
+        return isinstance(payload.get("content_base64"), str) or any(carries_files(v) for v in payload.values())
+    if isinstance(payload, (list, tuple)):
+        return any(carries_files(v) for v in payload)
+    return False
 
 
 @dataclass(frozen=True)
@@ -43,9 +98,12 @@ class IdempotencyInputs:
 
         Sorted-key JSON is used so dict ordering does not change the
         hash; this lets a re-built payload with the same content produce
-        the same key on retry.
+        the same key on retry. An attached file is hashed as its raw
+        ``sha256`` and size (:func:`raw_content_view`), not as the bytes of
+        its transport form, so the encoding of an inline file is not part of
+        the key.
         """
-        canonical = json.dumps(payload, sort_keys=True, default=str).encode("utf-8")
+        canonical = json.dumps(raw_content_view(payload), sort_keys=True, default=str).encode("utf-8")
         digest = hashlib.sha256(canonical).hexdigest()[:16]
         return cls(
             project_label=project_label,
@@ -157,4 +215,6 @@ __all__ = [
     "IdempotencyInputs",
     "build_artifact_idempotency_key",
     "build_idempotency_key",
+    "carries_files",
+    "raw_content_view",
 ]
