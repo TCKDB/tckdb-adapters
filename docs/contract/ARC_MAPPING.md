@@ -30,12 +30,13 @@ deliberate decision, and each is described in full in its own section.
 | `enthalpy_reference_kind: formation_298k` | Output before 1.2, which records no atom-correction switch, when the heuristic checks under "Thermo" pass. | Not marked in the payload or the sidecar. A stripped enthalpy is reported; a kept one is not. |
 | The opt level on an IRC calculation | The output states no IRC level. | `irc_level_assumed_opt_level` in the sidecar; nothing in the payload. |
 | The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it, or only a pre-1.3 torsion label | When the `source` is `structure`, or (output before 1.3) the target is decided by a torsion `treatment` label ARC wrote on every successful rotor and that is read as Arkane's use (only when a freq Hessian was found): TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure` and another when a pre-1.3 label is read as use (`rotor_facts_note` says so in the sidecar). |
-| The method of a Molpro single point where the `sp_energy_method_taken` key is absent: `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` (the `+q` one also where the key is present and null) | A Molpro single point whose record has no `sp_energy_method_taken` key: every `ccsd(t)-f12` one (the ARC parser that wrote such output ends on the F12b energy, which `output.yml` then does not say: the adapter knows it from ARC's source; this is right only for ARC writers from before ARC PR #1181, see below); an `mrci` / `mrci-f12` one, key absent or null, whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. A method `output.yml` states is declared as stated and is not one of these values. A key that is present and null on a `ccsd(t)-f12` one is not inferred: the recorded method is kept. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm, and a `ccsd(t)-f12` one with a null key, keep the recorded method and are reported as `molpro_method_not_confirmed`. |
+| The method of a Molpro single point in a document of schema below 1.4 (which has no `sp_energy_method_taken` key): `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` (the `+q` one in a 1.4 or later document too, where nothing is stated for the energy) | A Molpro single point in a document of schema below 1.4: every `ccsd(t)-f12` one (the ARC parser that wrote such output ends on the F12b energy, which `output.yml` then does not say: the adapter knows it from ARC's source; this is right only for ARC writers from before ARC PR #1181, see below); an `mrci` / `mrci-f12` one, in any document where nothing is stated for the energy, whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. A method `output.yml` states is declared as stated and is not one of these values. A `ccsd(t)-f12` one in a 1.4 or later document with a null key, no key in its record, or an energy the key does not describe (a screened conformer's single point, a monoatomic's `opt_final_energy_hartree`) is not inferred: the recorded method is kept. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm, and a `ccsd(t)-f12` one in a 1.4 or later document with nothing stated, keep the recorded method and are reported as `molpro_method_not_confirmed`. |
 
-The F12b inference for an absent `sp_energy_method_taken` key describes the ARC parser that wrote such output: before
+The F12b inference, applied to documents of schema below 1.4, describes the ARC parser that wrote such output: before
 ARC PR #1181 it ended on the F12b energy for every basis. PR #1181 makes the parser take the F12a energy for a vdz or
-vtz basis. If PR #1181 is merged into ARC before PR #1059 (the output that adds the key), an `output.yml` without the
-key will carry F12a energies for vdz and vtz, and the F12b inference is wrong for it. This is documented here and
+vtz basis. A document of schema 1.4 or later may come from a writer with PR #1181, so no F12b is inferred there. If PR
+#1181 is merged into ARC before PR #1059 (the output that adds the key and schema 1.4), an `output.yml` of an earlier
+schema will carry F12a energies for vdz and vtz, and the F12b inference is wrong for it. This is documented here and
 nothing in the code accounts for it.
 
 ## What is read
@@ -180,14 +181,16 @@ contract defines the climbing-image flag for NEB.
   names the value and the recorded method. A recorded method the adapter declares no refinement of (`uccsd(t)-f12`,
   `rccsd(t)-f12`, `casscf_mrci`, `ccsd(t)`, ...) is kept as recorded when a value is stated, and the warning says the
   adapter declares no refinement of that method, not that the value does not fit. A screened conformer's single point
-  has no stated method (the key describes `sp_energy_hartree`).
-  A key that is present and null states no method. For a recorded `ccsd(t)-f12` the recorded method is kept and
-  `molpro_method_not_confirmed` says `sp_energy_method_taken` is null: no F12b is declared, and TCKDB takes the F12
-  convention from the basis. For a recorded `mrci` or `mrci-f12` the log-match reading below applies, since it rests on
-  the log. Any other recorded method is left as recorded. Where one reaction's links differ (one species states
+  has no stated method (the key describes `sp_energy_hartree`, not that job's energy).
+  A 1.4 or later document with nothing stated for the energy (a key that is present and null, a record with no key,
+  a screened conformer's single point, a monoatomic's energy taken from `opt_final_energy_hartree`) states no method.
+  For a recorded `ccsd(t)-f12` the recorded method is kept and `molpro_method_not_confirmed` says so (for a null key,
+  that `sp_energy_method_taken` is null; otherwise that the document states no method for this energy): no F12b is
+  declared, and TCKDB takes the F12 convention from the basis. For a recorded `mrci` or `mrci-f12` the log-match
+  reading below applies, since it rests on the log. Any other recorded method is left as recorded. Where one reaction's links differ (one species states
   `ccsd(t)-f12a` and the transition state's key is null), the kinetics block declares no energy level and says so with
-  `kinetics_energy_level_refinement_differs`. The rest of this item is the reading for a record whose key is absent
-  (and, for `mrci`, null). `mrci` or `mrci-f12` is then decided from the single-point energy
+  `kinetics_energy_level_refinement_differs`. The rest of this item is the reading for a document of schema below 1.4
+  (and, for `mrci`, one that states nothing for the energy). `mrci` or `mrci-f12` is then decided from the single-point energy
   `output.yml` records (`sp_energy_hartree`) and the log ARC exports for that job (`sp_log`), not from the deck:
   ARC's parser takes the Davidson energy or the plain MRCI energy by which line it reaches first when it scans the
   log from the end, which depends on the log's summary table, and a deck that requests `E_mrci_Davidson=energd`
@@ -201,7 +204,7 @@ contract defines the climbing-image flag for NEB.
   no method is declared for it. With no log attached or
   readable, no recorded energy, or an energy equal to neither value (a screened conformer's single point has no
   log), the recorded method is kept and `molpro_method_not_confirmed` names the calculation and the reason.
-  With the key absent `ccsd(t)-f12` becomes `ccsd(t)-f12b`
+  In a document of schema below 1.4 `ccsd(t)-f12` becomes `ccsd(t)-f12b`
   for every basis: ARC's `parse_e_elect` searches the log from the end and reaches the summary line
   `CCSD(T)-F12/<basis> energy=` first, through its `vtz`/`vdz` branch or, for a larger basis, through its generic
   `CCSD` / `energy=` fallback; it never reaches the `CCSD(T)-F12b` total-energy line above it. Molpro fills the

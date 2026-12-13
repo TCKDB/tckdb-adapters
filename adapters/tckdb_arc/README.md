@@ -155,12 +155,12 @@ Four documented exceptions exist: the formation-enthalpy declaration for output 
 1.2, the opt level on an IRC calculation whose level is not stated, the `thermodynamic_target`
 of a thermo block where ARC states no rotor counts that decide it (TCKDB's own function decides it
 from the SMILES), and the method of a
-Molpro single point where `output.yml` has no `sp_energy_method_taken` key, which the adapter names
+Molpro single point in a document of schema below 1.4 (no `sp_energy_method_taken` key), which the adapter names
 from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the recorded single-point energy and the attached log
 (`mrci+q`) and reports as `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method
 with `molpro_method_not_confirmed`. A method `output.yml` states is declared as stated (`ccsd(t)-f12a`,
-`ccsd(t)-f12b`, `mrci+q`, `mrci`) and is not an exception; a `ccsd(t)-f12` single point whose key is present and null keeps the recorded
-method with `molpro_method_not_confirmed`. The mapping page lists
+`ccsd(t)-f12b`, `mrci+q`, `mrci`) and is not an exception; a `ccsd(t)-f12` single point in a 1.4 or later document with nothing stated for its energy keeps the
+recorded method with `molpro_method_not_confirmed`. The mapping page lists
 them under "Exceptions to rules 1 and 3".
 
 ## Module layout

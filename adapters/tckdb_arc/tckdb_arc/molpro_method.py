@@ -23,7 +23,11 @@ it states nothing, from the adapter's reading of the log. A rename is reported i
   as recorded and ``molpro_method_not_confirmed`` says so; TCKDB then takes the F12 convention from the basis. For a
   recorded ``mrci`` or ``mrci-f12`` the rules below apply, since they rest on the log. Any other method is left as
   recorded.
-* A key that is absent (output written before ARC stated it) leaves the method to the rules below.
+* A 1.4 or later document with no statement for this energy (the key missing from the record, a screened conformer's
+  single point, a monoatomic's energy taken from ``opt_final_energy_hartree``) is treated like a null key: a recorded
+  ``ccsd(t)-f12`` is kept and ``molpro_method_not_confirmed`` says the document states no method for this energy, and
+  an ``mrci`` or ``mrci-f12`` is read against the log. The F12b inference below applies only to a document of schema
+  below 1.4, which has no such key.
 
 * ``mrci`` or ``mrci-f12``: ARC's parser takes the Davidson energy or the plain MRCI energy depending on
   which line it reaches first when it scans the log from the end, and that depends on the log's summary
@@ -50,7 +54,7 @@ it states nothing, from the adapter's reading of the log. A rename is reported i
   (-55.80867173 in TCKDB's NH2 log), while the ``MRCI-F12/<basis> energy=`` line holds the corrected one
   (-55.809235529505). A plain ``mrci-f12`` energy therefore equals no line of the log the adapter compares
   against, and is always reported as ``molpro_method_not_confirmed``; no method is declared for that value.
-* ``ccsd(t)-f12`` with the key absent: the adapter takes the F12b energy, because the ARC parser that wrote such output ends on it whatever the basis. It searches the log from the
+* ``ccsd(t)-f12`` in a document of schema below 1.4: the adapter takes the F12b energy, because the ARC parser that wrote such output ends on it whatever the basis. It searches the log from the
   end and reaches the summary line ``CCSD(T)-F12/<basis> energy= <E>`` first: through its ``vtz``/``vdz``
   branch (which accepts that line) or, for a larger basis, through its generic ``CCSD`` / ``energy=``
   fallback. Molpro fills the summary line with the F12b energy; the ``CCSD(T)-F12b`` total-energy line above
@@ -105,9 +109,17 @@ UNCONFIRMED_NO_MATCH = "the recorded energy equals no MRCI energy line of the at
 UNCONFIRMED_STATED_NULL = (
     "output.yml states no method for the single-point energy (sp_energy_method_taken is null)")
 
-#: ``stated`` of :func:`molpro_method_taken` when ``output.yml`` has no ``sp_energy_method_taken`` key for the energy
-#: (a present key with a null value is ``None``).
+UNCONFIRMED_NO_STATEMENT = "output.yml states no method for this single-point energy"
+
+#: ``stated`` of :func:`molpro_method_taken` for a document older than the one that carries
+#: ``sp_energy_method_taken`` (schema below 1.4): the key does not exist there, so the adapter infers the method. (A
+#: present key with a null value is ``None``.)
 STATED_ABSENT = object()
+#: ``stated`` for a document that carries the key (schema 1.4 or later) but states nothing for this energy: the key is
+#: missing from the record, or the calculation's energy is not the one the key describes (a screened conformer's
+#: single point, a monoatomic's ``opt_final_energy_hartree``). The writer may take F12a for a vdz or vtz basis, so a
+#: ``ccsd(t)-f12`` method is not inferred.
+STATED_UNAVAILABLE = object()
 
 _NUMBER = r"([-+]?\d+\.\d+)"
 _DAVIDSON_LINE = re.compile(
@@ -196,20 +208,23 @@ def _stated_sp_energy_method(
     """What ``output.yml`` states for the single-point energy's method (``sp_energy_method_taken``).
 
     The method string when the key is present; ``None`` when it is present and null (ARC states no method for the
-    energy); :data:`STATED_ABSENT` when the key is absent or does not apply. The key describes
+    energy); :data:`STATED_ABSENT` for a document of schema below 1.4, which has no such key;
+    :data:`STATED_UNAVAILABLE` for a 1.4 or later document that states nothing for this energy. The key describes
     ``sp_energy_hartree`` and nothing else, so it applies only to the record's own ``sp`` job (not a screened
     conformer's) and only when the energy the calculation carries is that recorded energy (a monoatomic's single
-    point may carry ``opt_final_energy_hartree`` instead). A document of schema 1.3 or earlier does not carry it.
+    point may carry ``opt_final_energy_hartree`` instead).
     """
-    if ess_job_key != "sp" or not _output_schema_at_least(output_doc, (1, 4)):
+    if not _output_schema_at_least(output_doc, (1, 4)):
         return STATED_ABSENT
+    if ess_job_key != "sp":
+        return STATED_UNAVAILABLE
     recorded = record.get("sp_energy_hartree")
     for value in (energy_hartree, recorded):
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-            return STATED_ABSENT
+            return STATED_UNAVAILABLE
     if not math.isclose(energy_hartree, recorded, rel_tol=1e-12, abs_tol=0.0):
-        return STATED_ABSENT
-    return record.get("sp_energy_method_taken", STATED_ABSENT)
+        return STATED_UNAVAILABLE
+    return record.get("sp_energy_method_taken", STATED_UNAVAILABLE)
 
 
 def molpro_method_taken(
@@ -223,19 +238,23 @@ def molpro_method_taken(
     when it cannot be read or ``LookupError`` when the project directory it resolves against is not known; it is called only for an ``mrci`` or ``mrci-f12`` single point with no ``stated`` method.
 
     ``stated`` is the method ``output.yml`` states for this energy (``sp_energy_method_taken``): a string, ``None``
-    for a key that is present and null, :data:`STATED_ABSENT` (the default) for no key. A stated method is declared
+    for a key that is present and null, :data:`STATED_UNAVAILABLE` for a document that carries the key and states
+    nothing for this energy, :data:`STATED_ABSENT` (the default) for a document that has no such key. A stated method is declared
     as stated where it fits the recorded one, and the log and the basis are not consulted; any other value is not
     sent and is reported as unconfirmed. A null key states no method: a recorded ``ccsd(t)-f12`` is kept and reported
     as unconfirmed (TCKDB then picks the F12 convention from the basis), a recorded ``mrci`` or ``mrci-f12`` is read
-    against the log as when no key is present, and any other method is left as recorded. Only an absent key leaves
-    ``ccsd(t)-f12`` to the F12b inference.
+    against the log as when no key is present, and any other method is left as recorded. A recorded ``ccsd(t)-f12``
+    with nothing stated for the energy in a document that carries the key is kept and reported the same way. Only a
+    document without the key (``STATED_ABSENT``) leaves ``ccsd(t)-f12`` to the F12b inference.
     """
     if calc_type != "sp" or str(program or "").strip().lower() != "molpro":
         return None
     name = str(method).strip().lower()
-    if stated is None and name == "ccsd(t)-f12":
+    if name == "ccsd(t)-f12" and stated is None:
         return MolproMethodReading(unconfirmed=UNCONFIRMED_STATED_NULL)
-    if stated is not STATED_ABSENT and stated is not None:
+    if name == "ccsd(t)-f12" and stated is STATED_UNAVAILABLE:
+        return MolproMethodReading(unconfirmed=UNCONFIRMED_NO_STATEMENT)
+    if stated is not STATED_ABSENT and stated is not STATED_UNAVAILABLE and stated is not None:
         return _stated_reading(name, stated)
     if name in ("mrci", "mrci-f12"):
         return _mrci_reading(name, energy_hartree, read_log)

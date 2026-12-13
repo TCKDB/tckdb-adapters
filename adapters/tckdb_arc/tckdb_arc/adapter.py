@@ -412,12 +412,14 @@ from tckdb_arc.molpro_method import (  # noqa: F401
     REASON_STATED,
     STATED_ABSENT,
     STATED_METHODS,
+    STATED_UNAVAILABLE,
     STATED_METHODS_BY_RECORDED,
     UNCONFIRMED_LOG_UNREADABLE,
     UNCONFIRMED_NO_ENERGY,
     UNCONFIRMED_NO_LOG,
     UNCONFIRMED_NO_PROJECT_DIRECTORY,
     UNCONFIRMED_NO_MATCH,
+    UNCONFIRMED_NO_STATEMENT,
     UNCONFIRMED_STATED_NULL,
     MolproMethodReading,
     _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
@@ -1648,13 +1650,14 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 # method the calculation actually carries (the rule is run on the method the calculation was
                 # built from, and a rename is noted only when the calculation holds its result).
                 # output.yml's ``sp_energy_method_taken`` names the method of ``sp_energy_hartree``, not of a screened
-                # conformer's own job, so it is not passed here.
+                # conformer's own job, so a 1.4 document states nothing for it (``STATED_UNAVAILABLE``).
                 if alt_additional:
                     sent = alt_additional[0]["level_of_theory"]["method"]
                     taken = molpro_method_taken(
                         method=sp_level["method"], program=alt_additional[0]["software_release"]["name"],
                         calc_type="sp", energy_hartree=sp_energy,
-                        read_log=_attached_log_reader(output_doc, species_record, "conf_sp"))
+                        read_log=_attached_log_reader(output_doc, species_record, "conf_sp"),
+                        stated=_stated_sp_energy_method(output_doc, species_record, "conf_sp", sp_energy))
                     recorded = str(sp_level["method"]).strip().lower()
                     if taken is not None and taken.declared == str(sent).strip().lower():
                         _note_level_qualifiers(
