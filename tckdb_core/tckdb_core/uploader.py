@@ -342,6 +342,28 @@ def _server_error_code(raised: BaseException) -> str | None:
     return code if isinstance(code, str) and code else None
 
 
+def _transport_conflict_finding(
+    server_error_code: str | None, context: dict[str, Any],
+) -> dict[str, Any] | None:
+    """The ``upload_transport_conflict`` finding for a 409 ``idempotency_conflict``, else ``None``.
+
+    The keys of a bundle and of a batch of logs are over the files' raw content, so the same content in
+    another transport form meets the stored key with another body. TCKDB keeps the earlier upload.
+    """
+    if server_error_code != _IDEMPOTENCY_CONFLICT:
+        return None
+    message = (
+        "TCKDB answered 409 idempotency_conflict: the same content was sent earlier under this key in another "
+        "transport form (another artifacts.content_encoding, or a frame made at another zstd level or by another "
+        "zstandard release). TCKDB keeps that earlier upload and stores nothing from this request. To resend it, "
+        "use the artifacts.content_encoding of the earlier upload. (If nothing about the transport changed, the "
+        "same 409 is the second of two attempts of one request after a client timeout; the data is then stored.)")
+    return AdapterWarning(
+        _W_UPLOAD_TRANSPORT_CONFLICT, message, None,
+        {"action": "upload_transport_conflict", "server_error_code": server_error_code, **context},
+    ).to_dict(CHECK_SOURCE)
+
+
 def _readyz_body_is_ready(body: Any) -> bool:
     if not isinstance(body, Mapping):
         return False
@@ -576,6 +598,9 @@ _W_CALCULATION_REF_NOT_RETURNED = CoreWarning.CALCULATION_REF_NOT_RETURNED.value
 _W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
 _W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 _W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
+_W_UPLOAD_TRANSPORT_CONFLICT = CoreWarning.UPLOAD_TRANSPORT_CONFLICT.value
+#: The server code of a request whose key was seen with another body.
+_IDEMPOTENCY_CONFLICT = "idempotency_conflict"
 
 #: Skip reasons that start with this name a file (missing, or over the cap): a planned file that is no longer
 #: postable is not attached. The other skip reasons are the configuration's or a pre-0.10 run's.
@@ -1026,6 +1051,10 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             else message
         )
         sc.server_error_code = _server_error_code(raised)
+        conflict = _transport_conflict_finding(sc.server_error_code, {"endpoint": sc.endpoint})
+        if conflict is not None:
+            sc.warnings.append(conflict)
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_TRANSPORT_CONFLICT, conflict["message"])
         self._writer.update_sidecar(written.sidecar_path, sc)
         self._log.warning(
             "TCKDB upload failed (strict=%s): %s key=%s err=%s",
@@ -1671,7 +1700,18 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         reason: str,
         server_error_code: str | None,
     ) -> None:
-        """Add the ``artifact_not_attached`` finding to the bundle's sidecar and log it."""
+        """Add the ``artifact_not_attached`` finding to the bundle's sidecar and log it.
+
+        A 409 ``idempotency_conflict`` is not that: the files were deposited by an earlier run in another
+        transport form, so the finding is ``upload_transport_conflict`` (naming the same calculation and file).
+        """
+        conflict = _transport_conflict_finding(server_error_code, {
+            "calculation_key": calculation_key, "calculation_ref": calculation_ref, "kind": item.kind,
+            "filename": item.path.name, "label": item.label, "status": status})
+        if conflict is not None:
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_TRANSPORT_CONFLICT, conflict["message"])
+            written.sidecar.warnings.append(conflict)
+            return
         message = (
             f"The {item.kind} {item.path.name} of calculation {calculation_key} ({item.label}) was not attached "
             f"({status}): {reason}. The calculation is deposited without it, so a record that cites it for an "
@@ -1883,6 +1923,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         sc.status = "failed"
         sc.last_error = message
         sc.server_error_code = _server_error_code(raised)
+        conflict = _transport_conflict_finding(
+            sc.server_error_code, {"endpoint": sc.endpoint, "kind": sc.kind, "filename": sc.filename})
+        if conflict is not None:
+            sc.warnings.append(conflict)
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_TRANSPORT_CONFLICT, conflict["message"])
         status_code = getattr(raised, "status_code", None)
         response_json = getattr(raised, "response_json", None)
         response_text = getattr(raised, "response_text", None)

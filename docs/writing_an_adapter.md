@@ -223,13 +223,16 @@ for a file `_read_artifact_file` reads inline. A producer that builds an inline 
   and a plain `model_dump` writes the raw file back as an identity artifact. A producer that sends the dump passes
   `context={WIRE_FORM_CONTEXT_KEY: True}` (`tckdb_schemas.fragments.artifact`) so it writes the frame again.
 - TCKDB hashes a request body as sent: the same idempotency key with the other encoding, or a frame made at another level,
-  is 409 `idempotency_conflict`. A key built from the payload (the core's bundle key) follows the body, so another encoding
-  is another key. A key that is not over the body (the core's artifact batch key is over the raw files' digests; the QCSchema
-  adapter's keys are over the source document's canonical hash) is the same under both encodings, and a rerun that
-  changes the encoding, or the `zstandard` release behind the frame, meets the stored key with another body: 409.
+  is 409 `idempotency_conflict`. Key on the raw content, not on the transport form, so a change of transport is that 409
+  (TCKDB keeps the earlier upload) and not a silent second deposit under a new key. The core does: a bundle's key hashes its
+  payload with every inline file reduced to `{kind, filename, sha256, bytes}` (`idempotency.raw_content_view`), and the key of
+  a posted batch is over the same raw facts (`artifact_batch_digest`). A key you build yourself from a payload must do the
+  same; one built from a source document's canonical hash (the QCSchema adapter's) already does not see the transport.
+  The core reports that 409 as `upload_transport_conflict`.
 - The payload file written before the request is the request. A retry within a run resends the same body byte for byte,
-  and the write precedes the request as always; a rerun builds the payload and compresses again, which gives the same
-  frame for the same `zstandard` release and level.
+  and the write precedes the request as always. Artifact batches posted after a bundle have no written body: a rerun builds
+  them and compresses again, and the frame is the client's own, so the same file gives the same bytes for a given client and
+  `zstandard` build.
 - A server that predates the field answers 422 `extra_forbidden` to a frame.
 
 ### 4. The mapping

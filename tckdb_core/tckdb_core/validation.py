@@ -138,6 +138,10 @@ def _one_line(text: str) -> str:
     return " ".join(str(text).split())
 
 
+def _ascii(text: str) -> str:
+    return text.encode("ascii", "replace").decode("ascii")
+
+
 @lru_cache(maxsize=None)
 def request_models() -> dict[str, Any]:
     """The published request models by contract surface (one dict, shared with the test kit)."""
@@ -257,6 +261,15 @@ def _model_lines(model: Any, wire: Any, prefix: Iterable[Any] = ()) -> list[str]
     return []
 
 
+def artifact_item_findings(entry: Any, index: int) -> list[str]:
+    """What the published ``ArtifactIn`` model refuses in one artifact entry, located at ``artifacts/<index>``.
+
+    A request to the artifact routes is decided item by item (``request_findings`` does exactly this for each
+    entry of ``artifacts``), so an entry can be checked alone, at its own index, while the others are not held.
+    """
+    return _model_lines(artifact_item_model(), entry, ("artifacts", index))
+
+
 def schema_findings(schema_name: str, payload: Any, *, round_trip: bool = True) -> list[str]:
     """Every way ``payload`` fails the shipped JSON Schema ``schema_name``, as ``"<path>: <message>"``.
 
@@ -302,7 +315,7 @@ def request_findings(endpoint: str, payload: Any, *, round_trip: bool = True) ->
             return ["artifacts: a non-empty list of artifacts is required"]
         lines: list[str] = []
         for index, item in enumerate(items):
-            lines.extend(_model_lines(artifact_item_model(), item, ("artifacts", index)))
+            lines.extend(artifact_item_findings(item, index))
         return _capped(lines)
     model = request_model(schema_name)
     if model is not None:
@@ -446,7 +459,6 @@ class PreUploadValidationMixin:
             errors: list[str] = []
             for handle, group in groups.items():
                 lines: list[str] = []
-                artifacts: list[dict[str, Any]] = []
                 for index, item in enumerate(group):
                     if artifact_wire.is_zstd(item):
                         try:
@@ -454,14 +466,19 @@ class PreUploadValidationMixin:
                         except ValueError as exc:  # the file changed since it was planned
                             lines.append(f"artifacts/{index}: {exc}")
                             continue
-                        artifacts.append({"kind": item.kind, "filename": item.filename, **fields})
+                        except OSError as exc:  # the file is gone or unreadable since it was planned
+                            lines.append(
+                                f"artifacts/{index}: artifact {item.filename} could not be read after it was "
+                                f"planned ({type(exc).__name__}: {_ascii(exc.strerror or 'no reason given')}).")
+                            continue
+                        entry = {"kind": item.kind, "filename": item.filename, **fields}
+                        del fields  # only this item's frame is held while it is checked
                     else:
-                        artifacts.append({
+                        entry = {
                             "kind": item.kind, "filename": item.filename, "content_base64": _CONTENT_PLACEHOLDER,
-                            "sha256": item.sha256, "bytes": item.bytes})
-                if artifacts:  # every item of the group may be a changed file, already a finding
-                    lines.extend(request_findings(
-                        ARTIFACTS_ENDPOINT_TEMPLATE, {"artifacts": artifacts}, round_trip=False))
+                            "sha256": item.sha256, "bytes": item.bytes}
+                    lines.extend(artifact_item_findings(entry, index))
+                    del entry
                 errors.extend(f"{handle}/{line}" if len(groups) > 1 else line for line in lines)
         except Exception as exc:  # a checker bug must not block an upload
             warning = self._unavailable_warning(ARTIFACTS_ENDPOINT_TEMPLATE, exc)
@@ -478,6 +495,7 @@ class PreUploadValidationMixin:
 
 __all__ = [
     "ARTIFACT_ITEM_MODEL",
+    "artifact_item_findings",
     "CHECK_SOURCE",
     "LOCAL_VALIDATION_CODE",
     "LOCAL_VALIDATION_UNAVAILABLE_CODE",

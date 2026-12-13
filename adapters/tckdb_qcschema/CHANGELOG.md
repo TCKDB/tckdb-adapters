@@ -19,9 +19,9 @@ in a scan bundle (`/uploads/computed-species`). There is no switch; the conforme
 duplicate pre-check searches by the raw file's digest, which is what TCKDB still stores, so it is unchanged, and the
 `--allow-duplicate` keys are unchanged. A scan bundle is validated by the published model, which decodes a frame, and is
 then dumped with the model's wire-form context so the request carries the frame, not the file. The idempotency keys derive from the
-document's canonical digest and not from the body, so, as for every release (the payload records the adapter version),
-a re-upload of the same document from another release meets the same key with another body (409 `idempotency_conflict`;
-`--allow-duplicate` mints fresh keys).
+document's canonical digest and not from the body, so they do not depend on the encoding. `precheck_duplicate` searches
+by the raw file's digest first and refuses a document TCKDB already holds (`already_imported`) before any request is
+made; `--allow-duplicate` skips that refusal and mints fresh keys.
 
 Reads. An export reads a calculation, its geometries, its Hessian and a same-level single point, none of which is a
 product record, so TCKDB's reference-tier wall does not apply and no request carries `include_reference`

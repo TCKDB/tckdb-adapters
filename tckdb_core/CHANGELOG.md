@@ -39,17 +39,30 @@ before any request and, when the check is off, fails its request before the fram
 `artifacts_request_bodies` builds the same bodies. The new module `artifact_wire` holds what the three share.
 The refusals TCKDB adds (`artifact_decompression_failed`, `artifact_decompressed_too_large`,
 `artifact_zstd_declaration_missing`) are recorded as the sidecar's `server_error_code` like any other; the core maps
-no server code, so there is nothing to register. TCKDB hashes a request body as sent, so the same idempotency key with a
-body in the other encoding, or a frame made at another level, is 409 `idempotency_conflict`. A bundle's key hashes its
-payload, inline frames included, so it follows the body: the same file compressed by the same `zstandard` release at the
-same level is the same key, and a bundle built as `identity` has another key. The key of the files posted after a bundle
-(`artifact_batch_digest`, and the per-artifact key) is over the raw files' digests and sizes and not over the body, so
-it does not change with the encoding: the same files rerun under the other encoding, or from a `zstandard` release that
-makes other bytes, meet the stored key with another body and TCKDB answers 409, which is recorded as `failed` with
-`server_error_code` `idempotency_conflict` (the first run's files are stored). A retry within one run resends the
-request object it built, byte for byte, and the payload file holds the frames that were posted; a rerun builds and
-compresses again, which gives the same bytes for the same `zstandard` release. The payload hash of a bundle with an
-inline log is that of the frame, so TCKDB records a re-upload of an earlier run of it as a new deposit.
+no server code for them, so there is nothing to register (it does map 409 `idempotency_conflict`, below). TCKDB hashes a request body as sent, so the same idempotency key with a
+body in the other encoding, or a frame made at another level, is 409 `idempotency_conflict`. The core keys on the raw
+content, not on the transport form: `IdempotencyInputs.from_payload` hashes a copy of the payload in which every attached
+file (`raw_content_view`: any mapping holding a `content_base64`, as an identity or a zstd entry) is reduced to its
+`kind`, `filename` and the raw file's `sha256` and `bytes` (an identity entry that states neither has them taken from its
+content). The key of the files posted after a bundle (`artifact_batch_digest`) is over the same raw facts. So the same
+files have the same key under `zstd` and `identity`, at any level and from any `zstandard` release; a changed, renamed
+or re-kinded file has another key. Bundle keys change with this release (the key of a bundle that carries an inline file
+was over the file's base64 text before). A rerun that changes only the transport form meets the stored key with another
+body and TCKDB answers 409, keeps the earlier upload and stores nothing from the rerun; that is the new `CoreWarning` code
+`upload_transport_conflict` in the sidecar of the bundle, of the artifact request, or of the bundle that the log was posted
+after (where it replaces `artifact_not_attached` for that file), with `server_error_code` `idempotency_conflict`. Its text says
+the same content was sent earlier in another transport form, that TCKDB keeps that upload, and that to resend one uses the
+earlier `artifacts.content_encoding`; it adds that the same 409 is what the second of two attempts of one request gets
+after a client timeout, when the data is stored. Strict mode still raises. A retry within one run resends the request
+object it built, byte for byte, and a bundle's payload file holds the frames that were posted; the artifact batches have no
+written body, a rerun compresses the files again and the frame is the client's own, so it is the same bytes for the same
+client and `zstandard` build. The payload hash of a bundle with an inline log is that of the file's digest and size, so
+TCKDB records a re-upload of an earlier run of it as a new deposit.
+
+The pre-POST check of an artifact batch validates one item at a time (so one frame is held at a time, for the item's own
+index in a finding, `artifacts/<i>`, counted over the whole plan), and a file that was deleted or cannot be read after it was
+planned is a finding of its own (`could not be read after it was planned`) like one that changed. `pydantic>=2.7` is now
+required (tckdb-schemas 0.208 needs it: the serialization context a decoded zstd artifact is dumped as its frame under).
 
 TCKDB's reference-tier wall (a thermo, kinetics, statmech, transport or network solve record that no calculation with
 an output log backs is left out of every default read, counted in `reference_tier.not_shown`, and answers a read by
@@ -83,7 +96,7 @@ sidecar and a warning log line; the bundle stays `uploaded`, a record citing the
 role stays reference tier until the log is attached. A re-run retries it only within TCKDB's 30-day idempotency window
 (`backend/app/services/idempotency.py`) and only when the failure was not a refusal: a 409 on an approved calculation and
 a 403 are permanent. The finding carries the `calculation_ref`, so the log can be attached by that ref. The files posted
-after a bundle go under keys built from the calculation ref, the kind and the file's sha256, and the payload and key of
+after a bundle go under keys built from the calculation ref and a digest of the files' calculation, kind, name, sha256 and size, and the payload and key of
 the bundle do not depend on them. An unexpected error while posting one calculation's files (an unreadable file, a
 sidecar that cannot be written) is handled the same way in both modes: that calculation's files are recorded as
 `failed` with `artifact_not_attached`, the other calculations are still posted and the bundle stays `uploaded`; only

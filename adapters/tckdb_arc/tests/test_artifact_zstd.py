@@ -145,14 +145,15 @@ def test_the_same_run_built_twice_is_the_same_bundle_and_key(project, tmp_path_f
     assert second[0].idempotency_key == first[0].idempotency_key and second[2] == first[2]
 
 
-def test_the_bundle_key_changes_with_the_encoding_it_was_sent_in(project, tmp_path_factory):
+def test_the_bundle_key_does_not_change_with_the_encoding_it_was_sent_in(project, tmp_path_factory):
     zstd = _submit_species(project, _config(project), _record())
     other = tmp_path_factory.mktemp("identity")
     for name in ("opt.log", "freq.log", "sp.log"):
         (other / name).write_bytes(_raw(project / name))
     config = _config(other, artifacts=TCKDBArtifactConfig(content_encoding="identity"))
     identity = _submit_species(other, config, _record())
-    assert identity[0].idempotency_key != zstd[0].idempotency_key
+    assert identity[0].idempotency_key == zstd[0].idempotency_key
+    assert identity[2] != zstd[2]  # the written payloads differ, the key does not
 
 
 # --- the contract check -----------------------------------------------------------------------------------

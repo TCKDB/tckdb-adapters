@@ -314,6 +314,22 @@ def test_the_contract_kit_builds_the_same_zstd_bodies_the_core_posts(tmp_path, c
         assert {a["content_encoding"] for a in body["artifacts"]} == {"zstd"}
 
 
+def test_the_contract_kit_cuts_on_the_raw_cap_as_the_core_does(tmp_path, compressible, monkeypatch):
+    monkeypatch.setattr(client_artifact, "MAX_TOTAL_UPLOAD_BYTES", 2500)  # two raw files fit, three do not
+    adapter, _ = _adapter(tmp_path)
+    prepared = _prepare(adapter, [("output_log", p) for p in compressible.values()])
+    kit = contract.artifacts_request_bodies(prepared)
+    assert [[a["filename"] for a in body["artifacts"]] for body in kit] == [["a.log", "b.log"], ["c.log"]]
+    assert kit == [body for _, _, body in uploader._artifact_batch_bodies(prepared)]
+
+
+def test_the_contract_kit_cuts_on_the_raw_cap_for_files_sent_as_they_are(tmp_path, compressible, monkeypatch):
+    monkeypatch.setattr(client_artifact, "MAX_TOTAL_UPLOAD_BYTES", 2500)
+    adapter, _ = _adapter(tmp_path, encoding="identity")
+    kit = contract.artifacts_request_bodies(_prepare(adapter, [("output_log", p) for p in compressible.values()]))
+    assert [len(body["artifacts"]) for body in kit] == [2, 1]
+
+
 def test_the_contract_check_refuses_a_frame_that_does_not_match_its_declaration(tmp_path, log):
     adapter, _ = _adapter(tmp_path)
     (body,) = contract.artifacts_request_bodies(_prepare(adapter, [("output_log", log)]))
@@ -330,13 +346,13 @@ def test_the_contract_check_refuses_a_frame_that_does_not_match_its_declaration(
 
 def test_the_pre_post_check_validates_the_zstd_form_with_the_real_frames(tmp_path, log, monkeypatch):
     seen = []
-    real = validation.request_findings
-    monkeypatch.setattr(validation, "request_findings", lambda *a, **k: seen.append(a[1]) or real(*a, **k))
+    real = validation.artifact_item_findings
+    monkeypatch.setattr(validation, "artifact_item_findings", lambda *a, **k: seen.append(a[0]) or real(*a, **k))
     adapter, client = _adapter(tmp_path)
     (outcome,) = adapter.submit_artifact_batch_for_calculation(
         species_label="CH4", calculation_ref="calc_1", artifacts=[("output_log", log)])
     assert outcome.status == "uploaded"
-    (entry,) = seen[0]["artifacts"]
+    (entry,) = seen
     assert entry["content_encoding"] == "zstd"
     assert decode_zstd_frame(_frame_of(entry), entry["bytes"]) == log.read_bytes()
 
@@ -359,7 +375,80 @@ def test_a_file_that_changed_since_it_was_planned_is_refused_by_the_check_before
     assert "1 finding(s)" in outcome.error
 
 
+class _Frame(str):
+    """A ``content_base64`` that counts how many are alive at once, wherever the check keeps them."""
+
+    alive = 0
+    peak = 0
+
+    def __new__(cls, text):
+        cls.alive += 1
+        cls.peak = max(cls.peak, cls.alive)
+        return super().__new__(cls, text)
+
+    def __del__(self):
+        type(self).alive -= 1
+
+
+def test_the_check_holds_one_frame_at_a_time(tmp_path, compressible, monkeypatch):
+    _Frame.alive = _Frame.peak = 0
+    real = validation.artifact_wire.item_zstd_fields
+    monkeypatch.setattr(
+        validation.artifact_wire, "item_zstd_fields",
+        lambda item: (lambda f: {**f, "content_base64": _Frame(f["content_base64"])})(real(item)))
+    adapter, _ = _adapter(tmp_path)
+    prepared = _prepare(adapter, [("output_log", p) for p in compressible.values()])
+    assert adapter._refuse_invalid_artifact_batch(prepared) is None  # three real frames were checked
+    assert _Frame.peak == 1, _Frame.peak
+
+
+def test_a_finding_after_a_skipped_item_names_the_items_own_index(tmp_path, compressible):
+    adapter, client = _adapter(tmp_path)
+    prepared = _prepare(adapter, [("output_log", p) for p in compressible.values()])
+    compressible["a"].write_bytes(b"changed")                          # artifacts/0: changed since it was planned
+    prepared[2] = dataclasses.replace(prepared[2], kind="not_a_kind")  # artifacts/2: the contract refuses it
+    (outcome, *_) = adapter._upload_artifact_batch(prepared=prepared, idempotency_key_prefix=PREFIX)
+    assert outcome.status == "failed" and upload_calls(client) == []
+    assert "artifacts/0: " in outcome.error and "changed after it was planned" in outcome.error
+    assert "artifacts/2/kind" in outcome.error and "artifacts/1" not in outcome.error
+    assert "2 finding(s)" in outcome.error
+
+
+def test_a_file_deleted_after_it_was_planned_is_a_finding_of_its_own(tmp_path, log):
+    adapter, client = _adapter(tmp_path)
+    prepared = _prepare(adapter, [("output_log", log)])
+    log.unlink()
+    (outcome,) = adapter._upload_artifact_batch(prepared=prepared, idempotency_key_prefix=PREFIX)
+    assert outcome.status == "failed" and upload_calls(client) == []
+    assert "artifacts/0: " in outcome.error and "could not be read" in outcome.error
+    assert "1 finding(s)" in outcome.error
+    outcome.error.encode("ascii")
+    sidecar_codes = [w["code"] for w in json.loads(outcome.sidecar_path.read_text())["warnings"]]
+    assert sidecar_codes == ["payload_failed_local_validation"]  # not the checker-unavailable code
+
+
 # --- inline: a file in a bundle ---------------------------------------------------------------------------------
+
+@pytest.fixture
+def varied_log(tmp_path):
+    """A log the compression levels treat differently (the small repetitive one gives one frame at every level)."""
+    import random
+
+    words = random.Random(11)
+    path = tmp_path / "varied.log"
+    path.write_text(" ".join(f"w{words.randrange(900)}" for _ in range(20000)))
+    return path
+
+
+def test_an_inline_file_is_made_at_the_default_level_and_no_other(tmp_path, varied_log):
+    raw = varied_log.read_bytes()
+    default = client_artifact.zstd_wire_fields(raw, client_artifact.DEFAULT_ZSTD_LEVEL)
+    assert default["content_base64"] != client_artifact.zstd_wire_fields(raw, 19)["content_base64"]
+    assert default["content_base64"] != client_artifact.zstd_wire_fields(raw, 1)["content_base64"]
+    adapter, _ = _adapter(tmp_path)
+    entry = adapter._read_artifact_file(varied_log, calc_role="freq", kind="output_log", label="CH4")
+    assert entry["content_base64"] == default["content_base64"]
+
 
 def test_an_inline_file_is_a_zstd_frame_of_the_file(tmp_path, log):
     adapter, _ = _adapter(tmp_path)
@@ -444,13 +533,25 @@ def test_two_builds_of_the_same_log_are_the_same_bundle_and_key(tmp_path, log):
     assert one.payload_path.read_text() == two.payload_path.read_text()
 
 
-def test_the_bundle_key_follows_the_body_as_sent_so_the_encoding_changes_it(tmp_path, log):
+def test_the_bundle_key_is_over_the_raw_file_so_the_encoding_does_not_change_it(tmp_path, log):
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     zstd, _ = _adapter(tmp_path / "a", validate_before_upload=False)
     identity, _ = _adapter(tmp_path / "b", encoding="identity", validate_before_upload=False)
-    assert (_write_and_upload(zstd, _bundle_with_inline_log(zstd, log)).idempotency_key
-            != _write_and_upload(identity, _bundle_with_inline_log(identity, log)).idempotency_key)
+    one = _write_and_upload(zstd, _bundle_with_inline_log(zstd, log))
+    two = _write_and_upload(identity, _bundle_with_inline_log(identity, log))
+    assert one.idempotency_key == two.idempotency_key
+    assert one.payload_path.read_text() != two.payload_path.read_text()  # the bodies differ, the key does not
+
+
+def test_a_changed_file_is_another_bundle_key_in_either_encoding(tmp_path, log):
+    for encoding in ("zstd", "identity"):
+        (tmp_path / encoding).mkdir()
+        adapter, _ = _adapter(tmp_path / encoding, encoding=encoding, validate_before_upload=False)
+        first = _write_and_upload(adapter, _bundle_with_inline_log(adapter, log)).idempotency_key
+        log.write_bytes(log.read_bytes() + b"one more line\n")
+        second = _write_and_upload(adapter, _bundle_with_inline_log(adapter, log)).idempotency_key
+        assert first != second
 
 
 # --- the key of a posted batch ------------------------------------------------------------------------------------

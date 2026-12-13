@@ -74,14 +74,17 @@ Payload changes:
   `sha256` and `bytes` the raw file's (TCKDB stores and serves the raw file, and finds it by the raw digest).
   `tckdb.artifacts.content_encoding` is `zstd` by default; `identity` sends the files as they were. The config key is
   validated when the `tckdb` block is read (any other value raises `ValueError`). `max_size_mb` is the size of the raw
-  file, so a file over it is skipped whatever it compresses to. A bundle with an inline freq log has another payload hash,
-  and so another idempotency key, than the same bundle with the file inline (the key hashes the body as sent, which is what
-  TCKDB hashes too); a re-upload of an earlier run of it is a new deposit. A posted batch's key (`...:artifact-batch`)
-  is over the files' raw digests and sizes, as before, so it does not change with the encoding: the same files rerun
-  under the other encoding (or from a `zstandard` release that makes other bytes) meet the stored key with another body
-  and TCKDB answers 409 `idempotency_conflict`, recorded as the sidecar's `server_error_code` and as
-  `artifact_not_attached`. The payload file in `tckdb_payloads/` holds the frames that were posted, and a retry within a
-  run resends them byte for byte. Details: `docs/contract/ARC_MAPPING.md`, "Artifacts".
+  file, so a file over it is skipped whatever it compresses to. Keys are over the raw content, not the transport form: a
+  bundle's key hashes its payload with every inline file reduced to its kind, name, raw sha256 and raw size, and a posted
+  batch's key (`<namespace>:<project>:<species>:artifact:<calc ref>-<plan digest>:artifact-batch`) is over the same raw
+  facts, so neither depends on the encoding, the level or the `zstandard` release. A rerun that changes only the encoding
+  meets the stored key with another body, and TCKDB answers 409 `idempotency_conflict`, keeps the earlier upload and stores
+  nothing from the rerun; the sidecar records it as the core's `upload_transport_conflict` finding (with
+  `server_error_code`), not as `artifact_not_attached`; to resend, use the earlier `artifacts.content_encoding`. Bundle
+  keys change with this release (a bundle with an inline freq log hashed the file's base64 text before). The payload file
+  in `tckdb_payloads/` holds the frames that were posted, and a retry within a run resends them byte for byte; the batches
+  posted after a bundle are built and compressed again on every run (the frame is the client's own, so the same file
+  gives the same bytes for a given client and `zstandard` build). Details: `docs/contract/ARC_MAPPING.md`, "Artifacts".
 - Calculation logs. The default upload includes them: `artifacts.upload` is true when the `tckdb` block has no
   `artifacts` key and when its `artifacts` block omits `upload`, and only an explicit `upload: false` turns it off. The
   other defaults stay (`kinds: [output_log]`, `max_size_mb: 50`, under TCKDB's 64 MiB per-artifact cap). A record

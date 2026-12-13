@@ -66,6 +66,16 @@ class CoreWarning(CodedEnum):
         "30-day idempotency window and only when the failure was not a refusal (a 409 on an approved calculation "
         "and a 403 are permanent); the finding carries the `calculation_ref`, so the log can be attached by it.",
     )
+    UPLOAD_TRANSPORT_CONFLICT = (
+        "upload_transport_conflict",
+        "TCKDB answered 409 `idempotency_conflict` to a bundle or to a batch of logs: the same content was sent "
+        "earlier under this key in another transport form (another `artifacts.content_encoding`, a frame made at "
+        "another zstd level or by another `zstandard` release). The key is over the files' raw `sha256` and size, "
+        "so it is the same in every form, and TCKDB hashes the request body as sent. TCKDB keeps that earlier "
+        "upload and stores nothing from this request; to resend it, use the earlier `artifacts.content_encoding`. "
+        "The same 409 is also what the second of two attempts of one request gets after a client timeout; the "
+        "data is then stored.",
+    )
     PAYLOAD_FAILED_LOCAL_VALIDATION = (
         "payload_failed_local_validation",
         "A request did not match the tckdb-schemas contract for its route, so it was not posted: the payload "

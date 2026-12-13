@@ -41,7 +41,7 @@ dependencies = [
     "qcelemental==0.51.2",
     # Imported directly, not only through qcelemental.
     "numpy>=1.26",
-    "pydantic>=2.6",
+    "pydantic>=2.7",   # tckdb-schemas 0.208 needs 2.7 (the wire-form dump context of a zstd artifact)
 ]
 
 [project.optional-dependencies]
