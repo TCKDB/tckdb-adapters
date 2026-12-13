@@ -5,9 +5,9 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
-`tckdb-client>=0.264,<0.265` and `tckdb-schemas>=0.207,<0.208` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.207. The 0.207 contract changes nothing the core
+Tracks TCKDB e9ebf7e (tckdb-schemas 0.208.0, tckdb-client 0.265.0). Requires
+`tckdb-client>=0.265,<0.266` and `tckdb-schemas>=0.208,<0.209` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.208. The 0.207 contract changes nothing the core
 sends: a `rights.license` of `CC-BY-4.0` also covers `CC-BY-NC-4.0` (the core passes `config.rights` as stated, with
 no matching of its own); the seven `network_table_*` refusals and the `tabulated` model kind belong to
 `/uploads/networks/pdep`, which the core validates against the shipped schema and builds nothing for; and
@@ -18,8 +18,38 @@ warning `one_electron_hf_ri_approximation`, which the core does not use. The 0.2
 `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record (TCKDB accepts a record without
 either, with the warning `thermo_target_not_stated` or `thermo_enthalpy_reference_not_stated`, and cannot approve
 it until the field is stated) and drops `require_thermo_target`, `W_THERMO_TARGET_REQUIRED` and
-`W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and its upload contract is otherwise unchanged
-(see the ARC adapter's changelog for the rules that moved).
+`W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and the 0.202 to 0.207 contracts change nothing else it sends
+(see the ARC adapter's changelog for the rules that moved). The 0.208 contract (zstd artifacts) is the next paragraph.
+
+Logs travel as zstd frames. TCKDB reads an artifact with `content_encoding: "zstd"` as one complete zstd frame of the
+file in `content_base64`, with the raw file's `sha256` and `bytes` beside it, on every route that takes artifacts
+(`/uploads/computed-species`, `/uploads/computed-reaction`, `/uploads/networks/pdep`, their `/jobs` counterparts and
+`/calculations/{ref}/artifacts`), and stores and serves the raw file. `TCKDBArtifactConfig.content_encoding` is `"zstd"`
+by default and `"identity"` sends the file as it is; any other value raises `ValueError`. Under `zstd` a file read inline
+by `_read_artifact_file` and every file of an artifact request (`_artifact_batch_bodies`) is the client's `zstd_wire_fields`
+at `DEFAULT_ZSTD_LEVEL` (the core compresses nothing itself), and `PreparedArtifactUpload` carries `content_encoding` and
+`zstd_level`. `max_size_mb` and TCKDB's per-artifact and per-request caps are sizes of the raw files. A calculation's
+files are cut into requests as `TCKDBClient.upload_artifacts(batch_by_calculation=True)` cuts them: a request ends when
+the next file would take the frame bytes (decoded, not base64) past `INLINE_TOTAL_BUDGET_BYTES` or the raw bytes past
+`MAX_TOTAL_UPLOAD_BYTES` (200 MiB), and a file sent as it is counts as its size on disk against both. A zstd file is
+compressed once while the plan is cut, and its frame is held only until its request's body is built. The pre-POST check
+of an artifact batch validates a zstd item in the form it is posted in, with the real frame (the published model decodes it
+and compares the raw file with the declared `sha256` and `bytes`), so a file that changed after it was planned is a finding
+before any request and, when the check is off, fails its request before the frame is sent. The contract kit's
+`artifacts_request_bodies` builds the same bodies. The new module `artifact_wire` holds what the three share.
+The refusals TCKDB adds (`artifact_decompression_failed`, `artifact_decompressed_too_large`,
+`artifact_zstd_declaration_missing`) are recorded as the sidecar's `server_error_code` like any other; the core maps
+no server code, so there is nothing to register. TCKDB hashes a request body as sent, so the same idempotency key with a
+body in the other encoding, or a frame made at another level, is 409 `idempotency_conflict`. A bundle's key hashes its
+payload, inline frames included, so it follows the body: the same file compressed by the same `zstandard` release at the
+same level is the same key, and a bundle built as `identity` has another key. The key of the files posted after a bundle
+(`artifact_batch_digest`, and the per-artifact key) is over the raw files' digests and sizes and not over the body, so
+it does not change with the encoding: the same files rerun under the other encoding, or from a `zstandard` release that
+makes other bytes, meet the stored key with another body and TCKDB answers 409, which is recorded as `failed` with
+`server_error_code` `idempotency_conflict` (the first run's files are stored). A retry within one run resends the
+request object it built, byte for byte, and the payload file holds the frames that were posted; a rerun builds and
+compresses again, which gives the same bytes for the same `zstandard` release. The payload hash of a bundle with an
+inline log is that of the frame, so TCKDB records a re-upload of an earlier run of it as a new deposit.
 
 TCKDB's reference-tier wall (a thermo, kinetics, statmech, transport or network solve record that no calculation with
 an output log backs is left out of every default read, counted in `reference_tier.not_shown`, and answers a read by

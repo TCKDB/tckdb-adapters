@@ -54,7 +54,9 @@ class _FailsOnTheNthUpload(StubClient):
 
 def _config(tmp_path, **kw):
     kw.setdefault("preflight", False)
-    kw.setdefault("artifacts", TCKDBArtifactConfig(upload=True, kinds=("output_log", "input")))
+    # These tests pin the request of a file sent as it is; ``test_artifact_zstd_frames.py`` is the same for a frame.
+    kw.setdefault("artifacts", TCKDBArtifactConfig(
+        upload=True, kinds=("output_log", "input"), content_encoding="identity"))
     return TCKDBConfig(
         enabled=True, base_url="https://example.invalid", payload_dir=str(tmp_path / "out"),
         api_key_env="DEMO_TCKDB_KEY", **kw,

@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from tckdb_client.builders import artifact as client_artifact
+
 from tckdb_core.payload_writer import WrittenArtifact
 
 
@@ -108,6 +110,10 @@ class PreparedArtifactUpload:
     bytes: int
     filename: str
     calculation_ref: str | None = None
+    #: How the file is sent: ``identity`` as it is, ``zstd`` as one frame of it at ``zstd_level``. ``sha256`` and
+    #: ``bytes`` are the raw file's either way; the names are the ones of ``PlannedArtifactUpload``.
+    content_encoding: str = "identity"
+    zstd_level: int = client_artifact.DEFAULT_ZSTD_LEVEL
 
     @property
     def handle(self) -> int | str:

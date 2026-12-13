@@ -181,8 +181,10 @@ The artifact route is the exception: the base class already has the whole submit
 uploads one file and `submit_artifact_batch_for_calculation(...)` uploads several, using the
 `calc_` ref that the upload response returned. They apply the config's artifact settings,
 write one sidecar per file and post one request per calculation, cut into several when
-its files total more than the client's 64 MiB inline budget, so a producer does not
-rewrite them. If request k of N fails, the sidecars of the earlier requests stay `uploaded`,
+its files total more than the client's 64 MiB inline budget (frame bytes, for a file sent as a zstd
+frame) or more than the API's 200 MiB of raw files, so a producer does not
+rewrite them. Files go as zstd frames unless the config's `artifacts.content_encoding` says
+`identity` (below, "Artifacts as zstd frames"). If request k of N fails, the sidecars of the earlier requests stay `uploaded`,
 those of request k and of the requests not sent after it are `failed`. Override
 `_project_label_for(output_doc)` if the project label comes from your tool's output when the
 config names none. You may wrap the public methods with a signature
@@ -202,6 +204,33 @@ base class posts each calculation's files to `/calculations/{calculation_ref}/ar
 reports a file that was not attached as the sidecar finding `artifact_not_attached` and in
 `UploadOutcome.artifact_outcomes`. The plan is not part of the payload, so the payload and its key
 do not depend on the files it lists (they depend on what the producer put inline). Nothing is posted for a partial bundle or an offline config.
+
+#### Artifacts as zstd frames
+
+An artifact may travel as one zstd frame of the file (`content_encoding: "zstd"`, `content_base64` the frame, `sha256`
+and `bytes` the raw file's, both required). TCKDB decodes the frame once, while it validates the request, and stores and
+serves the raw file, so nothing a producer reads back changes. The routes are `/uploads/computed-species`,
+`/uploads/computed-reaction`, `/uploads/networks/pdep`, their `/jobs` counterparts and
+`/calculations/{ref}/artifacts`; the other routes take the file as it is. The core sends frames by default
+(`TCKDBArtifactConfig.content_encoding`, `"zstd"`; `"identity"` turns it off), both for the files it posts after a bundle and
+for a file `_read_artifact_file` reads inline. A producer that builds an inline artifact itself uses the client's
+`tckdb_client.builders.artifact.zstd_wire_fields(content, DEFAULT_ZSTD_LEVEL)` (never its own compressor or level) and passes
+`artifacts.content_encoding` through. Rules that follow from it:
+
+- Sizes are of the raw file: `max_size_mb`, TCKDB's 64 MiB per artifact and 200 MiB for the raw files of one request.
+  Only the wire budget (the client's 64 MiB inline budget) is counted in frame bytes.
+- A model validated from a request that holds a frame (`ComputedSpeciesUploadRequest.model_validate(...)`) decodes it,
+  and a plain `model_dump` writes the raw file back as an identity artifact. A producer that sends the dump passes
+  `context={WIRE_FORM_CONTEXT_KEY: True}` (`tckdb_schemas.fragments.artifact`) so it writes the frame again.
+- TCKDB hashes a request body as sent: the same idempotency key with the other encoding, or a frame made at another level,
+  is 409 `idempotency_conflict`. A key built from the payload (the core's bundle key) follows the body, so another encoding
+  is another key. A key that is not over the body (the core's artifact batch key is over the raw files' digests; the QCSchema
+  adapter's keys are over the source document's canonical hash) is the same under both encodings, and a rerun that
+  changes the encoding, or the `zstandard` release behind the frame, meets the stored key with another body: 409.
+- The payload file written before the request is the request. A retry within a run resends the same body byte for byte,
+  and the write precedes the request as always; a rerun builds the payload and compresses again, which gives the same
+  frame for the same `zstandard` release and level.
+- A server that predates the field answers 422 `extra_forbidden` to a frame.
 
 ### 4. The mapping
 
@@ -486,7 +515,8 @@ Other limits of the core that an adapter author should know:
   `bundle_format_version` of 1, and the core writes the string `"0"`. It would also report the
   transition-state and standalone kinds as unknown, since it dispatches on four kinds only.
 - **Artifacts.** Only the `output_log` and `input` kinds are implemented. The size limit is
-  per file. A calculation whose files total more than 64 MiB (the client's inline budget) is sent
+  per file, on the raw file. A calculation whose files total more than 64 MiB (the client's inline budget, in frame
+  bytes) or 200 MiB raw is sent
   as several requests, each stored or refused whole by the server. Only the first request's
   idempotency key carries the digest of the whole plan; a later request is keyed by the kind and
   the sha256 prefix of its first file (`...:artifact-batch-2`, `-3`). So a later run that sends a

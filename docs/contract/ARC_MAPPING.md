@@ -640,8 +640,8 @@ in the bundle (the `freq` calculations', below) and no request is made. How the 
 
 | Mode | Artifacts |
 |---|---|
-| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on the freq logs' bytes and on no other log; the posted logs go under keys built from the calculation ref, the kind and the file's SHA-256. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
-| `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
+| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on the freq logs' frames and on no other log; the posted logs go under keys built from the calculation ref, the kind and the file's SHA-256. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
+| `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
 | `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
 
 An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
@@ -653,6 +653,28 @@ TCKDB's reads and exports leave a reference-tier record out by default (counted 
 apart under `include_reference=true`) and refuse to approve it. The adapter attaches a log by the path ARC
 recorded and the extension TCKDB accepts, whatever the program; a Q-Chem log (banner `Welcome to Q-Chem`) is read
 by TCKDB in full like the others.
+
+Every file travels as one zstd frame (`tckdb.artifacts.content_encoding`, `zstd` by default): the artifact carries
+`content_encoding: "zstd"`, `content_base64` is the frame, and `sha256` and `bytes` are the raw file's. TCKDB decodes
+the frame once, while it validates the request, and from then on handles the raw file, so what it stores, serves and
+searches by (the SHA-256) is the file. `content_encoding: identity` sends the file base64-encoded as it is, with
+`sha256` and `bytes` as before. The frame and its level are the client's (`zstd_wire_fields`, `DEFAULT_ZSTD_LEVEL`); the
+adapter compresses nothing itself. The limits are on raw sizes: `max_size_mb`, TCKDB's 64 MiB per artifact and its
+200 MiB for the raw files of one request. The 64 MiB at which a calculation's files are cut into several requests is
+the client's inline budget and counts the frame bytes, so more of a calculation's files fit one request than the same
+files sent as they are.
+
+TCKDB hashes a request as it is sent. A bundle's idempotency key hashes its payload, so an inline freq log's frame is part
+of it: the same run built again with the same `zstandard` release and level gives the same bytes and the same key, and a
+bundle built as `identity` has another key. The key of a posted batch (`...:artifact-batch`) is over the files' raw
+digests and sizes and does not depend on the body, so the same files rerun under the other encoding, or from a
+`zstandard` release that makes other bytes, meet the stored key with another body: TCKDB answers 409
+`idempotency_conflict`, which the sidecar records (`server_error_code`) with the finding `artifact_not_attached`; the first
+run's files are stored. The payload file in `tckdb_payloads/` is the request body that was posted, frames included, and the
+client's replays within a run carry that same body, byte for byte; a rerun builds the payload and compresses again. A server that predates `content_encoding` answers 422 `extra_forbidden` to a
+frame: set `content_encoding: identity` for it. The refusals TCKDB adds for a frame (`artifact_decompression_failed`,
+`artifact_decompressed_too_large`, `artifact_zstd_declaration_missing`) are recorded as the sidecar's
+`server_error_code` and cannot arise from a frame the client made.
 
 A file larger than `max_size_mb` is skipped in every mode, and so is a file named in the output but missing from disk.
 Each skip is a log warning and, in a bundle, a sidecar finding (`artifact_over_size_cap`, `artifact_file_missing`);

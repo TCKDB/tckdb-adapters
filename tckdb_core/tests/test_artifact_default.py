@@ -153,7 +153,7 @@ def test_the_warnings_argument_is_optional(tmp_path):
 def test_an_input_deck_is_read_inline_with_its_hash(tmp_path):
     deck = tmp_path / "run.in"
     deck.write_bytes(b"input bytes")
-    adapter, _ = _adapter(tmp_path)
+    adapter, _ = _adapter(tmp_path, artifacts=TCKDBArtifactConfig(content_encoding="identity"))
     artifact = adapter._read_artifact_file(deck, calc_role="opt", kind="input", label="CH4")
     assert artifact["kind"] == "input" and artifact["filename"] == "run.in" and artifact["bytes"] == 11
     assert artifact["content_base64"] == "aW5wdXQgYnl0ZXM="

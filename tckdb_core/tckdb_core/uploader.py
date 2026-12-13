@@ -22,9 +22,11 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from tckdb_client import TCKDBClient
+from tckdb_client.builders import artifact as client_artifact
 from tckdb_client.errors import TCKDBError
 from tckdb_client.retry import RetryPolicy
 
+from tckdb_core import artifact_wire
 from tckdb_core._logging import CORE_LOGGER_NAME, get_logger, resolve_log
 from tckdb_core.config import (
     IMPLEMENTED_ARTIFACT_KINDS,
@@ -98,7 +100,12 @@ _coerce_artifact_filename = coerce_artifact_filename  # earlier name
 
 
 def artifact_batch_digest(items: list[PreparedArtifactUpload]) -> str:
-    """Content digest for a calculation-scoped artifact batch idempotency key."""
+    """Content digest for a calculation-scoped artifact batch idempotency key.
+
+    It is over each file's calculation, kind, name, raw sha256 and raw size, and not over the body that is sent,
+    so it does not depend on the encoding, the level or the ``zstandard`` release that made a frame. TCKDB hashes a
+    request as sent: the same key with the same files in the other encoding is 409 ``idempotency_conflict``.
+    """
     h = hashlib.sha256()
     for item in items:
         h.update(str(item.handle).encode("utf-8"))
@@ -164,41 +171,57 @@ class _ArtifactPlanError(Exception):
 
 def _artifact_batch_requests(
     prepared: list[PreparedArtifactUpload],
+    frames: dict[int, dict[str, Any]] | None = None,
 ) -> Iterator[tuple[int | str, list[PreparedArtifactUpload]]]:
     """The artifact requests a plan becomes: one per calculation, more when its files are large.
 
     Items are grouped by calculation (first-seen order) and each group is cut into requests the
     way ``TCKDBClient.upload_artifacts(batch_by_calculation=True)`` cuts it: a request starts
-    again when adding the next file would take the group's running total of file sizes on disk
-    (``stat().st_size``, not the encoded size or the prepared ``bytes``) past the client's inline
-    budget (``tckdb_client.builders.artifact.INLINE_TOTAL_BUDGET_BYTES``, read at call time). A file
-    over the budget on its own is sent alone. Item order is kept.
+    again when adding the next file would take the group's running total past the client's inline
+    budget (``tckdb_client.builders.artifact.INLINE_TOTAL_BUDGET_BYTES``, read at call time) or past
+    the API's cap on the raw files of one request (``MAX_TOTAL_UPLOAD_BYTES``, 200 MiB, also read at call
+    time). A file sent as it is counts as its size on disk (``stat().st_size``, not the encoded size or the
+    prepared ``bytes``) against both. A file sent as a zstd frame counts as the frame's bytes against the
+    wire budget (what the request carries, before base64) and as its size on disk against the API's cap (the
+    server counts raw bytes). A file over a limit on its own is sent alone. Item order is kept.
 
-    Requests are produced one at a time, and a file is sized when its turn comes, so the requests
-    that closed before a file that has gone missing are already out. Such a file raises
+    A zstd file has to be compressed to be counted; its fields are put in ``frames`` (item id to the fields
+    of :func:`tckdb_core.artifact_wire.item_zstd_fields`) for the body to use, so a file is compressed once
+    here. The caller takes an item's entry when it builds that item's body.
+
+    Requests are produced one at a time, and a file is sized (and, as a frame, made) when its turn comes,
+    so the requests that closed before a file that has gone missing are already out. Such a file raises
     :class:`_ArtifactPlanError` carrying the items of the request it would have joined: that
     request's cut is not known without the file's size, and a request sent without it would carry
-    a different set of files under the key the complete plan uses.
+    a different set of files under the key the complete plan uses. So does a zstd file that no longer is
+    the file that was planned (a changed digest or size).
     """
-    from tckdb_client.builders import artifact as client_artifact
-
-    budget = client_artifact.INLINE_TOTAL_BUDGET_BYTES
     groups: dict[int | str, list[PreparedArtifactUpload]] = {}
     for item in prepared:
         groups.setdefault(item.handle, []).append(item)
     for handle, items in groups.items():
         current: list[PreparedArtifactUpload] = []
-        used = 0
+        used_wire = used_raw = 0
         for item in items:
             try:
-                size = item.path.stat().st_size
+                raw = item.path.stat().st_size
+                wire = raw
+                if artifact_wire.is_zstd(item):
+                    fields = artifact_wire.item_zstd_fields(item)
+                    if frames is not None:
+                        frames[id(item)] = fields
+                    wire = artifact_wire.frame_bytes(fields["content_base64"])
             except Exception as exc:
                 raise _ArtifactPlanError([*current, item]) from exc
-            if current and used + size > budget:
+            if current and (
+                used_wire + wire > client_artifact.INLINE_TOTAL_BUDGET_BYTES
+                or used_raw + raw > client_artifact.MAX_TOTAL_UPLOAD_BYTES
+            ):
                 yield handle, current
-                current, used = [], 0
+                current, used_wire, used_raw = [], 0, 0
             current.append(item)
-            used += size
+            used_wire += wire
+            used_raw += raw
         yield handle, current
 
 
@@ -208,22 +231,16 @@ def _artifact_batch_bodies(
     """Each request of a plan with its ``ArtifactsUploadRequest`` body, built one at a time.
 
     Requests are those of :func:`_artifact_batch_requests`; each artifact carries its kind,
-    filename, base64 content and the declared sha256 and byte count. A body is read and encoded
-    only when it is asked for, so one calculation's several requests are not all in memory together.
-    A file that cannot be read raises :class:`_ArtifactPlanError` for its request.
+    filename, content and the declared sha256 and byte count (the content base64 of the file,
+    or, under ``content_encoding: "zstd"``, of one zstd frame of it with the raw file's sha256
+    and byte count). A body is read and encoded only when it is asked for, so one calculation's
+    several requests are not all in memory together. A file that cannot be read raises
+    :class:`_ArtifactPlanError` for its request.
     """
-    for handle, group in _artifact_batch_requests(prepared):
+    frames: dict[int, dict[str, Any]] = {}
+    for handle, group in _artifact_batch_requests(prepared, frames):
         try:
-            artifacts = [
-                {
-                    "kind": item.kind,
-                    "filename": item.filename,
-                    "content_base64": base64.b64encode(item.path.read_bytes()).decode("ascii"),
-                    "sha256": item.sha256,
-                    "bytes": item.bytes,
-                }
-                for item in group
-            ]
+            artifacts = [artifact_wire.artifact_body(item, frames.pop(id(item), None)) for item in group]
         except Exception as exc:
             raise _ArtifactPlanError(group) from exc
         yield handle, group, {"artifacts": artifacts}
@@ -822,7 +839,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         label: Any,
         warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
-        """Resolve, read, hash and base64-encode one file for a bundle's inline ``artifacts``.
+        """Resolve, read and encode one file for a bundle's inline ``artifacts``.
+
+        The file is base64-encoded as it is, or, when ``artifacts.content_encoding`` is ``zstd`` (the
+        default), as one zstd frame of it; ``sha256`` and ``bytes`` are the raw file's either way, and
+        ``artifacts.max_size_mb`` is a limit on the raw file.
 
         For a file that travels inside the bundle (an input deck: small, and the published request
         model reads it to check the recorded Hessian method). A calculation's log never does: it is
@@ -834,13 +855,17 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         if resolved is None:
             return None
         content = resolved.read_bytes()
-        return {
-            "kind": kind,
-            "filename": coerce_artifact_filename(resolved.name, kind),
+        entry = {"kind": kind, "filename": coerce_artifact_filename(resolved.name, kind)}
+        if self._config.artifacts.content_encoding == artifact_wire.ZSTD:
+            # One frame of the file, with the raw file's digest and size beside it.
+            entry.update(client_artifact.zstd_wire_fields(content, client_artifact.DEFAULT_ZSTD_LEVEL))
+            return entry
+        entry.update({
             "content_base64": base64.b64encode(content).decode("ascii"),
             "sha256": hashlib.sha256(content).hexdigest(),
             "bytes": len(content),
-        }
+        })
+        return entry
 
     # ------------------------------------------------------------------
     # Upload + sidecar finalization
@@ -1280,6 +1305,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             bytes=size_bytes,
             filename=resolved.name,
             calculation_ref=calculation_ref,
+            content_encoding=artifact_cfg.content_encoding,
+            zstd_level=client_artifact.DEFAULT_ZSTD_LEVEL,
         )
 
     def submit_artifacts_for_calculation(

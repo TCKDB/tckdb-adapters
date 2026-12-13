@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 43d582f (schemas 0.207.12, client 0.264.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB e9ebf7e (schemas 0.208.0, client 0.265.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -69,6 +69,19 @@ unchanged, and so is a computed-species payload with neither a thermo block nor 
 
 Payload changes:
 
+- Logs travel as zstd frames (TCKDB 0.208). Each log sent, inline in a bundle (a `freq` calculation's) or posted to its
+  calculation afterwards, is one zstd frame of the file: `content_encoding: "zstd"`, `content_base64` the frame, and
+  `sha256` and `bytes` the raw file's (TCKDB stores and serves the raw file, and finds it by the raw digest).
+  `tckdb.artifacts.content_encoding` is `zstd` by default; `identity` sends the files as they were. The config key is
+  validated when the `tckdb` block is read (any other value raises `ValueError`). `max_size_mb` is the size of the raw
+  file, so a file over it is skipped whatever it compresses to. A bundle with an inline freq log has another payload hash,
+  and so another idempotency key, than the same bundle with the file inline (the key hashes the body as sent, which is what
+  TCKDB hashes too); a re-upload of an earlier run of it is a new deposit. A posted batch's key (`...:artifact-batch`)
+  is over the files' raw digests and sizes, as before, so it does not change with the encoding: the same files rerun
+  under the other encoding (or from a `zstandard` release that makes other bytes) meet the stored key with another body
+  and TCKDB answers 409 `idempotency_conflict`, recorded as the sidecar's `server_error_code` and as
+  `artifact_not_attached`. The payload file in `tckdb_payloads/` holds the frames that were posted, and a retry within a
+  run resends them byte for byte. Details: `docs/contract/ARC_MAPPING.md`, "Artifacts".
 - Calculation logs. The default upload includes them: `artifacts.upload` is true when the `tckdb` block has no
   `artifacts` key and when its `artifacts` block omits `upload`, and only an explicit `upload: false` turns it off. The
   other defaults stay (`kinds: [output_log]`, `max_size_mb: 50`, under TCKDB's 64 MiB per-artifact cap). A record

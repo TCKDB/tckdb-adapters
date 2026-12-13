@@ -19,6 +19,7 @@ from unittest import mock
 import httpx
 import pytest
 from tckdb_client import TCKDBClient
+from tckdb_schemas.fragments.artifact import decode_zstd_frame
 
 from _contract import artifacts_request_bodies
 from tckdb_arc.adapter import (
@@ -72,11 +73,11 @@ def project(tmp_path):
     return tmp_path / "project", log, deck
 
 
-def _adapter(project_dir, transport):
+def _adapter(project_dir, transport, *, encoding="zstd"):
     cfg = TCKDBConfig(
         enabled=True, base_url="http://tckdb.test/api/v1", payload_dir="payloads",
         api_key_env="X_TCKDB_API_KEY", project_label="proj-A",
-        artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log", "input")))
+        artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log", "input"), content_encoding=encoding))
     return TCKDBAdapter(
         cfg, project_directory=project_dir,
         client_factory=lambda c, key: TCKDBClient(
@@ -142,14 +143,15 @@ def test_each_item_takes_the_response_to_its_own_calculation(project):
     assert ids == ["req-1", "req-2"]
 
 
-def test_requests_match_what_the_client_itself_would_send(project):
+@pytest.mark.parametrize("encoding", ["identity", "zstd"])
+def test_requests_match_what_the_client_itself_would_send(project, encoding):
     """Same bodies and idempotency keys as ``TCKDBClient.upload_artifacts``.
 
     That equality is what lets a replay of a batch stored by an earlier adapter
     (which used ``upload_artifacts``) still hit the same idempotency key.
     """
     project_dir, log, deck = project
-    adapter = _adapter(project_dir, httpx.MockTransport(_handler([], warnings={})))
+    adapter = _adapter(project_dir, httpx.MockTransport(_handler([], warnings={})), encoding=encoding)
     prepared = [
         adapter._prepare_artifact_upload(
             output_doc=_fake_output_doc(), species_label="ethanol",
@@ -175,7 +177,14 @@ def test_requests_match_what_the_client_itself_would_send(project):
 
     assert adapter_seen == client_seen
     assert [b for _, _, b in _artifact_batch_bodies(prepared)] == artifacts_request_bodies(prepared)
-    assert base64.b64decode(adapter_seen[0]["body"]["artifacts"][0]["content_base64"]) == log.read_bytes()
+    first = adapter_seen[0]["body"]["artifacts"][0]
+    sent = base64.b64decode(first["content_base64"])
+    if encoding == "zstd":
+        assert first["content_encoding"] == "zstd" and first["bytes"] == len(log.read_bytes())
+        sent = decode_zstd_frame(sent, first["bytes"])
+    else:
+        assert "content_encoding" not in first
+    assert sent == log.read_bytes()
 
 
 def test_a_refused_batch_is_recorded_failed_with_the_server_status(project):

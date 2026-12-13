@@ -5,10 +5,23 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
-`tckdb-client>=0.264,<0.265` and `tckdb-schemas>=0.207,<0.208` (were `>=0.211,<0.212` and
+Tracks TCKDB e9ebf7e (tckdb-schemas 0.208.0, tckdb-client 0.265.0). Requires
+`tckdb-client>=0.265,<0.266` and `tckdb-schemas>=0.208,<0.209` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). It sends no thermo record, so the optional
 `thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here.
+
+The raw document travels as a zstd frame. TCKDB 0.208 reads an artifact with `content_encoding: "zstd"` as one complete
+zstd frame of the file in `content_base64`, with the raw file's `sha256` and `bytes` beside it, and stores and serves the
+raw file. Both places the adapter attaches the raw QCSchema document send it so (`mapping.raw_document_artifact`, the
+client's `zstd_wire_fields` at `DEFAULT_ZSTD_LEVEL`): the `ancillary` artifact posted to
+`/calculations/{ref}/artifacts` after a conformer upload, and the drive's and its parent optimization's artifacts inline
+in a scan bundle (`/uploads/computed-species`). There is no switch; the conformer request itself carries no artifact. The
+duplicate pre-check searches by the raw file's digest, which is what TCKDB still stores, so it is unchanged, and the
+`--allow-duplicate` keys are unchanged. A scan bundle is validated by the published model, which decodes a frame, and is
+then dumped with the model's wire-form context so the request carries the frame, not the file. The idempotency keys derive from the
+document's canonical digest and not from the body, so, as for every release (the payload records the adapter version),
+a re-upload of the same document from another release meets the same key with another body (409 `idempotency_conflict`;
+`--allow-duplicate` mints fresh keys).
 
 Reads. An export reads a calculation, its geometries, its Hessian and a same-level single point, none of which is a
 product record, so TCKDB's reference-tier wall does not apply and no request carries `include_reference`
