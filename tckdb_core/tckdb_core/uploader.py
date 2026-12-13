@@ -560,6 +560,38 @@ _W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
 _W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 _W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
 
+#: Skip reasons that start with this name a file (missing, or over the cap): a planned file that is no longer
+#: postable is not attached. The other skip reasons are the configuration's or a pre-0.10 run's.
+_FILE_SKIP = "file "
+
+
+def _pair_artifact_results(
+    items: list[ArtifactPlanItem],
+    batch: list[ArtifactUploadOutcome],
+    calculation_ref: str,
+) -> list[tuple[ArtifactPlanItem, ArtifactUploadOutcome]]:
+    """Give each planned file the outcome made for it; a file with none gets a failed outcome.
+
+    A batch answers in the order of the files it was given, but a position is not an identity: an override,
+    a batch that is shorter than its plan (``None`` when the configuration is disabled) or one that returns
+    skipped files first would pair a result with another file. Each item takes the first unclaimed outcome of
+    its own kind, in order, so the pairing is by what the file is, and no item is dropped.
+    """
+    claimed = [False] * len(batch)
+    pairs: list[tuple[ArtifactPlanItem, ArtifactUploadOutcome]] = []
+    for item in items:
+        match = next((i for i, outcome in enumerate(batch) if not claimed[i] and outcome.kind == item.kind), None)
+        if match is None:
+            pairs.append((item, ArtifactUploadOutcome(
+                status="failed", sidecar_path=None, idempotency_key=None, calculation_id=None,
+                kind=item.kind, calculation_ref=calculation_ref,
+                error=f"no result was returned for {item.path.name}; it was not posted")))
+        else:
+            claimed[match] = True
+            pairs.append((item, batch[match]))
+    return pairs
+
+
 #: What a re-run does about a log that was not attached (ASCII: it reaches sidecars, logs and the sweep summary).
 RERUN_NOTE = (
     "Re-running the upload retries it only within TCKDB's 30-day idempotency window and only when the failure "
@@ -1321,11 +1353,15 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         calculation_ref: str | None = None,
         artifacts: list[tuple[str, str | Path]],
         output_doc: Mapping[str, Any] | None = None,
+        in_input_order: bool = False,
     ) -> list[ArtifactUploadOutcome] | None:
         """The artifact batch logic; both public submit methods call it.
 
         A producer may override the public methods with its own signatures, so
-        the base's single-file method does not go through them.
+        the base's single-file method does not go through them. The outcomes list the files skipped in
+        preparation first and then the ones posted (the public batch method's documented order);
+        ``in_input_order`` returns one outcome per entry of ``artifacts``, in that order, which is what
+        :meth:`_post_planned_artifacts` pairs with its plan.
         """
         if not self._config.enabled:
             return None
@@ -1353,10 +1389,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         handle = calculation_ref
 
         artifact_cfg = self._config.artifacts
-        outcomes: list[ArtifactUploadOutcome] = []
+        slots: list[ArtifactUploadOutcome | None] = [None] * len(artifacts)
         prepared: list[PreparedArtifactUpload] = []
+        prepared_slots: list[int] = []
 
-        for kind, file_path in artifacts:
+        for slot, (kind, file_path) in enumerate(artifacts):
             prepared_item = self._prepare_artifact_upload(
                 output_doc=output_doc,
                 species_label=species_label,
@@ -1367,12 +1404,13 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 artifact_cfg=artifact_cfg,
             )
             if isinstance(prepared_item, ArtifactUploadOutcome):
-                outcomes.append(prepared_item)
+                slots[slot] = prepared_item
             else:
                 prepared.append(prepared_item)
+                prepared_slots.append(slot)
 
         if not prepared:
-            return outcomes
+            return [outcome for outcome in slots if outcome is not None]  # all skipped: no order to choose
 
         batch_digest = artifact_batch_digest(prepared)
         prepared[0] = dataclasses.replace(
@@ -1386,7 +1424,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 namespace=self.IDEMPOTENCY_NAMESPACE,
             ),
         )
-        return outcomes + batch_outcomes
+        if not in_input_order:
+            return [outcome for outcome in slots if outcome is not None] + batch_outcomes
+        for slot, outcome in zip(prepared_slots, batch_outcomes):
+            slots[slot] = outcome
+        return [outcome for outcome in slots if outcome is not None]
 
     # ------------------------------------------------------------------
     # The submit sequence every route shares
@@ -1551,6 +1593,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                     calculation_ref=ref,
                     artifacts=[(item.kind, item.path) for item in items],
                     output_doc=output_doc,
+                    in_input_order=True,
                 ) or []
             except Exception as exc:
                 # The bundle is deposited whatever happens here: an error of this calculation's request
@@ -1567,12 +1610,15 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                         server_error_code=getattr(exc, "code", None))
                     for item in items
                 ]
-            for item, result in zip(items, batch):
+            for item, result in _pair_artifact_results(items, batch, ref):
                 results.append(result)
-                if result.status != "failed":
-                    # Uploaded, or skipped for a stated reason that has its own finding (a file that is
-                    # missing or over the cap) or is the configuration's own (``artifacts.upload`` false).
+                if result.status == "uploaded" or (
+                        result.status == "skipped" and not (result.skip_reason or "").startswith(_FILE_SKIP)):
+                    # Uploaded, or skipped for the configuration's own reason (``artifacts.upload`` or
+                    # ``config.upload`` false) or because a pre-0.10 run stored it: nothing failed.
                     continue
+                # Failed, or skipped at post time (a file that vanished or grew past the cap since it was
+                # planned; the plan holds only files that passed both checks), or given no result at all.
                 self._report_artifact_not_attached(
                     written, key, ref, item, status=result.status,
                     reason=result.error or result.skip_reason or "no reason recorded",

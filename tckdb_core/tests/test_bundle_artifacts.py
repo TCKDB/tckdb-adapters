@@ -302,3 +302,84 @@ def test_the_not_attached_finding_says_what_a_rerun_does_and_names_the_ref(tmp_p
     message = finding["message"]
     assert "30-day idempotency window" in message and "a 409 on an approved calculation and a 403 are permanent" in message
     assert "calc_freq" in message and "re-running the upload replays the bundle" not in message
+
+
+# --- a result belongs to the file it was made for, whatever order the batch returns them in ---------------
+
+def _two_files_of_one_calculation(tmp_path, *, second_bytes=2 * 1024 * 1024):
+    first = tmp_path / "opt.log"
+    first.write_bytes(b"opt output")
+    second = tmp_path / "opt.inp"
+    second.write_bytes(b"x" * second_bytes)
+    return [ArtifactPlanItem("opt", "CH4", "output_log", first), ArtifactPlanItem("opt", "CH4", "input", second)]
+
+
+def _payload_with_opt():
+    return {"calculations": [{"key": "opt"}]}
+
+
+def test_a_failed_file_is_reported_under_its_own_kind_and_name_when_a_later_file_is_skipped(tmp_path):
+    """One calculation, two planned files: the first is refused by the server, the second is over the cap.
+
+    ``_submit_artifact_batch`` returns the files skipped in preparation before the ones it posted, so a
+    result paired with a plan item by position named the wrong file in the finding.
+    """
+    server = Server(refuse={"calc_opt": refusal()})
+    adapter = _adapter(tmp_path, server, artifacts=TCKDBArtifactConfig(kinds=("output_log", "input"), max_size_mb=1))
+    outcome = adapter._write_and_upload(
+        payload=_payload_with_opt(), kind="demo_bundle", endpoint=ENDPOINT, label="a.b", project_label="proj",
+        species_label="a", conformer_label="b", artifacts=_two_files_of_one_calculation(tmp_path),
+        output_doc={"project": "proj"})
+    assert outcome.status == "uploaded"
+    # the outcomes are in plan order and each is the answer for its own file
+    assert [(o.kind, o.status) for o in outcome.artifact_outcomes] == [("output_log", "failed"), ("input", "skipped")]
+    by_kind = {w["context"]["kind"]: w for w in _findings(outcome)}
+    assert set(by_kind) == {"output_log", "input"}
+    failed = by_kind["output_log"]["context"]
+    assert failed["filename"] == "opt.log" and failed["status"] == "failed"
+    assert failed["server_error_code"] == "calculation_already_approved"
+    skipped = by_kind["input"]["context"]
+    assert skipped["filename"] == "opt.inp" and skipped["status"] == "skipped" and "cap" in skipped["error"]
+    assert "server_error_code" not in skipped
+
+
+def test_a_plan_item_with_no_result_is_reported_not_dropped(tmp_path, logs):
+    adapter = _adapter(tmp_path, Server())
+    adapter._submit_artifact_batch = lambda **kwargs: []  # a batch that answers for none of its files
+    outcome = _submit(adapter, logs)
+    assert outcome.status == "uploaded"
+    assert sorted(w["context"]["calculation_key"] for w in _findings(outcome)) == ["freq", "opt", "sp"]
+    assert [o.status for o in outcome.artifact_outcomes] == ["failed"] * 3
+
+
+def test_a_batch_answering_for_some_files_leaves_the_others_reported(tmp_path):
+    adapter = _adapter(tmp_path, Server(), artifacts=TCKDBArtifactConfig(kinds=("output_log", "input")))
+    real = adapter._submit_artifact_batch
+
+    def only_the_first(**kwargs):
+        return real(**{**kwargs, "artifacts": kwargs["artifacts"][:1]})
+
+    adapter._submit_artifact_batch = only_the_first
+    outcome = adapter._write_and_upload(
+        payload=_payload_with_opt(), kind="demo_bundle", endpoint=ENDPOINT, label="a.b", project_label="proj",
+        species_label="a", conformer_label="b", artifacts=_two_files_of_one_calculation(tmp_path, second_bytes=10),
+        output_doc={"project": "proj"})
+    assert [(o.kind, o.status) for o in outcome.artifact_outcomes] == [("output_log", "uploaded"), ("input", "failed")]
+    (finding,) = _findings(outcome)
+    assert finding["context"]["kind"] == "input" and finding["context"]["filename"] == "opt.inp"
+
+
+def test_two_files_of_one_kind_keep_their_own_results_when_the_second_is_skipped(tmp_path):
+    """An IRC calculation has one log per direction: same calculation, same kind, told apart by their place."""
+    first = tmp_path / "irc_forward.log"
+    first.write_bytes(b"forward")
+    second = tmp_path / "irc_reverse.log"
+    second.write_bytes(b"x" * (2 * 1024 * 1024))
+    plan = [ArtifactPlanItem("opt", "CH4", "output_log", first), ArtifactPlanItem("opt", "CH4", "output_log", second)]
+    adapter = _adapter(tmp_path, Server(refuse={"calc_opt": refusal()}), artifacts=TCKDBArtifactConfig(max_size_mb=1))
+    outcome = adapter._write_and_upload(
+        payload=_payload_with_opt(), kind="demo_bundle", endpoint=ENDPOINT, label="a.b", project_label="proj",
+        species_label="a", conformer_label="b", artifacts=plan, output_doc={"project": "proj"})
+    assert [o.status for o in outcome.artifact_outcomes] == ["failed", "skipped"]
+    by_name = {w["context"]["filename"]: w["context"]["status"] for w in _findings(outcome)}
+    assert by_name == {"irc_forward.log": "failed", "irc_reverse.log": "skipped"}

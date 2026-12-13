@@ -57,7 +57,10 @@ after a bundle go under keys built from the calculation ref, the kind and the fi
 the bundle do not depend on them. An unexpected error while posting one calculation's files (an unreadable file, a
 sidecar that cannot be written) is handled the same way in both modes: that calculation's files are recorded as
 `failed` with `artifact_not_attached`, the other calculations are still posted and the bundle stays `uploaded`; only
-strict mode raises, after every calculation is recorded (non-strict mode used to raise it and lose the outcome). Nothing is posted for a partial bundle, a bundle that did not upload, or an offline
+strict mode raises, after every calculation is recorded (non-strict mode used to raise it and lose the outcome). Each planned file is paired with the outcome made for it, not with the outcome at the same position
+(the batch method lists the files it skipped in preparation before the ones it posted): a file with no outcome is
+reported as not attached, never dropped, and a planned file that went missing or grew past the cap before the post
+is a finding too. Nothing is posted for a partial bundle, a bundle that did not upload, or an offline
 config. The top-level `TCKDBConfig.upload=False` still sends nothing and now also stops an artifact request itself:
 `_prepare_artifact_upload` skips with `config.upload is False` (it checked only the artifact switch before, so a caller
 that passed a calculation ref to an offline config would have posted). The suppression of the standalone artifact
