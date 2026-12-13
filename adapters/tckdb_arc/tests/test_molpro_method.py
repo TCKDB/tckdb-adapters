@@ -19,7 +19,7 @@ from _contract import contract_validate
 from _backend_level_rules import calculations_by_key, energy_level_verdict
 from _input_options import GAUSSIAN_FREQ, GAUSSIAN_OPT, overlay_decks
 from test_arc_schema_1_3_levels import LVL, _adapter, _calcs, _codes, _doc13, _species_payload
-from tckdb_arc.molpro_method import ENERGY_TOLERANCE_HARTREE, molpro_method_taken
+from tckdb_arc.molpro_method import ENERGY_TOLERANCE_HARTREE, STATED_ABSENT, molpro_method_taken
 from tckdb_core.level_rules import levels_agree
 
 MRCI_DECK = """***,X
@@ -714,23 +714,45 @@ def test_a_stated_method_equal_to_the_recorded_one_changes_nothing(recorded, sta
     assert _taken_stated(recorded, stated) is None
 
 
-@pytest.mark.parametrize("stated", [None])
 @pytest.mark.parametrize("recorded,energy,log,expected", [
     ("ccsd(t)-f12", None, None, ("ccsd(t)-f12b", "f12b_energy_taken_by_the_parser")),
     ("mrci", NH2_DAVIDSON, _log(NH2_MRCI_LOG), ("mrci+q", "davidson_energy_found_in_the_log")),
 ])
-def test_without_a_stated_method_the_inference_is_unchanged(recorded, energy, log, expected, stated):
-    reading = _taken_stated(recorded, stated, energy=energy, log=log)
+def test_with_no_key_the_inference_applies(recorded, energy, log, expected):
+    reading = _taken_stated(recorded, STATED_ABSENT, energy=energy, log=log)
     assert (reading.declared, reading.reason) == expected
-    absent = molpro_method_taken(
+    default = molpro_method_taken(
         method=recorded, program="molpro", calc_type="sp", energy_hartree=energy, read_log=log)
-    assert absent == reading
+    assert default == reading
+
+
+def test_a_null_key_keeps_a_recorded_f12_method_and_says_why():
+    """A key that is present and null states no method; the F12b inference rests on the key being absent."""
+    reading = _taken_stated("ccsd(t)-f12", None, log=explode)
+    assert reading.declared is None
+    assert reading.unconfirmed == (
+        "output.yml states no method for the single-point energy (sp_energy_method_taken is null)")
+    assert reading.unconfirmed.isascii()
+
+
+@pytest.mark.parametrize("recorded,energy,log,expected", [
+    ("mrci", NH2_DAVIDSON, _log(NH2_MRCI_LOG), ("mrci+q", "davidson_energy_found_in_the_log")),
+    ("mrci-f12", NH2_F12_DAVIDSON, _log(NH2_MRCI_F12_LOG), ("mrci-f12+q", "davidson_energy_found_in_the_log")),
+])
+def test_a_null_key_leaves_a_recorded_mrci_method_to_the_log(recorded, energy, log, expected):
+    reading = _taken_stated(recorded, None, energy=energy, log=log)
+    assert (reading.declared, reading.reason) == expected
+
+
+def test_a_null_key_leaves_any_other_method_as_recorded():
+    for recorded in ("ccsd(t)", "uccsd(t)-f12", "casscf_mrci", "ccsd(t)-f12a"):
+        assert _taken_stated(recorded, None, log=explode) is None
 
 
 @pytest.mark.parametrize("recorded,stated", [
     ("ccsd(t)-f12", "mrci+q"), ("ccsd(t)-f12", "mrci"), ("mrci", "ccsd(t)-f12a"), ("mrci", "ccsd(t)-f12b"),
     ("ccsd(t)-f12a", "ccsd(t)-f12b"), ("ccsd(t)-f12b", "ccsd(t)-f12a"), ("mrci+q", "mrci"),
-    ("mrci-f12", "mrci+q"), ("mrci-f12", "mrci"), ("ccsd(t)", "ccsd(t)-f12a"), ("casscf_mrci", "mrci+q"),
+    ("mrci-f12", "mrci+q"), ("mrci-f12", "mrci"), ("mrci-f12+q", "mrci+q"),
 ])
 def test_a_stated_method_that_contradicts_the_recorded_one_is_not_sent_and_says_so(recorded, stated):
     reading = _taken_stated(recorded, stated, log=explode)
@@ -738,6 +760,20 @@ def test_a_stated_method_that_contradicts_the_recorded_one_is_not_sent_and_says_
     assert reading.unconfirmed == (
         f"output.yml states the single-point method '{stated}', which does not fit the recorded method "
         f"'{recorded}'")
+
+
+@pytest.mark.parametrize("recorded,stated", [
+    ("ccsd(t)", "ccsd(t)-f12a"), ("casscf_mrci", "mrci+q"), ("uccsd(t)-f12", "ccsd(t)-f12a"),
+    ("rccsd(t)-f12", "ccsd(t)-f12b"),
+])
+def test_a_recorded_method_with_no_refinement_is_kept_and_the_message_does_not_say_the_value_does_not_fit(
+        recorded, stated):
+    reading = _taken_stated(recorded, stated, log=explode)
+    assert reading.declared is None
+    assert reading.unconfirmed == (
+        f"output.yml states the single-point method '{stated}'; the adapter declares no refinement of "
+        f"'{recorded}' and keeps it as recorded")
+    assert "does not fit" not in reading.unconfirmed
 
 
 @pytest.mark.parametrize("stated", ["ccsd(t)-f12c", "mrci-f12+q", "", "  ", 3, True, ["mrci"], "méthode"])
@@ -787,23 +823,46 @@ def test_a_stated_f12b_is_declared_f12b_whatever_the_basis(tmp_path):
     assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; stated_by_output_yml"
 
 
-@pytest.mark.parametrize("stated", [None, "absent"])
-def test_a_null_or_absent_key_keeps_the_f12b_inference(tmp_path, stated):
-    doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, stated, CH3_F12A_ENERGY)
-    if stated == "absent":
-        for record in doc["species"]:
-            del record["sp_energy_method_taken"]
+def test_an_absent_key_keeps_the_f12b_inference(tmp_path):
+    doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, None, CH3_F12A_ENERGY)
+    for record in doc["species"]:
+        del record["sp_energy_method_taken"]
     payload, warnings = _build(tmp_path, doc)
     assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "ccsd(t)-f12b"
     (note,) = _notes(warnings, "molpro_method_declared_as_taken")
     assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; f12b_energy_taken_by_the_parser"
 
 
+def test_a_null_key_keeps_the_recorded_f12_method_and_reports_it(tmp_path):
+    """No F12b is declared beside an energy ARC says it cannot name: TCKDB takes the convention from the basis."""
+    doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, None, CH3_F12A_ENERGY)
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert not _notes(warnings, "molpro_method_declared_as_taken")
+    (note,) = _notes(warnings, "molpro_method_not_confirmed")
+    assert note["field"] == "sp.level_of_theory"
+    assert note["context"]["detail"] == (
+        "ccsd(t)-f12; output.yml states no method for the single-point energy "
+        "(sp_energy_method_taken is null)")
+    assert note["message"].isascii()
+
+
 def test_a_null_key_keeps_the_mrci_log_inference(tmp_path):
     doc = _stated_doc("mrci", "cc-pvtz", MRCI_WITHOUT_REQUEST, None, NH2_DAVIDSON)
     _attach(tmp_path, doc, NH2_MRCI_LOG, NH2_DAVIDSON)
-    payload, _ = _build(tmp_path, doc)
+    payload, warnings = _build(tmp_path, doc)
     assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "mrci+q"
+    assert not _notes(warnings, "molpro_method_not_confirmed")
+
+
+def test_a_recorded_method_with_no_refinement_is_kept_through_the_route(tmp_path):
+    doc = _stated_doc("uccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12a", CH3_F12A_ENERGY)
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "uccsd(t)-f12"
+    (note,) = _notes(warnings, "molpro_method_not_confirmed")
+    assert note["context"]["detail"] == (
+        "uccsd(t)-f12; output.yml states the single-point method 'ccsd(t)-f12a'; the adapter declares no "
+        "refinement of 'uccsd(t)-f12' and keeps it as recorded")
 
 
 def test_a_stated_plain_mrci_stays_mrci_although_the_log_shows_the_davidson_energy(tmp_path):
@@ -855,12 +914,31 @@ def test_a_stated_method_of_another_energy_than_the_sent_one_is_not_used(tmp_pat
     from tckdb_arc.molpro_method import _stated_sp_energy_method
 
     record = doc["species"][0]
-    assert _stated_sp_energy_method(doc, record, "sp", CH3_F12A_ENERGY) is None
+    assert _stated_sp_energy_method(doc, record, "sp", CH3_F12A_ENERGY) is STATED_ABSENT
     record["sp_energy_hartree"] = CH3_F12A_ENERGY
     assert _stated_sp_energy_method(doc, record, "sp", CH3_F12A_ENERGY) == "ccsd(t)-f12a"
-    assert _stated_sp_energy_method(doc, record, "sp", CH3_F12B_ENERGY) is None
-    assert _stated_sp_energy_method(doc, record, "conf_sp", CH3_F12A_ENERGY) is None
-    assert _stated_sp_energy_method({**doc, "schema_version": "1.2"}, record, "sp", CH3_F12A_ENERGY) is None
+    assert _stated_sp_energy_method(doc, record, "sp", CH3_F12B_ENERGY) is STATED_ABSENT
+    assert _stated_sp_energy_method(doc, record, "conf_sp", CH3_F12A_ENERGY) is STATED_ABSENT
+    for version in ("1.2", "1.3"):
+        assert _stated_sp_energy_method(
+            {**doc, "schema_version": version}, record, "sp", CH3_F12A_ENERGY) is STATED_ABSENT
+
+
+def test_the_helper_tells_a_present_null_from_an_absent_key():
+    from tckdb_arc.molpro_method import _stated_sp_energy_method
+
+    doc = {"schema_version": "1.4"}
+    assert _stated_sp_energy_method(doc, {"sp_energy_hartree": -1.0, "sp_energy_method_taken": None}, "sp", -1.0) is None
+    assert _stated_sp_energy_method(doc, {"sp_energy_hartree": -1.0}, "sp", -1.0) is STATED_ABSENT
+
+
+def test_a_1_3_document_carrying_the_key_is_not_read(tmp_path):
+    """The key is ARC output 1.4's; a 1.3 document is read as one with no key, whatever it holds."""
+    doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12a", CH3_F12A_ENERGY, version="1.3")
+    payload, warnings = _build(tmp_path, doc)
+    assert _calcs(payload)["sp"]["level_of_theory"]["method"] == "ccsd(t)-f12b"
+    (note,) = _notes(warnings, "molpro_method_declared_as_taken")
+    assert note["context"]["detail"].endswith("f12b_energy_taken_by_the_parser")
 
 
 def test_a_screened_conformer_single_point_never_uses_the_stated_method(tmp_path):
@@ -868,7 +946,7 @@ def test_a_screened_conformer_single_point_never_uses_the_stated_method(tmp_path
     from tckdb_arc.molpro_method import _stated_sp_energy_method
 
     doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12a", CH3_F12A_ENERGY)
-    assert _stated_sp_energy_method(doc, doc["species"][0], "conf_sp", CH3_F12A_ENERGY) is None
+    assert _stated_sp_energy_method(doc, doc["species"][0], "conf_sp", CH3_F12A_ENERGY) is STATED_ABSENT
 
 
 def test_the_kinetics_energy_level_follows_the_stated_f12a_method(tmp_path):
@@ -912,3 +990,33 @@ def test_a_standalone_transition_state_declares_its_stated_method(tmp_path):
     assert _sp_methods(payload) == {"ccsd(t)-f12a"}
     details = {w["context"]["detail"] for w in outcome.warnings if w["code"] == "molpro_method_declared_as_taken"}
     assert details == {"ccsd(t)-f12 -> ccsd(t)-f12a; stated_by_output_yml"}
+
+
+def test_a_transition_state_with_a_null_key_beside_species_that_state_f12a(tmp_path):
+    """The species sp links are F12a, the TS one keeps the recorded method: the kinetics block names no level."""
+    import test_level_attribution as attribution
+    from test_adapter import _reaction_output_doc
+
+    doc = _reaction_output_doc()
+    doc["schema_version"] = "1.4"
+    labels = [s["label"] for s in doc["species"]]
+    for record in doc["species"]:
+        record["xyz"] = "C 0.0 0.0 0.0\nH 1.0 0.0 0.0"
+        record["sp_energy_method_taken"] = "ccsd(t)-f12a"
+    doc["transition_states"][0]["label"] = "TS0"
+    doc["transition_states"][0]["sp_energy_method_taken"] = None
+    attribution._restart(
+        tmp_path, [((1, 1), {"sp": attribution.SMALL}), ((2, "inf"), {"sp": attribution.LARGE})],
+        species=[*labels, "TS0"])
+    outcome, payload = attribution._reaction_payload(tmp_path, doc)
+    species_sp = {c["level_of_theory"]["method"] for s in payload["species"] for c in s["calculations"]
+                  if c["type"] == "sp"}
+    ts_sp = _sp_methods(payload["transition_state"])
+    assert species_sp == {"ccsd(t)-f12a"} and ts_sp == {"ccsd(t)-f12"}
+    not_confirmed = [w for w in outcome.warnings if w["code"] == "molpro_method_not_confirmed"]
+    assert [w["context"]["detail"] for w in not_confirmed] == [
+        "ccsd(t)-f12; output.yml states no method for the single-point energy (sp_energy_method_taken is null)"]
+    assert [k.get("energy_level_of_theory") for k in payload["kinetics"]] == [None]
+    (finding,) = [w for w in outcome.warnings if w["code"] == "kinetics_energy_level_refinement_differs"]
+    assert finding["context"]["action"] == "energy_level_not_declared"
+    assert finding["message"].isascii()
