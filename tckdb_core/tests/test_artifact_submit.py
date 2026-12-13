@@ -125,15 +125,16 @@ def test_all_skipped_posts_nothing(tmp_path, files, key):
     assert client.calls == []
 
 
-def test_a_bundle_mode_suppresses_the_standalone_upload_of_inline_kinds(tmp_path, files, key):
+def test_a_bundle_mode_posts_a_calculations_files_by_ref(tmp_path, files, key):
+    # A bundle carries no log: its logs are posted through this path, by the refs the bundle response returned.
     adapter, client = _adapter(tmp_path, upload_mode=UPLOAD_MODE_COMPUTED_SPECIES)
     outcomes = adapter.submit_artifact_batch_for_calculation(
         species_label="CH4", calculation_ref="calc_1",
         artifacts=[("output_log", files[0]), ("input", files[1])])
-    assert [o.status for o in outcomes] == ["skipped", "skipped"]
-    assert all("carries kind=" in o.skip_reason and "inline in the bundle" in o.skip_reason
-               for o in outcomes)
-    assert client.calls == []
+    assert [o.status for o in outcomes] == ["uploaded", "uploaded"]
+    (call,) = upload_calls(client)
+    assert call["path"] == "/calculations/calc_1/artifacts"
+    assert [a["kind"] for a in call["json"]["artifacts"]] == ["output_log", "input"]
 
 
 def test_without_a_ref_nothing_is_posted_and_the_skip_is_logged(tmp_path, files, key, caplog):

@@ -633,14 +633,16 @@ Atom maps:
 
 ## Artifacts
 
-With `artifacts.upload` on, a calculation's log (`output_log`) and input deck (`input`)
-are sent. How depends on the upload mode:
+With `artifacts.upload` on, which is the default (no `artifacts` block, or a block that omits `upload`), a
+calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. `artifacts: {upload: false}`
+sends none. The top-level `upload: false` (offline) sends nothing: the offline payload file holds only the logs that travel
+in the bundle (the `freq` calculations', below) and no request is made. How the files go depends on the upload mode:
 
 | Mode | Artifacts |
 |---|---|
-| `computed_species`, `computed_reaction` | Encoded in base64 inside the bundle, under each calculation's `artifacts`. No separate request is made, and the standalone artifact call is suppressed in these modes. |
+| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on the freq logs' bytes and on no other log; the posted logs go under keys built from the calculation ref, the kind and the file's SHA-256. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
-| `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. |
+| `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
 
 An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
 Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one
@@ -652,7 +654,22 @@ apart under `include_reference=true`) and refuse to approve it. The adapter atta
 recorded and the extension TCKDB accepts, whatever the program; a Q-Chem log (banner `Welcome to Q-Chem`) is read
 by TCKDB in full like the others.
 
-A file larger than `max_size_mb` is skipped in every mode. In `conformer` mode a response
+A file larger than `max_size_mb` is skipped in every mode, and so is a file named in the output but missing from disk.
+Each skip is a log warning and, in a bundle, a sidecar finding (`artifact_over_size_cap`, `artifact_file_missing`);
+in `conformer` mode it is an `artifact skipped:` line of the sweep's summary and the artifact's skip reason. Neither
+finding says the record is reference tier: that follows only when the calculation is one the record cites for an energy
+or frequency role. A calculation whose record names no log is left without one; in a bundle the adapter reports it
+(`required_role_log_not_recorded`) only for a calculation that thermo, statmech or kinetics cite for the role `sp`,
+`composite`, `freq`, `ts_energy`, `reactant_energy` or `product_energy` (TCKDB's `calculations_with_outputs`), and attaches
+nothing ARC did not record. In a bundle mode a log that is not attached because its post failed or was refused (409 on
+a calculation already approved, 403 on one the caller does not own) or because the response carried no ref for the
+calculation is the sidecar finding `artifact_not_attached`; the sweep counts it `failed` in its `artifacts:` line, lists
+it on an `artifact not attached:` line and says that the records citing it stay reference tier until the logs are attached
+and what a re-run does (below). The bundle itself stays `uploaded`. A re-run retries a log only within TCKDB's 30-day
+idempotency window and only when the failure was not a refusal; a 409 on an approved calculation and a 403 are permanent.
+The finding carries the `calculation_ref`, so the log can be attached by that ref. A local error while posting one
+calculation's files (an unreadable file, a sidecar that cannot be written) is the same finding for that calculation; the
+other calculations are still posted, and only strict mode raises, after every finding is recorded. In `conformer` mode a response
 that carries no `calculation_ref` leaves that calculation's artifacts unposted
 (`calculation_ref_not_returned`), and each artifact has its own sidecar and an idempotency
 key built from the calculation ref, the kind and the file's SHA-256.

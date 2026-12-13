@@ -156,6 +156,8 @@ PARSER_FILES = (
     "app/services/gaussian_parameter_parser.py",
     # Read as text for the constants of the one-electron Hartree-Fock rule, never imported.
     "app/services/calculation_levels.py",
+    # Read as text for the roles the evidence basis checks for an output log, never imported.
+    "app/services/evidence_basis.py",
     # What the species identity key (app/chemistry/species.py) imports at module level.
     "app/api/__init__.py", "app/api/error_contract.py", "app/api/code_catalogue.py", "app/db/__init__.py",
     "app/db/models/common.py", "app/scientific_checks/__init__.py", "app/schemas/__init__.py",

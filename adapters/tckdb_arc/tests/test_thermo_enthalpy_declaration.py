@@ -21,7 +21,7 @@ import yaml
 
 from tckdb_arc import thermo_payloads
 from tckdb_arc.adapter import TCKDBAdapter, _build_thermo_block
-from tckdb_arc.config import TCKDBConfig
+from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 from tckdb_arc.thermo_target import STRUCTURE_NOTE
 from tckdb_schemas.enthalpy_reference import enthalpy_reference_error
 from tckdb_schemas.workflows.computed_reaction_upload import (
@@ -231,6 +231,9 @@ def _adapter(tmp_path, *, upload=False, client=None, mode="all"):
         enabled=True, base_url="http://localhost:8000/api/v1", payload_dir=str(tmp_path),
         api_key_env="X_TCKDB_API_KEY", project_label="thermo", upload_mode=mode,
         upload=upload, preflight=False,
+        # These tests are about the thermo block's findings; their fixtures record no logs, which the
+        # default (logs on) would add a finding for.
+        artifacts=TCKDBArtifactConfig(upload=False),
     )
     client = client or _StubClient(response=_StubResponse({"id": 1}))
     return TCKDBAdapter(cfg, project_directory=str(tmp_path),

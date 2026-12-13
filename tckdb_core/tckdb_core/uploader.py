@@ -16,7 +16,7 @@ import hashlib
 import os
 import re
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -28,8 +28,6 @@ from tckdb_client.retry import RetryPolicy
 from tckdb_core._logging import CORE_LOGGER_NAME, get_logger, resolve_log
 from tckdb_core.config import (
     IMPLEMENTED_ARTIFACT_KINDS,
-    UPLOAD_MODE_COMPUTED_REACTION,
-    UPLOAD_MODE_COMPUTED_SPECIES,
     TCKDBConfig,
 )
 from tckdb_core.constants import (
@@ -47,6 +45,7 @@ from tckdb_core.idempotency import (
     build_idempotency_key,
 )
 from tckdb_core.outcomes import (
+    ArtifactPlanItem,
     ArtifactUploadOutcome,
     TCKDBReadinessError,
     UploadOutcome,
@@ -61,19 +60,8 @@ from tckdb_core.payload_writer import (
 )
 from tckdb_core.adapter_warnings import AdapterWarning
 from tckdb_core.standalone import StandaloneSubmitMixin
-from tckdb_core.validation import PreUploadValidationMixin
+from tckdb_core.validation import CHECK_SOURCE, PreUploadValidationMixin
 from tckdb_core.warning_codes import CoreWarning
-
-# Upload modes whose bundle payload already carries input/output_log
-# artifacts inline under each calculation. Standalone artifact sidecars
-# in these modes would (a) duplicate uploads and (b) lock in
-# server-assigned calculation IDs that go stale on DB resets — see
-# the producer's ``submit_artifacts_for_calculation`` for the gating logic.
-_BUNDLE_MODES_WITH_INLINE_ARTIFACTS = frozenset({
-    UPLOAD_MODE_COMPUTED_SPECIES,
-    UPLOAD_MODE_COMPUTED_REACTION,
-})
-
 
 # ----------------------------------------------------------------------
 # Helpers
@@ -568,6 +556,46 @@ def _extract_calc_refs(
 
 
 _W_CALCULATION_REF_NOT_RETURNED = CoreWarning.CALCULATION_REF_NOT_RETURNED.value
+_W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
+_W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
+_W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
+
+#: Skip reasons that start with this name a file (missing, or over the cap): a planned file that is no longer
+#: postable is not attached. The other skip reasons are the configuration's or a pre-0.10 run's.
+_FILE_SKIP = "file "
+
+
+def _pair_artifact_results(
+    items: list[ArtifactPlanItem],
+    batch: list[ArtifactUploadOutcome],
+    calculation_ref: str,
+) -> list[tuple[ArtifactPlanItem, ArtifactUploadOutcome]]:
+    """Give each planned file the outcome made for it; a file with none gets a failed outcome.
+
+    A batch answers in the order of the files it was given, but a position is not an identity: an override,
+    a batch that is shorter than its plan (``None`` when the configuration is disabled) or one that returns
+    skipped files first would pair a result with another file. Each item takes the first unclaimed outcome of
+    its own kind, in order, so the pairing is by what the file is, and no item is dropped.
+    """
+    claimed = [False] * len(batch)
+    pairs: list[tuple[ArtifactPlanItem, ArtifactUploadOutcome]] = []
+    for item in items:
+        match = next((i for i, outcome in enumerate(batch) if not claimed[i] and outcome.kind == item.kind), None)
+        if match is None:
+            pairs.append((item, ArtifactUploadOutcome(
+                status="failed", sidecar_path=None, idempotency_key=None, calculation_id=None,
+                kind=item.kind, calculation_ref=calculation_ref,
+                error=f"no result was returned for {item.path.name}; it was not posted")))
+        else:
+            claimed[match] = True
+            pairs.append((item, batch[match]))
+    return pairs
+
+
+#: What a re-run does about a log that was not attached (ASCII: it reaches sidecars, logs and the sweep summary).
+RERUN_NOTE = (
+    "Re-running the upload retries it only within TCKDB's 30-day idempotency window and only when the failure "
+    "was not a refusal; a 409 on an approved calculation and a 403 are permanent.")
 
 
 def _extract_submission_refs(response_data: Any) -> tuple[str | None, dict[str, str]]:
@@ -583,6 +611,33 @@ def _extract_submission_refs(response_data: Any) -> tuple[str | None, dict[str, 
         {str(k): v for k, v in raw.items() if isinstance(v, str)} if isinstance(raw, Mapping) else {}
     )
     return (submission_ref if isinstance(submission_ref, str) else None), key_refs
+
+
+def extract_bundle_calculation_refs(response_data: Any) -> dict[str, str]:
+    """Bundle-local calculation key -> ``calc_`` ref, from a bundle upload's response.
+
+    Two shapes: a computed-reaction response names every calculation in ``calculation_key_refs``; a
+    computed-species response lists each conformer's ``primary_calculation`` and
+    ``additional_calculations`` with their ``key`` and ``calculation_ref``. A calculation that carries
+    no string ref (an older server) is absent from the map.
+    """
+    if not isinstance(response_data, Mapping):
+        return {}
+    refs: dict[str, str] = {}
+    _, key_refs = _extract_submission_refs(response_data)
+    refs.update(key_refs)
+    conformers = response_data.get("conformers")
+    if isinstance(conformers, list):
+        for conformer in conformers:
+            if not isinstance(conformer, Mapping):
+                continue
+            calculations = [conformer.get("primary_calculation"), *(conformer.get("additional_calculations") or [])]
+            for calculation in calculations:
+                if isinstance(calculation, Mapping):
+                    key, ref = calculation.get("key"), calculation.get("calculation_ref")
+                    if isinstance(key, str) and isinstance(ref, str) and ref:
+                        refs[key] = ref
+    return refs
 
 
 def _skip(
@@ -711,6 +766,53 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             return Path(self._project_directory) / path
         return path.resolve()
 
+    def _resolve_artifact_file(
+        self,
+        path_value: str | Path,
+        *,
+        calc_role: str,
+        kind: str,
+        label: Any,
+        warnings: list[dict[str, Any]] | None = None,
+    ) -> Path | None:
+        """The local file of a calculation's artifact, or ``None`` when it cannot be attached.
+
+        ``None`` means the file is not on disk or is larger than ``max_size_mb``. Each of the two is
+        a logged warning and, when ``warnings`` is given, a sidecar finding (``artifact_file_missing``,
+        ``artifact_over_size_cap``). The calculation is then deposited without that file; when it is
+        cited for an energy or frequency role, the record that cites it stays reference tier at TCKDB.
+        """
+        resolved = self._resolve_local_path(path_value)
+        if resolved is None or not resolved.is_file():
+            message = (
+                f"the {calc_role} {kind} of {label} is not on disk ({path_value}), so it is not attached to "
+                "its calculation")
+            self._log.warning("TCKDB %s: %s", _W_ARTIFACT_FILE_MISSING, message)
+            if warnings is not None:
+                warnings.append(AdapterWarning(
+                    _W_ARTIFACT_FILE_MISSING, message[:1].upper() + message[1:], None,
+                    {"action": "artifact_omitted", "calc_role": calc_role, "kind": kind,
+                     "label": str(label), "path": str(path_value)},
+                ).to_dict(CHECK_SOURCE))
+            return None
+        size_bytes = resolved.stat().st_size
+        max_bytes = self._config.artifacts.max_size_mb * 1024 * 1024
+        if size_bytes > max_bytes:
+            message = (
+                f"the {calc_role} {kind} {resolved.name} of {label} is {size_bytes} bytes, over the "
+                f"{self._config.artifacts.max_size_mb} MB cap (artifacts.max_size_mb), so it is not attached to "
+                "its calculation")
+            self._log.warning("TCKDB %s: %s", _W_ARTIFACT_OVER_SIZE_CAP, message)
+            if warnings is not None:
+                warnings.append(AdapterWarning(
+                    _W_ARTIFACT_OVER_SIZE_CAP, message[:1].upper() + message[1:], None,
+                    {"action": "artifact_omitted", "calc_role": calc_role, "kind": kind,
+                     "label": str(label), "filename": resolved.name, "bytes": size_bytes,
+                     "max_size_mb": self._config.artifacts.max_size_mb},
+                ).to_dict(CHECK_SOURCE))
+            return None
+        return resolved
+
     def _read_artifact_file(
         self,
         path_value: str | Path,
@@ -718,37 +820,26 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         calc_role: str,
         kind: str,
         label: Any,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
-        """Resolve, read, hash, and base64-encode one artifact for a bundle.
+        """Resolve, read, hash and base64-encode one file for a bundle's inline ``artifacts``.
 
-        Returns ``None`` (with a debug or warning log) when the file is not on
-        disk or exceeds ``max_size_mb``. Otherwise returns the ``ArtifactIn``-shaped
-        dict ready to drop into ``calc.artifacts``.
+        For a file that travels inside the bundle (an input deck: small, and the published request
+        model reads it to check the recorded Hessian method). A calculation's log never does: it is
+        posted after the bundle (:meth:`_post_planned_artifacts`). Returns ``None`` when
+        :meth:`_resolve_artifact_file` finds the file missing or over the cap.
         """
-        resolved = self._resolve_local_path(path_value)
-        if resolved is None or not resolved.is_file():
-            self._log.debug(
-                "TCKDB bundle: %s %s artifact missing on disk for %s (path=%s)",
-                calc_role, kind, label, path_value,
-            )
+        resolved = self._resolve_artifact_file(
+            path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
+        if resolved is None:
             return None
-        size_bytes = resolved.stat().st_size
-        max_bytes = self._config.artifacts.max_size_mb * 1024 * 1024
-        if size_bytes > max_bytes:
-            self._log.warning(
-                "TCKDB bundle: %s %s %s skipped (%s bytes > %s MB cap)",
-                calc_role, kind, resolved.name, size_bytes,
-                self._config.artifacts.max_size_mb,
-            )
-            return None
-        with resolved.open("rb") as fh:
-            content = fh.read()
+        content = resolved.read_bytes()
         return {
             "kind": kind,
             "filename": coerce_artifact_filename(resolved.name, kind),
             "content_base64": base64.b64encode(content).decode("ascii"),
             "sha256": hashlib.sha256(content).hexdigest(),
-            "bytes": size_bytes,
+            "bytes": len(content),
         }
 
     # ------------------------------------------------------------------
@@ -853,7 +944,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 sc.idempotency_key,
             )
         primary, additional = _extract_calc_refs(response_data)
-        submission_ref, key_refs = _extract_submission_refs(response_data)
+        submission_ref, _ = _extract_submission_refs(response_data)
+        key_refs = extract_bundle_calculation_refs(response_data)
         return UploadOutcome(
             status="uploaded",
             payload_path=written.payload_path,
@@ -1111,20 +1203,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 f"{_W_CALCULATION_REF_NOT_RETURNED}: the upload response carried no calculation_ref; "
                 "TCKDB addresses a calculation's artifacts by its calc_ ref only (0.116)",
                 None, log=self._log)
-        # Defense-in-depth: in bundle modes the bundle payload already
-        # carries input/output_log artifacts inline under each calc.
-        if (
-            self._config.upload_mode in _BUNDLE_MODES_WITH_INLINE_ARTIFACTS
-            and kind in IMPLEMENTED_ARTIFACT_KINDS
-        ):
-            return _skip(
-                calculation_id, kind,
-                f"upload_mode={self._config.upload_mode!r} carries kind={kind!r} "
-                "inline in the bundle; standalone artifact upload suppressed",
-                calculation_ref, log=self._log)
-
         if not artifact_cfg.upload:
             return _skip(calculation_id, kind, "artifacts.upload is False", calculation_ref, log=self._log)
+        if not self._config.upload:
+            # Offline: the default now uploads artifacts, so the top-level switch is checked here too.
+            return _skip(calculation_id, kind, "config.upload is False", calculation_ref, log=self._log)
         if kind not in artifact_cfg.kinds:
             return _skip(calculation_id, kind, f"kind {kind!r} not in config.kinds", calculation_ref, log=self._log)
         if kind not in IMPLEMENTED_ARTIFACT_KINDS:
@@ -1249,8 +1332,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
 
         Returns ``None`` when the config is disabled. Otherwise returns one
         :class:`ArtifactUploadOutcome` per artifact (skipped ones first, then the
-        batch's). Skip reasons: no ``calculation_ref``, the upload mode carries the
-        kind inline, artifact upload disabled, kind not in ``config.kinds`` or not
+        batch's). Skip reasons: no ``calculation_ref``, artifact upload disabled, kind not in
+        ``config.kinds`` or not
         implemented, file missing, file over ``max_size_mb``, or already uploaded
         by a pre-0.10 run.
         """
@@ -1270,11 +1353,15 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         calculation_ref: str | None = None,
         artifacts: list[tuple[str, str | Path]],
         output_doc: Mapping[str, Any] | None = None,
+        in_input_order: bool = False,
     ) -> list[ArtifactUploadOutcome] | None:
         """The artifact batch logic; both public submit methods call it.
 
         A producer may override the public methods with its own signatures, so
-        the base's single-file method does not go through them.
+        the base's single-file method does not go through them. The outcomes list the files skipped in
+        preparation first and then the ones posted (the public batch method's documented order);
+        ``in_input_order`` returns one outcome per entry of ``artifacts``, in that order, which is what
+        :meth:`_post_planned_artifacts` pairs with its plan.
         """
         if not self._config.enabled:
             return None
@@ -1302,10 +1389,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         handle = calculation_ref
 
         artifact_cfg = self._config.artifacts
-        outcomes: list[ArtifactUploadOutcome] = []
+        slots: list[ArtifactUploadOutcome | None] = [None] * len(artifacts)
         prepared: list[PreparedArtifactUpload] = []
+        prepared_slots: list[int] = []
 
-        for kind, file_path in artifacts:
+        for slot, (kind, file_path) in enumerate(artifacts):
             prepared_item = self._prepare_artifact_upload(
                 output_doc=output_doc,
                 species_label=species_label,
@@ -1316,12 +1404,13 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 artifact_cfg=artifact_cfg,
             )
             if isinstance(prepared_item, ArtifactUploadOutcome):
-                outcomes.append(prepared_item)
+                slots[slot] = prepared_item
             else:
                 prepared.append(prepared_item)
+                prepared_slots.append(slot)
 
         if not prepared:
-            return outcomes
+            return [outcome for outcome in slots if outcome is not None]  # all skipped: no order to choose
 
         batch_digest = artifact_batch_digest(prepared)
         prepared[0] = dataclasses.replace(
@@ -1335,7 +1424,11 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 namespace=self.IDEMPOTENCY_NAMESPACE,
             ),
         )
-        return outcomes + batch_outcomes
+        if not in_input_order:
+            return [outcome for outcome in slots if outcome is not None] + batch_outcomes
+        for slot, outcome in zip(prepared_slots, batch_outcomes):
+            slots[slot] = outcome
+        return [outcome for outcome in slots if outcome is not None]
 
     # ------------------------------------------------------------------
     # The submit sequence every route shares
@@ -1388,6 +1481,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         warnings: list[dict[str, Any]] | None = None,
         is_partial: bool = False,
         attach_rights: bool = True,
+        artifacts: Sequence[ArtifactPlanItem] | None = None,
+        output_doc: Mapping[str, Any] | None = None,
     ) -> UploadOutcome:
         """The tail of every submit method, once the producer has built and checked the payload.
 
@@ -1401,6 +1496,12 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         ``species_label`` and ``conformer_label`` are the key's other parts. ``log_name`` words
         the log line (``"TCKDB <log_name> payload written"``). ``is_partial`` writes a deliberately
         incomplete record: the files gain the partial infix and the record is never posted.
+
+        ``artifacts`` is the plan of files to post to the bundle's calculations once the bundle is
+        accepted (:meth:`_post_planned_artifacts`); they are not part of ``payload`` (what a producer
+        puts inline is), so the payload and its idempotency key do not depend on them. ``output_doc`` reaches
+        :meth:`_project_label_for` for their idempotency keys. Nothing is posted when the config is
+        offline (``upload`` false), the bundle is partial or its upload did not succeed.
 
         ``payload`` is modified (``rights``). Raises ``ValueError`` before anything is written
         when the key is too long; the outcome is otherwise that of :meth:`_upload` or
@@ -1442,7 +1543,123 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         )
         if not self._config.upload:
             return self._finalize_skipped(written)
-        return self._upload(written, payload, endpoint=endpoint)
+        outcome = self._upload(written, payload, endpoint=endpoint)
+        if artifacts and outcome.status == "uploaded":
+            outcome = self._post_planned_artifacts(written, outcome, artifacts, output_doc)
+        return outcome
+
+    def _post_planned_artifacts(
+        self,
+        written: WrittenPayload,
+        outcome: UploadOutcome,
+        plan: Sequence[ArtifactPlanItem],
+        output_doc: Mapping[str, Any] | None,
+    ) -> UploadOutcome:
+        """Post a bundle's logs to its calculations, by the ``calc_`` refs the bundle response returned.
+
+        One request per calculation (cut into several when its files total more than the client's inline
+        budget), each through :meth:`_submit_artifact_batch`, so a refusal of one calculation's files
+        does not stop the others. A file that is not attached (the post failed or was refused, or the
+        response named no ref for its calculation) is a sidecar finding on the bundle
+        (``artifact_not_attached``) naming the calculation and the kind, and a warning log line; the
+        bundle itself stays ``uploaded``. Returns ``outcome`` with ``artifact_outcomes`` set.
+        """
+        sc = written.sidecar
+        by_key: dict[str, list[ArtifactPlanItem]] = {}
+        for item in plan:
+            by_key.setdefault(item.calculation_key, []).append(item)
+        results: list[ArtifactUploadOutcome] = []
+        first_error: BaseException | None = None
+        for key, items in by_key.items():
+            ref = outcome.calculation_key_refs.get(key)
+            if not ref:
+                reason = (
+                    f"the upload response named no calc_ ref for calculation {key!r}, so its "
+                    f"{', '.join(i.kind for i in items)} could not be posted")
+                for item in items:
+                    results.append(ArtifactUploadOutcome(
+                        status="skipped", sidecar_path=None, idempotency_key=None, calculation_id=None,
+                        kind=item.kind, calculation_ref=None,
+                        skip_reason=f"{_W_CALCULATION_REF_NOT_RETURNED}: {reason}"))
+                    self._report_artifact_not_attached(
+                        written, key, None, item, status="skipped",
+                        reason=f"{_W_CALCULATION_REF_NOT_RETURNED}: {reason}", server_error_code=None)
+                if self._config.strict:
+                    first_error = first_error or ValueError(reason)
+                continue
+            try:
+                batch = self._submit_artifact_batch(
+                    species_label=items[0].label,
+                    calculation_ref=ref,
+                    artifacts=[(item.kind, item.path) for item in items],
+                    output_doc=output_doc,
+                    in_input_order=True,
+                ) or []
+            except Exception as exc:
+                # The bundle is deposited whatever happens here: an error of this calculation's request
+                # (strict mode raising on a failed post, or a local one such as an unreadable log or a
+                # sidecar that cannot be written) is recorded as its files not attached and the other
+                # calculations are still posted. Only strict mode raises, and only after every finding
+                # is in the bundle's sidecar.
+                if self._config.strict:
+                    first_error = first_error or exc
+                batch = [
+                    ArtifactUploadOutcome(
+                        status="failed", sidecar_path=None, idempotency_key=None, calculation_id=None,
+                        kind=item.kind, calculation_ref=ref, error=str(exc) or type(exc).__name__,
+                        server_error_code=getattr(exc, "code", None))
+                    for item in items
+                ]
+            for item, result in _pair_artifact_results(items, batch, ref):
+                results.append(result)
+                if result.status == "uploaded" or (
+                        result.status == "skipped" and not (result.skip_reason or "").startswith(_FILE_SKIP)):
+                    # Uploaded, or skipped for the configuration's own reason (``artifacts.upload`` or
+                    # ``config.upload`` false) or because a pre-0.10 run stored it: nothing failed.
+                    continue
+                # Failed, or skipped at post time (a file that vanished or grew past the cap since it was
+                # planned; the plan holds only files that passed both checks), or given no result at all.
+                self._report_artifact_not_attached(
+                    written, key, ref, item, status=result.status,
+                    reason=result.error or result.skip_reason or "no reason recorded",
+                    server_error_code=result.server_error_code)
+        try:
+            self._writer.update_sidecar(written.sidecar_path, sc)
+        except Exception as exc:
+            self._log.error("TCKDB could not write the artifact findings to %s: %s", written.sidecar_path, exc)
+            if self._config.strict:
+                first_error = first_error or exc
+        if first_error is not None:
+            raise first_error
+        return dataclasses.replace(outcome, artifact_outcomes=results)
+
+    def _report_artifact_not_attached(
+        self,
+        written: WrittenPayload,
+        calculation_key: str,
+        calculation_ref: str | None,
+        item: ArtifactPlanItem,
+        *,
+        status: str,
+        reason: str,
+        server_error_code: str | None,
+    ) -> None:
+        """Add the ``artifact_not_attached`` finding to the bundle's sidecar and log it."""
+        message = (
+            f"The {item.kind} {item.path.name} of calculation {calculation_key} ({item.label}) was not attached "
+            f"({status}): {reason}. The calculation is deposited without it, so a record that cites it for an "
+            f"energy or frequency role stays reference tier (left out of default reads, not approvable) until "
+            f"the log is attached. {RERUN_NOTE} The log can be attached by its calculation ref"
+            f"{' ' + calculation_ref if calculation_ref else ''}.")
+        self._log.warning("TCKDB %s: %s", _W_ARTIFACT_NOT_ATTACHED, message)
+        context: dict[str, Any] = {
+            "action": "artifact_not_attached", "calculation_key": calculation_key,
+            "calculation_ref": calculation_ref, "kind": item.kind, "filename": item.path.name,
+            "label": item.label, "status": status, "error": reason}
+        if server_error_code:
+            context["server_error_code"] = server_error_code
+        written.sidecar.warnings.append(AdapterWarning(
+            _W_ARTIFACT_NOT_ATTACHED, message, None, context).to_dict(CHECK_SOURCE))
 
     def _upload_artifact_batch(
         self,

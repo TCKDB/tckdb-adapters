@@ -85,6 +85,7 @@ def test_the_audit_names_an_undeclared_file(tmp_path, monkeypatch):
         ('warnings.append({"message": "x"} if y else "a — b")\n', "accumulated warning"),
         ('sink.add("code", "a …")\n', "accumulated warning"),
         ('warn(code="c", message="a — b")\n', "message= argument"),
+        ("print(f'  failed: {label} — {err}')\n", "printed line"),
     ],
 )
 def test_each_emission_site_is_caught(source, kind):

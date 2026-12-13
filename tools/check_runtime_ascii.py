@@ -13,6 +13,7 @@ What is checked
 
     * the argument of a ``raise``;
     * the argument of a logging call (``logger.warning(...)`` and the like);
+    * the argument of a ``print(...)`` call: a sweep's summary lines reach a terminal and a log;
     * an accumulator call: ``warnings.append(...)``, ``sink.add(...)`` and the
       other receivers in ``_ACCUMULATOR_RECEIVERS``, which is how an adapter
       collects the warnings it writes to a sidecar and sends to TCKDB;
@@ -153,6 +154,8 @@ class _Visitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
+        if isinstance(node.func, ast.Name) and node.func.id == "print":
+            self._record(node, "printed line", node.lineno)
         if _is_log_call(node):
             self._record(node, "log message", node.lineno)
         if _is_accumulator_call(node):

@@ -9,6 +9,7 @@ no network / real TCKDB client is involved.
 """
 
 import copy
+import types
 import io
 import os
 import shutil
@@ -53,10 +54,12 @@ class _StubAdapter:
 
 
 class _StubConfig:
-    """Just the field ``_run_reaction_sweep`` reads."""
+    """Just the fields ``_run_reaction_sweep`` reads."""
 
     def __init__(self, *, allow_partial_uploads=True):
         self.allow_partial_uploads = allow_partial_uploads
+        self.upload = True
+        self.artifacts = types.SimpleNamespace(upload=False)
 
 
 def _doc_with(*, ts_converged, species_converged=None):
@@ -311,7 +314,7 @@ class TestSweepShowsReadinessFailureReason(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as out:
             _run_species_sweep(adapter=adapter, output_doc=doc, tckdb_config=cfg)
         self.assertIn(
-            "  failed: ethanol \u2014 TCKDB readiness check failed before upload: "
+            "  failed: ethanol -- TCKDB readiness check failed before upload: "
             "TCKDBConnectionError caused by ConnectTimeout "
             f"host=localhost:8000 timeout={cfg.timeout_seconds:g}s",
             out.getvalue(),

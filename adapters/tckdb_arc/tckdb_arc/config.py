@@ -87,7 +87,7 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
                 f"tckdb.artifacts.max_size_mb must be > 0; got {max_size_mb}."
             )
         return cls(
-            upload=bool(raw.get("upload", False)),
+            upload=bool(raw.get("upload", True)),
             kinds=kinds,
             max_size_mb=max_size_mb,
         )

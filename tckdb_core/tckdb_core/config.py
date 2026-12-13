@@ -93,12 +93,16 @@ DEFAULT_ARTIFACT_MAX_SIZE_MB = 50
 class TCKDBArtifactConfig:
     """Per-artifact upload knobs.
 
-    Defaults are conservative: artifact upload is opt-in (``upload=False``)
-    and only ``output_log`` is in scope. Users opt in by adding an
-    ``artifacts:`` sub-block to the ``tckdb`` config.
+    Artifact upload is on by default and only ``output_log`` is in scope. A
+    record whose calculations carry no output log is reference tier at TCKDB
+    (its default reads leave it out and it cannot be approved), so a run
+    uploaded with the defaults sends its logs. ``upload=False`` in an
+    ``artifacts:`` sub-block of the ``tckdb`` config turns it off. The
+    top-level ``TCKDBConfig.upload`` (offline) is separate and still sends
+    nothing.
     """
 
-    upload: bool = False
+    upload: bool = True
     kinds: tuple[str, ...] = DEFAULT_ARTIFACT_KINDS
     max_size_mb: int = DEFAULT_ARTIFACT_MAX_SIZE_MB
 

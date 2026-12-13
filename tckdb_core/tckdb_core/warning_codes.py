@@ -42,6 +42,30 @@ class CoreWarning(CodedEnum):
         "The upload response carried no `calculation_ref`, so a calculation's artifacts were not "
         "uploaded: TCKDB (0.116) addresses a calculation by its `calc_` ref only and refuses an integer id.",
     )
+    ARTIFACT_FILE_MISSING = (
+        "artifact_file_missing",
+        "A calculation's log (or input deck) is named by the producer's output, but the file is not on disk, so "
+        "it is not attached to the calculation. TCKDB files a record as reference tier (left out of default "
+        "reads, not approvable) when a calculation it cites for an energy or frequency role has no output log; "
+        "the finding does not say that this calculation is cited so.",
+    )
+    ARTIFACT_OVER_SIZE_CAP = (
+        "artifact_over_size_cap",
+        "A calculation's log (or input deck) is larger than `artifacts.max_size_mb`, so it is not attached to "
+        "the calculation. TCKDB files a record as reference tier (left out of default reads, not approvable) "
+        "when a calculation it cites for an energy or frequency role has no output log; the finding does not "
+        "say that this calculation is cited so.",
+    )
+    ARTIFACT_NOT_ATTACHED = (
+        "artifact_not_attached",
+        "A log (or input deck) was not attached to its calculation after the bundle was deposited: the post to "
+        "`/calculations/{calculation_ref}/artifacts` failed or was refused (for example 409 on a calculation "
+        "that was approved, 403 on one the caller may not change), a local error stopped it (an unreadable file, a "
+        "sidecar that could not be written), or the response named no `calc_` ref for the calculation. The calculation exists without the file. A record that cites it for an energy or "
+        "frequency role stays reference tier until the log is attached. A re-run retries it only within TCKDB's "
+        "30-day idempotency window and only when the failure was not a refusal (a 409 on an approved calculation "
+        "and a 403 are permanent); the finding carries the `calculation_ref`, so the log can be attached by it.",
+    )
     PAYLOAD_FAILED_LOCAL_VALIDATION = (
         "payload_failed_local_validation",
         "A request did not match the tckdb-schemas contract for its route, so it was not posted: the payload "

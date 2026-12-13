@@ -22,8 +22,7 @@ Three guarantees:
    but does not raise. ``strict=True`` flips that.
 """
 
-import base64
-import hashlib
+import contextlib
 import json
 import math
 import os
@@ -91,6 +90,7 @@ from tckdb_core import software_release as _software_release
 from tckdb_core import thermo_numerics as _thermo_numerics
 from tckdb_core import ts_evidence as _ts_evidence
 from tckdb_core.adapter_warnings import AdapterWarning, WarningSink
+from tckdb_arc.artifact_plan import ArtifactCollector, cited_calculations
 from tckdb_core.constants import (  # noqa: F401
     ARTIFACTS_ENDPOINT_TEMPLATE,
     COMPUTED_REACTION_ENDPOINT,
@@ -121,7 +121,6 @@ from tckdb_core.outcomes import (  # noqa: F401
     _PreparedArtifactUpload,
 )
 from tckdb_core.uploader import (  # noqa: F401
-    _BUNDLE_MODES_WITH_INLINE_ARTIFACTS,
     _PUBLIC_REF_ECHO_KEYS,
     _W_CALCULATION_REF_NOT_RETURNED,
     TCKDBUploaderBase,
@@ -607,6 +606,9 @@ _CONSTRAINTS_FIELD_BY_CALC_KEY = {
 # (artifact_kind, record-field-map) pairs that the inline-artifact
 # helper iterates per calc. Keeping the mapping data-driven so adding
 # checkpoints (or any future kind) is one tuple, not a code branch.
+#: The calculation type whose output log travels inside the bundle (see ``_register_artifact_files``).
+_CALC_TYPE_FREQ = "freq"
+
 _INLINE_ARTIFACT_SOURCES: tuple[tuple[str, dict[str, str]], ...] = (
     ("output_log", _LOG_FIELD_BY_CALC_KEY),
     ("input", _INPUT_FIELD_BY_CALC_KEY),
@@ -680,6 +682,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # warning at most once per adapter instance rather than once per
         # TS (or per calc) — a sweep of many TSs would otherwise spam it.
         self._warned_ts_artifacts_unsupported = False
+        # While a bundle is built, the builders register each calculation's files here (see
+        # ``tckdb_arc.artifact_plan``); ``None`` outside a bundle, where nothing is collected.
+        self._artifact_collector: ArtifactCollector | None = None
 
     # ------------------------------------------------------------------
     # Public entry points
@@ -936,10 +941,12 @@ class TCKDBAdapter(TCKDBUploaderBase):
         """Build, write, and (if configured) upload one computed-species bundle.
 
         Bundles species_entry + conformer geometry + opt/freq/sp + thermo
-        + (optionally) inline artifacts into a single
-        ``ComputedSpeciesUploadRequest`` and POSTs to
-        ``/uploads/computed-species``. Returns ``None`` if the adapter is
-        disabled, mirroring :meth:`submit_from_output`.
+        into a single ``ComputedSpeciesUploadRequest`` and POSTs to
+        ``/uploads/computed-species``. The calculations' logs are not part of
+        it: once the bundle is accepted each is posted to
+        ``/calculations/{calculation_ref}/artifacts`` by the ref the response
+        returns (``UploadOutcome.artifact_outcomes``). Returns ``None`` if the
+        adapter is disabled, mirroring :meth:`submit_from_output`.
 
         Build failures (e.g. missing opt level, missing xyz) raise; the
         caller in scheduler/processor is responsible for wrapping the
@@ -959,15 +966,17 @@ class TCKDBAdapter(TCKDBUploaderBase):
         skipped = _irc_endpoint_skip(output_doc, species_record)
         if skipped is not None:
             return skipped
-        payload = self._build_computed_species_payload(
-            output_doc=output_doc,
-            species_record=species_record,
-            conformer_key=conformer_label,
-            warnings=build_warnings,
-        )
+        with self._collecting_artifacts() as collector:
+            payload = self._build_computed_species_payload(
+                output_doc=output_doc,
+                species_record=species_record,
+                conformer_key=conformer_label,
+                warnings=build_warnings,
+            )
         _enforce_geometry_anchoring(payload, "computed_species", build_warnings)
         _withhold_unlabelled_point_geometries(payload, "computed_species", build_warnings)
         self._report_adaptive_omissions(output_doc, build_warnings)
+        self._report_required_role_logs(payload, collector, build_warnings)
 
         return self._write_and_upload(
             payload=payload,
@@ -980,6 +989,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
             log_name="computed-species",
             subdir=PayloadWriter.COMPUTED_SPECIES_SUBDIR,
             warnings=build_warnings,
+            artifacts=collector.items,
+            output_doc=output_doc,
         )
 
     def _build_computed_species_payload(
@@ -994,8 +1005,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
 
         Reuses the existing per-calc and species-entry shapers; the only
         bundle-specific surface is the conformer wrapper, dependency
-        edges (declared by local calc keys), inline artifacts, and the
-        optional thermo block. Producer-side omissions (a thermo block the
+        edges (declared by local calc keys) and the
+        optional thermo block. The files of each calculation are registered
+        with the active collector (``_collecting_artifacts``), not inlined. Producer-side omissions (a thermo block the
         producer self-check refuses) are appended to ``warnings``.
         """
         _warn_primary_opt_placeholder(species_record, warnings, field="conformers[0].primary_calculation")
@@ -1179,7 +1191,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             # no opt, coarse opt, freq or rotor scan to carry.
             primary_calc = self._build_monatomic_primary_sp(
                 output_doc=output_doc, species_record=species_record,
-                calc_key=_CALC_KEY_SP, conformer_xyz_text=conformer_xyz_text)
+                calc_key=_CALC_KEY_SP, conformer_xyz_text=conformer_xyz_text, warnings=warnings)
             block: dict[str, Any] = {
                 "key": conformer_key,
                 "geometry": _geometry_payload(
@@ -1201,6 +1213,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # bundle shape rather than emit a half-described opt_coarse.
         opt_coarse_calc = self._build_opt_coarse_calc(
             output_doc=output_doc, species_record=species_record,
+            warnings=warnings,
         )
 
         # Fine opt's depends_on: gain an ``optimized_from → opt_coarse``
@@ -1224,6 +1237,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             depends_on=fine_opt_depends_on,
             tckdb_origin=None,
             conformer_xyz_text=conformer_xyz_text,
+            warnings=warnings,
         )
 
         included: list[str] = [_CALC_KEY_OPT]
@@ -1277,6 +1291,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         _sp_reuse_origin(output_doc, species_record)
                     ),
                     conformer_xyz_text=conformer_xyz_text,
+                    warnings=warnings,
                 ))
                 included.append(_CALC_KEY_SP)
             except ValueError as exc:
@@ -1325,6 +1340,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     observed_software=scan_entry.get("ess_software"),
                     observed_version=scan_entry.get("ess_version"),
                     level_job_type=_scan_job_type(output_doc, species_record, scan_key),
+                    warnings=warnings,
                 ))
                 included.append(scan_key)
             except ValueError as exc:
@@ -1354,6 +1370,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         species_record: Mapping[str, Any],
         calc_key: str,
         conformer_xyz_text: str,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """The ``sp`` primary calculation of a single atom (tckdb-schemas 0.59, TCKDB#610).
 
@@ -1386,6 +1403,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             depends_on=None,
             tckdb_origin=None,
             conformer_xyz_text=conformer_xyz_text,
+            warnings=warnings,
         )
 
     def _build_alt_conformer_blocks(
@@ -1778,21 +1796,17 @@ class TCKDBAdapter(TCKDBUploaderBase):
             )
             if hessian is not None:
                 calc["hessian"] = hessian
-        # ``include_artifacts=False`` short-circuits the read+base64 of
-        # potentially multi-MB logs. The standalone transition-state
-        # endpoint has no artifact slot, so building them here would waste
-        # I/O and then be stripped downstream anyway (see
-        # ``_ts_calc_to_standalone``). We skip the work entirely rather
-        # than build-then-drop.
+        # A freq calculation's log stays inline (TCKDB checks the Hessian method against it at deposit), so the
+        # bundle and its idempotency key depend on its bytes; every other log is registered for the second phase
+        # (``POST /calculations/{calculation_ref}/artifacts`` by the ref the bundle response returns). An input
+        # deck (opt-in kind) stays inline. ``include_artifacts=False`` (the standalone transition-state endpoint, which has no artifact
+        # slot and returns no calculation refs) registers and inlines nothing.
         if include_artifacts:
-            artifacts = self._inline_artifacts_for_calc(
-                species_record, calc_role=role, output_log_path=output_log_path)
-            # Schema defaults `artifacts: []`. Emit explicitly only when we
-            # have bytes to send (or when artifact upload is enabled and we
-            # want to signal "no log available" with an empty list); omit
-            # otherwise.
-            if artifacts:
-                calc["artifacts"] = artifacts
+            inline_artifacts = self._register_artifact_files(
+                species_record, calc_key=calc_key, calc_role=role, calc_type=calc_type,
+                output_log_path=output_log_path, warnings=warnings)
+            if inline_artifacts:
+                calc["artifacts"] = inline_artifacts
 
         # Held-fixed coordinate constraints. ``source_constraints`` wins
         # when caller supplies it explicitly (scan calcs pull from the
@@ -1913,6 +1927,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         output_doc: Mapping[str, Any],
         species_record: Mapping[str, Any],
         calc_key: str = _CALC_KEY_OPT_COARSE,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Build the coarse opt's CalculationInBundle dict, or return None.
 
@@ -1974,6 +1989,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 conformer_xyz_text=None,  # opt_coarse's input is its own xyz, not the conformer
                 # ``ess_input_options.opt`` is the fine opt's deck, not the coarse stage's.
                 job_input_options=(),
+                warnings=warnings,
             )
             # ``opt_route`` is the keyword line of the fine opt, not of the coarse stage.
             coarse.pop("parameters", None)
@@ -1986,55 +2002,114 @@ class TCKDBAdapter(TCKDBUploaderBase):
             )
             return None
 
-    def _inline_artifacts_for_calc(
+    def _register_artifact_files(
+        self,
+        species_record: Mapping[str, Any],
+        *,
+        calc_key: str,
+        calc_role: str,
+        calc_type: str | None = None,
+        output_log_path: str | None = None,
+        warnings: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Sort one calculation's files: what travels in the bundle, and what is posted after it.
+
+        Inline (the returned list is the calculation's ``artifacts``): the output log of a ``freq``
+        calculation, and any input deck. A freq log is the top-ranked source of TCKDB's Hessian-method
+        check (``resolve_tau_with_assumption``): an inline one is checked at deposit, a contradiction with
+        the recorded ``freq.hessian_method`` is refused (``hessian_method_contradicts_input_deck``,
+        ``stated_in: output_log``) and the stored tau basis follows the log, whereas a log attached later
+        only warns. Freq logs are small (at most 0.28 MB each on the recorded runs). An input deck is small
+        too and is checked the same way.
+
+        Registered with the bundle's collector instead, and posted to
+        ``/calculations/{calculation_ref}/artifacts`` once the bundle is accepted: the output log of every
+        other calculation (opt, sp, composite, scan, IRC, path search), which can be large enough to pass
+        the upload route's body limit together.
+
+        The size cap and the missing-file finding apply to both.
+        """
+        collector = self._artifact_collector
+        label = species_record.get("label")
+        inline: list[dict[str, Any]] = []
+        for kind, path_value in self._artifact_sources_for_calc(
+                species_record, calc_role=calc_role, output_log_path=output_log_path):
+            if kind == "output_log" and calc_type != _CALC_TYPE_FREQ:
+                resolved = self._resolve_artifact_file(
+                    path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
+                if resolved is None:
+                    if collector is not None:
+                        collector.unattachable.add(calc_key)
+                elif collector is not None:
+                    collector.add(calc_key, str(label or "unlabeled"), kind, resolved)
+                continue
+            artifact = self._read_artifact_file(
+                path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
+            if artifact is None:
+                if kind == "output_log" and collector is not None:
+                    collector.unattachable.add(calc_key)
+            elif artifact not in inline:
+                inline.append(artifact)
+                if kind == "output_log" and collector is not None:
+                    collector.inline_logged.add(calc_key)
+        return inline
+
+    @contextlib.contextmanager
+    def _collecting_artifacts(self):
+        """Collect the logs of the calculations built inside the block; yields the collector."""
+        collector = ArtifactCollector()
+        previous, self._artifact_collector = self._artifact_collector, collector
+        try:
+            yield collector
+        finally:
+            self._artifact_collector = previous
+
+    def _artifact_sources_for_calc(
         self,
         species_record: Mapping[str, Any],
         *,
         calc_role: str,
         output_log_path: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Return the inline artifact list for one calc within a bundle.
+    ) -> list[tuple[str, str]]:
+        """The ``(kind, recorded path)`` files one calculation names, from the species record.
 
         ``calc_role`` is the chemistry role (``opt``/``freq``/``sp``/
         ``opt_coarse``/``irc``) used to look up the matching record
-        field name (``opt_log`` etc.). The bundle-local key — e.g.
-        ``r0_opt`` for a reaction — is irrelevant here; ARC stores the
-        log paths on the species record under role-keyed names.
+        field name (``opt_log`` etc.). The bundle-local key (``r0_opt`` for a
+        reaction) is irrelevant here; ARC stores the log paths on the species
+        record under role-keyed names.
 
         Iterates ``_INLINE_ARTIFACT_SOURCES`` (currently ``output_log``
-        and ``input``) and emits one ArtifactIn dict per kind whose
-        record path resolves to a real file on disk. Each kind is
-        independently gated on ``config.artifacts.kinds``, so a user
-        can opt into logs but not decks (or vice versa).
+        and ``input``). Each kind is independently gated on
+        ``config.artifacts.kinds``, so a user can opt into logs but not decks
+        (or vice versa).
 
         Skip rules per (calc_role, kind):
-            - artifacts globally disabled              → entire list = []
-            - kind not in config.artifacts.kinds       → that kind only
-            - record-field path missing / null         → that kind only
-            - resolved file not on disk                → that kind only
-            - file > artifacts.max_size_mb             → that kind only (warn)
+            - artifacts globally disabled              -> entire list = []
+            - kind not in config.artifacts.kinds       -> that kind only
+            - record-field path missing / null         -> that kind only (nothing is attached; nothing is
+              reported here, a calculation cited for a required role is reported by the caller)
+
+        Whether the file is on disk and under ``artifacts.max_size_mb`` is decided by the caller
+        (:meth:`_resolve_artifact_file`).
         """
         artifact_cfg = self._config.artifacts
         if not artifact_cfg.upload:
             return []
-        artifacts: list[dict[str, Any]] = []
+        sources: list[tuple[str, str]] = []
         for kind, field_map in _INLINE_ARTIFACT_SOURCES:
             if kind not in artifact_cfg.kinds:
                 continue
             # ``output_log`` for ``ts_guess`` is method-dispatched
-            # (NEB → ``neb_log``, GSM → ``gsm_log``); other (kind, role)
+            # (NEB -> ``neb_log``, GSM -> ``gsm_log``); other (kind, role)
             # combinations look up in the static map.
             path_value = None
             if kind == "output_log" and calc_role == _CALC_KEY_IRC:
                 # An IRC calculation spans ARC's IRC logs (one per direction): each is one of its
                 # output logs.
                 for log_path in species_record.get("irc_logs") or []:
-                    if not isinstance(log_path, str) or not log_path:
-                        continue
-                    artifact = self._read_artifact_file(
-                        log_path, calc_role=calc_role, kind=kind, label=species_record.get("label"))
-                    if artifact is not None and artifact not in artifacts:
-                        artifacts.append(artifact)
+                    if isinstance(log_path, str) and log_path:
+                        sources.append((kind, log_path))
                 continue
             if kind == "output_log":
                 record_field = _resolve_log_field(calc_role, species_record)
@@ -2050,48 +2125,44 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 # A composite run's geometry job is its composite job: its log and
                 # input deck are what the record's ``opt`` calculation ran.
                 record_field = {"output_log": "composite_log", "input": "composite_input"}[kind]
-            artifact = self._read_inline_artifact(
-                species_record,
-                calc_role=calc_role,
-                kind=kind,
-                record_field=record_field,
-                path_value=path_value,
-            )
-            if artifact is not None:
-                artifacts.append(artifact)
-        return artifacts
+            if path_value is None and record_field is not None:
+                path_value = species_record.get(record_field)
+            if path_value:
+                sources.append((kind, path_value))
+        return sources
 
-    def _read_inline_artifact(
+    def _report_required_role_logs(
         self,
-        species_record: Mapping[str, Any],
-        *,
-        calc_role: str,
-        kind: str,
-        record_field: str | None,
-        path_value: str | None = None,
-    ) -> dict[str, Any] | None:
-        """Resolve, read, hash, and base64-encode one artifact for the bundle.
+        payload: Mapping[str, Any],
+        collector: ArtifactCollector,
+        warnings: list[dict[str, Any]],
+    ) -> None:
+        """Say which calculations a product record cites for an energy or frequency role with no log to send.
 
-        ``path_value`` supplies the path directly (a rotor scan's log);
-        otherwise it is read from ``record_field`` on the species record.
-
-        Returns ``None`` (with a debug or warning log) on any of:
-        unknown calc_key, missing/null record path, file not on disk, or
-        file exceeding ``max_size_mb``. Otherwise returns the
-        ``ArtifactIn``-shaped dict ready to drop into ``calc.artifacts``.
+        TCKDB files a thermo, statmech or kinetics record as reference tier when a calculation it cites
+        for such a role has no output log. ARC records no log for some of them (a reused single point has
+        ``sp_log: null``); nothing is attached that ARC did not record for that calculation. A calculation
+        whose recorded file could not be attached has its own finding and is not repeated. Nothing is said
+        when artifact upload is off or ``output_log`` is not among the kinds: that was asked for.
         """
-        if path_value is None:
-            if record_field is None:
-                return None
-            path_value = species_record.get(record_field)
-        if not path_value:
-            return None
-        return self._read_artifact_file(
-            path_value,
-            calc_role=calc_role,
-            kind=kind,
-            label=species_record.get("label"),
-        )
+        artifact_cfg = self._config.artifacts
+        if not artifact_cfg.upload or "output_log" not in artifact_cfg.kinds:
+            return
+        logged = collector.logged_keys()
+        for cited in cited_calculations(payload):
+            if cited.key in logged or cited.key in collector.unattachable:
+                continue
+            type_text = f"{cited.calculation_type} " if cited.calculation_type else ""
+            warnings.add(  # type: ignore[attr-defined]
+                ArcWarning.REQUIRED_ROLE_LOG_NOT_RECORDED.value,
+                f"The {type_text}calculation {cited.key} is cited as {', '.join(cited.roles)} but ARC records no "
+                "output log for it, so none is sent. TCKDB cannot give a record that cites a calculation for an "
+                "energy or frequency role the basis calculations_with_outputs unless that calculation has an "
+                "output log: the record is reference tier (left out of default reads, not approvable).",
+                None,
+                action="log_not_sent", calculation_key=cited.key, roles=list(cited.roles),
+                cited_by=list(cited.cited_by), calculation_type=cited.calculation_type,
+            )
 
     def _decide_thermo_target(
         self, output_doc: Mapping[str, Any], species_record: Mapping[str, Any], *, conformer_key: str,
@@ -2404,14 +2475,16 @@ class TCKDBAdapter(TCKDBUploaderBase):
         output_doc = self._with_adaptive_levels(output_doc, build_warnings)
         output_doc = _withhold_unreliable_energies_in_doc(output_doc, build_warnings)
         reaction_record = _withhold_reaction_kinetics(output_doc, reaction_record, build_warnings)
-        payload = self._build_computed_reaction_payload(
-            output_doc=output_doc,
-            reaction_record=reaction_record,
-            warnings=build_warnings,
-        )
+        with self._collecting_artifacts() as collector:
+            payload = self._build_computed_reaction_payload(
+                output_doc=output_doc,
+                reaction_record=reaction_record,
+                warnings=build_warnings,
+            )
         _enforce_geometry_anchoring(payload, "computed_reaction", build_warnings)
         _withhold_unlabelled_point_geometries(payload, "computed_reaction", build_warnings)
         self._report_adaptive_omissions(output_doc, build_warnings)
+        self._report_required_role_logs(payload, collector, build_warnings)
 
         return self._write_and_upload(
             payload=payload,
@@ -2431,6 +2504,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
             warnings=build_warnings,
             # A partial reaction is written (payload and sidecar) and never posted.
             is_partial=is_partial,
+            artifacts=collector.items,
+            output_doc=output_doc,
         )
 
     def _build_computed_reaction_payload(
@@ -2726,6 +2801,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             output_doc=output_doc,
             species_record=species_record,
             calc_key=opt_coarse_key,
+            warnings=warnings,
         )
         fine_opt_depends_on: list[Mapping[str, Any]] | None = None
         if opt_coarse_calc is not None:
@@ -2740,7 +2816,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 # TCKDB#610): no opt, coarse opt, freq or rotor scan exists to carry.
                 primary_calc = self._build_monatomic_primary_sp(
                     output_doc=output_doc, species_record=species_record,
-                    calc_key=sp_key, conformer_xyz_text=conformer_xyz_text)
+                    calc_key=sp_key, conformer_xyz_text=conformer_xyz_text, warnings=warnings)
                 opt_coarse_calc = None
                 fine_opt_depends_on = None
                 calc_keys: dict[str, str] = {_CALC_KEY_SP: sp_key}
@@ -2758,6 +2834,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     depends_on=fine_opt_depends_on,
                     tckdb_origin=None,
                     conformer_xyz_text=conformer_xyz_text,
+                    warnings=warnings,
                 )
                 calc_keys = {_CALC_KEY_OPT: opt_key}
         except ValueError as exc:
@@ -2827,6 +2904,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         _sp_reuse_origin(output_doc, species_record)
                     ),
                     conformer_xyz_text=conformer_xyz_text,
+                    warnings=warnings,
                 )
                 sp_calc["geometry_key"] = geom_key
                 additional.append(sp_calc)
@@ -2885,6 +2963,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     observed_version=scan_entry.get("ess_version"),
                     level_job_type=_scan_job_type(
                         output_doc, species_record, original_scan_key),
+                    warnings=warnings,
                 )
                 scan_calc["geometry_key"] = geom_key
                 additional.append(scan_calc)
@@ -3166,6 +3245,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         tckdb_origin=None,
                         conformer_xyz_text=None,
                         include_artifacts=include_artifacts,
+                        warnings=warnings,
                     )
                     # A parsed NEB band marks no image as the guess (see
                     # ``_build_path_search_result_payload``); the geometry ARC
@@ -3220,6 +3300,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 tckdb_origin=None,
                 conformer_xyz_text=conformer_xyz_text,
                 include_artifacts=include_artifacts,
+                warnings=warnings,
             )
         except ValueError as exc:
             raise ValueError(
@@ -3279,6 +3360,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     ),
                     conformer_xyz_text=conformer_xyz_text,
                     include_artifacts=include_artifacts,
+                    warnings=warnings,
                 ))
                 calc_keys[_CALC_KEY_SP] = ts_sp_key
             except ValueError as exc:
@@ -3359,6 +3441,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     tckdb_origin=None,
                     conformer_xyz_text=conformer_xyz_text,
                     include_artifacts=include_artifacts,
+                    warnings=warnings,
                 )
                 # IRC output geometries are derived by the server from
                 # ``irc_result.points``: ``_persist_irc_result`` writes a
@@ -3437,6 +3520,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     observed_version=scan_entry.get("ess_version"),
                     include_artifacts=include_artifacts,
                     level_job_type=_scan_job_type(output_doc, ts_record, scan_key),
+                    warnings=warnings,
                 )
                 additional.append(scan_calc)
             except ValueError as exc:
@@ -3620,13 +3704,14 @@ class TCKDBAdapter(TCKDBUploaderBase):
         One piece of computed-reaction provenance is intentionally NOT carried
         here because the ``/uploads/transition-states`` schema has no slot for it:
 
-        * **Inline artifacts** (ESS logs / input decks). The bundle path
-          base64-inlines these under each calc when
-          ``config.artifacts.upload`` is set; the standalone endpoint has
-          no artifact field, so ``_build_ts_block`` is called with
-          ``include_artifacts=False`` to skip the read+encode entirely
-          (rather than build-then-drop), and a one-time WARNING tells the
-          user their request can't be honored on this path.
+        * **Artifacts** (ESS logs / input decks). The bundle modes post them after the bundle, by
+          the ``calc_`` refs its response returns; this endpoint has no artifact field and returns no
+          calculation refs, so none can ever be attached to these calculations, and
+          ``_build_ts_block`` is called with ``include_artifacts=False``. The route cannot carry logs
+          whatever the setting says, so while ``artifacts.upload`` is on each request's sidecar gets
+          ``ts_artifacts_not_uploaded`` and a one-time WARNING says that a kinetics record citing these
+          calculations cannot reach ``calculations_with_outputs``. The TS entry is not itself a product
+          record. An explicit ``upload: false`` states no expectation of logs and stays quiet.
 
         Since tckdb-schemas 0.64 the request also takes rotor-``scan``
         calculations (with ``scan_result``) and ``applied_energy_corrections``
@@ -3648,17 +3733,31 @@ class TCKDBAdapter(TCKDBUploaderBase):
             ts_record.get("label") or ts_record.get("original_label") or "unlabeled-ts"
         )
 
-        if self._config.artifacts.upload and not self._warned_ts_artifacts_unsupported:
-            logger.warning(
-                "TCKDB: artifact upload (config.artifacts.upload=true) is not "
-                "supported for standalone transition-state uploads "
-                "(/uploads/transition-states has no artifact slot); ESS logs / "
-                "input decks will NOT be uploaded for TS records in this run. "
-                "Use computed_species/conformer mode for artifact uploads."
-            )
-            self._warned_ts_artifacts_unsupported = True
-
         ts_warnings: list[dict[str, Any]] = WarningSink(_PRODUCER_TAG)
+        if self._config.artifacts.upload:
+            # Artifact upload is on by default, so this reports a fact about the route, not a setting the
+            # user chose: these calculations are deposited without logs and cannot be given any afterwards.
+            ts_warnings.add(
+                ArcWarning.TS_ARTIFACTS_NOT_UPLOADED.value,
+                f"The calculations of transition state {ts_label} are deposited without output logs and cannot "
+                "be given any afterwards: /uploads/transition-states has no artifact slot and returns no "
+                "calculation refs. A kinetics record that cites them cannot reach the basis "
+                "calculations_with_outputs and stays reference tier (left out of default reads, not "
+                "approvable). computed_reaction mode uploads the TS with its logs and the kinetics.",
+                None,
+                action="artifacts_not_sent", upload_mode=self._config.upload_mode,
+            )
+            if not self._warned_ts_artifacts_unsupported:
+                logger.warning(
+                    "TCKDB %s: artifact upload is not supported for standalone transition-state uploads "
+                    "(/uploads/transition-states has no artifact slot and returns no calculation refs), so the "
+                    "TS calculations of this run are deposited without output logs and cannot be given any; a "
+                    "kinetics record citing them cannot reach calculations_with_outputs. computed_reaction "
+                    "mode uploads the TS with its logs and the kinetics.",
+                    ArcWarning.TS_ARTIFACTS_NOT_UPLOADED.value,
+                )
+                self._warned_ts_artifacts_unsupported = True
+
         ts_block, _ = self._build_ts_block(
             output_doc=output_doc,
             ts_record=ts_record,

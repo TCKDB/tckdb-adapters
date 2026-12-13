@@ -6,7 +6,7 @@ Reads ``<project>/output/output.yml`` and dispatches per
 - ``conformer``: per-species ``/uploads/conformers`` POST + per-artifact
   POSTs to ``/calculations/{id}/artifacts``.
 - ``computed_species``: one ``/uploads/computed-species`` bundle per
-  species, with artifacts inlined under each calc.
+  species, with each calculation's log posted after the bundle (a freq calculation's travels inside it).
 - ``computed_reaction``: one ``/uploads/computed-reaction`` bundle per
   reaction. Species + TS + kinetics all ship in the reaction bundle;
   the per-species sweep is *not* run. Exception: for a *partial* reaction
@@ -38,6 +38,7 @@ from tckdb_arc.config import (
     UPLOAD_MODE_COMPUTED_TS,
 )
 from tckdb_arc.evidence import validate_output_schema
+from tckdb_core.uploader import RERUN_NOTE
 
 
 logger = get_logger()
@@ -111,6 +112,32 @@ def run_upload_sweep(*, adapter, project_directory, tckdb_config):
     )
 
 
+_NO_REF_PREFIX = "calculation_ref_not_returned"
+
+#: The closing line under the ``artifact not attached:`` lines of a bundle sweep.
+_NOT_ATTACHED_NOTE = (
+    'Records citing those calculations stay reference tier until the logs are attached. ' + RERUN_NOTE
+    + ' Attach a log by the calculation ref on its line.'
+)
+
+
+def _tally_bundle_artifacts(outcome, label, counts, failures):
+    """Add the logs posted after a bundle (``outcome.artifact_outcomes``) to the sweep's artifact tally.
+
+    A log that was not attached (failed, refused or skipped for want of a ``calc_`` ref) is a
+    ``failures`` entry naming the owner, the kind and why: that calculation exists without it, so a
+    record that cites it for an energy or frequency role stays reference tier until a re-run attaches it.
+    """
+    for art in getattr(outcome, 'artifact_outcomes', None) or []:
+        counts[art.status] = counts.get(art.status, 0) + 1
+        if art.status == 'failed':
+            where = ', '.join(
+                part for part in (art.calculation_ref, art.server_error_code) if part)
+            failures.append((label, art.kind, f'{art.error or "unknown error"}' + (f' [{where}]' if where else '')))
+        elif art.status == 'skipped' and art.skip_reason and art.skip_reason.startswith(_NO_REF_PREFIX):
+            failures.append((label, art.kind, art.skip_reason))
+
+
 def _run_species_sweep(*, adapter, output_doc, tckdb_config):
     """Per-species iteration shared by ``conformer`` and ``computed_species`` modes."""
     species_records = list(output_doc.get('species') or [])
@@ -133,7 +160,7 @@ def _run_species_sweep(*, adapter, output_doc, tckdb_config):
         try:
             if is_bundle_mode:
                 # Single bundle carries species_entry + conformer +
-                # opt/freq/sp + (optional) thermo + inlined artifacts.
+                # opt/freq/sp + (optional) thermo; its logs are posted after it.
                 outcome = adapter.submit_computed_species_from_output(
                     output_doc=output_doc, species_record=record,
                 )
@@ -150,13 +177,13 @@ def _run_species_sweep(*, adapter, output_doc, tckdb_config):
         counts[outcome.status] = counts.get(outcome.status, 0) + 1
         if outcome.status == 'failed':
             failures.append((label, outcome.error or 'unknown error'))
+        elif is_bundle_mode:
+            _tally_bundle_artifacts(outcome, label, artifact_counts, artifact_failures)
         elif (
             outcome.status == 'uploaded'
-            and not is_bundle_mode
             and tckdb_config.artifacts.upload
         ):
-            # Artifact sweep is conformer-mode only — the bundle path
-            # carries artifacts inline under each calc.
+            # Conformer mode posts each species' logs here, after its conformer upload.
             _sweep_artifacts_for_species(
                 adapter=adapter,
                 output_doc=output_doc,
@@ -170,17 +197,22 @@ def _run_species_sweep(*, adapter, output_doc, tckdb_config):
     mode_label = 'computed-species bundle' if is_bundle_mode else 'conformer/calculation'
     print(f'TCKDB v0 ({mode_label}, {n_attempted} converged species):')
     print(f'  uploaded: {counts["uploaded"]}  skipped: {counts["skipped"]}  failed: {counts["failed"]}')
-    if not is_bundle_mode and tckdb_config.artifacts.upload:
-        # Bundle mode rolls artifacts into the same upload, so a
-        # standalone artifact summary line would be misleading.
+    if tckdb_config.artifacts.upload and tckdb_config.upload:
+        # An offline run (``upload`` false) posts no artifact, so it prints none either.
         print(
             f'  artifacts: uploaded {artifact_counts["uploaded"]}  '
             f'skipped {artifact_counts["skipped"]}  failed {artifact_counts["failed"]}'
         )
     for label, err in failures:
-        print(f'  failed: {label} — {err}')
-    for label, kind, err in artifact_failures:
-        print(f'  failed artifact: {label} ({kind}) — {err}')
+        print(f'  failed: {label} -- {err}')
+    if is_bundle_mode:
+        for label, kind, err in artifact_failures:
+            print(f'  artifact not attached: {label} ({kind}) -- {err}')
+        if artifact_failures:
+            print(f'  {_NOT_ATTACHED_NOTE}')
+    else:
+        for label, kind, err in artifact_failures:
+            print(f'  failed artifact: {label} ({kind}) -- {err}')
 
 
 def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
@@ -231,6 +263,8 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
     species_seen: set[str] = set()
     species_counts = {'uploaded': 0, 'skipped': 0, 'failed': 0}
     species_failures: list[tuple[str, str]] = []
+    artifact_counts = {'uploaded': 0, 'skipped': 0, 'failed': 0}
+    artifact_failures: list[tuple[str, str, str]] = []
 
     for record in reaction_records:
         label = record.get('label') or '<unlabeled-reaction>'
@@ -261,6 +295,8 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
                 seen=species_seen,
                 counts=species_counts,
                 failures=species_failures,
+                artifact_counts=artifact_counts,
+                artifact_failures=artifact_failures,
             )
 
         if is_partial and not tckdb_config.allow_partial_uploads:
@@ -303,6 +339,7 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
         counts[outcome.status] = counts.get(outcome.status, 0) + 1
         if outcome.status == 'failed':
             failures.append((label, outcome.error or 'unknown error'))
+        _tally_bundle_artifacts(outcome, label, artifact_counts, artifact_failures)
         if is_partial and outcome.status == 'skipped':
             n_partial_written += 1
 
@@ -318,6 +355,15 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
             f'  partial reactions skipped (allow_partial_uploads=false): '
             f'{n_partial_disabled_skip}'
         )
+    if tckdb_config.artifacts.upload and tckdb_config.upload:
+        print(
+            f'  artifacts: uploaded {artifact_counts["uploaded"]}  '
+            f'skipped {artifact_counts["skipped"]}  failed {artifact_counts["failed"]}'
+        )
+        for alabel, akind, aerr in artifact_failures:
+            print(f'  artifact not attached: {alabel} ({akind}) -- {aerr}')
+        if artifact_failures:
+            print(f'  {_NOT_ATTACHED_NOTE}')
     if any(species_counts.values()) or species_failures:
         print(
             f'  species salvaged from partial reactions: '
@@ -326,14 +372,14 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
             f'failed {species_counts["failed"]}'
         )
     for slabel, serr in species_failures:
-        print(f'  failed species: {slabel} — {serr}')
+        print(f'  failed species: {slabel} -- {serr}')
     if not reaction_records:
         # Common cause: ARC ran species jobs but kinetics fitting
         # didn't produce any reactions in output.yml. Surface this so
         # the user knows why nothing was uploaded.
-        print('  (no reactions in output.yml — kinetics fit may not have run)')
+        print('  (no reactions in output.yml -- kinetics fit may not have run)')
     for label, err in failures:
-        print(f'  failed: {label} — {err}')
+        print(f'  failed: {label} -- {err}')
 
 
 def _run_ts_sweep(*, adapter, output_doc, tckdb_config):
@@ -427,7 +473,7 @@ def _run_ts_sweep(*, adapter, output_doc, tckdb_config):
     if not ts_records:
         print('  (no transition states in output.yml)')
     for label, err in failures:
-        print(f'  failed: {label} — {err}')
+        print(f'  failed: {label} -- {err}')
 
 
 def _upload_partial_reaction_species(
@@ -439,6 +485,8 @@ def _upload_partial_reaction_species(
     seen,
     counts,
     failures,
+    artifact_counts=None,
+    artifact_failures=None,
 ):
     """Upload the individually-converged species of a partial reaction.
 
@@ -495,6 +543,8 @@ def _upload_partial_reaction_species(
         counts[outcome.status] = counts.get(outcome.status, 0) + 1
         if outcome.status == 'failed':
             failures.append((key, outcome.error or 'unknown error'))
+        if artifact_counts is not None and artifact_failures is not None:
+            _tally_bundle_artifacts(outcome, key, artifact_counts, artifact_failures)
 
 
 _CALC_TYPE_TO_LOG_KEY = {
@@ -622,6 +672,12 @@ def _sweep_artifacts_for_species(
             )
             if file_path is None:
                 counts['skipped'] = counts.get('skipped', 0) + 1
+                # Artifact upload is on by default, so say which file was left out. This line does not say the
+                # record is reference tier: that follows only when the calculation is one the record cites for
+                # an energy or frequency role (a conformer upload carries no such citation).
+                print(
+                    f'  artifact skipped: {label} {kind}: '
+                    f'no {kind} file is recorded for the {calc_type} calculation')
                 continue
             artifact_items.append((kind, file_path))
         if not artifact_items:

@@ -27,7 +27,50 @@ id with 404 `record_is_reference_tier`) reaches the core only through the live-g
 (`LiveTCKDB`): `get` raises `TCKDBReferenceTierError` at once instead of waiting on the 404 as on a lagging commit,
 and takes `include_reference="true"` to read such a record; `total` adds `reference_tier.not_shown` to a list's
 `total`; `counts()` adds `species_entries_reference_only` and `reaction_entries_reference_only` (the entries a browse
-leaves out, from `request.reference_tier.not_shown`). The upload pipeline reads nothing from TCKDB and is unchanged.
+leaves out, from `request.reference_tier.not_shown`). That kit is the only place the wall is read; the upload pipeline
+reads no record back from TCKDB. The pipeline itself changes in this release as the next paragraph says (logs are posted
+after a bundle, and an offline config stops an artifact request).
+
+Calculation logs are uploaded by default. `TCKDBArtifactConfig.upload` is `True` (the kinds stay `("output_log",)` and
+`max_size_mb` 50), so a config with no `artifacts` and one whose `artifacts` omit `upload` upload them; only an explicit
+`upload=False` turns it off. A record whose calculations carry no output log is reference tier at TCKDB, so a run
+uploaded with the defaults sends its logs. A producer may post a log after the bundle instead of inlining it: the bundle routes
+(`/uploads/computed-species`, `/uploads/computed-reaction`, a body limit of 100 MiB behind TCKDB's proxy) would be
+passed by a reaction of many large logs, and TCKDB stores a bundle's calculations and their logs as separate requests
+anyway. What a producer inlines is the producer's choice (the ARC adapter keeps each freq calculation's log inline,
+because TCKDB checks the Hessian method against an inline log at deposit and only warns for a later attach), and it is
+part of the payload and so of the idempotency key. `_write_and_upload` takes
+`artifacts=` (a list of `ArtifactPlanItem`: the bundle-local calculation key, the owner's label, the kind and the local
+path) and `output_doc=`; when the bundle is `uploaded` it posts each calculation's files to
+`/calculations/{calculation_ref}/artifacts` by the `calc_` ref the response returned (`calculation_key_refs` of a
+computed-reaction response; the `calculation_ref` of each conformer's primary and additional calculations in a
+computed-species response, read by the new `extract_bundle_calculation_refs`; `UploadOutcome.calculation_key_refs`
+holds both now). One request per calculation, through the existing batch path, so a refusal of one calculation's files
+does not stop the others; the outcome's new `artifact_outcomes` lists each file's `ArtifactUploadOutcome`. A file that
+is not attached (the post failed or was refused, for example 409 on a calculation already approved or 403 on one the
+caller does not own, or the response named no ref) is the new `CoreWarning` code `artifact_not_attached` in the bundle's
+sidecar and a warning log line; the bundle stays `uploaded`, a record citing the calculation for an energy or frequency
+role stays reference tier until the log is attached. A re-run retries it only within TCKDB's 30-day idempotency window
+(`backend/app/services/idempotency.py`) and only when the failure was not a refusal: a 409 on an approved calculation and
+a 403 are permanent. The finding carries the `calculation_ref`, so the log can be attached by that ref. The files posted
+after a bundle go under keys built from the calculation ref, the kind and the file's sha256, and the payload and key of
+the bundle do not depend on them. An unexpected error while posting one calculation's files (an unreadable file, a
+sidecar that cannot be written) is handled the same way in both modes: that calculation's files are recorded as
+`failed` with `artifact_not_attached`, the other calculations are still posted and the bundle stays `uploaded`; only
+strict mode raises, after every calculation is recorded (non-strict mode used to raise it and lose the outcome). Each planned file is paired with the outcome made for it, not with the outcome at the same position
+(the batch method lists the files it skipped in preparation before the ones it posted): a file with no outcome is
+reported as not attached, never dropped, and a planned file that went missing or grew past the cap before the post
+is a finding too. Nothing is posted for a partial bundle, a bundle that did not upload, or an offline
+config. The top-level `TCKDBConfig.upload=False` still sends nothing and now also stops an artifact request itself:
+`_prepare_artifact_upload` skips with `config.upload is False` (it checked only the artifact switch before, so a caller
+that passed a calculation ref to an offline config would have posted). The suppression of the standalone artifact
+upload in the bundle modes is gone (`_BUNDLE_MODES_WITH_INLINE_ARTIFACTS`): a bundle mode posts a calculation's file
+by ref like conformer mode. `_read_artifact_file` (the inline form, for an input deck) and the new
+`_resolve_artifact_file` (a file's path, or `None`) take `warnings=` and report a file that is missing or over
+`max_size_mb` as a warning log and, when a list is passed, a sidecar finding with the new `CoreWarning` codes
+`artifact_file_missing` and `artifact_over_size_cap` (`context.source` `tckdb_core_self_check`; the missing file was
+logged at debug level and the oversize one had no finding before). Neither finding says the record is reference tier:
+that holds only for a calculation cited for an energy or frequency role.
 
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, new names in `level_rules`
 and the testing kit, and changes to existing functions in `level_rules` and `rules`:

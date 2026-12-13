@@ -14,7 +14,7 @@ PACKAGE_DIR = Path(_adapter.__file__).resolve().parent
 #: Modules of ``tckdb_arc`` that hold no code moved out of ``adapter.py``: the entry points, the ones
 #: ``adapter.py`` imports for their own sake, and the rest of the package.
 NOT_ADAPTER_HELPERS = (
-    "__init__", "_arc_optional", "_compat", "_logging", "_vendor", "adaptive", "adapter", "arc13",
+    "__init__", "_arc_optional", "_compat", "_logging", "_vendor", "adaptive", "adapter", "arc13", "artifact_plan",
     "arkane_kinetics", "cli", "config", "constraints", "evidence", "idempotency", "level_qualifiers", "level_rules", "orca_neb",
     "payload_writer", "sweep", "warning_codes",
 )

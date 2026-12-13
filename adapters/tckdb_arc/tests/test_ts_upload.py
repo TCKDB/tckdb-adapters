@@ -37,7 +37,7 @@ from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 _VALID_ORIGIN_KINDS = frozenset({"executed", "reused_result", "imported", "derived"})
 
 
-def _adapter(tmp_dir=None, *, upload=False):
+def _adapter(tmp_dir=None, *, upload=False, **config_fields):
     cfg = TCKDBConfig(
         enabled=True,
         base_url="http://localhost:8000/api/v1",
@@ -46,6 +46,7 @@ def _adapter(tmp_dir=None, *, upload=False):
         project_label="proj-ts",
         upload_mode="computed_ts",
         upload=upload,
+        **config_fields,
     )
     return TCKDBAdapter(cfg, project_directory=tmp_dir)
 
@@ -205,17 +206,17 @@ class TestTSArtifactShortCircuit(unittest.TestCase):
     def _doc(self):
         doc = copy.deepcopy(_reaction_output_doc(with_irc=True))
         doc["transition_states"][0]["converged"] = True
-        # Give the TS log paths so _inline_artifacts_for_calc WOULD try to
+        # Give the TS log paths so _register_artifact_files WOULD try to
         # build artifacts if it were ever called.
         doc["transition_states"][0]["opt_log"] = "/nonexistent/opt.log"
         doc["transition_states"][0]["freq_log"] = "/nonexistent/freq.log"
         return doc
 
-    def test_inline_artifacts_never_called_and_no_artifacts_key(self):
+    def test_artifact_files_never_registered_and_no_artifacts_key(self):
         adapter = self._artifact_adapter()
         doc = self._doc()
         with mock.patch.object(
-            adapter, "_inline_artifacts_for_calc",
+            adapter, "_register_artifact_files",
         ) as inline:
             payload = adapter._compose_transition_state_request(
                 output_doc=doc,
@@ -247,8 +248,8 @@ class TestTSArtifactShortCircuit(unittest.TestCase):
         self.assertTrue(adapter._warned_ts_artifacts_unsupported)
 
     def test_no_warning_when_artifacts_disabled(self):
-        # Default config (artifacts.upload=False) must not warn.
-        adapter = _adapter()
+        # An explicit ``artifacts.upload: false`` states no expectation of logs, so it does not warn.
+        adapter = _adapter(artifacts=TCKDBArtifactConfig(upload=False))
         doc = copy.deepcopy(_reaction_output_doc())
         doc["transition_states"][0]["converged"] = True
         with mock.patch.object(_logging.logger, "warning") as warning:

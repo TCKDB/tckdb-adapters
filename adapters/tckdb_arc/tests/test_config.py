@@ -131,9 +131,36 @@ class TestTCKDBConfig(unittest.TestCase):
     def test_artifacts_defaults_when_omitted(self):
         cfg = TCKDBConfig.from_dict({"enabled": True, "base_url": "http://x"})
         self.assertIsNotNone(cfg)
-        self.assertFalse(cfg.artifacts.upload)
+        self.assertTrue(cfg.artifacts.upload)
         self.assertEqual(cfg.artifacts.kinds, DEFAULT_ARTIFACT_KINDS)
         self.assertEqual(cfg.artifacts.max_size_mb, DEFAULT_ARTIFACT_MAX_SIZE_MB)
+
+    def test_artifacts_empty_block_uploads(self):
+        cfg = TCKDBConfig.from_dict({"enabled": True, "base_url": "http://x", "artifacts": {}})
+        self.assertTrue(cfg.artifacts.upload)
+
+    def test_artifacts_block_that_omits_upload_uploads(self):
+        cfg = TCKDBConfig.from_dict({
+            "enabled": True,
+            "base_url": "http://x",
+            "artifacts": {"kinds": ["output_log", "input"], "max_size_mb": 25},
+        })
+        self.assertTrue(cfg.artifacts.upload)
+        self.assertEqual(cfg.artifacts.kinds, ("output_log", "input"))
+
+    def test_artifacts_explicit_false_turns_upload_off(self):
+        cfg = TCKDBConfig.from_dict({
+            "enabled": True,
+            "base_url": "http://x",
+            "artifacts": {"upload": False},
+        })
+        self.assertFalse(cfg.artifacts.upload)
+
+    def test_artifacts_default_survives_an_offline_config(self):
+        # ``upload: false`` at the top level is the offline switch; it does not touch the artifact default.
+        cfg = TCKDBConfig.from_dict({"enabled": True, "base_url": "http://x", "upload": False})
+        self.assertFalse(cfg.upload)
+        self.assertTrue(cfg.artifacts.upload)
 
     def test_artifacts_full_block(self):
         cfg = TCKDBConfig.from_dict({
@@ -204,7 +231,7 @@ class TestTCKDBArtifactConfig(unittest.TestCase):
 
     def test_dataclass_defaults(self):
         c = TCKDBArtifactConfig()
-        self.assertFalse(c.upload)
+        self.assertTrue(c.upload)
         self.assertEqual(c.kinds, DEFAULT_ARTIFACT_KINDS)
         self.assertEqual(c.max_size_mb, DEFAULT_ARTIFACT_MAX_SIZE_MB)
 
