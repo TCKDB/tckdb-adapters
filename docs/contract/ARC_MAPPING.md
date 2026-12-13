@@ -701,11 +701,16 @@ TCKDB hashes a request body as it is sent, and the adapter keys on the raw conte
 idempotency key hashes its payload with every inline file reduced to its kind, name, raw SHA-256 and raw size, and the key
 of a posted batch (`<namespace>:<project>:<species>:artifact:<calc_ref>-<plan digest>:artifact-batch`) is over the same raw
 facts. So the same files give the same key under `zstd` and `identity`, at any level and from any `zstandard` release, and a
-changed file gives another key. A rerun that changes only the transport form therefore meets the stored key with another
-body: TCKDB answers 409 `idempotency_conflict`, keeps the earlier upload and stores nothing from the rerun. The adapter
-records that as the sidecar finding `upload_transport_conflict` (and `server_error_code: idempotency_conflict`), not as
-`artifact_not_attached`; to resend, use the `artifacts.content_encoding` of the earlier upload. The same 409 also arises
-when a client timeout lets a request race its own replay ("Retry notes" in the ARC README); then the data is stored.
+changed file gives another key. A server that hashes the body as sent answers a rerun that changes only the transport form
+with 409 `idempotency_conflict`: it holds a request under the key with another body, keeps it and stores nothing from the rerun.
+The same 409 arises when a client timeout lets a request race its own replay ("Retry notes" in the ARC README); the other
+attempt is then stored. The adapter records either as the sidecar finding `upload_idempotency_conflict` (with
+`server_error_code: idempotency_conflict`; for a posted log it replaces `artifact_not_attached`) and names no single cause.
+For a request that carries a file the text gives both: an earlier run sent the same files in another `artifacts.content_encoding`
+or as another zstd frame, or the request raced its own replay. For a request with no file (the key covers the whole
+body) only the race. Either way: run the upload again (with the earlier `artifacts.content_encoding` if you changed it); it
+replays the stored response and, for a bundle, then posts the logs this run did not. A bundle that was refused with the 409
+posted none of its logs in that run, so the record it stored stays reference tier until the rerun posts them.
 
 A bundle's payload file in `tckdb_payloads/` is the request body that was posted, frames included, and the client's replays
 within a run carry that same body byte for byte. The artifact batches posted after a bundle have no written body: each run

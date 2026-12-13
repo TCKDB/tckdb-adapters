@@ -45,6 +45,7 @@ from tckdb_core.idempotency import (
     IdempotencyInputs,
     build_artifact_idempotency_key,
     build_idempotency_key,
+    carries_files,
 )
 from tckdb_core.outcomes import (
     ArtifactPlanItem,
@@ -342,25 +343,52 @@ def _server_error_code(raised: BaseException) -> str | None:
     return code if isinstance(code, str) and code else None
 
 
-def _transport_conflict_finding(
-    server_error_code: str | None, context: dict[str, Any],
-) -> dict[str, Any] | None:
-    """The ``upload_transport_conflict`` finding for a 409 ``idempotency_conflict``, else ``None``.
+#: What a 409 ``idempotency_conflict`` says, by what the request carried. TCKDB holds a request under the key
+#: with another body; which request it was is not something the 409 tells, so the text names the causes that
+#: can apply to this kind of request and no single one.
+_CONFLICT_HEAD = (
+    "TCKDB answered 409 idempotency_conflict{subject}: it already holds {a_request} under this key with another "
+    "body; it kept that one and stored nothing from this request. ")
+_CONFLICT_FILES = (
+    "The key covers the files' raw sha256 and size, not how they travelled, so either an earlier run sent the same "
+    "files in another artifacts.content_encoding or as another zstd frame (a server that hashes the body as sent), "
+    "or a client timeout let this request race its own replay and the other attempt was stored. Run the upload "
+    "again (with the earlier artifacts.content_encoding if you changed it): it replays the stored response")
+_CONFLICT_NO_FILES = (
+    "The key covers the whole request, so the other body is this request's own other attempt after a client "
+    "timeout, which was stored. Run the upload again: it replays the stored response")
 
-    The keys of a bundle and of a batch of logs are over the files' raw content, so the same content in
-    another transport form meets the stored key with another body. TCKDB keeps the earlier upload.
+#: ``scope`` of :func:`_idempotency_conflict_finding`.
+_SCOPE_BUNDLE_FILES = "request_with_files"
+_SCOPE_NO_FILES = "request_without_files"
+_SCOPE_POSTED_FILES = "posted_files"
+
+
+def _idempotency_conflict_finding(
+    server_error_code: str | None, context: dict[str, Any], *, scope: str,
+) -> dict[str, Any] | None:
+    """The ``upload_idempotency_conflict`` finding for a 409 ``idempotency_conflict``, else ``None``.
+
+    ``scope`` is what the refused request carried: ``request_with_files`` (a bundle or record with an inline
+    file), ``request_without_files`` (the key covers the whole body) or ``posted_files`` (the files of one
+    calculation, posted on their own after a bundle or in conformer mode).
     """
     if server_error_code != _IDEMPOTENCY_CONFLICT:
         return None
-    message = (
-        "TCKDB answered 409 idempotency_conflict: the same content was sent earlier under this key in another "
-        "transport form (another artifacts.content_encoding, or a frame made at another zstd level or by another "
-        "zstandard release). TCKDB keeps that earlier upload and stores nothing from this request. To resend it, "
-        "use the artifacts.content_encoding of the earlier upload. (If nothing about the transport changed, the "
-        "same 409 is the second of two attempts of one request after a client timeout; the data is then stored.)")
+    if scope == _SCOPE_NO_FILES:
+        message = _CONFLICT_HEAD.format(subject="", a_request="a request") + _CONFLICT_NO_FILES + (
+            " (and, for a bundle, posts its logs).")
+    elif scope == _SCOPE_POSTED_FILES:
+        message = _CONFLICT_HEAD.format(
+            subject=" for the files posted to this calculation", a_request="an earlier request") + (
+            _CONFLICT_FILES + ".")
+    else:
+        message = _CONFLICT_HEAD.format(subject="", a_request="a request") + _CONFLICT_FILES + (
+            ", and for a bundle it then posts the logs this run did not.")
     return AdapterWarning(
-        _W_UPLOAD_TRANSPORT_CONFLICT, message, None,
-        {"action": "upload_transport_conflict", "server_error_code": server_error_code, **context},
+        _W_UPLOAD_IDEMPOTENCY_CONFLICT, message, None,
+        {"action": "upload_idempotency_conflict", "server_error_code": server_error_code,
+         "carried_files": scope != _SCOPE_NO_FILES, **context},
     ).to_dict(CHECK_SOURCE)
 
 
@@ -598,7 +626,7 @@ _W_CALCULATION_REF_NOT_RETURNED = CoreWarning.CALCULATION_REF_NOT_RETURNED.value
 _W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
 _W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 _W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
-_W_UPLOAD_TRANSPORT_CONFLICT = CoreWarning.UPLOAD_TRANSPORT_CONFLICT.value
+_W_UPLOAD_IDEMPOTENCY_CONFLICT = CoreWarning.UPLOAD_IDEMPOTENCY_CONFLICT.value
 #: The server code of a request whose key was seen with another body.
 _IDEMPOTENCY_CONFLICT = "idempotency_conflict"
 
@@ -959,7 +987,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             )
         except Exception as exc:
             _close_quietly(client, "after upload failure", self._log)
-            return self._record_failure(written, str(exc), exc)
+            return self._record_failure(written, str(exc), exc, carried_files=carries_files(payload))
         else:
             _close_quietly(client, "after upload success", self._log)
 
@@ -1010,8 +1038,13 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         )
 
     def _record_failure(
-        self, written: WrittenPayload, message: str, raised: BaseException
+        self, written: WrittenPayload, message: str, raised: BaseException, *, carried_files: bool = False,
     ) -> UploadOutcome:
+        """Record a failed request on the sidecar; raise ``raised`` in strict mode.
+
+        ``carried_files`` says whether the request held an attached file: a 409 ``idempotency_conflict``
+        is reported with the text that fits (see :func:`_idempotency_conflict_finding`).
+        """
         sc = written.sidecar
         sc.status = "failed"
         # Pull structured HTTP details off the exception when present
@@ -1051,10 +1084,12 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             else message
         )
         sc.server_error_code = _server_error_code(raised)
-        conflict = _transport_conflict_finding(sc.server_error_code, {"endpoint": sc.endpoint})
+        conflict = _idempotency_conflict_finding(
+            sc.server_error_code, {"endpoint": sc.endpoint},
+            scope=_SCOPE_BUNDLE_FILES if carried_files else _SCOPE_NO_FILES)
         if conflict is not None:
             sc.warnings.append(conflict)
-            self._log.warning("TCKDB %s: %s", _W_UPLOAD_TRANSPORT_CONFLICT, conflict["message"])
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_IDEMPOTENCY_CONFLICT, conflict["message"])
         self._writer.update_sidecar(written.sidecar_path, sc)
         self._log.warning(
             "TCKDB upload failed (strict=%s): %s key=%s err=%s",
@@ -1702,14 +1737,14 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
     ) -> None:
         """Add the ``artifact_not_attached`` finding to the bundle's sidecar and log it.
 
-        A 409 ``idempotency_conflict`` is not that: the files were deposited by an earlier run in another
-        transport form, so the finding is ``upload_transport_conflict`` (naming the same calculation and file).
+        A 409 ``idempotency_conflict`` is not that: TCKDB holds an earlier request under the key, so the
+        finding is ``upload_idempotency_conflict`` (naming the same calculation and file).
         """
-        conflict = _transport_conflict_finding(server_error_code, {
+        conflict = _idempotency_conflict_finding(server_error_code, {
             "calculation_key": calculation_key, "calculation_ref": calculation_ref, "kind": item.kind,
-            "filename": item.path.name, "label": item.label, "status": status})
+            "filename": item.path.name, "label": item.label, "status": status}, scope=_SCOPE_POSTED_FILES)
         if conflict is not None:
-            self._log.warning("TCKDB %s: %s", _W_UPLOAD_TRANSPORT_CONFLICT, conflict["message"])
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_IDEMPOTENCY_CONFLICT, conflict["message"])
             written.sidecar.warnings.append(conflict)
             return
         message = (
@@ -1923,11 +1958,12 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         sc.status = "failed"
         sc.last_error = message
         sc.server_error_code = _server_error_code(raised)
-        conflict = _transport_conflict_finding(
-            sc.server_error_code, {"endpoint": sc.endpoint, "kind": sc.kind, "filename": sc.filename})
+        conflict = _idempotency_conflict_finding(
+            sc.server_error_code, {"endpoint": sc.endpoint, "kind": sc.kind, "filename": sc.filename},
+            scope=_SCOPE_POSTED_FILES)
         if conflict is not None:
             sc.warnings.append(conflict)
-            self._log.warning("TCKDB %s: %s", _W_UPLOAD_TRANSPORT_CONFLICT, conflict["message"])
+            self._log.warning("TCKDB %s: %s", _W_UPLOAD_IDEMPOTENCY_CONFLICT, conflict["message"])
         status_code = getattr(raised, "status_code", None)
         response_json = getattr(raised, "response_json", None)
         response_text = getattr(raised, "response_text", None)

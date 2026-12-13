@@ -56,6 +56,19 @@ def raw_content_view(payload: Any) -> Any:
     return payload
 
 
+def carries_files(payload: Any) -> bool:
+    """Whether ``payload`` holds an attached file anywhere (a mapping with a ``content_base64`` string).
+
+    The same test :func:`raw_content_view` reduces by: a request with such an entry has a key over the
+    files' raw content, a request without one has a key over its whole body.
+    """
+    if isinstance(payload, dict):
+        return isinstance(payload.get("content_base64"), str) or any(carries_files(v) for v in payload.values())
+    if isinstance(payload, (list, tuple)):
+        return any(carries_files(v) for v in payload)
+    return False
+
+
 @dataclass(frozen=True)
 class IdempotencyInputs:
     """Stable inputs that identify one logical conformer/calculation upload.
@@ -202,5 +215,6 @@ __all__ = [
     "IdempotencyInputs",
     "build_artifact_idempotency_key",
     "build_idempotency_key",
+    "carries_files",
     "raw_content_view",
 ]

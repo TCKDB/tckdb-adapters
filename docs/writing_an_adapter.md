@@ -228,7 +228,10 @@ for a file `_read_artifact_file` reads inline. A producer that builds an inline 
   payload with every inline file reduced to `{kind, filename, sha256, bytes}` (`idempotency.raw_content_view`), and the key of
   a posted batch is over the same raw facts (`artifact_batch_digest`). A key you build yourself from a payload must do the
   same; one built from a source document's canonical hash (the QCSchema adapter's) already does not see the transport.
-  The core reports that 409 as `upload_transport_conflict`.
+  The core reports a 409 `idempotency_conflict` as `upload_idempotency_conflict` and states no single cause: with a file in
+  the request the other body is an earlier run's other transport form or this request's own attempt after a client timeout;
+  with no file, only the second. The fix in both cases is to run the upload again (a bundle then posts the logs the refused
+  run did not).
 - The payload file written before the request is the request. A retry within a run resends the same body byte for byte,
   and the write precedes the request as always. Artifact batches posted after a bundle have no written body: a rerun builds
   them and compresses again, and the frame is the client's own, so the same file gives the same bytes for a given client and

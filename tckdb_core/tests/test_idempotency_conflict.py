@@ -3,7 +3,7 @@
 TCKDB hashes a request body as sent. The bundle key and the key of a posted batch are over the files' raw
 ``sha256`` and size, so the same files under another ``content_encoding`` (or a frame made at another level)
 meet the stored key with another body: 409 ``idempotency_conflict``. The core reports that with its own
-registered code, ``upload_transport_conflict``, and not as a generic failure or as ``artifact_not_attached``.
+registered code, ``upload_idempotency_conflict``, and not as a generic failure or as ``artifact_not_attached``.
 """
 
 import copy
@@ -21,7 +21,7 @@ from tckdb_core.uploader import TCKDBUploaderBase
 from tckdb_core.warning_codes import CoreWarning, registry
 
 ENDPOINT = "/uploads/demo"
-CODE = "upload_transport_conflict"
+CODE = "upload_idempotency_conflict"
 
 
 class DemoAdapter(TCKDBUploaderBase):
@@ -96,29 +96,80 @@ def _codes(outcome):
     return [w["code"] for w in json.loads(outcome.sidecar_path.read_text())["warnings"]]
 
 
-# --- the code is registered and says what happened ---------------------------------------------------------------
+# --- the code is registered and states no single cause ---------------------------------------------------------------
 
-def test_the_code_is_registered_with_a_description_that_says_what_to_do():
+def test_the_code_is_registered_and_its_description_names_both_causes():
     codes = {code: description for code, description, _ in registry(CoreWarning)}
     description = codes[CODE]
     description.encode("ascii")
-    for needle in ("same content", "another transport form", "keeps that earlier upload", "artifacts.content_encoding"):
-        assert needle in description
+    for needle in ("another body", "raw `sha256` and size", "another `artifacts.content_encoding`", "client timeout", "run the upload again"):
+        assert needle.lower() in description.lower()
+    assert "upload_transport_conflict" not in codes
 
 
-# --- a bundle ------------------------------------------------------------------------------------------------------
+WITH_FILES = ("it already holds a request under this key", "The key covers the files' raw sha256 and size, not how they travelled", "another artifacts.content_encoding",
+              "client timeout let this request race its own replay", "with the earlier artifacts.content_encoding",
+              "posts the logs this run did not")
+WITHOUT_FILES = ("it already holds a request under this key", "The key covers the whole request", "this request's own other attempt after a client timeout", "Run the upload again")
+COMMON = ("TCKDB answered 409 idempotency_conflict", "under this key with another body", "stored nothing from this request")
 
-def test_a_409_on_a_bundle_is_the_transport_conflict_finding(tmp_path, log):
+
+def _finding(outcome):
+    (finding,) = [w for w in json.loads(outcome.sidecar_path.read_text())["warnings"] if w["code"] == CODE]
+    finding["message"].encode("ascii")
+    return finding
+
+
+def _says(message, needles, *, absent=()):
+    for needle in (*COMMON, *needles):
+        assert needle in message, needle
+    for needle in absent:
+        assert needle not in message, needle
+
+
+# --- a bundle ----------------------------------------------------------------------------------------------------------
+
+def test_a_409_on_a_bundle_with_an_inline_file_names_both_causes(tmp_path, log):
+    adapter = DemoAdapter(_config(tmp_path), project_directory=tmp_path,
+                          client_factory=lambda *a, **k: Server(bundle_error=conflict()))
+    inline = adapter._read_artifact_file(log, calc_role="freq", kind="output_log", label="CH4")
+    outcome = adapter._write_and_upload(
+        payload={"calculations": [{"key": "opt", "artifacts": [inline]}]}, kind="demo_bundle", endpoint=ENDPOINT,
+        label="a.b", project_label="proj", species_label="a", conformer_label="b", output_doc={"project": "proj"})
+    assert outcome.status == "failed" and outcome.server_error_code == "idempotency_conflict"
+    finding = _finding(outcome)
+    _says(finding["message"], WITH_FILES)
+    assert finding["context"]["source"] == "tckdb_core_self_check"
+    assert finding["context"]["server_error_code"] == "idempotency_conflict" and finding["context"]["carried_files"] is True
+
+
+def test_a_409_on_a_bundle_with_no_file_is_the_timeout_race_and_says_nothing_about_encodings(tmp_path, log):
+    adapter = DemoAdapter(_config(tmp_path), project_directory=tmp_path,
+                          client_factory=lambda *a, **k: Server(bundle_error=conflict()))
+    outcome = adapter._write_and_upload(
+        payload={"calculations": [{"key": "opt"}]}, kind="demo_bundle", endpoint=ENDPOINT, label="a.b",
+        project_label="proj", species_label="a", conformer_label="b", output_doc={"project": "proj"})
+    finding = _finding(outcome)
+    _says(finding["message"], WITHOUT_FILES, absent=("content_encoding", "zstd", "raw sha256", "posts the logs"))
+    assert finding["context"]["carried_files"] is False
+
+
+def test_a_bundle_whose_logs_are_all_posted_afterwards_carries_no_file_when_it_is_refused(tmp_path, log):
+    """The plan holds logs, but the bundle body does not: a 409 on it is the without-files text."""
     adapter = DemoAdapter(_config(tmp_path), project_directory=tmp_path,
                           client_factory=lambda *a, **k: Server(bundle_error=conflict()))
     outcome = _bundle(adapter, log)
-    assert outcome.status == "failed" and outcome.server_error_code == "idempotency_conflict"
-    assert CODE in _codes(outcome)
-    (finding,) = [w for w in json.loads(outcome.sidecar_path.read_text())["warnings"] if w["code"] == CODE]
-    finding["message"].encode("ascii")
-    assert "another transport form" in finding["message"] and "artifacts.content_encoding" in finding["message"]
-    assert finding["context"]["source"] == "tckdb_core_self_check"
-    assert finding["context"]["server_error_code"] == "idempotency_conflict"
+    _says(_finding(outcome)["message"], WITHOUT_FILES, absent=("content_encoding",))
+
+
+def test_a_409_on_a_standalone_record_is_the_without_files_text(tmp_path):
+    client = StubClient(raise_exc=conflict())
+    adapter = DemoAdapter(_config(tmp_path), project_directory=tmp_path, client_factory=lambda *a, **k: client)
+    outcome = adapter._write_and_upload(
+        payload={"thermo": {"h298": 1.0}}, kind="demo_thermo", endpoint="/uploads/thermo", label="a.b",
+        project_label="proj", species_label="a", conformer_label="b", output_doc={"project": "proj"})
+    assert outcome.status == "failed"
+    _says(_finding(outcome)["message"], WITHOUT_FILES, absent=("content_encoding",))
 
 
 def test_strict_mode_still_raises_on_a_bundle_conflict(tmp_path, log):
@@ -129,7 +180,7 @@ def test_strict_mode_still_raises_on_a_bundle_conflict(tmp_path, log):
     assert getattr(caught.value, "code", None) == "idempotency_conflict"
 
 
-def test_another_409_on_a_bundle_is_not_a_transport_conflict(tmp_path, log):
+def test_another_409_on_a_bundle_is_not_an_idempotency_conflict(tmp_path, log):
     other = TCKDBClient._build_http_error(
         status_code=409, parsed={"code": "calculation_already_approved", "detail": "x"}, text="{}", headers={})
     adapter = DemoAdapter(_config(tmp_path), project_directory=tmp_path,
@@ -139,7 +190,7 @@ def test_another_409_on_a_bundle_is_not_a_transport_conflict(tmp_path, log):
 
 # --- the logs posted after a bundle ---------------------------------------------------------------------------------
 
-def test_a_409_on_a_posted_log_is_the_transport_conflict_not_artifact_not_attached(tmp_path, log):
+def test_a_409_on_a_posted_log_is_the_idempotency_conflict_not_artifact_not_attached(tmp_path, log):
     adapter = DemoAdapter(_config(tmp_path), project_directory=tmp_path,
                           client_factory=lambda *a, **k: Server(artifact_error=conflict()))
     outcome = _bundle(adapter, log)
@@ -149,6 +200,8 @@ def test_a_409_on_a_posted_log_is_the_transport_conflict_not_artifact_not_attach
     (finding,) = [w for w in json.loads(outcome.sidecar_path.read_text())["warnings"] if w["code"] == CODE]
     assert finding["context"]["calculation_ref"] == "calc_opt" and finding["context"]["filename"] == "opt.log"
     finding["message"].encode("ascii")
+    _says(finding["message"], ("holds an earlier request under this key", "files posted to this calculation",
+                               *WITH_FILES[2:4]), absent=("the same content", "it already holds a request under"))
 
 
 def test_another_refusal_of_a_posted_log_stays_artifact_not_attached(tmp_path, log):
@@ -177,6 +230,7 @@ def test_a_409_on_a_standalone_batch_records_the_finding_on_the_artifact_sidecar
         species_label="CH4", calculation_ref="calc_1", artifacts=[("output_log", log)])
     assert outcome.status == "failed" and outcome.server_error_code == "idempotency_conflict"
     assert CODE in _codes(outcome)
+    _says(_finding(outcome)["message"], ("holds an earlier request under this key", "files posted to this calculation"))
 
 
 # --- the key is over the raw content, not the transport form -----------------------------------------------------------
@@ -252,3 +306,12 @@ def test_the_bundle_key_the_uploader_builds_is_the_same_in_both_encodings(tmp_pa
             endpoint=ENDPOINT, label="a.b", project_label="proj", species_label="a", conformer_label="b",
             output_doc={"project": "proj"}).idempotency_key
     assert keys["zstd"] == keys["identity"]
+
+
+def test_a_request_carries_a_file_when_any_entry_anywhere_holds_content():
+    from tckdb_core.idempotency import carries_files
+
+    assert carries_files({"calculations": [{"key": "freq", "artifacts": [_entry(RAW, "zstd")]}]})
+    assert carries_files({"a": {"b": [{"c": [_entry(RAW, "identity")]}]}})
+    assert not carries_files({"calculations": [{"key": "opt", "artifacts": []}], "note": "content_base64"})
+    assert not carries_files({"a": [1, "x", None, {"b": {"content_base64": 3}}]})

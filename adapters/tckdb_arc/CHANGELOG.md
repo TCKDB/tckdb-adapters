@@ -78,9 +78,12 @@ Payload changes:
   bundle's key hashes its payload with every inline file reduced to its kind, name, raw sha256 and raw size, and a posted
   batch's key (`<namespace>:<project>:<species>:artifact:<calc ref>-<plan digest>:artifact-batch`) is over the same raw
   facts, so neither depends on the encoding, the level or the `zstandard` release. A rerun that changes only the encoding
-  meets the stored key with another body, and TCKDB answers 409 `idempotency_conflict`, keeps the earlier upload and stores
-  nothing from the rerun; the sidecar records it as the core's `upload_transport_conflict` finding (with
-  `server_error_code`), not as `artifact_not_attached`; to resend, use the earlier `artifacts.content_encoding`. Bundle
+  meets the stored key with another body on a server that hashes the body as sent, and TCKDB answers 409 `idempotency_conflict`,
+  keeps the earlier upload and stores nothing from the rerun. A 409 is the core's `upload_idempotency_conflict` finding in the
+  sidecar (with `server_error_code`; for a posted log it replaces `artifact_not_attached`). It states no single cause: with
+  a file in the request the other body is an earlier run's other encoding or frame, or this request's own other attempt after a
+  client timeout; with no file only the second. Run the upload again (with the earlier `artifacts.content_encoding` if you
+  changed it): it replays the stored response and, for a bundle, posts the logs this run did not. Bundle
   keys change with this release (a bundle with an inline freq log hashed the file's base64 text before). The payload file
   in `tckdb_payloads/` holds the frames that were posted, and a retry within a run resends them byte for byte; the batches
   posted after a bundle are built and compressed again on every run (the frame is the client's own, so the same file

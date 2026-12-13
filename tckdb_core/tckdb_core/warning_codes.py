@@ -66,15 +66,17 @@ class CoreWarning(CodedEnum):
         "30-day idempotency window and only when the failure was not a refusal (a 409 on an approved calculation "
         "and a 403 are permanent); the finding carries the `calculation_ref`, so the log can be attached by it.",
     )
-    UPLOAD_TRANSPORT_CONFLICT = (
-        "upload_transport_conflict",
-        "TCKDB answered 409 `idempotency_conflict` to a bundle or to a batch of logs: the same content was sent "
-        "earlier under this key in another transport form (another `artifacts.content_encoding`, a frame made at "
-        "another zstd level or by another `zstandard` release). The key is over the files' raw `sha256` and size, "
-        "so it is the same in every form, and TCKDB hashes the request body as sent. TCKDB keeps that earlier "
-        "upload and stores nothing from this request; to resend it, use the earlier `artifacts.content_encoding`. "
-        "The same 409 is also what the second of two attempts of one request gets after a client timeout; the "
-        "data is then stored.",
+    UPLOAD_IDEMPOTENCY_CONFLICT = (
+        "upload_idempotency_conflict",
+        "TCKDB answered 409 `idempotency_conflict`: it already holds a request under this key with another body, "
+        "kept that one and stored nothing from this request. For a request that carries a file the key covers the "
+        "files' raw `sha256` and size, not how they travelled, so either an earlier run sent the same files in "
+        "another `artifacts.content_encoding` or as another zstd frame (a server that hashes the body as sent), or "
+        "a client timeout let this request race its own replay and the other attempt was stored; for a request "
+        "with no file the key covers the whole body, so it is the second. Run the upload again (with the earlier "
+        "`artifacts.content_encoding` if you changed it): it replays the stored response, and for a bundle it "
+        "then posts the logs this run did not. A bundle that was refused with this code did not post its logs "
+        "in this run, so the record it stored stays reference tier until the rerun posts them.",
     )
     PAYLOAD_FAILED_LOCAL_VALIDATION = (
         "payload_failed_local_validation",
