@@ -560,6 +560,11 @@ _W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
 _W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 _W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
 
+#: What a re-run does about a log that was not attached (ASCII: it reaches sidecars, logs and the sweep summary).
+RERUN_NOTE = (
+    "Re-running the upload retries it only within TCKDB's 30-day idempotency window and only when the failure "
+    "was not a refusal; a 409 on an approved calculation and a 403 are permanent.")
+
 
 def _extract_submission_refs(response_data: Any) -> tuple[str | None, dict[str, str]]:
     """The response's ``submission_ref`` (``sub_...``) and ``calculation_key_refs`` map.
@@ -1451,8 +1456,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         incomplete record: the files gain the partial infix and the record is never posted.
 
         ``artifacts`` is the plan of files to post to the bundle's calculations once the bundle is
-        accepted (:meth:`_post_planned_artifacts`); they are never part of ``payload``, so the payload
-        and its idempotency key do not depend on the logs' bytes. ``output_doc`` reaches
+        accepted (:meth:`_post_planned_artifacts`); they are not part of ``payload`` (what a producer
+        puts inline is), so the payload and its idempotency key do not depend on them. ``output_doc`` reaches
         :meth:`_project_label_for` for their idempotency keys. Nothing is posted when the config is
         offline (``upload`` false), the bundle is partial or its upload did not succeed.
 
@@ -1522,7 +1527,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         for item in plan:
             by_key.setdefault(item.calculation_key, []).append(item)
         results: list[ArtifactUploadOutcome] = []
-        strict_error: BaseException | None = None
+        first_error: BaseException | None = None
         for key, items in by_key.items():
             ref = outcome.calculation_key_refs.get(key)
             if not ref:
@@ -1538,7 +1543,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                         written, key, None, item, status="skipped",
                         reason=f"{_W_CALCULATION_REF_NOT_RETURNED}: {reason}", server_error_code=None)
                 if self._config.strict:
-                    strict_error = strict_error or ValueError(reason)
+                    first_error = first_error or ValueError(reason)
                 continue
             try:
                 batch = self._submit_artifact_batch(
@@ -1548,15 +1553,17 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                     output_doc=output_doc,
                 ) or []
             except Exception as exc:
-                # Strict mode raises on the first failed request; the other calculations are still
-                # posted and every failure is recorded, then the first error is raised.
-                if not self._config.strict:
-                    raise
-                strict_error = strict_error or exc
+                # The bundle is deposited whatever happens here: an error of this calculation's request
+                # (strict mode raising on a failed post, or a local one such as an unreadable log or a
+                # sidecar that cannot be written) is recorded as its files not attached and the other
+                # calculations are still posted. Only strict mode raises, and only after every finding
+                # is in the bundle's sidecar.
+                if self._config.strict:
+                    first_error = first_error or exc
                 batch = [
                     ArtifactUploadOutcome(
                         status="failed", sidecar_path=None, idempotency_key=None, calculation_id=None,
-                        kind=item.kind, calculation_ref=ref, error=str(exc),
+                        kind=item.kind, calculation_ref=ref, error=str(exc) or type(exc).__name__,
                         server_error_code=getattr(exc, "code", None))
                     for item in items
                 ]
@@ -1570,9 +1577,14 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                     written, key, ref, item, status=result.status,
                     reason=result.error or result.skip_reason or "no reason recorded",
                     server_error_code=result.server_error_code)
-        self._writer.update_sidecar(written.sidecar_path, sc)
-        if strict_error is not None:
-            raise strict_error
+        try:
+            self._writer.update_sidecar(written.sidecar_path, sc)
+        except Exception as exc:
+            self._log.error("TCKDB could not write the artifact findings to %s: %s", written.sidecar_path, exc)
+            if self._config.strict:
+                first_error = first_error or exc
+        if first_error is not None:
+            raise first_error
         return dataclasses.replace(outcome, artifact_outcomes=results)
 
     def _report_artifact_not_attached(
@@ -1590,8 +1602,9 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         message = (
             f"The {item.kind} {item.path.name} of calculation {calculation_key} ({item.label}) was not attached "
             f"({status}): {reason}. The calculation is deposited without it, so a record that cites it for an "
-            "energy or frequency role stays reference tier (left out of default reads, not approvable) until "
-            "the log is attached; re-running the upload replays the bundle and posts the log again.")
+            f"energy or frequency role stays reference tier (left out of default reads, not approvable) until "
+            f"the log is attached. {RERUN_NOTE} The log can be attached by its calculation ref"
+            f"{' ' + calculation_ref if calculation_ref else ''}.")
         self._log.warning("TCKDB %s: %s", _W_ARTIFACT_NOT_ATTACHED, message)
         context: dict[str, Any] = {
             "action": "artifact_not_attached", "calculation_key": calculation_key,

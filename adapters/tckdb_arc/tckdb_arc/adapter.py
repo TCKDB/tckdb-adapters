@@ -606,6 +606,9 @@ _CONSTRAINTS_FIELD_BY_CALC_KEY = {
 # (artifact_kind, record-field-map) pairs that the inline-artifact
 # helper iterates per calc. Keeping the mapping data-driven so adding
 # checkpoints (or any future kind) is one tuple, not a code branch.
+#: The calculation type whose output log travels inside the bundle (see ``_register_artifact_files``).
+_CALC_TYPE_FREQ = "freq"
+
 _INLINE_ARTIFACT_SOURCES: tuple[tuple[str, dict[str, str]], ...] = (
     ("output_log", _LOG_FIELD_BY_CALC_KEY),
     ("input", _INPUT_FIELD_BY_CALC_KEY),
@@ -1793,15 +1796,15 @@ class TCKDBAdapter(TCKDBUploaderBase):
             )
             if hessian is not None:
                 calc["hessian"] = hessian
-        # A bundle never carries a log: it is registered for the second phase
-        # (``POST /calculations/{calculation_ref}/artifacts`` by the ref the bundle response returns), so the
-        # bundle and its idempotency key do not depend on the logs' bytes. An input deck (opt-in kind) stays
-        # inline. ``include_artifacts=False`` (the standalone transition-state endpoint, which has no artifact
+        # A freq calculation's log stays inline (TCKDB checks the Hessian method against it at deposit), so the
+        # bundle and its idempotency key depend on its bytes; every other log is registered for the second phase
+        # (``POST /calculations/{calculation_ref}/artifacts`` by the ref the bundle response returns). An input
+        # deck (opt-in kind) stays inline. ``include_artifacts=False`` (the standalone transition-state endpoint, which has no artifact
         # slot and returns no calculation refs) registers and inlines nothing.
         if include_artifacts:
             inline_artifacts = self._register_artifact_files(
-                species_record, calc_key=calc_key, calc_role=role, output_log_path=output_log_path,
-                warnings=warnings)
+                species_record, calc_key=calc_key, calc_role=role, calc_type=calc_type,
+                output_log_path=output_log_path, warnings=warnings)
             if inline_artifacts:
                 calc["artifacts"] = inline_artifacts
 
@@ -2005,24 +2008,33 @@ class TCKDBAdapter(TCKDBUploaderBase):
         *,
         calc_key: str,
         calc_role: str,
+        calc_type: str | None = None,
         output_log_path: str | None = None,
         warnings: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
-        """Sort one calculation's files: logs to the bundle's collector, decks inline.
+        """Sort one calculation's files: what travels in the bundle, and what is posted after it.
 
-        A calculation's output log never travels in the bundle (a bundle of several large logs can pass
-        the upload route's body limit): it is registered with the collector and posted to
-        ``/calculations/{calculation_ref}/artifacts`` once the bundle is accepted. An input deck is small
-        and stays inline, where the published request model checks the recorded Hessian method against
-        it (``hessian_method_contradicts_input_deck``); the returned list is the calculation's inline
-        ``artifacts``.
+        Inline (the returned list is the calculation's ``artifacts``): the output log of a ``freq``
+        calculation, and any input deck. A freq log is the top-ranked source of TCKDB's Hessian-method
+        check (``resolve_tau_with_assumption``): an inline one is checked at deposit, a contradiction with
+        the recorded ``freq.hessian_method`` is refused (``hessian_method_contradicts_input_deck``,
+        ``stated_in: output_log``) and the stored tau basis follows the log, whereas a log attached later
+        only warns. Freq logs are small (at most 0.28 MB each on the recorded runs). An input deck is small
+        too and is checked the same way.
+
+        Registered with the bundle's collector instead, and posted to
+        ``/calculations/{calculation_ref}/artifacts`` once the bundle is accepted: the output log of every
+        other calculation (opt, sp, composite, scan, IRC, path search), which can be large enough to pass
+        the upload route's body limit together.
+
+        The size cap and the missing-file finding apply to both.
         """
         collector = self._artifact_collector
         label = species_record.get("label")
         inline: list[dict[str, Any]] = []
         for kind, path_value in self._artifact_sources_for_calc(
                 species_record, calc_role=calc_role, output_log_path=output_log_path):
-            if kind == "output_log":
+            if kind == "output_log" and calc_type != _CALC_TYPE_FREQ:
                 resolved = self._resolve_artifact_file(
                     path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
                 if resolved is None:
@@ -2033,8 +2045,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 continue
             artifact = self._read_artifact_file(
                 path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
-            if artifact is not None and artifact not in inline:
+            if artifact is None:
+                if kind == "output_log" and collector is not None:
+                    collector.unattachable.add(calc_key)
+            elif artifact not in inline:
                 inline.append(artifact)
+                if kind == "output_log" and collector is not None:
+                    collector.inline_logged.add(calc_key)
         return inline
 
     @contextlib.contextmanager

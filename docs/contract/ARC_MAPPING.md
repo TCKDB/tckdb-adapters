@@ -635,12 +635,12 @@ Atom maps:
 
 With `artifacts.upload` on, which is the default (no `artifacts` block, or a block that omits `upload`), a
 calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. `artifacts: {upload: false}`
-sends none, and the top-level `upload: false` (offline) still sends nothing, with the logs in the payload files. How
-the files go depends on the upload mode:
+sends none. The top-level `upload: false` (offline) sends nothing: the offline payload file holds only the logs that travel
+in the bundle (the `freq` calculations', below) and no request is made. How the files go depends on the upload mode:
 
 | Mode | Artifacts |
 |---|---|
-| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB. The bundle carries no log, so its payload and idempotency key do not depend on the logs; the logs are posted under keys built from the calculation ref, the kind and the file's SHA-256, so a re-run replays them. An `input` deck (opt-in kind) stays inline in the bundle, where TCKDB checks the recorded Hessian method against it. |
+| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on the freq logs' bytes and on no other log; the posted logs go under keys built from the calculation ref, the kind and the file's SHA-256. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
 | `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
 
@@ -665,7 +665,11 @@ nothing ARC did not record. In a bundle mode a log that is not attached because 
 a calculation already approved, 403 on one the caller does not own) or because the response carried no ref for the
 calculation is the sidecar finding `artifact_not_attached`; the sweep counts it `failed` in its `artifacts:` line, lists
 it on an `artifact not attached:` line and says that the records citing it stay reference tier until the logs are attached
-and that re-running the upload posts them again. The bundle itself stays `uploaded`. In `conformer` mode a response
+and what a re-run does (below). The bundle itself stays `uploaded`. A re-run retries a log only within TCKDB's 30-day
+idempotency window and only when the failure was not a refusal; a 409 on an approved calculation and a 403 are permanent.
+The finding carries the `calculation_ref`, so the log can be attached by that ref. A local error while posting one
+calculation's files (an unreadable file, a sidecar that cannot be written) is the same finding for that calculation; the
+other calculations are still posted, and only strict mode raises, after every finding is recorded. In `conformer` mode a response
 that carries no `calculation_ref` leaves that calculation's artifacts unposted
 (`calculation_ref_not_returned`), and each artifact has its own sidecar and an idempotency
 key built from the calculation ref, the kind and the file's SHA-256.

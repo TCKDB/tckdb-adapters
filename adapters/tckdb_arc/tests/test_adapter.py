@@ -2789,7 +2789,7 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         self.assertEqual(forbidden_hits, [], msg=f"forbidden DB id keys present: {forbidden_hits}")
 
     # ---------------- 12: artifacts attach under correct calc when enabled
-    def test_logs_are_posted_to_the_calculation_that_ran_them_when_enabled(self):
+    def test_logs_are_posted_to_the_calculation_that_ran_them_and_the_freq_log_is_inline(self):
         # Create a project dir with three real log files, configure artifacts on.
         proj = pathlib.Path(self.tmp) / "project"
         proj.mkdir()
@@ -2819,14 +2819,15 @@ class TestComputedSpeciesBundle(unittest.TestCase):
             cfg=cfg_with_art,
             client=server,
         )
-        # The bundle carries no log ...
-        self.assertNotIn("content_base64", json.dumps(payload))
-        for calc in (payload["conformers"][0]["primary_calculation"], *payload["conformers"][0]["additional_calculations"]):
-            self.assertNotIn("artifacts", calc)
-        # ... each is posted to its own calculation, by the ref the bundle response returned.
-        self.assertEqual(server.posted(), {
-            "calc_opt": ["opt.log"], "calc_freq": ["freq.log"], "calc_sp": ["sp.log"]})
-        self.assertEqual([o.status for o in outcome.artifact_outcomes], ["uploaded"] * 3)
+        # The bundle carries the freq log (TCKDB checks the Hessian method against it at deposit) and no other ...
+        primary = payload["conformers"][0]["primary_calculation"]
+        freq, sp = payload["conformers"][0]["additional_calculations"]
+        self.assertNotIn("artifacts", primary)
+        self.assertNotIn("artifacts", sp)
+        self.assertEqual([(a["kind"], a["filename"]) for a in freq["artifacts"]], [("output_log", "freq.log")])
+        # ... each other one is posted to its own calculation, by the ref the bundle response returned.
+        self.assertEqual(server.posted(), {"calc_opt": ["opt.log"], "calc_sp": ["sp.log"]})
+        self.assertEqual([o.status for o in outcome.artifact_outcomes], ["uploaded"] * 2)
 
     # ---------------- 12c: Cartesian Hessian attaches to the freq calc
     def test_freq_calc_carries_parsed_cartesian_hessian(self):
@@ -2936,15 +2937,16 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg, client=server)
         primary = payload["conformers"][0]["primary_calculation"]
         freq, sp = payload["conformers"][0]["additional_calculations"]
-        # The deck is inline (TCKDB's request model checks the recorded Hessian method against it); the log is not.
-        for calc, deck, log in (
-            (primary, "opt.gjf", "opt.log"),
-            (freq,    "freq.gjf", "freq.log"),
-            (sp,      "sp.gjf", "sp.log"),
+        # The deck is inline (TCKDB's request model checks the recorded Hessian method against it), and so is the
+        # freq log; the opt and sp logs are posted.
+        for calc, inline, posted in (
+            (primary, [("input", "opt.gjf")], ["opt.log"]),
+            (freq,    [("output_log", "freq.log"), ("input", "freq.gjf")], None),
+            (sp,      [("input", "sp.gjf")], ["sp.log"]),
         ):
-            self.assertEqual([(a["kind"], a["filename"]) for a in calc["artifacts"]], [("input", deck)],
+            self.assertEqual([(a["kind"], a["filename"]) for a in calc["artifacts"]], inline,
                              msg=f"{calc['key']}: {calc['artifacts']}")
-            self.assertEqual(server.posted()[f"calc_{calc['key']}"], [log])
+            self.assertEqual(server.posted().get(f"calc_{calc['key']}"), posted)
 
     def test_input_artifact_omitted_when_kind_not_configured(self):
         """``input`` not in config.artifacts.kinds → only output_log emitted, even if path recorded."""
@@ -3039,6 +3041,8 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         primary = payload["conformers"][0]["primary_calculation"]
         freq, sp = payload["conformers"][0]["additional_calculations"]
         posted = {c["path"].split("/")[2]: c["json"]["artifacts"] for c in server.artifact_calls()}
+        posted["calc_freq"] = freq["artifacts"]  # the freq log travels in the bundle
+        self.assertEqual(sorted(posted), ["calc_freq", "calc_opt", "calc_sp"])
         for calc, name in ((primary, "opt.out"), (freq, "freq.out"), (sp, "sp.out")):
             # The program sent is the one the level states, with the banner ARC recorded for the job. "Q-Chem 6.1"
             # names the program as "Q-Chem" where the release is "qchem", so the shared splitter leaves it whole,

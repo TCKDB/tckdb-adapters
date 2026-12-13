@@ -189,7 +189,11 @@ config names none. You may wrap the public methods with a signature
 of your own: the base class's single-file method calls a private batch function, not the
 public batch method, so an override does not break it.
 
-A bundle route (computed species, computed reaction) carries no log. A producer that has
+A bundle route (computed species, computed reaction) can carry a file inline, but a bundle of
+several large logs can pass the route's body limit, so post a log after the bundle unless TCKDB
+checks it at deposit. The ARC adapter keeps each `freq` calculation's output log inline (TCKDB's
+Hessian-method check ranks an inline log first and refuses a contradiction; a log attached later
+only warns) and posts every other log. A producer that has
 files for a bundle's calculations hands `_write_and_upload` the plan, `artifacts=[ArtifactPlanItem(
 calculation_key, label, kind, path), ...]` (the bundle-local key of the calculation, the
 owner's label, the kind, the local file) and `output_doc=`. When the bundle is `uploaded`, the
@@ -197,7 +201,7 @@ base class posts each calculation's files to `/calculations/{calculation_ref}/ar
 `calc_` ref the response returns (`extract_bundle_calculation_refs`), through the path above, and
 reports a file that was not attached as the sidecar finding `artifact_not_attached` and in
 `UploadOutcome.artifact_outcomes`. The plan is not part of the payload, so the payload and its key
-do not depend on the files. Nothing is posted for a partial bundle or an offline config.
+do not depend on the files it lists (they depend on what the producer put inline). Nothing is posted for a partial bundle or an offline config.
 
 ### 4. The mapping
 

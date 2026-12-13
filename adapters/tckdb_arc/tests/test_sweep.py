@@ -314,7 +314,7 @@ class TestSweepShowsReadinessFailureReason(unittest.TestCase):
                 redirect_stdout(io.StringIO()) as out:
             _run_species_sweep(adapter=adapter, output_doc=doc, tckdb_config=cfg)
         self.assertIn(
-            "  failed: ethanol \u2014 TCKDB readiness check failed before upload: "
+            "  failed: ethanol -- TCKDB readiness check failed before upload: "
             "TCKDBConnectionError caused by ConnectTimeout "
             f"host=localhost:8000 timeout={cfg.timeout_seconds:g}s",
             out.getvalue(),

@@ -155,6 +155,59 @@ def backend_level_rule_constants(*names: str) -> dict[str, tuple[str, ...]]:
     return found
 
 
+def backend_evidence_basis_roles() -> tuple[set[str], set[str]]:
+    """The link roles that need an output log, and the artifact kinds that count, in the backend's evidence basis.
+
+    Read from the source of ``app/services/evidence_basis.py`` with ``ast`` (it imports sqlalchemy, so it is never
+    imported). The roles are those the two SQL statements that decide ``calculations_with_outputs`` compare a link
+    with: the string assigned to ``_SPECIES_PRODUCT_SQL``, and the template of ``_KINETICS_SQL`` (a
+    ``\"\"\"...\"\"\".format(...)``, so ``node.value.func.value``). A role is a ``l.role = 'x'`` or a
+    ``l.role IN ('x', 'y')``; ``<>`` (the species statement's ``l.role <> 'imported'``) names no required role.
+    The kinds are the members assigned to ``BASIS_ARTIFACT_KINDS``. Skips (fails under ``TCKDB_REQUIRE_BACKEND=1``)
+    when ``TCKDB_BACKEND_PATH`` or the file is missing; fails when a statement or the kinds are no longer found
+    in that shape, because then the replica has to follow the rule.
+    """
+    import ast
+    import re
+
+    backend = os.environ.get("TCKDB_BACKEND_PATH")
+    if not backend:
+        _unavailable("set TCKDB_BACKEND_PATH to TCKDB's backend/ to compare against its evidence basis")
+    path = os.path.join(backend, "app", "services", "evidence_basis.py")
+    if not os.path.isfile(path):
+        _unavailable(f"the backend evidence basis is not at {path}")
+    with open(path, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+
+    statements: dict[str, str] = {}
+    kinds: set[str] | None = None
+    for node in tree.body:
+        target = (node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1
+                  else node.target if isinstance(node, ast.AnnAssign) else None)
+        value = getattr(node, "value", None)
+        if not isinstance(target, ast.Name) or value is None:
+            continue
+        if target.id in ("_SPECIES_PRODUCT_SQL", "_KINETICS_SQL"):
+            # ``"""...""".format(...)`` is a Call on the template string; a plain statement is the string itself.
+            if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+                value = value.func.value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                statements[target.id] = value.value
+        elif target.id == "BASIS_ARTIFACT_KINDS":
+            members = [n.attr for n in ast.walk(value) if isinstance(n, ast.Attribute)]
+            kinds = set(members)
+    missing = [name for name in ("_SPECIES_PRODUCT_SQL", "_KINETICS_SQL") if name not in statements]
+    assert not missing, f"{path} no longer assigns a SQL string to {missing}: the replica must follow it"
+    assert kinds is not None, f"{path} no longer assigns BASIS_ARTIFACT_KINDS: the replica must follow it"
+
+    roles: set[str] = set()
+    for text in statements.values():
+        roles.update(re.findall(r"l\.role\s*=\s*'(\w+)'", text))
+        for group in re.findall(r"l\.role\s+IN\s*\(([^)]*)\)", text):
+            roles.update(re.findall(r"'(\w+)'", group))
+    return roles, kinds
+
+
 def backend_level_hash(level: dict) -> str:
     """The backend's hash of ``level``: the real function when importable, else the
     same payload built from the backend's own identity keys (a replica of the payload

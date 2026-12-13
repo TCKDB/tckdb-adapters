@@ -34,9 +34,12 @@ after a bundle, and an offline config stops an artifact request).
 Calculation logs are uploaded by default. `TCKDBArtifactConfig.upload` is `True` (the kinds stay `("output_log",)` and
 `max_size_mb` 50), so a config with no `artifacts` and one whose `artifacts` omit `upload` upload them; only an explicit
 `upload=False` turns it off. A record whose calculations carry no output log is reference tier at TCKDB, so a run
-uploaded with the defaults sends its logs. A bundle never carries a log: the bundle routes (`/uploads/computed-species`,
-`/uploads/computed-reaction`, a body limit of 100 MiB behind TCKDB's proxy) would be passed by a reaction of many large
-logs, and TCKDB stores a bundle's calculations and their logs as separate requests anyway. `_write_and_upload` takes
+uploaded with the defaults sends its logs. A producer may post a log after the bundle instead of inlining it: the bundle routes
+(`/uploads/computed-species`, `/uploads/computed-reaction`, a body limit of 100 MiB behind TCKDB's proxy) would be
+passed by a reaction of many large logs, and TCKDB stores a bundle's calculations and their logs as separate requests
+anyway. What a producer inlines is the producer's choice (the ARC adapter keeps each freq calculation's log inline,
+because TCKDB checks the Hessian method against an inline log at deposit and only warns for a later attach), and it is
+part of the payload and so of the idempotency key. `_write_and_upload` takes
 `artifacts=` (a list of `ArtifactPlanItem`: the bundle-local calculation key, the owner's label, the kind and the local
 path) and `output_doc=`; when the bundle is `uploaded` it posts each calculation's files to
 `/calculations/{calculation_ref}/artifacts` by the `calc_` ref the response returned (`calculation_key_refs` of a
@@ -47,10 +50,14 @@ does not stop the others; the outcome's new `artifact_outcomes` lists each file'
 is not attached (the post failed or was refused, for example 409 on a calculation already approved or 403 on one the
 caller does not own, or the response named no ref) is the new `CoreWarning` code `artifact_not_attached` in the bundle's
 sidecar and a warning log line; the bundle stays `uploaded`, a record citing the calculation for an energy or frequency
-role stays reference tier until the log is attached, and a re-run replays the bundle (the payload and its idempotency
-key do not depend on the logs, so they equal those of a bundle without logs) and posts the logs again under keys built
-from the calculation ref, the kind and the file's sha256. In strict mode every calculation is still posted and recorded
-before the first error is raised. Nothing is posted for a partial bundle, a bundle that did not upload, or an offline
+role stays reference tier until the log is attached. A re-run retries it only within TCKDB's 30-day idempotency window
+(`backend/app/services/idempotency.py`) and only when the failure was not a refusal: a 409 on an approved calculation and
+a 403 are permanent. The finding carries the `calculation_ref`, so the log can be attached by that ref. The files posted
+after a bundle go under keys built from the calculation ref, the kind and the file's sha256, and the payload and key of
+the bundle do not depend on them. An unexpected error while posting one calculation's files (an unreadable file, a
+sidecar that cannot be written) is handled the same way in both modes: that calculation's files are recorded as
+`failed` with `artifact_not_attached`, the other calculations are still posted and the bundle stays `uploaded`; only
+strict mode raises, after every calculation is recorded (non-strict mode used to raise it and lose the outcome). Nothing is posted for a partial bundle, a bundle that did not upload, or an offline
 config. The top-level `TCKDBConfig.upload=False` still sends nothing and now also stops an artifact request itself:
 `_prepare_artifact_upload` skips with `config.upload is False` (it checked only the artifact switch before, so a caller
 that passed a calculation ref to an offline config would have posted). The suppression of the standalone artifact

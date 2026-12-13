@@ -146,7 +146,7 @@ def test_the_local_refusal_is_as_clear_as_the_servers_was(tmp_path):
     assert "correct the recorded value or the deck" in line  # the model's remedy, not clipped
     assert "Value error" not in line
     sidecar = json.loads(next((tmp_path / "payloads").rglob("*.meta.json")).read_text())
-    assert sidecar["last_error"].splitlines()[0] == line.split(" — ", 1)[1]
+    assert sidecar["last_error"].splitlines()[0] == line.split(" -- ", 1)[1]
     (warning,) = [w for w in sidecar["warnings"] if w["code"] == "payload_failed_local_validation"]
     assert warning["context"]["refusal_codes"] == [CODE]
     assert warning["context"]["source"] == "tckdb_core_self_check"

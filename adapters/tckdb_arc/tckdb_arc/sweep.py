@@ -6,7 +6,7 @@ Reads ``<project>/output/output.yml`` and dispatches per
 - ``conformer``: per-species ``/uploads/conformers`` POST + per-artifact
   POSTs to ``/calculations/{id}/artifacts``.
 - ``computed_species``: one ``/uploads/computed-species`` bundle per
-  species, with each calculation's logs posted after the bundle.
+  species, with each calculation's log posted after the bundle (a freq calculation's travels inside it).
 - ``computed_reaction``: one ``/uploads/computed-reaction`` bundle per
   reaction. Species + TS + kinetics all ship in the reaction bundle;
   the per-species sweep is *not* run. Exception: for a *partial* reaction
@@ -38,6 +38,7 @@ from tckdb_arc.config import (
     UPLOAD_MODE_COMPUTED_TS,
 )
 from tckdb_arc.evidence import validate_output_schema
+from tckdb_core.uploader import RERUN_NOTE
 
 
 logger = get_logger()
@@ -112,6 +113,12 @@ def run_upload_sweep(*, adapter, project_directory, tckdb_config):
 
 
 _NO_REF_PREFIX = "calculation_ref_not_returned"
+
+#: The closing line under the ``artifact not attached:`` lines of a bundle sweep.
+_NOT_ATTACHED_NOTE = (
+    'Records citing those calculations stay reference tier until the logs are attached. ' + RERUN_NOTE
+    + ' Attach a log by the calculation ref on its line.'
+)
 
 
 def _tally_bundle_artifacts(outcome, label, counts, failures):
@@ -197,18 +204,15 @@ def _run_species_sweep(*, adapter, output_doc, tckdb_config):
             f'skipped {artifact_counts["skipped"]}  failed {artifact_counts["failed"]}'
         )
     for label, err in failures:
-        print(f'  failed: {label} — {err}')
+        print(f'  failed: {label} -- {err}')
     if is_bundle_mode:
         for label, kind, err in artifact_failures:
             print(f'  artifact not attached: {label} ({kind}) -- {err}')
         if artifact_failures:
-            print(
-                '  records citing those calculations stay reference tier until the logs are attached '
-                '(re-running the upload posts them again)'
-            )
+            print(f'  {_NOT_ATTACHED_NOTE}')
     else:
         for label, kind, err in artifact_failures:
-            print(f'  failed artifact: {label} ({kind}) — {err}')
+            print(f'  failed artifact: {label} ({kind}) -- {err}')
 
 
 def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
@@ -359,10 +363,7 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
         for alabel, akind, aerr in artifact_failures:
             print(f'  artifact not attached: {alabel} ({akind}) -- {aerr}')
         if artifact_failures:
-            print(
-                '  records citing those calculations stay reference tier until the logs are attached '
-                '(re-running the upload posts them again)'
-            )
+            print(f'  {_NOT_ATTACHED_NOTE}')
     if any(species_counts.values()) or species_failures:
         print(
             f'  species salvaged from partial reactions: '
@@ -371,14 +372,14 @@ def _run_reaction_sweep(*, adapter, output_doc, tckdb_config):
             f'failed {species_counts["failed"]}'
         )
     for slabel, serr in species_failures:
-        print(f'  failed species: {slabel} — {serr}')
+        print(f'  failed species: {slabel} -- {serr}')
     if not reaction_records:
         # Common cause: ARC ran species jobs but kinetics fitting
         # didn't produce any reactions in output.yml. Surface this so
         # the user knows why nothing was uploaded.
-        print('  (no reactions in output.yml — kinetics fit may not have run)')
+        print('  (no reactions in output.yml -- kinetics fit may not have run)')
     for label, err in failures:
-        print(f'  failed: {label} — {err}')
+        print(f'  failed: {label} -- {err}')
 
 
 def _run_ts_sweep(*, adapter, output_doc, tckdb_config):
@@ -472,7 +473,7 @@ def _run_ts_sweep(*, adapter, output_doc, tckdb_config):
     if not ts_records:
         print('  (no transition states in output.yml)')
     for label, err in failures:
-        print(f'  failed: {label} — {err}')
+        print(f'  failed: {label} -- {err}')
 
 
 def _upload_partial_reaction_species(

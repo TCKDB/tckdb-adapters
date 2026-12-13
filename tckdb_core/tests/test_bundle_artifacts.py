@@ -234,3 +234,71 @@ def test_strict_mode_records_every_failure_and_then_raises(tmp_path, logs):
     codes = [w["context"]["calculation_key"] for w in json.loads(sidecar_path.read_text())["warnings"]
              if w["code"] == "artifact_not_attached"]
     assert codes == ["opt", "sp"]
+
+
+# --- an unexpected error of the second phase never loses the deposited bundle ---------------------------
+
+def _break_one_calculation(adapter, bad_ref):
+    real = adapter._submit_artifact_batch
+
+    def submit(**kwargs):
+        if kwargs["calculation_ref"] == bad_ref:
+            raise OSError("cannot read the log")  # a local error, not a server refusal
+        return real(**kwargs)
+
+    adapter._submit_artifact_batch = submit
+
+
+def test_a_local_error_of_one_calculation_is_a_finding_and_the_bundle_stays_uploaded(tmp_path, logs):
+    server = Server()
+    adapter = _adapter(tmp_path, server)
+    _break_one_calculation(adapter, "calc_freq")
+    outcome = _submit(adapter, logs)  # does not raise
+    assert outcome.status == "uploaded" and _sidecar(outcome)["status"] == "uploaded"
+    assert [p["path"].split("/")[2] for p in server.posts()] == ["calc_opt", "calc_sp"]
+    (finding,) = _findings(outcome)
+    assert finding["context"]["calculation_key"] == "freq" and "cannot read the log" in finding["context"]["error"]
+    assert [o.status for o in outcome.artifact_outcomes] == ["uploaded", "failed", "uploaded"]
+
+
+def test_in_strict_mode_a_local_error_is_raised_after_every_finding_is_recorded(tmp_path, logs):
+    server = Server()
+    adapter = _adapter(tmp_path, server, strict=True)
+    _break_one_calculation(adapter, "calc_freq")
+    with pytest.raises(OSError, match="cannot read the log"):
+        _submit(adapter, logs)
+    assert [p["path"].split("/")[2] for p in server.posts()] == ["calc_opt", "calc_sp"]
+    (sidecar_path,) = [p for p in (tmp_path / "out").rglob("*.meta.json") if "artifact" not in p.name]
+    assert [w["context"]["calculation_key"] for w in json.loads(sidecar_path.read_text())["warnings"]
+            if w["code"] == "artifact_not_attached"] == ["freq"]
+
+
+def test_a_sidecar_that_cannot_be_written_does_not_lose_the_outcome(tmp_path, logs, monkeypatch):
+    adapter = _adapter(tmp_path, Server())
+    real = adapter._writer.update_sidecar
+    state = {"after_bundle": False}
+
+    def update(path, sidecar):
+        if state["after_bundle"]:
+            raise OSError("disk full")
+        return real(path, sidecar)
+
+    original = adapter._post_planned_artifacts
+
+    def post(*args, **kwargs):
+        state["after_bundle"] = True
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(adapter._writer, "update_sidecar", update)
+    adapter._post_planned_artifacts = post
+    outcome = _submit(adapter, logs)
+    assert outcome.status == "uploaded" and len(outcome.artifact_outcomes) == 3
+
+
+def test_the_not_attached_finding_says_what_a_rerun_does_and_names_the_ref(tmp_path, logs):
+    server = Server(refuse={"calc_freq": refusal()})
+    outcome = _submit(_adapter(tmp_path, server), logs)
+    (finding,) = _findings(outcome)
+    message = finding["message"]
+    assert "30-day idempotency window" in message and "a 409 on an approved calculation and a 403 are permanent" in message
+    assert "calc_freq" in message and "re-running the upload replays the bundle" not in message

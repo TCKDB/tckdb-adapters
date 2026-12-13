@@ -74,13 +74,16 @@ Payload changes:
   other defaults stay (`kinds: [output_log]`, `max_size_mb: 50`, under TCKDB's 64 MiB per-artifact cap). A record
   whose calculations carry no output log is reference tier at TCKDB (its default reads leave it out and it cannot be
   approved), so a run uploaded with the defaults sends its logs. In `computed_species` and `computed_reaction` mode
-  a log is never part of the bundle: each is posted to `/calculations/{calculation_ref}/artifacts` after the bundle is
-  accepted, by the `calc_` ref the response returns, one request per calculation (a reaction bundle of 17 recorded ARC
-  projects holds up to 75 MB of logs and would be 100 MB in one request, the limit of TCKDB's upload routes behind its
-  proxy). The bundle payload, its payload hash and its idempotency key are therefore those of a bundle without logs
-  (unchanged from the last release when no input deck is requested); only a run that already sent logs inline
-  (`artifacts.upload: true` before) sends a different bundle, and a re-upload of it is recorded as a new deposit. An
-  `input` deck (opt-in kind) stays inline in the bundle, where TCKDB checks the recorded Hessian method against it. A
+  the output log of each `freq` calculation (species and transition state) is part of the bundle, and every other log is
+  posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the response
+  returns, one request per calculation (a reaction bundle of 17 recorded ARC projects holds up to 75 MB of logs and would
+  be 100 MB in one request, the limit of TCKDB's upload routes behind its proxy; its freq logs are at most 0.28 MB each).
+  A freq log travels inline because TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction
+  with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`), while a log attached later only
+  warns. The bundle payload therefore holds the freq logs and no other log, and its payload hash and idempotency key
+  depend on the freq logs' bytes: a bundle with freq logs has a different key from one without, so TCKDB records its
+  re-upload as a new deposit; the posted logs do not enter the key. An `input` deck (opt-in kind) stays inline in the
+  bundle, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. A
   `conformer` run posts the logs after the upload as before; a `computed_ts` payload carries none. The top-level
   `upload: false` (and `tckdb-arc-upload --offline`) still sends nothing, and an offline sweep prints no artifact line.
   Reports: a log that is named but not on disk, or over `max_size_mb`, is skipped and reported (a warning log and the
@@ -88,8 +91,10 @@ Payload changes:
   (409 on a calculation already approved, 403 on one the caller does not own, a response with no ref) is the sidecar
   finding `artifact_not_attached` (core 0.5.24), is counted `failed` in the sweep's `artifacts:` line and is listed on
   an `artifact not attached:` line, followed by a line saying the records citing those calculations stay reference
-  tier until the logs are attached and that re-running the upload posts them again (a re-run replays the bundle
-  and its logs by their keys). A calculation that thermo, statmech or kinetics cite for an energy or frequency role
+  tier until the logs are attached and what a re-run does: it retries a log only within TCKDB's 30-day idempotency
+  window and only when the failure was not a refusal (a 409 on an approved calculation and a 403 are permanent), and the
+  finding carries the `calculation_ref` so the log can be attached by it. A local error while posting one calculation's
+  files is the same finding, in both modes, and the others are still posted. A calculation that thermo, statmech or kinetics cite for an energy or frequency role
   (`sp`, `composite`, `freq`, `ts_energy`, `reactant_energy`, `product_energy`) and for which ARC records no log is
   reported with the new code `required_role_log_not_recorded`; nothing is attached that ARC did not record, and a
   calculation cited for no such role (opt, scan, IRC, coarse opt, path search, alternative) is not reported. A

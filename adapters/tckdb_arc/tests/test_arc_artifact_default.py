@@ -74,17 +74,27 @@ def _findings(sidecar, code):
     return [w for w in sidecar["warnings"] if w["code"] == code]
 
 
-ALL_LOGS = {"opt": ["opt.log"], "freq": ["freq.log"], "sp": ["sp.log"]}
+#: A freq log travels inside the bundle (TCKDB checks the recorded Hessian method against it at deposit); every
+#: other log is posted to its calculation after the bundle.
+POSTED_LOGS = {"opt": ["opt.log"], "sp": ["sp.log"]}
+INLINE_LOGS = {"opt": [], "freq": ["freq.log"], "sp": []}
+
+
+def _inline_logs(payload):
+    conformer = payload["conformers"][0]
+    calcs = [conformer["primary_calculation"], *conformer["additional_calculations"]]
+    return {c["key"]: [a["filename"] for a in c.get("artifacts", []) if a["kind"] == "output_log"] for c in calcs}
 
 
 # --- the bundle carries no log; each log is posted to its calculation by default ----------------------
 
 def test_no_artifacts_block_posts_the_output_logs_after_the_bundle(project):
     outcome, server, payload, _ = _submit_species(project, _config(project), _record())
-    assert _posted(server) == ALL_LOGS
-    assert "content_base64" not in json.dumps(payload)
+    assert _posted(server) == POSTED_LOGS
+    # the freq log is in the bundle and is not posted afterwards; no other log is in the bundle
+    assert _inline_logs(payload) == INLINE_LOGS
     assert [c["path"] for c in server.calls if c["path"] != "/readyz"][0] == "/uploads/computed-species"
-    assert [o.status for o in outcome.artifact_outcomes] == ["uploaded"] * 3
+    assert [o.status for o in outcome.artifact_outcomes] == ["uploaded"] * 2
 
 
 def test_a_block_without_upload_posts_the_output_logs(project):
@@ -92,7 +102,7 @@ def test_a_block_without_upload_posts_the_output_logs(project):
                                     "payload_dir": str(project / "payloads"), "project_label": "proj-A",
                                     "api_key_env": "X_TCKDB_API_KEY"})
     _, server, _, _ = _submit_species(project, config, _record())
-    assert _posted(server) == ALL_LOGS
+    assert _posted(server) == POSTED_LOGS
 
 
 def test_an_explicit_false_posts_no_log_and_reports_none_missing(project):
@@ -108,39 +118,99 @@ def test_the_default_kinds_are_the_output_log_only(project):
     record = _record(opt_input="opt.in")
     _, server, payload, _ = _submit_species(project, _config(project), record)
     kinds = {a["kind"] for c in server.artifact_calls() for a in c["json"]["artifacts"]}
-    assert kinds == {"output_log"} and "content_base64" not in json.dumps(payload)
+    inline_kinds = {a["kind"] for c in [payload["conformers"][0]["primary_calculation"],
+                                        *payload["conformers"][0]["additional_calculations"]]
+                    for a in c.get("artifacts", [])}
+    assert kinds == {"output_log"} and inline_kinds == {"output_log"}  # no deck is sent unless asked for
 
 
-def test_the_bundle_payload_and_key_do_not_depend_on_the_logs(project, tmp_path_factory):
-    with_logs = _submit_species(project, _config(project), _record())
+def test_the_bundle_payload_and_key_depend_on_the_inline_freq_log_and_on_no_other(project, tmp_path_factory):
+    first = _submit_species(project, _config(project), _record())
+    # another opt and sp log, the same freq log: the same bundle and key
     other = tmp_path_factory.mktemp("elsewhere")
-    without = _submit_species(other, _config(other, artifacts=TCKDBArtifactConfig(upload=False)), _record())
-    assert with_logs[0].idempotency_key == without[0].idempotency_key
-    assert with_logs[2] == without[2]
+    for name in ("opt.log", "sp.log"):
+        (other / name).write_bytes(b"different content " + name.encode())
+    (other / "freq.log").write_bytes((project / "freq.log").read_bytes())
+    same = _submit_species(other, _config(other), _record())
+    assert same[0].idempotency_key == first[0].idempotency_key and same[2] == first[2]
+    # another freq log: another bundle and key
+    (other / "freq.log").write_bytes(b"a different freq log")
+    changed = _submit_species(other, _config(other), _record())
+    assert changed[0].idempotency_key != first[0].idempotency_key and changed[2] != first[2]
+    # no artifacts at all: the bundle without the freq log
+    off = tmp_path_factory.mktemp("off")
+    without = _submit_species(off, _config(off, artifacts=TCKDBArtifactConfig(upload=False)), _record())
+    assert without[0].idempotency_key != first[0].idempotency_key
+    assert _inline_logs(without[2]) == {"opt": [], "freq": [], "sp": []}
+
+
+def test_a_freq_log_is_inline_and_every_other_log_is_posted_not_inline(project):
+    _, server, payload, _ = _submit_species(project, _config(project), _record())
+    (freq_artifact,) = [a for c in payload["conformers"][0]["additional_calculations"] if c["key"] == "freq"
+                        for a in c["artifacts"]]
+    assert freq_artifact["filename"] == "freq.log" and freq_artifact["bytes"] == (project / "freq.log").stat().st_size
+    assert "content_base64" in freq_artifact
+    assert "calc_freq" not in server.posted()
+    assert set(_posted(server)) == {"opt", "sp"}
+    for call in server.artifact_calls():
+        assert all(a["filename"] != "freq.log" for a in call["json"]["artifacts"])
+
+
+def test_the_freq_log_obeys_the_size_cap_and_the_findings_of_a_posted_log(project, caplog):
+    (project / "freq.log").write_bytes(b"x" * (1024 * 1024 + 1))
+    config = _config(project, artifacts=TCKDBArtifactConfig(max_size_mb=1))
+    with caplog.at_level(logging.WARNING, logger=_logging.logger.name):
+        _, server, payload, sidecar = _submit_species(project, config, _record())
+    assert _inline_logs(payload)["freq"] == [] and "calc_freq" not in server.posted()
+    (warning,) = _findings(sidecar, "artifact_over_size_cap")
+    assert warning["context"]["calc_role"] == "freq" and warning["context"]["bytes"] == 1024 * 1024 + 1
+    assert "artifact_over_size_cap" in caplog.text
+    # named and over the cap: that finding is the report, not "no log recorded"
+    assert not [w for w in _findings(sidecar, "required_role_log_not_recorded")
+                if w["context"]["calculation_key"] == "freq"]
+
+
+def test_a_missing_freq_log_is_reported_once_as_a_missing_file(project):
+    _, _, payload, sidecar = _submit_species(project, _config(project), _record(freq_log="gone.log"))
+    assert _inline_logs(payload)["freq"] == []
+    (warning,) = _findings(sidecar, "artifact_file_missing")
+    assert warning["context"]["calc_role"] == "freq"
+    assert not [w for w in _findings(sidecar, "required_role_log_not_recorded")
+                if w["context"]["calculation_key"] == "freq"]
+
+
+def test_a_freq_calculation_with_no_recorded_log_is_reported_as_a_required_role(project):
+    record = _record()
+    del record["freq_log"]
+    _, _, payload, sidecar = _submit_species(project, _config(project), record)
+    assert _inline_logs(payload)["freq"] == []
+    (finding,) = _findings(sidecar, "required_role_log_not_recorded")
+    assert finding["context"]["calculation_key"] == "freq" and "freq" in finding["context"]["roles"]
 
 
 # --- offline: the bundle is written and nothing is posted -----------------------------------------------
 
-def test_offline_writes_the_bundle_without_logs_and_posts_nothing(project):
+def test_offline_writes_the_bundle_with_its_freq_log_only_and_posts_nothing(project):
     outcome, server, payload, sidecar = _submit_species(project, _config(project, upload=False), _record())
     assert outcome.status == "skipped" and sidecar["status"] == "skipped"
     assert server.calls == []
-    assert "content_base64" not in json.dumps(payload)
+    # the payload file holds the inline freq log and no other
+    assert _inline_logs(payload) == INLINE_LOGS
 
 
 # --- a log that cannot go up is reported ---------------------------------------------------------------
 
 def test_a_missing_log_is_reported_in_the_sidecar_and_the_log(project, caplog):
     with caplog.at_level(logging.WARNING, logger=_logging.logger.name):
-        _, server, _, sidecar = _submit_species(project, _config(project), _record(freq_log="gone.log"))
-    assert _posted(server) == {"opt": ["opt.log"], "sp": ["sp.log"]}
+        _, server, _, sidecar = _submit_species(project, _config(project), _record(opt_log="gone.log"))
+    assert _posted(server) == {"sp": ["sp.log"]}
     (warning,) = _findings(sidecar, "artifact_file_missing")
-    assert warning["context"]["calc_role"] == "freq" and warning["context"]["kind"] == "output_log"
+    assert warning["context"]["calc_role"] == "opt" and warning["context"]["kind"] == "output_log"
     assert "gone.log" in warning["message"]
     assert "artifact_file_missing" in caplog.text
     # the file ARC named is absent: that finding is the report, not "no log recorded"
-    assert not [w for w in _findings(sidecar, "required_role_log_not_recorded")
-                if w["context"]["calculation_key"] == "freq"]
+    # opt is cited for no energy or frequency role, and the file ARC named is absent: no second finding
+    assert _findings(sidecar, "required_role_log_not_recorded") == []
 
 
 def test_a_log_over_the_cap_is_reported_in_the_sidecar_and_the_log(project, caplog):
@@ -148,7 +218,7 @@ def test_a_log_over_the_cap_is_reported_in_the_sidecar_and_the_log(project, capl
     config = _config(project, artifacts=TCKDBArtifactConfig(max_size_mb=1))
     with caplog.at_level(logging.WARNING, logger=_logging.logger.name):
         _, server, _, sidecar = _submit_species(project, config, _record())
-    assert _posted(server) == {"opt": ["opt.log"], "freq": ["freq.log"]}
+    assert _posted(server) == {"opt": ["opt.log"]}
     (warning,) = _findings(sidecar, "artifact_over_size_cap")
     assert warning["context"]["calc_role"] == "sp" and warning["context"]["max_size_mb"] == 1
     assert "artifact_over_size_cap" in caplog.text
@@ -160,14 +230,14 @@ def test_a_refused_log_post_is_a_sidecar_finding_with_the_calculation_and_the_se
     refusal = TCKDBClient._build_http_error(
         status_code=409, parsed=body, text=json.dumps(body), headers={"X-Request-ID": "r"})
     outcome, server, _, sidecar = _submit_species(
-        project, _config(project), _record(), server=BundleServer(refuse={"freq": refusal}))
+        project, _config(project), _record(), server=BundleServer(refuse={"opt": refusal}))
     assert outcome.status == "uploaded" and sidecar["status"] == "uploaded"
-    assert _posted(server) == ALL_LOGS  # the other calculations' logs still went up
+    assert _posted(server) == POSTED_LOGS  # the other calculation's log still went up (attempted for both)
     (finding,) = _findings(sidecar, "artifact_not_attached")
-    assert finding["context"]["calculation_key"] == "freq" and finding["context"]["filename"] == "freq.log"
+    assert finding["context"]["calculation_key"] == "opt" and finding["context"]["filename"] == "opt.log"
     assert finding["context"]["server_error_code"] == "calculation_already_approved"
     assert "reference tier" in finding["message"]
-    assert [o.status for o in outcome.artifact_outcomes] == ["uploaded", "failed", "uploaded"]
+    assert [o.status for o in outcome.artifact_outcomes] == ["failed", "uploaded"]
 
 
 def test_a_bundle_response_with_no_refs_is_a_finding_per_log(project):
@@ -175,7 +245,7 @@ def test_a_bundle_response_with_no_refs_is_a_finding_per_log(project):
         project, _config(project), _record(), server=BundleServer(no_refs=True))
     assert server.artifact_calls() == []
     assert sorted(f["context"]["calculation_key"] for f in _findings(sidecar, "artifact_not_attached")) == [
-        "freq", "opt", "sp"]
+        "opt", "sp"]  # the freq log is inline: nothing is posted for it
 
 
 # --- a calculation a record cites for an energy or frequency role, with no log recorded --------------------
@@ -184,7 +254,7 @@ def test_a_required_role_calculation_with_no_recorded_log_is_reported(project):
     record = _record()
     del record["sp_log"]
     _, server, _, sidecar = _submit_species(project, _config(project), record)
-    assert _posted(server) == {"opt": ["opt.log"], "freq": ["freq.log"]}  # nothing is attached that ARC did not record
+    assert _posted(server) == {"opt": ["opt.log"]}  # nothing is attached that ARC did not record
     (finding,) = _findings(sidecar, "required_role_log_not_recorded")
     assert finding["context"]["calculation_key"] == "sp" and "sp" in finding["context"]["roles"]
     assert "thermo:sp" in finding["context"]["cited_by"]
@@ -293,9 +363,9 @@ def _bundle_sweep(project, capsys, *, server=None, upload_mode="computed_species
 def test_the_species_bundle_sweep_prints_the_artifact_tally(project, capsys):
     server, out = _bundle_sweep(project, capsys)
     assert "uploaded: 1  skipped: 0  failed: 0" in out
-    assert "artifacts: uploaded 3  skipped 0  failed 0" in out
+    assert "artifacts: uploaded 2  skipped 0  failed 0" in out
     assert "artifact not attached" not in out
-    assert _posted(server) == ALL_LOGS
+    assert _posted(server) == POSTED_LOGS
 
 
 def test_the_species_bundle_sweep_names_a_log_that_was_not_attached(project, capsys):
@@ -303,12 +373,14 @@ def test_the_species_bundle_sweep_names_a_log_that_was_not_attached(project, cap
     body = {"code": "calculation_already_approved", "detail": "approved"}
     refusal = TCKDBClient._build_http_error(
         status_code=409, parsed=body, text=json.dumps(body), headers={"X-Request-ID": "r"})
-    _, out = _bundle_sweep(project, capsys, server=BundleServer(refuse={"freq": refusal}))
+    _, out = _bundle_sweep(project, capsys, server=BundleServer(refuse={"opt": refusal}))
     assert "uploaded: 1  skipped: 0  failed: 0" in out  # the bundle itself was accepted
-    assert "artifacts: uploaded 2  skipped 0  failed 1" in out
+    assert "artifacts: uploaded 1  skipped 0  failed 1" in out
     (line,) = [ln for ln in out.splitlines() if ln.startswith("  artifact not attached:")]
-    assert "ethanol (output_log)" in line and "calc_freq" in line and "calculation_already_approved" in line
-    assert "stay reference tier until the logs are attached" in out and "re-running the upload posts them again" in out
+    assert "ethanol (output_log)" in line and "calc_opt" in line and "calculation_already_approved" in line
+    assert "stay reference tier until the logs are attached" in out
+    assert "30-day idempotency window" in out and "409 on an approved calculation and a 403 are permanent" in out
+    assert "Attach a log by the calculation ref" in out and "re-running the upload posts them again" not in out
 
 
 def test_an_offline_bundle_sweep_prints_no_artifact_line_and_posts_nothing(project, capsys):

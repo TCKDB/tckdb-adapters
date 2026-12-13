@@ -60,10 +60,11 @@ class CoreWarning(CodedEnum):
         "artifact_not_attached",
         "A log (or input deck) was not attached to its calculation after the bundle was deposited: the post to "
         "`/calculations/{calculation_ref}/artifacts` failed or was refused (for example 409 on a calculation "
-        "that was approved, 403 on one the caller may not change), or the response named no `calc_` ref for the "
-        "calculation. The calculation exists without the file. A record that cites it for an energy or "
-        "frequency role stays reference tier until the log is attached, and re-running the upload replays the "
-        "bundle and posts the log again.",
+        "that was approved, 403 on one the caller may not change), a local error stopped it (an unreadable file, a "
+        "sidecar that could not be written), or the response named no `calc_` ref for the calculation. The calculation exists without the file. A record that cites it for an energy or "
+        "frequency role stays reference tier until the log is attached. A re-run retries it only within TCKDB's "
+        "30-day idempotency window and only when the failure was not a refusal (a 409 on an approved calculation "
+        "and a 403 are permanent); the finding carries the `calculation_ref`, so the log can be attached by it.",
     )
     PAYLOAD_FAILED_LOCAL_VALIDATION = (
         "payload_failed_local_validation",

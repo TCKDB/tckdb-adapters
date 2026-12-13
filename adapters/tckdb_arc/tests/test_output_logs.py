@@ -91,19 +91,34 @@ def _calcs_and_citations(payload):
     return calcs, cited
 
 
-def _logged(server):
-    """Calculation keys that were sent an output log."""
+def _posted(server):
+    """Calculation keys that were posted an output log after the bundle."""
     return {ref.removeprefix("calc_") for ref in server.posted()}
 
 
-def test_the_bundle_carries_no_log_and_each_log_is_posted_to_its_calculation(tmp_path):
+def _inline(payload):
+    """Calculation keys whose output log travels in the bundle."""
+    calcs, _ = _calcs_and_citations(payload)
+    return {key for key, calc in calcs.items() if any(a["kind"] == "output_log" for a in calc.get("artifacts") or [])}
+
+
+def _logged(server, payload):
+    """Calculation keys that were sent an output log, inline or after the bundle."""
+    return _posted(server) | _inline(payload)
+
+
+def test_only_the_freq_logs_travel_in_the_bundle_and_every_other_log_is_posted(tmp_path):
     payload, server, outcome = _build(tmp_path, _doc())
     calcs, _ = _calcs_and_citations(payload)
-    assert not any(c.get("artifacts") for c in calcs.values())
-    assert "content_base64" not in json.dumps(payload)
+    freq_keys = {key for key, calc in calcs.items() if calc["type"] == "freq"}
+    assert freq_keys == {"r0_freq", "r1_freq", "p0_freq", "p1_freq", "ts_freq"}
+    # a freq calculation carries its log inline and is posted nothing; no other calculation carries a log
+    assert _inline(payload) == freq_keys
+    assert not any(a for key, calc in calcs.items() if key not in freq_keys for a in calc.get("artifacts") or [])
+    assert not freq_keys & _posted(server)
+    assert _posted(server) == set(calcs) - freq_keys
     (bundle,) = server.bundle_calls()
     assert bundle["path"] == "/uploads/computed-reaction"
-    assert set(server.posted()) == {f"calc_{key}" for key in calcs}
     assert [o.status for o in outcome.artifact_outcomes].count("uploaded") == len(outcome.artifact_outcomes)
 
 
@@ -112,7 +127,7 @@ def test_every_calculation_cited_for_a_logged_role_is_sent_its_output_log(tmp_pa
     calcs, cited = _calcs_and_citations(payload)
     needing = sorted({key for key, role in cited if role in LOGGED_ROLES})
     assert needing, "the record cites no calculation for a logged role"
-    assert [key for key in needing if key not in _logged(server)] == []
+    assert [key for key in needing if key not in _logged(server, payload)] == []
     assert {"ts_sp", "ts_freq", "r0_sp", "p0_sp"} <= set(needing)
 
 
@@ -135,8 +150,9 @@ def test_a_log_that_is_not_on_disk_is_not_posted(tmp_path):
             target = tmp_path / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(LOG_BYTES)
-    _, server, outcome = _build(tmp_path, doc, stage=False)
-    assert "r0_sp" not in _logged(server) and "r0_freq" in _logged(server) and "ts_sp" in _logged(server)
+    payload, server, outcome = _build(tmp_path, doc, stage=False)
+    logged = _logged(server, payload)
+    assert "r0_sp" not in logged and "r0_freq" in logged and "ts_sp" in logged
     codes = [w["code"] for w in outcome.warnings]
     assert "artifact_file_missing" in codes
     # the file named but absent is that finding's case, not "no log recorded"
@@ -171,7 +187,7 @@ def test_the_ts_and_reactant_energies_with_no_recorded_log_are_reported_with_the
     assert "reactant_energy" in found["r0_sp"]["context"]["roles"]
     assert "ts_energy" in found["ts_sp"]["context"]["roles"]
     assert "kinetics:ts_energy" in found["ts_sp"]["context"]["cited_by"]
-    assert not {"ts_sp"} & _logged(server)  # nothing is posted that ARC did not record
+    assert not {"ts_sp"} & _logged(server, payload)  # nothing is posted that ARC did not record
     assert all(w["context"]["source"] == "tckdb_arc_self_check" for w in found.values())
 
 
@@ -195,3 +211,24 @@ def test_nothing_is_reported_for_a_required_role_when_artifacts_are_off(tmp_path
     doc["transition_states"][0]["sp_log"] = None
     _, _, outcome = _build(tmp_path, doc, artifacts=False)
     assert _required_findings(outcome) == {}
+
+
+def test_the_size_cap_applies_to_an_inline_freq_log(tmp_path):
+    doc = _doc()
+    big = doc["transition_states"][0]["freq_log"]
+    payload, server, outcome = _build(tmp_path, doc)  # stages the logs
+    (tmp_path / big).write_bytes(b"x" * (2 * 1024 * 1024))
+    config = TCKDBConfig(
+        enabled=True, base_url="http://localhost:8000/api/v1", payload_dir=str(tmp_path / "payloads2"),
+        api_key_env="X_TCKDB_API_KEY", project_label="logs", upload_mode="computed_reaction", upload=True,
+        preflight=False, artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",), max_size_mb=1))
+    server = BundleServer()
+    with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+        outcome = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server
+                               ).submit_computed_reaction_from_output(
+            output_doc=copy.deepcopy(doc), reaction_record=copy.deepcopy(doc["reactions"][0]))
+    payload = json.loads(outcome.payload_path.read_text())
+    assert "ts_freq" not in _inline(payload)
+    (finding,) = [w for w in outcome.warnings if w["code"] == "artifact_over_size_cap"]
+    assert finding["context"]["calc_role"] == "freq" and finding["context"]["bytes"] == 2 * 1024 * 1024
+    assert "ts_freq" not in _required_findings(outcome)  # named and over the cap: that finding is the report

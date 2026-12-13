@@ -1,7 +1,8 @@
 """The files a bundle's calculations get once the bundle is accepted, and the calculations that need one.
 
-A computed-species or computed-reaction bundle never carries a log: the builders register each
-calculation's files here while they build, the bundle is posted without them, and
+A computed-species or computed-reaction bundle carries the output log of its ``freq`` calculations
+inline (TCKDB checks the recorded Hessian method against it at deposit) and no other log: the builders
+register each other calculation's log here while they build, the bundle is posted without them, and
 :meth:`tckdb_core.uploader.TCKDBUploaderBase._post_planned_artifacts` posts each calculation's files to
 ``/calculations/{calculation_ref}/artifacts`` by the ``calc_`` ref the bundle response returns.
 
@@ -38,10 +39,13 @@ class ArtifactCollector:
     ``items`` are the files to post, in the order the calculations were built. ``unattachable`` holds
     the keys of calculations that name a file which could not be attached (not on disk, over the cap):
     that case already has its own finding, so it is not reported again as "no log recorded".
+    ``inline_logged`` holds the keys of the calculations whose output log travels inside the bundle (a
+    ``freq`` calculation's), which are not in ``items`` because nothing is posted for them.
     """
 
     items: list[ArtifactPlanItem] = field(default_factory=list)
     unattachable: set[str] = field(default_factory=set)
+    inline_logged: set[str] = field(default_factory=set)
     _seen: set[tuple[str, str, str]] = field(default_factory=set)
 
     def add(self, calculation_key: str, label: str, kind: str, path: Path) -> None:
@@ -52,8 +56,8 @@ class ArtifactCollector:
         self.items.append(ArtifactPlanItem(calculation_key, label, kind, path))
 
     def logged_keys(self) -> set[str]:
-        """The calculations that will get an output log."""
-        return {item.calculation_key for item in self.items if item.kind == "output_log"}
+        """The calculations that will get an output log: the posted ones and the inline ones."""
+        return {item.calculation_key for item in self.items if item.kind == "output_log"} | self.inline_logged
 
 
 @dataclass(frozen=True)
