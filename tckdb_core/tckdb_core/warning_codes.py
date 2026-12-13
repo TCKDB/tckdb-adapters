@@ -45,14 +45,25 @@ class CoreWarning(CodedEnum):
     ARTIFACT_FILE_MISSING = (
         "artifact_file_missing",
         "A calculation's log (or input deck) is named by the producer's output, but the file is not on disk, so "
-        "the bundle carries no artifact for it. A record whose calculations carry no output log is reference tier "
-        "at TCKDB: its default reads leave it out and it cannot be approved.",
+        "it is not attached to the calculation. TCKDB files a record as reference tier (left out of default "
+        "reads, not approvable) when a calculation it cites for an energy or frequency role has no output log; "
+        "the finding does not say that this calculation is cited so.",
     )
     ARTIFACT_OVER_SIZE_CAP = (
         "artifact_over_size_cap",
-        "A calculation's log (or input deck) is larger than `artifacts.max_size_mb`, so the bundle carries no "
-        "artifact for it. A record whose calculations carry no output log is reference tier at TCKDB: its default "
-        "reads leave it out and it cannot be approved.",
+        "A calculation's log (or input deck) is larger than `artifacts.max_size_mb`, so it is not attached to "
+        "the calculation. TCKDB files a record as reference tier (left out of default reads, not approvable) "
+        "when a calculation it cites for an energy or frequency role has no output log; the finding does not "
+        "say that this calculation is cited so.",
+    )
+    ARTIFACT_NOT_ATTACHED = (
+        "artifact_not_attached",
+        "A log (or input deck) was not attached to its calculation after the bundle was deposited: the post to "
+        "`/calculations/{calculation_ref}/artifacts` failed or was refused (for example 409 on a calculation "
+        "that was approved, 403 on one the caller may not change), or the response named no `calc_` ref for the "
+        "calculation. The calculation exists without the file. A record that cites it for an energy or "
+        "frequency role stays reference tier until the log is attached, and re-running the upload replays the "
+        "bundle and posts the log again.",
     )
     PAYLOAD_FAILED_LOCAL_VALIDATION = (
         "payload_failed_local_validation",

@@ -327,7 +327,11 @@ class ArcWarning(CodedEnum):
     # --- artifacts ----------------------------------------------------------------------
     TS_ARTIFACTS_NOT_UPLOADED = (
         "ts_artifacts_not_uploaded",
-        "A standalone transition-state upload (`computed_ts` mode) cannot carry the calculation logs because /uploads/transition-states has no artifact slot, so TCKDB files the record as reference tier (left out of default reads, not approvable); `computed_reaction` mode carries the TS logs inside the bundle. Emitted while `artifacts.upload` is on, which is the default.",
+        "A standalone transition-state upload (`computed_ts` mode) deposits the TS calculations without output logs and cannot be given any afterwards: `/uploads/transition-states` has no artifact slot and returns no calculation refs, so a kinetics record that cites those calculations cannot reach the basis `calculations_with_outputs` (it stays reference tier). The TS entry itself is not a product record. `computed_reaction` mode uploads the TS with its logs and the kinetics. Emitted while `artifacts.upload` is on, which is the default.",
+    )
+    REQUIRED_ROLE_LOG_NOT_RECORDED = (
+        "required_role_log_not_recorded",
+        "A calculation that the thermo, statmech or kinetics block of a bundle cites for an energy or frequency role (`sp`, `composite`, `freq`, `ts_energy`, `reactant_energy`, `product_energy`) has no output log recorded by ARC (for example a reused single point, `sp_log: null`), so none is sent and the record is reference tier at TCKDB (left out of default reads, not approvable). Nothing is attached that ARC did not record for that calculation.",
     )
 
 
@@ -359,10 +363,10 @@ def render_markdown() -> str:
         "server's shape, `{code, message, field, context}`, with `context.source` set to",
         "`tckdb_arc_self_check`. The `code` is registered below: the ARC adapter's own codes",
         "(`tckdb_arc/warning_codes.py`, `ArcWarning`) and the codes the shared upload code emits",
-        "(`tckdb_core/warning_codes.py`, `CoreWarning`). The shared code writes four of its codes to a",
+        "(`tckdb_core/warning_codes.py`, `CoreWarning`). The shared code writes five of its codes to a",
         "sidecar (`payload_failed_local_validation`, `payload_local_validation_unavailable`,",
-        "`artifact_file_missing`, `artifact_over_size_cap`); they carry the `source`",
-        "`tckdb_core_self_check`, whichever adapter runs the upload, and the two artifact codes also go",
+        "`artifact_file_missing`, `artifact_over_size_cap`, `artifact_not_attached`); they carry the `source`",
+        "`tckdb_core_self_check`, whichever adapter runs the upload, and the three artifact codes also go",
         "to a log line. `calculation_ref_not_returned` is not written to a sidecar: it goes to a log line and to the",
         "`skip_reason` of each skipped artifact outcome.",
         "",

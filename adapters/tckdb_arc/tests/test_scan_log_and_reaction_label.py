@@ -1,12 +1,11 @@
 """A rotor scan's log and a reaction species' conformer label.
 
 * a rotor scan's own log (``rotor_scans[].source_log``) is its calculation's
-  ``output_log`` artifact;
+  ``output_log`` artifact, posted to it after the bundle (the bundle carries none);
 * a reaction species' conformer carries ``label``, as the computed-species
   route already sends.
 """
 
-import base64
 import copy
 
 import pytest
@@ -53,30 +52,41 @@ def _scan_record(doc, source_log):
     return record
 
 
-def _artifacts(calc):
-    return [(a["kind"], base64.b64decode(a["content_base64"])) for a in calc.get("artifacts", [])]
+def _build_reaction(adapter, doc):
+    """The reaction payload and the files its builders registered for the second phase."""
+    with adapter._collecting_artifacts() as collector:
+        payload = adapter._build_computed_reaction_payload(
+            output_doc=doc, reaction_record=doc["reactions"][0])
+    return payload, collector
 
 
-def test_reaction_scan_carries_its_log(project):
+def _planned(collector, calc):
+    return [(item.kind, item.path.read_bytes()) for item in collector.items if item.calculation_key == calc["key"]]
+
+
+def test_reaction_scan_plans_its_log_and_carries_none(project):
     doc = _scan_doc()
     _scan_record(doc, "calcs/rotor_0/scan.log")
-    payload = _adapter(project)._build_computed_reaction_payload(
-        output_doc=doc, reaction_record=doc["reactions"][0])
+    payload, collector = _build_reaction(_adapter(project), doc)
     scan = next(c for c in payload["species"][0]["calculations"] if c["type"] == "scan")
-    assert _artifacts(scan) == [("output_log", SCAN_LOG)]
-    artifact = scan["artifacts"][0]
-    assert artifact["filename"] == "scan.log" and artifact["bytes"] == len(SCAN_LOG)
+    assert "artifacts" not in scan
+    assert _planned(collector, scan) == [("output_log", SCAN_LOG)]
+    (item,) = [i for i in collector.items if i.calculation_key == scan["key"]]
+    assert item.path.name == "scan.log" and item.path.stat().st_size == len(SCAN_LOG)
     contract_validate(ComputedReactionUploadRequest, payload)
 
 
-def test_species_scan_carries_its_log(project):
+def test_species_scan_plans_its_log_and_carries_none(project):
     doc = _scan_doc()
     record = _scan_record(doc, "calcs/rotor_0/scan.log")
-    payload = _adapter(project)._build_computed_species_payload(
-        output_doc=doc, species_record=record, conformer_key="conf0")
+    adapter = _adapter(project)
+    with adapter._collecting_artifacts() as collector:
+        payload = adapter._build_computed_species_payload(
+            output_doc=doc, species_record=record, conformer_key="conf0")
     scan = next(c for c in payload["conformers"][0]["additional_calculations"]
                 if c["type"] == "scan")
-    assert _artifacts(scan) == [("output_log", SCAN_LOG)]
+    assert "artifacts" not in scan
+    assert _planned(collector, scan) == [("output_log", SCAN_LOG)]
     contract_validate(ComputedSpeciesUploadRequest, payload)
 
 
@@ -85,20 +95,19 @@ def test_species_scan_carries_its_log(project):
 def test_no_scan_log_no_artifact(project, source_log, upload):
     doc = _scan_doc()
     _scan_record(doc, source_log)
-    payload = _adapter(project, upload_artifacts=upload)._build_computed_reaction_payload(
-        output_doc=doc, reaction_record=doc["reactions"][0])
+    payload, collector = _build_reaction(_adapter(project, upload_artifacts=upload), doc)
     scan = next(c for c in payload["species"][0]["calculations"] if c["type"] == "scan")
     assert "artifacts" not in scan
+    assert _planned(collector, scan) == []
 
 
-def test_scan_log_is_not_attached_to_other_calculations(project):
+def test_scan_log_is_not_planned_for_other_calculations(project):
     doc = _scan_doc()
     _scan_record(doc, "calcs/rotor_0/scan.log")
-    payload = _adapter(project)._build_computed_reaction_payload(
-        output_doc=doc, reaction_record=doc["reactions"][0])
+    payload, collector = _build_reaction(_adapter(project), doc)
     for calc in payload["species"][0]["calculations"]:
         if calc["type"] != "scan":
-            assert SCAN_LOG not in [content for _, content in _artifacts(calc)]
+            assert SCAN_LOG not in [content for _, content in _planned(collector, calc)]
 
 
 def test_reaction_conformers_carry_the_species_label(tmp_path):

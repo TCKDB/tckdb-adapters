@@ -38,6 +38,24 @@ class UploadOutcome:
     # The ``code`` TCKDB sent with the refusal or outage that made this upload ``failed``
     # (the sidecar's ``server_error_code``); ``None`` when the failure carried none.
     server_error_code: str | None = None
+    # The outcome of each calculation log or deck posted after a bundle upload, in plan order (empty for a
+    # route that has no second phase, an upload that did not happen, or a run with no artifacts).
+    artifact_outcomes: list["ArtifactUploadOutcome"] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ArtifactPlanItem:
+    """One file to post to a calculation of a bundle once the bundle is accepted.
+
+    ``calculation_key`` is the bundle-local key the calculation carries in the payload; the upload
+    response maps it to the ``calc_`` ref the artifact request names. ``label`` is the owner of the
+    calculation (a species or transition state), used to name the artifact's sidecar.
+    """
+
+    calculation_key: str
+    label: str
+    kind: str
+    path: Path
 
 
 @dataclass(frozen=True)

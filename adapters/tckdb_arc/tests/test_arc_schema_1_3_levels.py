@@ -776,10 +776,10 @@ def test_composite_log_and_input_are_the_calculations_artifacts(tmp_path):
     deck.write_text("#CBS-QB3 opt freq\n")
     record["composite_input"] = str(deck.relative_to(tmp_path))
     adapter = _adapter(tmp_path, upload_artifacts=True)
-    kinds = [a["kind"] for a in adapter._inline_artifacts_for_calc(record, calc_role="opt")]
+    kinds = [kind for kind, _ in adapter._artifact_sources_for_calc(record, calc_role="opt")]
     assert kinds == ["output_log", "input"]
     # the sp reuses the composite energy and has no log of its own
-    assert adapter._inline_artifacts_for_calc(record, calc_role="sp") == []
+    assert adapter._artifact_sources_for_calc(record, calc_role="sp") == []
 
 
 def test_standalone_artifact_sweep_uses_the_composite_log_for_the_opt_calculation():

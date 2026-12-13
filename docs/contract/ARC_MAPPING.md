@@ -640,9 +640,9 @@ the files go depends on the upload mode:
 
 | Mode | Artifacts |
 |---|---|
-| `computed_species`, `computed_reaction` | Encoded in base64 inside the bundle, under each calculation's `artifacts`. No separate request is made, and the standalone artifact call is suppressed in these modes. |
+| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB. The bundle carries no log, so its payload and idempotency key do not depend on the logs; the logs are posted under keys built from the calculation ref, the kind and the file's SHA-256, so a re-run replays them. An `input` deck (opt-in kind) stays inline in the bundle, where TCKDB checks the recorded Hessian method against it. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
-| `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says the record will be reference tier; an explicit `upload: false` stays quiet. |
+| `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
 
 An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
 Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one
@@ -655,11 +655,17 @@ recorded and the extension TCKDB accepts, whatever the program; a Q-Chem log (ba
 by TCKDB in full like the others.
 
 A file larger than `max_size_mb` is skipped in every mode, and so is a file named in the output but missing from disk.
-In a bundle each skip is a log warning and a sidecar finding (`artifact_over_size_cap`, `artifact_file_missing`); in
-`conformer` mode it is an `artifact skipped:` line of the sweep's summary and the artifact's skip reason. A calculation
-whose record names no log is left without one and nothing is reported for it in a bundle (in `conformer` mode the sweep
-prints an `artifact skipped:` line). A bundle that carries its logs is large: the base64 body is a third larger than the
-logs, and TCKDB's upload routes take at most 100 MiB behind its proxy. In `conformer` mode a response
+Each skip is a log warning and, in a bundle, a sidecar finding (`artifact_over_size_cap`, `artifact_file_missing`);
+in `conformer` mode it is an `artifact skipped:` line of the sweep's summary and the artifact's skip reason. Neither
+finding says the record is reference tier: that follows only when the calculation is one the record cites for an energy
+or frequency role. A calculation whose record names no log is left without one; in a bundle the adapter reports it
+(`required_role_log_not_recorded`) only for a calculation that thermo, statmech or kinetics cite for the role `sp`,
+`composite`, `freq`, `ts_energy`, `reactant_energy` or `product_energy` (TCKDB's `calculations_with_outputs`), and attaches
+nothing ARC did not record. In a bundle mode a log that is not attached because its post failed or was refused (409 on
+a calculation already approved, 403 on one the caller does not own) or because the response carried no ref for the
+calculation is the sidecar finding `artifact_not_attached`; the sweep counts it `failed` in its `artifacts:` line, lists
+it on an `artifact not attached:` line and says that the records citing it stay reference tier until the logs are attached
+and that re-running the upload posts them again. The bundle itself stays `uploaded`. In `conformer` mode a response
 that carries no `calculation_ref` leaves that calculation's artifacts unposted
 (`calculation_ref_not_returned`), and each artifact has its own sidecar and an idempotency
 key built from the calculation ref, the kind and the file's SHA-256.

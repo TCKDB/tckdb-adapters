@@ -73,21 +73,31 @@ Payload changes:
   `artifacts` key and when its `artifacts` block omits `upload`, and only an explicit `upload: false` turns it off. The
   other defaults stay (`kinds: [output_log]`, `max_size_mb: 50`, under TCKDB's 64 MiB per-artifact cap). A record
   whose calculations carry no output log is reference tier at TCKDB (its default reads leave it out and it cannot be
-  approved), so a run uploaded with the defaults sends its logs. A `computed_species` or `computed_reaction` bundle
-  therefore carries each calculation's `output_log` (base64) under `artifacts`, and so does the payload file an
-  offline run writes: the bundle's payload hash, and the idempotency key with it, is that of a bundle with its logs,
-  and TCKDB records a re-upload of an earlier run of it as a new deposit. The bundle is large: on 17 recorded ARC
-  reaction projects a reaction bundle holds 11 to 30 logs, up to 75 MB of logs and 100 MB of payload, close to the
-  100 MiB TCKDB's upload routes take behind its proxy. A `conformer` run posts the logs after the upload and its
-  payloads do not change; a `computed_ts` payload carries none, as before. The top-level `upload: false` (and
-  `tckdb-arc-upload --offline`) still sends nothing, and an offline conformer sweep prints no artifact line. A log
-  that is named but not on disk, or over `max_size_mb`, is skipped as before and now reported: a bundle logs a
-  warning and carries the sidecar finding `artifact_file_missing` or `artifact_over_size_cap` (core 0.5.24), and a
-  conformer sweep prints an `artifact skipped:` line, also for a calculation whose record names no log. A standalone
-  transition state (`computed_ts`) cannot carry logs (`/uploads/transition-states` has no artifact slot), so while
-  `artifacts.upload` is on each request's sidecar gets the new code `ts_artifacts_not_uploaded` and one log line per
-  adapter says that TCKDB will file the record as reference tier and that `computed_reaction` mode carries the TS logs;
-  an explicit `upload: false` stays quiet.
+  approved), so a run uploaded with the defaults sends its logs. In `computed_species` and `computed_reaction` mode
+  a log is never part of the bundle: each is posted to `/calculations/{calculation_ref}/artifacts` after the bundle is
+  accepted, by the `calc_` ref the response returns, one request per calculation (a reaction bundle of 17 recorded ARC
+  projects holds up to 75 MB of logs and would be 100 MB in one request, the limit of TCKDB's upload routes behind its
+  proxy). The bundle payload, its payload hash and its idempotency key are therefore those of a bundle without logs
+  (unchanged from the last release when no input deck is requested); only a run that already sent logs inline
+  (`artifacts.upload: true` before) sends a different bundle, and a re-upload of it is recorded as a new deposit. An
+  `input` deck (opt-in kind) stays inline in the bundle, where TCKDB checks the recorded Hessian method against it. A
+  `conformer` run posts the logs after the upload as before; a `computed_ts` payload carries none. The top-level
+  `upload: false` (and `tckdb-arc-upload --offline`) still sends nothing, and an offline sweep prints no artifact line.
+  Reports: a log that is named but not on disk, or over `max_size_mb`, is skipped and reported (a warning log and the
+  sidecar finding `artifact_file_missing` or `artifact_over_size_cap`, core 0.5.24); a log whose post fails or is refused
+  (409 on a calculation already approved, 403 on one the caller does not own, a response with no ref) is the sidecar
+  finding `artifact_not_attached` (core 0.5.24), is counted `failed` in the sweep's `artifacts:` line and is listed on
+  an `artifact not attached:` line, followed by a line saying the records citing those calculations stay reference
+  tier until the logs are attached and that re-running the upload posts them again (a re-run replays the bundle
+  and its logs by their keys). A calculation that thermo, statmech or kinetics cite for an energy or frequency role
+  (`sp`, `composite`, `freq`, `ts_energy`, `reactant_energy`, `product_energy`) and for which ARC records no log is
+  reported with the new code `required_role_log_not_recorded`; nothing is attached that ARC did not record, and a
+  calculation cited for no such role (opt, scan, IRC, coarse opt, path search, alternative) is not reported. A
+  standalone transition state (`computed_ts`) cannot carry logs and cannot be given any afterwards
+  (`/uploads/transition-states` has no artifact slot and returns no calculation refs), so a kinetics record that
+  cites those calculations cannot reach the basis `calculations_with_outputs`: while `artifacts.upload` is on each
+  request's sidecar gets the new code `ts_artifacts_not_uploaded` and one log line per adapter says so, and that
+  `computed_reaction` mode uploads the TS with its logs and the kinetics; an explicit `upload: false` stays quiet.
 - Reversibility. No reaction block carries `reversible` any more (computed-reaction bundle and standalone
   transition state); `direction: forward` stays. A kinetics block carries `reversible: true` when the
   project's Arkane kinetics `output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the

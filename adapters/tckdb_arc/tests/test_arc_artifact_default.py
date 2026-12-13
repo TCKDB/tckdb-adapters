@@ -18,9 +18,8 @@ from unittest import mock
 
 import pytest
 
+from _bundle_server import BundleServer
 from test_adapter import (
-    _StubClient,
-    _StubResponse,
     _fake_output_doc,
     _full_record,
     _reaction_output_doc,
@@ -32,20 +31,6 @@ from tckdb_arc.sweep import _run_species_sweep, _sweep_artifacts_for_species
 from tckdb_arc.warning_codes import ArcWarning
 
 _BASE = {"enabled": True, "base_url": "http://localhost:8000/api/v1"}
-
-_SPECIES_RESPONSE = {
-    "species_entry_id": 7,
-    "conformers": [{
-        "key": "conf0", "conformer_group_id": 3, "conformer_observation_id": 11,
-        "primary_calculation": {"key": "opt", "calculation_id": 100, "type": "opt", "role": "primary"},
-        "additional_calculations": [
-            {"key": "freq", "calculation_id": 101, "type": "freq", "role": "additional"},
-            {"key": "sp", "calculation_id": 102, "type": "sp", "role": "additional"},
-        ],
-    }],
-    "thermo": {"thermo_id": 9},
-}
-
 
 def _config(tmp_path, *, artifacts=None, upload=True, upload_mode="computed_species"):
     """A config that states ``artifacts`` only when the test passes one."""
@@ -69,93 +54,160 @@ def _record(**logs):
     return record
 
 
-def _submit_species(tmp_path, config, record):
-    client = _StubClient(response=_StubResponse(_SPECIES_RESPONSE))
-    adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: client)
+def _submit_species(tmp_path, config, record, *, server=None, doc=None):
+    server = server or BundleServer()
+    adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)
     with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
         outcome = adapter.submit_computed_species_from_output(
-            output_doc=_fake_output_doc(), species_record=record)
+            output_doc=doc or _fake_output_doc(), species_record=record)
     payload = json.loads(outcome.payload_path.read_text())
     sidecar = json.loads(outcome.sidecar_path.read_text())
-    return outcome, client, payload, sidecar
+    return outcome, server, payload, sidecar
 
 
-def _logs_in(payload):
-    conformer = payload["conformers"][0]
-    calcs = [conformer["primary_calculation"], *conformer["additional_calculations"]]
-    return {c["key"]: [a["filename"] for a in c.get("artifacts", [])] for c in calcs}
+def _posted(server):
+    """Calculation key -> the log file names posted to it."""
+    return {ref.removeprefix("calc_"): names for ref, names in server.posted().items()}
 
 
-# --- the bundle carries the logs by default -------------------------------------------------------
-
-def test_no_artifacts_block_sends_the_output_logs(project):
-    _, client, payload, _ = _submit_species(project, _config(project), _record())
-    assert _logs_in(payload) == {"opt": ["opt.log"], "freq": ["freq.log"], "sp": ["sp.log"]}
-    assert len(client.calls) > 0  # the bundle itself went up
+def _findings(sidecar, code):
+    return [w for w in sidecar["warnings"] if w["code"] == code]
 
 
-def test_a_block_without_upload_sends_the_output_logs(project):
+ALL_LOGS = {"opt": ["opt.log"], "freq": ["freq.log"], "sp": ["sp.log"]}
+
+
+# --- the bundle carries no log; each log is posted to its calculation by default ----------------------
+
+def test_no_artifacts_block_posts_the_output_logs_after_the_bundle(project):
+    outcome, server, payload, _ = _submit_species(project, _config(project), _record())
+    assert _posted(server) == ALL_LOGS
+    assert "content_base64" not in json.dumps(payload)
+    assert [c["path"] for c in server.calls if c["path"] != "/readyz"][0] == "/uploads/computed-species"
+    assert [o.status for o in outcome.artifact_outcomes] == ["uploaded"] * 3
+
+
+def test_a_block_without_upload_posts_the_output_logs(project):
     config = TCKDBConfig.from_dict({**_BASE, "upload_mode": "computed_species", "artifacts": {"max_size_mb": 50},
-                                    "payload_dir": str(project / "payloads"), "project_label": "proj-A"})
-    _, _, payload, _ = _submit_species(project, config, _record())
-    assert _logs_in(payload) == {"opt": ["opt.log"], "freq": ["freq.log"], "sp": ["sp.log"]}
+                                    "payload_dir": str(project / "payloads"), "project_label": "proj-A",
+                                    "api_key_env": "X_TCKDB_API_KEY"})
+    _, server, _, _ = _submit_species(project, config, _record())
+    assert _posted(server) == ALL_LOGS
 
 
-def test_an_explicit_false_sends_no_log_and_reports_none_missing(project):
+def test_an_explicit_false_posts_no_log_and_reports_none_missing(project):
     config = _config(project, artifacts=TCKDBArtifactConfig(upload=False))
-    _, _, payload, sidecar = _submit_species(project, config, _record(opt_log="gone.log"))
-    assert _logs_in(payload) == {"opt": [], "freq": [], "sp": []}
-    assert not [w for w in sidecar["warnings"] if w["code"].startswith("artifact_")]
+    _, server, _, sidecar = _submit_species(project, config, _record(opt_log="gone.log"))
+    assert server.artifact_calls() == []
+    assert not [w for w in sidecar["warnings"] if w["code"].startswith("artifact_")
+                or w["code"] == "required_role_log_not_recorded"]
 
 
 def test_the_default_kinds_are_the_output_log_only(project):
     (project / "opt.in").write_bytes(b"deck")
     record = _record(opt_input="opt.in")
-    _, _, payload, _ = _submit_species(project, _config(project), record)
-    kinds = {a["kind"] for c in [payload["conformers"][0]["primary_calculation"],
-                                 *payload["conformers"][0]["additional_calculations"]]
-             for a in c.get("artifacts", [])}
-    assert kinds == {"output_log"}
+    _, server, payload, _ = _submit_species(project, _config(project), record)
+    kinds = {a["kind"] for c in server.artifact_calls() for a in c["json"]["artifacts"]}
+    assert kinds == {"output_log"} and "content_base64" not in json.dumps(payload)
 
 
-# --- offline: the bundle is written with its logs and nothing is posted --------------------------------
+def test_the_bundle_payload_and_key_do_not_depend_on_the_logs(project, tmp_path_factory):
+    with_logs = _submit_species(project, _config(project), _record())
+    other = tmp_path_factory.mktemp("elsewhere")
+    without = _submit_species(other, _config(other, artifacts=TCKDBArtifactConfig(upload=False)), _record())
+    assert with_logs[0].idempotency_key == without[0].idempotency_key
+    assert with_logs[2] == without[2]
 
-def test_offline_writes_the_bundle_with_its_logs_and_posts_nothing(project):
-    outcome, client, payload, sidecar = _submit_species(project, _config(project, upload=False), _record())
+
+# --- offline: the bundle is written and nothing is posted -----------------------------------------------
+
+def test_offline_writes_the_bundle_without_logs_and_posts_nothing(project):
+    outcome, server, payload, sidecar = _submit_species(project, _config(project, upload=False), _record())
     assert outcome.status == "skipped" and sidecar["status"] == "skipped"
-    assert client.calls == []
-    assert _logs_in(payload) == {"opt": ["opt.log"], "freq": ["freq.log"], "sp": ["sp.log"]}
+    assert server.calls == []
+    assert "content_base64" not in json.dumps(payload)
 
 
 # --- a log that cannot go up is reported ---------------------------------------------------------------
 
 def test_a_missing_log_is_reported_in_the_sidecar_and_the_log(project, caplog):
     with caplog.at_level(logging.WARNING, logger=_logging.logger.name):
-        _, _, payload, sidecar = _submit_species(project, _config(project), _record(freq_log="gone.log"))
-    assert _logs_in(payload) == {"opt": ["opt.log"], "freq": [], "sp": ["sp.log"]}
-    (warning,) = [w for w in sidecar["warnings"] if w["code"] == "artifact_file_missing"]
+        _, server, _, sidecar = _submit_species(project, _config(project), _record(freq_log="gone.log"))
+    assert _posted(server) == {"opt": ["opt.log"], "sp": ["sp.log"]}
+    (warning,) = _findings(sidecar, "artifact_file_missing")
     assert warning["context"]["calc_role"] == "freq" and warning["context"]["kind"] == "output_log"
     assert "gone.log" in warning["message"]
     assert "artifact_file_missing" in caplog.text
+    # the file ARC named is absent: that finding is the report, not "no log recorded"
+    assert not [w for w in _findings(sidecar, "required_role_log_not_recorded")
+                if w["context"]["calculation_key"] == "freq"]
 
 
 def test_a_log_over_the_cap_is_reported_in_the_sidecar_and_the_log(project, caplog):
     (project / "sp.log").write_bytes(b"x" * (1024 * 1024 + 1))
     config = _config(project, artifacts=TCKDBArtifactConfig(max_size_mb=1))
     with caplog.at_level(logging.WARNING, logger=_logging.logger.name):
-        _, _, payload, sidecar = _submit_species(project, config, _record())
-    assert _logs_in(payload) == {"opt": ["opt.log"], "freq": ["freq.log"], "sp": []}
-    (warning,) = [w for w in sidecar["warnings"] if w["code"] == "artifact_over_size_cap"]
+        _, server, _, sidecar = _submit_species(project, config, _record())
+    assert _posted(server) == {"opt": ["opt.log"], "freq": ["freq.log"]}
+    (warning,) = _findings(sidecar, "artifact_over_size_cap")
     assert warning["context"]["calc_role"] == "sp" and warning["context"]["max_size_mb"] == 1
     assert "artifact_over_size_cap" in caplog.text
 
 
-def test_a_calculation_with_no_recorded_log_adds_no_artifact_warning(project):
+def test_a_refused_log_post_is_a_sidecar_finding_with_the_calculation_and_the_server_code(project):
+    from tckdb_client.client import TCKDBClient
+    body = {"code": "calculation_already_approved", "detail": "approved"}
+    refusal = TCKDBClient._build_http_error(
+        status_code=409, parsed=body, text=json.dumps(body), headers={"X-Request-ID": "r"})
+    outcome, server, _, sidecar = _submit_species(
+        project, _config(project), _record(), server=BundleServer(refuse={"freq": refusal}))
+    assert outcome.status == "uploaded" and sidecar["status"] == "uploaded"
+    assert _posted(server) == ALL_LOGS  # the other calculations' logs still went up
+    (finding,) = _findings(sidecar, "artifact_not_attached")
+    assert finding["context"]["calculation_key"] == "freq" and finding["context"]["filename"] == "freq.log"
+    assert finding["context"]["server_error_code"] == "calculation_already_approved"
+    assert "reference tier" in finding["message"]
+    assert [o.status for o in outcome.artifact_outcomes] == ["uploaded", "failed", "uploaded"]
+
+
+def test_a_bundle_response_with_no_refs_is_a_finding_per_log(project):
+    outcome, server, _, sidecar = _submit_species(
+        project, _config(project), _record(), server=BundleServer(no_refs=True))
+    assert server.artifact_calls() == []
+    assert sorted(f["context"]["calculation_key"] for f in _findings(sidecar, "artifact_not_attached")) == [
+        "freq", "opt", "sp"]
+
+
+# --- a calculation a record cites for an energy or frequency role, with no log recorded --------------------
+
+def test_a_required_role_calculation_with_no_recorded_log_is_reported(project):
     record = _record()
     del record["sp_log"]
-    _, _, payload, sidecar = _submit_species(project, _config(project), record)
-    assert _logs_in(payload)["sp"] == []
-    assert not [w for w in sidecar["warnings"] if w["code"].startswith("artifact_")]
+    _, server, _, sidecar = _submit_species(project, _config(project), record)
+    assert _posted(server) == {"opt": ["opt.log"], "freq": ["freq.log"]}  # nothing is attached that ARC did not record
+    (finding,) = _findings(sidecar, "required_role_log_not_recorded")
+    assert finding["context"]["calculation_key"] == "sp" and "sp" in finding["context"]["roles"]
+    assert "thermo:sp" in finding["context"]["cited_by"]
+    assert finding["context"]["source"] == "tckdb_arc_self_check"
+    assert "reference tier" in finding["message"] and finding["message"].isascii()
+
+
+def test_a_species_with_every_required_log_gets_no_finding(project):
+    _, _, _, sidecar = _submit_species(project, _config(project), _record())
+    assert _findings(sidecar, "required_role_log_not_recorded") == []
+
+
+def test_a_calculation_cited_for_no_required_role_gets_no_finding(project):
+    """The opt calculation is not cited for an energy or frequency role: no log recorded, no finding."""
+    record = _record()
+    del record["opt_log"]
+    _, _, _, sidecar = _submit_species(project, _config(project), record)
+    assert _findings(sidecar, "required_role_log_not_recorded") == []
+
+
+def test_the_roles_the_finding_reads_are_the_evidence_basis_roles():
+    from tckdb_arc.artifact_plan import REQUIRED_LOG_ROLES
+    assert REQUIRED_LOG_ROLES == {"sp", "composite", "freq", "ts_energy", "reactant_energy", "product_energy"}
 
 
 # --- conformer mode: the sweep posts the logs by default, and not offline --------------------------------
@@ -225,6 +277,72 @@ def test_a_conformer_log_the_record_names_no_path_for_is_counted_as_skipped(caps
     assert "artifact skipped: CH4 output_log: no output_log file is recorded for the opt calculation" in capsys.readouterr().out
 
 
+# --- bundle modes: the sweep tallies the logs posted after each bundle ----------------------------------
+
+def _bundle_sweep(project, capsys, *, server=None, upload_mode="computed_species", config=None):
+    server = server or BundleServer()
+    config = config or _config(project, upload_mode=upload_mode)
+    adapter = TCKDBAdapter(config, project_directory=str(project), client_factory=lambda c, k: server)
+    doc = _fake_output_doc()
+    doc["species"] = [_record(converged=True)]
+    with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+        _run_species_sweep(adapter=adapter, output_doc=doc, tckdb_config=config)
+    return server, capsys.readouterr().out
+
+
+def test_the_species_bundle_sweep_prints_the_artifact_tally(project, capsys):
+    server, out = _bundle_sweep(project, capsys)
+    assert "uploaded: 1  skipped: 0  failed: 0" in out
+    assert "artifacts: uploaded 3  skipped 0  failed 0" in out
+    assert "artifact not attached" not in out
+    assert _posted(server) == ALL_LOGS
+
+
+def test_the_species_bundle_sweep_names_a_log_that_was_not_attached(project, capsys):
+    from tckdb_client.client import TCKDBClient
+    body = {"code": "calculation_already_approved", "detail": "approved"}
+    refusal = TCKDBClient._build_http_error(
+        status_code=409, parsed=body, text=json.dumps(body), headers={"X-Request-ID": "r"})
+    _, out = _bundle_sweep(project, capsys, server=BundleServer(refuse={"freq": refusal}))
+    assert "uploaded: 1  skipped: 0  failed: 0" in out  # the bundle itself was accepted
+    assert "artifacts: uploaded 2  skipped 0  failed 1" in out
+    (line,) = [ln for ln in out.splitlines() if ln.startswith("  artifact not attached:")]
+    assert "ethanol (output_log)" in line and "calc_freq" in line and "calculation_already_approved" in line
+    assert "stay reference tier until the logs are attached" in out and "re-running the upload posts them again" in out
+
+
+def test_an_offline_bundle_sweep_prints_no_artifact_line_and_posts_nothing(project, capsys):
+    server, out = _bundle_sweep(project, capsys, config=_config(project, upload=False))
+    assert server.calls == [] and "artifacts:" not in out
+
+
+def test_an_explicit_false_bundle_sweep_prints_no_artifact_line(project, capsys):
+    config = _config(project, artifacts=TCKDBArtifactConfig(upload=False))
+    server, out = _bundle_sweep(project, capsys, config=config)
+    assert server.artifact_calls() == [] and "artifacts:" not in out
+
+
+def test_the_reaction_bundle_sweep_prints_the_artifact_tally_and_the_logs_not_attached(tmp_path, capsys):
+    from tckdb_arc.sweep import _run_reaction_sweep
+    doc = copy.deepcopy(_reaction_output_doc())
+    for record in (*doc["species"], *doc["transition_states"]):
+        record["converged"] = True
+        record["opt_log"] = f"calcs/{record['label']}/opt.out"
+        (tmp_path / record["opt_log"]).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / record["opt_log"]).write_bytes(b" Gaussian 16\n")
+    config = _config(tmp_path, upload_mode="computed_reaction")
+    server = BundleServer(refuse={"ts_opt": RuntimeError("HTTP 403: not the owner")})
+    adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)
+    with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+        _run_reaction_sweep(adapter=adapter, output_doc=doc, tckdb_config=config)
+    out = capsys.readouterr().out
+    assert "uploaded: 1  skipped: 0  failed: 0" in out
+    assert "artifacts: uploaded 4  skipped 0  failed 1" in out
+    (line,) = [ln for ln in out.splitlines() if ln.startswith("  artifact not attached:")]
+    assert "(output_log)" in line and "calc_ts_opt" in line and "403" in line
+    assert "stay reference tier until the logs are attached" in out
+
+
 # --- computed_ts: a standalone transition state has no artifact slot ------------------------------------
 
 def _ts_doc(tmp_path):
@@ -253,13 +371,18 @@ def test_computed_ts_under_the_default_says_once_that_the_logs_cannot_go_up(tmp_
         sidecar_warnings = [_compose_ts(adapter, doc) for _ in range(3)]
     (line,) = _ts_warning_lines(warning)
     text = str(line).lower()
-    assert "reference tier" in text and "computed_reaction" in text
+    assert "calculations_with_outputs" in text and "computed_reaction" in text
     for forbidden in ("turn off", "disable", "set upload", "upload: false", "upload=false"):
         assert forbidden not in text
     # every request's sidecar says it, even though the log line is once per adapter
     for found in sidecar_warnings:
         (entry,) = [w for w in found if w["code"] == ArcWarning.TS_ARTIFACTS_NOT_UPLOADED.value]
         assert entry["context"]["source"] == "tckdb_arc_self_check"
+        message = entry["message"]
+        # a kinetics record citing the TS calculations is what cannot reach the basis; the TS entry is no product record
+        assert "kinetics record that cites them cannot reach the basis calculations_with_outputs" in message
+        assert "no calculation refs" in message and "computed_reaction mode uploads the TS with its logs" in message
+        assert "transition state TS" in message and "record is reference tier" not in message
 
 
 def test_computed_ts_with_an_explicit_upload_true_says_it_too(tmp_path):

@@ -19,6 +19,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from _bundle_server import BundleServer
 from _contract import contract_validate
 from tckdb_arc.adapter import (
     _kinetics_interpretation_sentence,
@@ -986,7 +987,7 @@ class TestArtifactUpload(unittest.TestCase):
         self.assertIn("no upload path yet", outcome.skip_reason)
         self.assertEqual(client.calls, [])
 
-    # ---------------- bundle-mode suppression
+    # ---------------- bundle modes post the single-file path too
     def _bundle_cfg(self, upload_mode: str):
         return TCKDBConfig(
             enabled=True,
@@ -998,41 +999,27 @@ class TestArtifactUpload(unittest.TestCase):
             artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log", "input")),
         )
 
-    def test_computed_species_mode_suppresses_standalone_output_log_artifact(self):
-        # In computed_species bundle mode the bundle payload already
-        # carries output_log inline under each calc; a standalone POST
-        # would (a) duplicate the upload and (b) bake a stale calc id
-        # into the sidecar that 404s on DB resets.
-        client = _StubClient(response=_StubResponse({}, status_code=201))
-        adapter = self._adapter(client, cfg=self._bundle_cfg("computed_species"))
-        outcome = self._submit(adapter, kind="output_log")
-        self.assertEqual(outcome.status, "skipped")
-        self.assertEqual(client.calls, [])
-        self.assertIn("computed_species", outcome.skip_reason)
-        self.assertIn("inline", outcome.skip_reason)
-        # No sidecar should land on disk for the suppressed call.
-        sidecar_dir = pathlib.Path(self.project_dir) / self.payload_dir / "calculation_artifacts"
-        self.assertFalse(sidecar_dir.exists() and any(sidecar_dir.iterdir()))
+    def test_a_bundle_mode_posts_a_calculations_log_by_its_ref(self):
+        # A bundle carries no log: the logs are posted to the calculations by the refs its response returns,
+        # through this same single-file path, so a bundle mode does not refuse it.
+        for mode in ("computed_species", "computed_reaction"):
+            client = _StubClient(response=_StubResponse(
+                {"calculation_id": 42, "artifacts": [{"id": 7}]}, status_code=201))
+            adapter = self._adapter(client, cfg=self._bundle_cfg(mode))
+            outcome = self._submit(adapter, kind="output_log")
+            self.assertEqual(outcome.status, "uploaded", mode)
+            (call,) = _upload_calls(client)
+            self.assertTrue(call["path"].startswith("/calculations/") and call["path"].endswith("/artifacts"))
 
-    def test_computed_species_mode_suppresses_standalone_input_artifact(self):
-        client = _StubClient(response=_StubResponse({}, status_code=201))
+    def test_a_bundle_mode_posts_an_input_deck_by_its_ref(self):
+        client = _StubClient(response=_StubResponse({"calculation_id": 42, "artifacts": [{"id": 7}]}, status_code=201))
         adapter = self._adapter(client, cfg=self._bundle_cfg("computed_species"))
-        # Stage an input deck file so the kind passes upstream gates.
         input_path = os.path.join(self.project_dir, "calcs", "Species", "ethanol", "opt", "input.gjf")
         with open(input_path, "wb") as fh:
             fh.write(b"# dummy gjf\n")
         outcome = self._submit(adapter, log_path=input_path, kind="input")
-        self.assertEqual(outcome.status, "skipped")
-        self.assertEqual(client.calls, [])
-        self.assertIn("inline", outcome.skip_reason)
-
-    def test_computed_reaction_mode_suppresses_standalone_artifact(self):
-        client = _StubClient(response=_StubResponse({}, status_code=201))
-        adapter = self._adapter(client, cfg=self._bundle_cfg("computed_reaction"))
-        outcome = self._submit(adapter, kind="output_log")
-        self.assertEqual(outcome.status, "skipped")
-        self.assertEqual(client.calls, [])
-        self.assertIn("computed_reaction", outcome.skip_reason)
+        self.assertEqual(outcome.status, "uploaded")
+        self.assertEqual(len(_upload_calls(client)), 1)
 
     def test_conformer_mode_still_uploads_standalone_artifact(self):
         # Legacy conformer mode must keep working — primitive flows
@@ -2802,7 +2789,7 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         self.assertEqual(forbidden_hits, [], msg=f"forbidden DB id keys present: {forbidden_hits}")
 
     # ---------------- 12: artifacts attach under correct calc when enabled
-    def test_artifacts_attach_under_correct_calc_when_enabled(self):
+    def test_logs_are_posted_to_the_calculation_that_ran_them_when_enabled(self):
         # Create a project dir with three real log files, configure artifacts on.
         proj = pathlib.Path(self.tmp) / "project"
         proj.mkdir()
@@ -2825,20 +2812,21 @@ class TestComputedSpeciesBundle(unittest.TestCase):
             upload_mode="computed_species",
             artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",), max_size_mb=50),
         )
-        _, _, payload = self._submit(
+        server = BundleServer()
+        outcome, _, payload = self._submit(
             record=record,
             project_directory=str(proj),
             cfg=cfg_with_art,
+            client=server,
         )
-        primary = payload["conformers"][0]["primary_calculation"]
-        freq, sp = payload["conformers"][0]["additional_calculations"]
-        self.assertEqual(len(primary["artifacts"]), 1)
-        self.assertEqual(primary["artifacts"][0]["kind"], "output_log")
-        self.assertEqual(primary["artifacts"][0]["filename"], "opt.log")
-        self.assertEqual(len(freq["artifacts"]), 1)
-        self.assertEqual(freq["artifacts"][0]["filename"], "freq.log")
-        self.assertEqual(len(sp["artifacts"]), 1)
-        self.assertEqual(sp["artifacts"][0]["filename"], "sp.log")
+        # The bundle carries no log ...
+        self.assertNotIn("content_base64", json.dumps(payload))
+        for calc in (payload["conformers"][0]["primary_calculation"], *payload["conformers"][0]["additional_calculations"]):
+            self.assertNotIn("artifacts", calc)
+        # ... each is posted to its own calculation, by the ref the bundle response returned.
+        self.assertEqual(server.posted(), {
+            "calc_opt": ["opt.log"], "calc_freq": ["freq.log"], "calc_sp": ["sp.log"]})
+        self.assertEqual([o.status for o in outcome.artifact_outcomes], ["uploaded"] * 3)
 
     # ---------------- 12c: Cartesian Hessian attaches to the freq calc
     def test_freq_calc_carries_parsed_cartesian_hessian(self):
@@ -2912,8 +2900,8 @@ class TestComputedSpeciesBundle(unittest.TestCase):
             self.assertNotIn("artifacts", calc)
 
     # ---------------- 12b: input-deck artifacts inline alongside output_log
-    def test_input_artifacts_inline_when_kind_enabled_and_path_recorded(self):
-        """``<calc>_input`` from output.yml drives the inline ``input`` artifact."""
+    def test_input_decks_stay_inline_and_logs_are_posted_when_both_kinds_are_enabled(self):
+        """``<calc>_input`` from output.yml drives the inline ``input`` artifact; the log is posted."""
         proj = pathlib.Path(self.tmp) / "project_inputs"
         proj.mkdir()
         # Produce all six artifact files: opt log + deck, freq log + deck, sp log + deck.
@@ -2944,21 +2932,19 @@ class TestComputedSpeciesBundle(unittest.TestCase):
                 upload=True, kinds=("output_log", "input"), max_size_mb=50,
             ),
         )
-        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg)
+        server = BundleServer()
+        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg, client=server)
         primary = payload["conformers"][0]["primary_calculation"]
         freq, sp = payload["conformers"][0]["additional_calculations"]
-        # Each calc should now have BOTH kinds inlined.
-        for calc, expected_files in (
-            (primary, ("opt.log", "opt.gjf")),
-            (freq,    ("freq.log", "freq.gjf")),
-            (sp,      ("sp.log", "sp.gjf")),
+        # The deck is inline (TCKDB's request model checks the recorded Hessian method against it); the log is not.
+        for calc, deck, log in (
+            (primary, "opt.gjf", "opt.log"),
+            (freq,    "freq.gjf", "freq.log"),
+            (sp,      "sp.gjf", "sp.log"),
         ):
-            self.assertEqual(len(calc["artifacts"]), 2,
-                             msg=f"{calc['key']}: expected log+input, got {calc['artifacts']}")
-            kinds = [a["kind"] for a in calc["artifacts"]]
-            self.assertEqual(sorted(kinds), ["input", "output_log"])
-            filenames = {a["filename"] for a in calc["artifacts"]}
-            self.assertEqual(filenames, set(expected_files))
+            self.assertEqual([(a["kind"], a["filename"]) for a in calc["artifacts"]], [("input", deck)],
+                             msg=f"{calc['key']}: {calc['artifacts']}")
+            self.assertEqual(server.posted()[f"calc_{calc['key']}"], [log])
 
     def test_input_artifact_omitted_when_kind_not_configured(self):
         """``input`` not in config.artifacts.kinds → only output_log emitted, even if path recorded."""
@@ -2985,10 +2971,11 @@ class TestComputedSpeciesBundle(unittest.TestCase):
                 upload=True, kinds=("output_log",), max_size_mb=50,
             ),
         )
-        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg)
+        server = BundleServer()
+        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg, client=server)
         primary = payload["conformers"][0]["primary_calculation"]
-        self.assertEqual(len(primary["artifacts"]), 1)
-        self.assertEqual(primary["artifacts"][0]["kind"], "output_log")
+        self.assertNotIn("artifacts", primary)
+        self.assertEqual(server.posted(), {"calc_opt": ["opt.log"]})
 
     def test_input_artifact_omitted_when_path_field_null(self):
         """``input`` enabled but record has no ``<calc>_input`` → just output_log emitted."""
@@ -3014,10 +3001,11 @@ class TestComputedSpeciesBundle(unittest.TestCase):
                 upload=True, kinds=("output_log", "input"), max_size_mb=50,
             ),
         )
-        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg)
+        server = BundleServer()
+        _, _, payload = self._submit(record=record, project_directory=str(proj), cfg=cfg, client=server)
         primary = payload["conformers"][0]["primary_calculation"]
-        self.assertEqual(len(primary["artifacts"]), 1)
-        self.assertEqual(primary["artifacts"][0]["kind"], "output_log")
+        self.assertNotIn("artifacts", primary)
+        self.assertEqual(server.posted(), {"calc_opt": ["opt.log"]})
 
     def test_a_qchem_log_is_attached_like_any_other_programs_log(self):
         """TCKDB reads a Q-Chem output log (banner ``Welcome to Q-Chem``) in full, so the log ARC recorded for a
@@ -3046,15 +3034,17 @@ class TestComputedSpeciesBundle(unittest.TestCase):
             upload_mode="computed_species",
             artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",), max_size_mb=50),
         )
-        _, _, payload = self._submit(output_doc=doc, record=record, project_directory=str(proj), cfg=cfg)
+        server = BundleServer()
+        _, _, payload = self._submit(output_doc=doc, record=record, project_directory=str(proj), cfg=cfg, client=server)
         primary = payload["conformers"][0]["primary_calculation"]
         freq, sp = payload["conformers"][0]["additional_calculations"]
+        posted = {c["path"].split("/")[2]: c["json"]["artifacts"] for c in server.artifact_calls()}
         for calc, name in ((primary, "opt.out"), (freq, "freq.out"), (sp, "sp.out")):
             # The program sent is the one the level states, with the banner ARC recorded for the job. "Q-Chem 6.1"
             # names the program as "Q-Chem" where the release is "qchem", so the shared splitter leaves it whole,
             # as TCKDB does (software_release_name_looks_wrong); the adapter does not guess.
             self.assertEqual(calc["software_release"], {"name": "qchem", "version": "Q-Chem 6.1"})
-            (artifact,) = calc["artifacts"]
+            (artifact,) = posted[f"calc_{calc['key']}"]
             self.assertEqual(artifact["kind"], "output_log")
             self.assertEqual(artifact["filename"], name)
             self.assertEqual(artifact["sha256"], hashlib.sha256(contents[name]).hexdigest())
@@ -6945,7 +6935,7 @@ class TestComputedReactionBundle(unittest.TestCase):
         )
 
     # ---------------- 9: artifact inclusion when enabled
-    def test_artifacts_inlined_under_correct_calculations(self):
+    def test_logs_are_posted_to_the_correct_calculations(self):
         # Set up artifact upload + actual files on disk
         proj = tempfile.mkdtemp(prefix="arc-tckdb-rxn-art-")
         self.addCleanup(shutil.rmtree, proj, ignore_errors=True)
@@ -6963,12 +6953,12 @@ class TestComputedReactionBundle(unittest.TestCase):
         doc = _reaction_output_doc()
         cho = next(s for s in doc["species"] if s["label"] == "CHO")
         cho["opt_log"] = "r0_opt.log"
-        _, _, payload = self._submit(output_doc=doc, cfg=cfg, project_directory=proj)
+        server = BundleServer()
+        _, _, payload = self._submit(output_doc=doc, cfg=cfg, project_directory=proj, client=server)
         r0 = next(s for s in payload["species"] if s["key"] == "r0_CHO")
         primary = r0["conformers"][0]["calculation"]
-        self.assertIn("artifacts", primary)
-        self.assertEqual(primary["artifacts"][0]["kind"], "output_log")
-        self.assertEqual(primary["artifacts"][0]["filename"], "r0_opt.log")
+        self.assertNotIn("artifacts", primary)
+        self.assertEqual(server.posted(), {f"calc_{primary['key']}": ["r0_opt.log"]})
 
     # ---------------- 10: deterministic idempotency
     def test_payload_and_idempotency_are_deterministic(self):

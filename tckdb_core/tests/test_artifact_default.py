@@ -99,12 +99,12 @@ def test_an_offline_config_posts_no_artifact_even_under_the_default(tmp_path, lo
     assert list((tmp_path / "out").rglob("*")) == []
 
 
-# --- a log that cannot be inlined is reported ---------------------------------------------------
+# --- a log that cannot be attached is reported --------------------------------------------------
 
 def _warnings_of(adapter, path, caplog):
     warnings = []
     with caplog.at_level(logging.WARNING, logger="demo_default_logger"):
-        result = adapter._read_artifact_file(
+        result = adapter._resolve_artifact_file(
             path, calc_role="opt", kind="output_log", label="CH4", warnings=warnings)
     return result, warnings
 
@@ -136,15 +136,26 @@ def test_a_log_over_the_cap_is_a_warning_in_the_sidecar_list_and_the_log(tmp_pat
                for r in caplog.records)
 
 
-def test_a_log_at_the_cap_is_read_and_adds_no_warning(tmp_path, log, caplog):
+def test_a_log_at_the_cap_is_resolved_and_adds_no_warning(tmp_path, log, caplog):
     log.write_bytes(b"x" * (1024 * 1024))
     adapter, _ = _adapter(tmp_path, artifacts=TCKDBArtifactConfig(max_size_mb=1))
     result, warnings = _warnings_of(adapter, log, caplog)
-    assert result is not None and result["bytes"] == 1024 * 1024
+    assert result == log
     assert warnings == []
 
 
 def test_the_warnings_argument_is_optional(tmp_path):
     adapter, _ = _adapter(tmp_path)
-    assert adapter._read_artifact_file(
+    assert adapter._resolve_artifact_file(
         tmp_path / "gone.log", calc_role="opt", kind="output_log", label="CH4") is None
+
+
+def test_an_input_deck_is_read_inline_with_its_hash(tmp_path):
+    deck = tmp_path / "run.in"
+    deck.write_bytes(b"input bytes")
+    adapter, _ = _adapter(tmp_path)
+    artifact = adapter._read_artifact_file(deck, calc_role="opt", kind="input", label="CH4")
+    assert artifact["kind"] == "input" and artifact["filename"] == "run.in" and artifact["bytes"] == 11
+    assert artifact["content_base64"] == "aW5wdXQgYnl0ZXM="
+    assert len(artifact["sha256"]) == 64
+    assert adapter._read_artifact_file(tmp_path / "gone.in", calc_role="opt", kind="input", label="CH4") is None

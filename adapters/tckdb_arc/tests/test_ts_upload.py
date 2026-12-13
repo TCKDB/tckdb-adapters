@@ -206,17 +206,17 @@ class TestTSArtifactShortCircuit(unittest.TestCase):
     def _doc(self):
         doc = copy.deepcopy(_reaction_output_doc(with_irc=True))
         doc["transition_states"][0]["converged"] = True
-        # Give the TS log paths so _inline_artifacts_for_calc WOULD try to
+        # Give the TS log paths so _register_artifact_files WOULD try to
         # build artifacts if it were ever called.
         doc["transition_states"][0]["opt_log"] = "/nonexistent/opt.log"
         doc["transition_states"][0]["freq_log"] = "/nonexistent/freq.log"
         return doc
 
-    def test_inline_artifacts_never_called_and_no_artifacts_key(self):
+    def test_artifact_files_never_registered_and_no_artifacts_key(self):
         adapter = self._artifact_adapter()
         doc = self._doc()
         with mock.patch.object(
-            adapter, "_inline_artifacts_for_calc",
+            adapter, "_register_artifact_files",
         ) as inline:
             payload = adapter._compose_transition_state_request(
                 output_doc=doc,

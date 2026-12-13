@@ -189,6 +189,16 @@ config names none. You may wrap the public methods with a signature
 of your own: the base class's single-file method calls a private batch function, not the
 public batch method, so an override does not break it.
 
+A bundle route (computed species, computed reaction) carries no log. A producer that has
+files for a bundle's calculations hands `_write_and_upload` the plan, `artifacts=[ArtifactPlanItem(
+calculation_key, label, kind, path), ...]` (the bundle-local key of the calculation, the
+owner's label, the kind, the local file) and `output_doc=`. When the bundle is `uploaded`, the
+base class posts each calculation's files to `/calculations/{calculation_ref}/artifacts` by the
+`calc_` ref the response returns (`extract_bundle_calculation_refs`), through the path above, and
+reports a file that was not attached as the sidecar finding `artifact_not_attached` and in
+`UploadOutcome.artifact_outcomes`. The plan is not part of the payload, so the payload and its key
+do not depend on the files. Nothing is posted for a partial bundle or an offline config.
+
 ### 4. The mapping
 
 The mapping is the part only you can write. It reads your tool's records and builds the
