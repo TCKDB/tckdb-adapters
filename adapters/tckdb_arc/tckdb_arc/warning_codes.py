@@ -182,6 +182,10 @@ class ArcWarning(CodedEnum):
         "kinetics_reversible_not_stated",
         "The kinetics record states no reversible: the fit does not carry ARC's Arkane tunneling stamp, the run's Arkane kinetics output.py was not found, it reports no reverse rate for the reaction, or output.yml states the reaction one-way.",
     )
+    KINETICS_NOT_SENT_A_NOT_POSITIVE = (
+        "kinetics_not_sent_a_not_positive",
+        "The kinetics record is not sent because its pre-exponential factor A is zero, negative or not finite (NaN or infinite): TCKDB refuses a lone Arrhenius expression with A not above zero or not finite (422 kinetics_arrhenius_a_not_positive, checked here with tckdb-schemas' own arrhenius_a_refusal). A zero or negative A is a failed fit or a unit or sign slip, never a rate constant. The reaction's other records are sent as before. The context carries the server's code and its field, a, expression and reason.",
+    )
 
     ONE_ELECTRON_HF_SUBSTITUTION = (
         "one_electron_hf_substitution",

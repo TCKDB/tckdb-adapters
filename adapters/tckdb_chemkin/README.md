@@ -323,6 +323,12 @@ reaction when they agree on the third body (the same collider efficiencies); PLO
 Chebyshev duplicates, and members that disagree on the third body, are sent as separate reactions,
 and so is a DUPLICATE line with no partner.
 
+The sign of an A factor is not checked by this adapter. TCKDB refuses a lone Arrhenius expression whose A is not a finite
+number above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
+`kinetics_arrhenius_a_not_positive`), and the upload report carries that refusal for the record. A term of a sum may
+have either sign, so a DUPLICATE group, or several PLOG lines at one pressure, in which one term is negative is sent as
+written and TCKDB accepts it (`tests/test_negative_a_terms.py`).
+
 Every kinetics record states `direction: forward`: a CHEMKIN line gives the rate of the reaction as
 written, left to right. It also states the kinetics-level `reversible`: `true` for `<=>` and `=`, `false`
 for `=>`, whatever the form of the rate (plain, third body, fall-off, PLOG, Chebyshev, DUPLICATE group).

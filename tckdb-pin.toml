@@ -3,6 +3,6 @@
 # out of the workflow files so an automated bump never edits .github/workflows/).
 [tckdb]
 repo = "https://github.com/TCKDB/TCKDB.git"
-sha = "e9ebf7ef455d5be7e86c810c5f648c9debf252e7"
+sha = "5d962cec6e261f67c523f36008da727977a4e461"
 schemas_subdir = "schemas/python/tckdb-schemas"
 client_subdir = "clients/python"

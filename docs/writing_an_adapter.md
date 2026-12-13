@@ -222,9 +222,12 @@ for a file `_read_artifact_file` reads inline. A producer that builds an inline 
 - A model validated from a request that holds a frame (`ComputedSpeciesUploadRequest.model_validate(...)`) decodes it,
   and a plain `model_dump` writes the raw file back as an identity artifact. A producer that sends the dump passes
   `context={WIRE_FORM_CONTEXT_KEY: True}` (`tckdb_schemas.fragments.artifact`) so it writes the frame again.
-- TCKDB hashes a request body as sent: the same idempotency key with the other encoding, or a frame made at another level,
-  is 409 `idempotency_conflict`. Key on the raw content, not on the transport form, so a change of transport is that 409
-  (TCKDB keeps the earlier upload) and not a silent second deposit under a new key. The core does: a bundle's key hashes its
+- TCKDB from df7b28e4 hashes each attached file as its raw content (the raw sha256 and size, identity decoded; a zstd
+  frame by its declared values), so the same idempotency key with the other encoding, or a frame made at another level,
+  replays the stored response. An older server hashes the body as sent and answers that resend 409 `idempotency_conflict`,
+  and so does a current one for a keyed artifact request stored before that deploy (within the 30-day idempotency window).
+  Key on the raw content, not on the transport form, so a change of transport is a replay (or, on those servers, that 409,
+  with TCKDB keeping the earlier upload) and not a silent second deposit under a new key. The core does: a bundle's key hashes its
   payload with every inline file reduced to `{kind, filename, sha256, bytes}` (`idempotency.raw_content_view`), and the key of
   a posted batch is over the same raw facts (`artifact_batch_digest`). A key you build yourself from a payload must do the
   same; one built from a source document's canonical hash (the QCSchema adapter's) already does not see the transport.

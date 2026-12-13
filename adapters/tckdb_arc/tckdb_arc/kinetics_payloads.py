@@ -7,6 +7,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from tckdb_schemas.fragments.kinetics_arrhenius import arrhenius_a_refusal
 from tckdb_schemas.utils import normalize_tunneling_model
 from tckdb_arc.warning_codes import ArcWarning
 from tckdb_core.level_rules import HF_OMISSIBLE_FIELDS, hf_omitted_fields as _hf_omitted_fields, method_identity_key
@@ -39,6 +40,8 @@ def _build_kinetics_block(
     ts_calc_keys: Mapping[str, str],
     long_kinetic_description: str | None = None,
     schema_1_3: bool = False,
+    warnings: list[dict[str, Any]] | None = None,
+    field: str = "kinetics[0]",
 ) -> dict[str, Any] | None:
     """Build a ``BundleKineticsIn``-shaped dict from ARC kinetics.
 
@@ -80,6 +83,13 @@ def _build_kinetics_block(
     Returns ``None`` when neither A nor Ea is populated — TCKDB's
     ``BundleKineticsIn`` allows empty kinetics, but a totally empty
     record is just noise and easier to omit than to send.
+
+    Also returns ``None`` when the ``a`` that would be sent (a stated unit, a stated or
+    default T0) is zero, negative or not finite: a lone Arrhenius expression needs a finite A
+    above zero (TCKDB 0.210, 422 ``kinetics_arrhenius_a_not_positive``), and the adapter asks
+    tckdb-schemas' own ``arrhenius_a_refusal`` rather than a rule of its own. The whole
+    record is withheld (``kinetics_not_sent_a_not_positive`` is appended to ``warnings``,
+    carrying the server's code and context); the reaction's other records are unaffected.
 
     When ``A`` (or ``Ea``) is present but its unit string doesn't map to
     a TCKDB enum (missing or unrecognized), the magnitude is *never*
@@ -190,6 +200,24 @@ def _build_kinetics_block(
             )
             block.pop("a", None)
             block.pop("a_units", None)
+
+    # The sign rule on the A that is actually sent (after the unit and T0 checks above may
+    # have dropped it). A lone expression needs a finite A > 0; the rule is TCKDB's own
+    # function, not a copy. A refusal withholds the whole record, not only ``a``: a fit whose
+    # A is zero, negative or NaN is a failed fit, so its n and Ea are not a rate either.
+    if "a" in block:
+        refusal = arrhenius_a_refusal(block["a"], field=f"{field}.a", alone=True)
+        if refusal is not None:
+            message = (
+                f"The kinetics record is not sent: its pre-exponential factor A is {block['a']!r}, "
+                "and TCKDB refuses a lone Arrhenius expression whose A is not a finite number above "
+                f"zero ({refusal.code}). The reaction's other records are sent.")
+            logger.warning("TCKDB kinetics: %s", message)
+            if warnings is not None:
+                warnings.append(_self_check(
+                    ArcWarning.KINETICS_NOT_SENT_A_NOT_POSITIVE.value, message, f"{field}.a",
+                    {"action": "kinetics_not_sent", "server_code": refusal.code, **refusal.context}))
+            return None
 
     # Same policy as A/A_units above, and for the same reason: an
     # activation energy with no unit is not a smaller version of the

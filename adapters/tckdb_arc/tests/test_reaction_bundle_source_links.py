@@ -159,3 +159,33 @@ def test_the_checker_flags_a_crossing_link():
         mutated["species"][0].setdefault("applied_energy_corrections", []).append(
             {"source_calculation_key": other})
         assert ownership_violations(mutated)
+
+
+def _species_energy_sources(payload):
+    """``(species block, calculation, its block's calculations by key)`` for each reactant and product energy link."""
+    by_key = {b["key"]: b for b in payload["species"]}
+    for fit in payload["kinetics"]:
+        for link in fit["source_calculations"]:
+            if link["role"] not in ("reactant_energy", "product_energy"):
+                continue
+            for block in by_key.values():
+                calcs = {c["key"]: c for c in [block["conformers"][0]["calculation"], *block.get("calculations", [])]}
+                if link["calculation_key"] in calcs:
+                    yield block, calcs[link["calculation_key"]], calcs
+
+
+@pytest.mark.parametrize("name", list(BUILDS))
+def test_every_species_energy_source_reaches_its_own_opt_through_single_point_on(name):
+    """TCKDB 0.210.5 judges a kinetics source's geometry on the opt it ran on: an energy source owned by a species
+    counts only when it is an opt or has a ``single_point_on`` or ``freq_on`` edge to an opt of the same species. A
+    single atom is the one exception (its single point has no opt and TCKDB leaves it out of the check)."""
+    checked = 0
+    for block, calc, calcs in _species_energy_sources(BUILDS[name]()):
+        if calc is block["conformers"][0]["calculation"]:
+            assert calc["type"] == "sp" and "depends_on" not in calc, "only a monatomic's own sp is a primary source"
+            continue
+        parents = [calcs[e["parent_calculation_key"]] for e in calc["depends_on"]
+                   if e["role"] in ("single_point_on", "freq_on")]
+        assert [p["type"] for p in parents] == ["opt"], (block["key"], calc["key"])
+        checked += 1
+    assert checked

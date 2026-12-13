@@ -119,7 +119,10 @@ def test_benzene_correction_schemes_name_the_program_that_computed_them(tmp_path
     # The leading token names a different program: the server leaves both
     # fields alone (software_release_name_looks_wrong); so does the adapter.
     ("gaussian", "ORCA 6.0.0", {"version": "ORCA 6.0.0"}),
-    ("qchem", "Q-Chem 5.4", {"version": "Q-Chem 5.4"}),
+    ("orca", "Q-Chem 5.4", {"version": "Q-Chem 5.4"}),
+    # The same program under another spelling (TCKDB 0.210.5 folds case, whitespace, dots, hyphens, underscores).
+    ("qchem", "Q-Chem 5.4", {"version": "5.4"}),
+    ("Q_Chem", "QChem 6.1", {"version": "6.1"}),
     # Unknown shapes are sent unchanged, never guessed at.
     ("orca", "Program Version 5.0.4", {"version": "Program Version 5.0.4"}),
     ("gaussian", "g16", {"version": "g16"}),
