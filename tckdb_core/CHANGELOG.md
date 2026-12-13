@@ -5,9 +5,13 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 3be5484 (tckdb-schemas 0.204.0, tckdb-client 0.248.0). Requires
-`tckdb-client>=0.248,<0.249` and `tckdb-schemas>=0.204,<0.205` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.204. The 0.204 contract accepts a one-electron
+Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires
+`tckdb-client>=0.264,<0.265` and `tckdb-schemas>=0.207,<0.208` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.207. The 0.207 contract changes nothing the core
+sends: a `rights.license` of `CC-BY-4.0` also covers `CC-BY-NC-4.0` (the core passes `config.rights` as stated, with
+no matching of its own); the seven `network_table_*` refusals and the `tabulated` model kind belong to
+`/uploads/networks/pdep`, which the core validates against the shipped schema and builds nothing for; and
+`species_smiles_dative_acceptor_hydrogens` concerns a SMILES, which the core never builds. The 0.204 contract accepts a one-electron
 Hartree-Fock energy that states no `ri_approximation` (or `none`), `aux_basis` or `cabs_basis` where the declared
 kinetics level states them, one way only (a value the Hartree-Fock level states must equal the declared one), and adds the server
 warning `one_electron_hf_ri_approximation`, which the core does not use. The 0.202 contract makes
@@ -16,6 +20,14 @@ either, with the warning `thermo_target_not_stated` or `thermo_enthalpy_referenc
 it until the field is stated) and drops `require_thermo_target`, `W_THERMO_TARGET_REQUIRED` and
 `W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and its upload contract is otherwise unchanged
 (see the ARC adapter's changelog for the rules that moved).
+
+TCKDB's reference-tier wall (a thermo, kinetics, statmech, transport or network solve record that no calculation with
+an output log backs is left out of every default read, counted in `reference_tier.not_shown`, and answers a read by
+id with 404 `record_is_reference_tier`) reaches the core only through the live-gate kit, `tckdb_core.testing.live`
+(`LiveTCKDB`): `get` raises `TCKDBReferenceTierError` at once instead of waiting on the 404 as on a lagging commit,
+and takes `include_reference="true"` to read such a record; `total` adds `reference_tier.not_shown` to a list's
+`total`; `counts()` adds `species_entries_reference_only` and `reaction_entries_reference_only` (the entries a browse
+leaves out, from `request.reference_tier.not_shown`). The upload pipeline reads nothing from TCKDB and is unchanged.
 
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, new names in `level_rules`
 and the testing kit, and changes to existing functions in `level_rules` and `rules`:

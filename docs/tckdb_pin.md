@@ -69,15 +69,16 @@ branch of the TCKDB repository named in `tckdb-pin.toml`. On a newer line it:
    `backend/app/schemas/{__init__,fragments/__init__,fragments/identity,fragments/geometry}.py`;
    never `backend/app/db/models/__init__.py`, which imports sqlalchemy), and exports `TCKDB_BACKEND_PATH` and
    `TCKDB_REQUIRE_BACKEND=1` to the suites, so the comparisons with TCKDB's own code (the
-   level-of-theory hash, the energy-level declaration, the method families) run, and fail rather
+   level-of-theory hash, the energy-level declaration, the method families, the dative-bond rules of the
+   `tckdb-chemkin` SMILES check in `tests/test_dative_acceptor.py`) run, and fail rather
    than skip when the backend cannot be imported. One comparison still skips, in the drift job
    and in `ci.yml` alike: `test_hash_matches_the_real_backend_function` imports TCKDB's own
    `_level_of_theory_hash`, which needs the backend's web dependencies (fastapi, sqlalchemy)
-   that neither job installs; the section below says how to run it. The comparison of the
+   that neither job installs; the section below says how to run it. The comparisons of the
    `tckdb-chemkin` species identity key with TCKDB's own (`test_identity_key_matches_the_tckdb_backend`)
-   runs in the drift job only: the `tckdb-chemkin` job of `ci.yml` does not fetch the backend, because
-   the pin predates the backend module that comparison imports and `tckdb-schemas` at that pin lacks
-   the SMILES text rules it needs;
+   and of its dative-bond rules (`test_the_check_matches_the_tckdb_backend`, `test_the_donor_check_matches_the_tckdb_backend`,
+   `test_the_backend_accepts_exactly_what_the_adapter_sends`) run in both: the `tckdb-chemkin` job of `ci.yml` fetches the
+   backend with the same script, so `TCKDB_REQUIRE_BACKEND=1` makes them fail, not skip, there too;
 4. runs each package's suite from its own directory.
 
 The suites are `ci.yml`'s, with these real differences: one Python version (3.12; `ci.yml` runs

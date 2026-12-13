@@ -8,6 +8,7 @@ replaced by a stub via the adapter's ``client_factory`` parameter.
 """
 
 import base64
+import hashlib
 import copy
 import json
 import math
@@ -3017,6 +3018,46 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         primary = payload["conformers"][0]["primary_calculation"]
         self.assertEqual(len(primary["artifacts"]), 1)
         self.assertEqual(primary["artifacts"][0]["kind"], "output_log")
+
+    def test_a_qchem_log_is_attached_like_any_other_programs_log(self):
+        """TCKDB reads a Q-Chem output log (banner ``Welcome to Q-Chem``) in full, so the log ARC recorded for a
+        job goes up as that calculation's ``output_log`` whatever the program: the adapter does not look at the
+        program, only at the path ARC recorded and the extension TCKDB accepts."""
+        proj = pathlib.Path(self.tmp) / "project_qchem"
+        proj.mkdir()
+        banner = b"\n Welcome to Q-Chem\n A Quantum Leap Into The Future Of Chemistry\n"
+        contents = {}
+        for name in ("opt.out", "freq.out", "sp.out"):
+            contents[name] = banner + name.encode() + b" job\n" * 40
+            (proj / name).write_bytes(contents[name])
+        record = _full_record()
+        record["opt_log"], record["freq_log"], record["sp_log"] = "opt.out", "freq.out", "sp.out"
+        # The jobs ran in Q-Chem: every level states it, and ARC recorded Q-Chem's own banner for each job.
+        doc = _fake_output_doc()
+        for key in ("opt_level", "freq_level", "sp_level"):
+            doc[key] = {"method": "wb97x-d3", "basis": "def2-tzvp", "software": "qchem"}
+        record["ess_versions"] = {"opt": "Q-Chem 6.1", "freq": "Q-Chem 6.1", "sp": "Q-Chem 6.1"}
+        cfg = TCKDBConfig(
+            enabled=True,
+            base_url=self.cfg.base_url,
+            payload_dir=str(proj / "tckdb_payloads"),
+            api_key_env=self.cfg.api_key_env,
+            project_label=self.cfg.project_label,
+            upload_mode="computed_species",
+            artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",), max_size_mb=50),
+        )
+        _, _, payload = self._submit(output_doc=doc, record=record, project_directory=str(proj), cfg=cfg)
+        primary = payload["conformers"][0]["primary_calculation"]
+        freq, sp = payload["conformers"][0]["additional_calculations"]
+        for calc, name in ((primary, "opt.out"), (freq, "freq.out"), (sp, "sp.out")):
+            # The program sent is the one the level states, with the banner ARC recorded for the job. "Q-Chem 6.1"
+            # names the program as "Q-Chem" where the release is "qchem", so the shared splitter leaves it whole,
+            # as TCKDB does (software_release_name_looks_wrong); the adapter does not guess.
+            self.assertEqual(calc["software_release"], {"name": "qchem", "version": "Q-Chem 6.1"})
+            (artifact,) = calc["artifacts"]
+            self.assertEqual(artifact["kind"], "output_log")
+            self.assertEqual(artifact["filename"], name)
+            self.assertEqual(artifact["sha256"], hashlib.sha256(contents[name]).hexdigest())
 
     # ---------------- 14/15: sidecar contract
     def test_sidecar_payload_kind_and_endpoint(self):

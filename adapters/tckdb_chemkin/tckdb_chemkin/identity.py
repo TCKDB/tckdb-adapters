@@ -69,6 +69,7 @@ from rdkit.Chem import rdMolDescriptors
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
 from .species_smiles import SpeciesSmilesError, check_no_wildcard_atom, check_species_smiles
+from .smiles_reading import acceptor_hydrogen_loss, hydrogen_donor_charges
 
 _BOM = "\ufeff"  # a UTF-8 byte-order mark left at the top of a decoded file
 
@@ -619,6 +620,72 @@ def _check_tckdb_text(smiles: str, where: str) -> None:
         ) from None
 
 
+def _smiles_to_send(mol: Chem.Mol, stated: Chem.Mol, canonical: str, smiles: str, where: str) -> str:
+    """The SMILES to send for a source text: RDKit's canonical text, or its all-hydrogens-explicit spelling.
+
+    TCKDB's dative-bond rules (:mod:`.smiles_reading`) are checked in three places.
+
+    * **The source text.** ``species_smiles_dative_acceptor_hydrogens`` is TCKDB's rule for a depositor's text:
+      an unbracketed acceptor that reads with another number of hydrogens than it has without the bond (``N->B``,
+      ``C->O``) is refused here, naming the source. A bracketed acceptor (``N->[BH2]``) passes.
+    * **The text sent.** TCKDB runs the same rule on the SMILES it receives, and RDKit writes a bracketed acceptor
+      without brackets (``N->[BH2]`` as ``B<-N``), which TCKDB would refuse though the source was fine. When the
+      canonical text would trip the rule, the same molecule is sent in RDKit's all-hydrogens-explicit spelling
+      (``[BH2]<-[NH3]``). Every other species keeps the canonical text. The spelling is accepted only when it reads
+      back as the molecule stated and as the same canonical text, and passes TCKDB's text rules and both dative
+      rules; otherwise the species is refused.
+    * **The donor.** ``species_smiles_hydrogen_dative_donor`` (a hydrogen with charge 0 or above that donates a
+      dative bond) is checked on the text sent, where RDKit has kept the hydrogen as an atom.
+
+    The identity key and the idempotency keys read the molecule, not the spelling (see ``tests/test_dative_acceptor.py``).
+    """
+    sent = Chem.MolFromSmiles(canonical)
+    if sent is None:
+        return canonical
+    donors = hydrogen_donor_charges(sent)
+    if donors:
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)}, written by RDKit as {ascii(canonical)}, has a dative bond donated by "
+            f"a hydrogen atom with charge {donors[0]}, which has no lone pair to donate, and TCKDB refuses such a "
+            "SMILES (species_smiles_hydrogen_dative_donor). The species is not sent."
+        )
+    loss = acceptor_hydrogen_loss(mol)
+    if loss is not None:
+        element, have, without = loss
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)} ends a dative bond on an unbracketed {element} atom that reads with "
+            f"{have} {'hydrogen' if have == 1 else 'hydrogens'} where it has {without} without the bond, and "
+            "TCKDB refuses such a SMILES (species_smiles_dative_acceptor_hydrogens). Write the acceptor in "
+            "brackets with the hydrogen count it has. The species is not sent."
+        )
+    if acceptor_hydrogen_loss(sent) is None:
+        return canonical
+    explicit = Chem.MolToSmiles(mol, allHsExplicit=True)
+    reason = _why_not_sendable(explicit, stated, canonical, where)
+    if reason is not None:
+        raise StructureValueError(
+            f"{where}: SMILES {ascii(smiles)} is written by RDKit as {ascii(canonical)}, which TCKDB refuses "
+            "(species_smiles_dative_acceptor_hydrogens: RDKit writes the acceptor without brackets), and the "
+            f"spelling with every hydrogen explicit, {ascii(explicit)}, {reason}. The species is not sent."
+        )
+    return explicit
+
+
+def _why_not_sendable(explicit: str, stated: Chem.Mol, canonical: str, where: str) -> str | None:
+    """Why the all-hydrogens-explicit spelling cannot be sent in place of ``canonical``, or ``None`` when it can."""
+    try:
+        _check_tckdb_text(explicit, where)
+        _check_same_molecule(stated, explicit, where, "the explicit spelling")
+    except StructureValueError as exc:
+        return f"is refused here: {exc}"
+    again = Chem.MolFromSmiles(explicit)
+    if again is None or Chem.MolToSmiles(again) != canonical:
+        return "is not the molecule RDKit writes as that text"
+    if acceptor_hydrogen_loss(again) is not None or hydrogen_donor_charges(again):
+        return "still trips a dative-bond rule of TCKDB"
+    return None
+
+
 @_quiet_rdkit
 def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str, int]]:
     """Parse a SMILES; return the molecule, its canonical SMILES, formal charge and formula.
@@ -646,7 +713,8 @@ def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str,
             "so the molecule it states cannot be checked against the one RDKit sends. The species is not sent."
         )
     _check_same_molecule(stated, canonical, where, f"SMILES {ascii(smiles)}")
-    return mol, canonical, Chem.GetFormalCharge(mol), _formula_from_mol(mol)
+    sent = _smiles_to_send(mol, stated, canonical, smiles, where)
+    return mol, sent, Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 
 def _electron_count(mol: Chem.Mol, charge: int, rdkit_name: str | None = None) -> int:

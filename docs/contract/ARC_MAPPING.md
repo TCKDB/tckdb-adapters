@@ -646,7 +646,11 @@ An IRC calculation carries each of the TS record's `irc_logs` (one per direction
 Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one
 and the backend accepts that log (GSM logs are not sent). A calculation whose log path the output does not state,
 or whose file is not on disk, goes without; TCKDB's evidence label `calculations_with_outputs` needs an
-`output_log` on the calculation cited for each energy and frequency role, so such a record stays reference tier.
+`output_log` on the calculation cited for each energy and frequency role, so such a record stays reference tier:
+TCKDB's reads and exports leave a reference-tier record out by default (counted in `reference_tier.not_shown`, listed
+apart under `include_reference=true`) and refuse to approve it. The adapter attaches a log by the path ARC
+recorded and the extension TCKDB accepts, whatever the program; a Q-Chem log (banner `Welcome to Q-Chem`) is read
+by TCKDB in full like the others.
 
 A file larger than `max_size_mb` is skipped in every mode. In `conformer` mode a response
 that carries no `calculation_ref` leaves that calculation's artifacts unposted

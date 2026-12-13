@@ -262,7 +262,7 @@ def test_golden_species_calculations_thermo_and_hessian(live_tckdb, tmp_path):
     assert unverifiable in _codes(outcomes["H2"].warnings)
     assert unverifiable in _codes(json.loads(outcomes["H2"].sidecar_path.read_text())["warnings"])
     source = next(r for r in doc["species"] if r["label"] == "H2")["thermo"]
-    thermo = live_tckdb.get(f"/thermo/{response['thermo']['thermo_id']}")
+    thermo = live_tckdb.get(f"/thermo/{response['thermo']['thermo_id']}", include_reference="true")
     assert thermo["species_entry_id"] == response["species_entry_id"]
     assert thermo["h298_kj_mol"] is None
     assert thermo["enthalpy_reference_kind"] is None
@@ -309,7 +309,7 @@ def test_arc_1_2_formation_enthalpy_kept_or_stripped_to_s_cp(live_tckdb, tmp_pat
     outcomes = _submit_species(live_tckdb, tmp_path, "arc_1_2")
     assert set(outcomes) == ENTHALPY_KEPT | set(ENTHALPY_STRIPPED)
     for label, outcome in outcomes.items():
-        thermo = live_tckdb.get(f"/thermo/{_uploaded(live_tckdb, outcome)['thermo']['thermo_id']}")
+        thermo = live_tckdb.get(f"/thermo/{_uploaded(live_tckdb, outcome)['thermo']['thermo_id']}", include_reference="true")
         # ARC 1.2 records standard_state_pressure_pa = 101325 Pa: stated, so sent.
         assert thermo["reference_pressure_bar"] == pytest.approx(1.01325), label
         assert "thermo_reference_pressure_not_stated" not in _codes(outcome.warnings), label
@@ -446,7 +446,7 @@ def test_levels_with_arc_args_are_accepted_and_store_no_qualifier(live_tckdb, tm
     assert _stored_level(live_tckdb, calcs["sp"])["method"] == "dlpno-ccsd(t)"
     # the route that carries the same levels in a bundle, and the standalone TS
     _doc, _outcome, reaction = _submit_reaction(live_tckdb, tmp_path, "level_args")
-    kinetics = live_tckdb.get(f"/kinetics/{reaction['kinetics_ids'][0]}")
+    kinetics = live_tckdb.get(f"/kinetics/{reaction['kinetics_ids'][0]}", include_reference="true")
     assert kinetics["energy_level_of_theory_id"] is not None
     stored = _stored_level_by_id(live_tckdb, kinetics["energy_level_of_theory_id"])
     assert not {k for k in _QUALIFIER_FIELDS if stored.get(k)}, stored
@@ -466,7 +466,7 @@ def test_reaction_kinetics_participants_and_ts(live_tckdb, tmp_path, name):
     # Kinetics: ARC's A is stored as sent, with RMG's T0 as ``t0_k`` (tckdb-schemas 0.63),
     # so k(T) = a (T/t0_k)**n exp(-Ea/RT) is ARC's own.
     source = reaction["kinetics"]
-    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}")
+    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}", include_reference="true")
     assert kinetics["reaction_entry_id"] == response["reaction_entry_id"]
     assert kinetics["a"] == pytest.approx(source["A"], rel=1e-12)
     assert kinetics.get("t0_k", 1.0) == pytest.approx(source["T0_k"])
@@ -534,7 +534,7 @@ def test_mixed_spin_reaction_declares_the_open_shell_reference(live_tckdb, tmp_p
     assert "missing_level_of_theory_provenance" not in codes
     assert "energy_level_stored_without_source_calculations" not in codes
     assert "kinetics_energy_level_spin_mixed" not in codes
-    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}")
+    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}", include_reference="true")
     level_id = kinetics["energy_level_of_theory_id"]
     assert level_id is not None
     stored = live_tckdb.get(f"/scientific/level-of-theories/{level_id}")["record"]["level_of_theory"]
@@ -567,7 +567,7 @@ def test_one_electron_hf_substitution_is_accepted_and_declares_the_correlated_le
     assert "kinetics_energy_level_spin_mixed" not in codes
     # the server's own warning names the H calculation and the declared level
     (server,) = [w for w in _server_warnings(response) if w.get("code") == "one_electron_hf_substitution"]
-    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}")
+    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}", include_reference="true")
     sources = {s["role"]: s for s in kinetics["source_calculations"]}
     h_calcs = [s for s in kinetics["source_calculations"]
                if s["role"] == "reactant_energy"
@@ -607,7 +607,7 @@ def test_a_hydride_at_hf_declares_nothing_and_the_server_says_so_without_refusin
     assert "missing_level_of_theory_provenance" in codes
     assert "one_electron_hf_substitution" not in codes
     assert "kinetics_energy_level_contradiction" not in codes
-    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}")
+    kinetics = live_tckdb.get(f"/kinetics/{response['kinetics_ids'][0]}", include_reference="true")
     assert kinetics["energy_level_of_theory_id"] is None
     own = [w for sc in read_sidecars(tmp_path / "hydride_one_electron_reaction").values() for w in sc["warnings"]]
     assert "one_electron_hf_substitution" not in {w.get("code") for w in own}
@@ -1030,7 +1030,7 @@ def test_computed_species_thermo_names_arkane(live_tckdb, tmp_path):
     # computed-species thermo and statmech blocks, as the reaction bundle's
     # analysis_software_release already did.
     outcome = _submit_species(live_tckdb, tmp_path, "arc_1_2_corrections")["CH4"]
-    thermo = live_tckdb.get(f"/thermo/{_uploaded(live_tckdb, outcome)['thermo']['thermo_id']}")
+    thermo = live_tckdb.get(f"/thermo/{_uploaded(live_tckdb, outcome)['thermo']['thermo_id']}", include_reference="true")
     assert thermo["software_release_id"] is not None
     assert "missing_software_release_provenance" not in _codes(outcome.warnings)
 

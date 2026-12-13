@@ -2683,15 +2683,13 @@ def test_an_aromatic_bond_to_a_folded_hydrogen_is_refused_on_every_rdkit_version
 @pytest.mark.parametrize(
     "smiles",
     [
-        "[2H]->[Fe]",
-        "C[H]->[Fe]",
         "[H-]->[Fe+]",
-        "[H][H]->[Fe]",
     ],
 )
 def test_a_dative_bond_to_a_kept_hydrogen_is_accepted(smiles):
-    # RDKit keeps these hydrogens as atoms (an isotope, a second bond, a charge, a bond to another hydrogen), so
-    # the bond it sends is the bond stated.
+    # RDKit keeps this hydrogen as an atom (a charge), so the bond it sends is the bond stated. A hydride may
+    # donate a dative bond. A hydrogen of charge 0 or above that RDKit keeps (an isotope, a second bond, a bond to
+    # another hydrogen) is a donor TCKDB refuses (species_smiles_hydrogen_dative_donor): tests/test_dative_acceptor.py.
     resolved = _first_accepted(smiles)
     assert resolved is not None
     assert resolved.smiles == Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
