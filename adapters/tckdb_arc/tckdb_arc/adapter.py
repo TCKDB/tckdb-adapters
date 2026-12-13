@@ -1179,7 +1179,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             # no opt, coarse opt, freq or rotor scan to carry.
             primary_calc = self._build_monatomic_primary_sp(
                 output_doc=output_doc, species_record=species_record,
-                calc_key=_CALC_KEY_SP, conformer_xyz_text=conformer_xyz_text)
+                calc_key=_CALC_KEY_SP, conformer_xyz_text=conformer_xyz_text, warnings=warnings)
             block: dict[str, Any] = {
                 "key": conformer_key,
                 "geometry": _geometry_payload(
@@ -1201,6 +1201,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # bundle shape rather than emit a half-described opt_coarse.
         opt_coarse_calc = self._build_opt_coarse_calc(
             output_doc=output_doc, species_record=species_record,
+            warnings=warnings,
         )
 
         # Fine opt's depends_on: gain an ``optimized_from → opt_coarse``
@@ -1224,6 +1225,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             depends_on=fine_opt_depends_on,
             tckdb_origin=None,
             conformer_xyz_text=conformer_xyz_text,
+            warnings=warnings,
         )
 
         included: list[str] = [_CALC_KEY_OPT]
@@ -1277,6 +1279,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         _sp_reuse_origin(output_doc, species_record)
                     ),
                     conformer_xyz_text=conformer_xyz_text,
+                    warnings=warnings,
                 ))
                 included.append(_CALC_KEY_SP)
             except ValueError as exc:
@@ -1325,6 +1328,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     observed_software=scan_entry.get("ess_software"),
                     observed_version=scan_entry.get("ess_version"),
                     level_job_type=_scan_job_type(output_doc, species_record, scan_key),
+                    warnings=warnings,
                 ))
                 included.append(scan_key)
             except ValueError as exc:
@@ -1354,6 +1358,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         species_record: Mapping[str, Any],
         calc_key: str,
         conformer_xyz_text: str,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """The ``sp`` primary calculation of a single atom (tckdb-schemas 0.59, TCKDB#610).
 
@@ -1386,6 +1391,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             depends_on=None,
             tckdb_origin=None,
             conformer_xyz_text=conformer_xyz_text,
+            warnings=warnings,
         )
 
     def _build_alt_conformer_blocks(
@@ -1786,7 +1792,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # than build-then-drop.
         if include_artifacts:
             artifacts = self._inline_artifacts_for_calc(
-                species_record, calc_role=role, output_log_path=output_log_path)
+                species_record, calc_role=role, output_log_path=output_log_path,
+                warnings=warnings)
             # Schema defaults `artifacts: []`. Emit explicitly only when we
             # have bytes to send (or when artifact upload is enabled and we
             # want to signal "no log available" with an empty list); omit
@@ -1913,6 +1920,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         output_doc: Mapping[str, Any],
         species_record: Mapping[str, Any],
         calc_key: str = _CALC_KEY_OPT_COARSE,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Build the coarse opt's CalculationInBundle dict, or return None.
 
@@ -1974,6 +1982,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 conformer_xyz_text=None,  # opt_coarse's input is its own xyz, not the conformer
                 # ``ess_input_options.opt`` is the fine opt's deck, not the coarse stage's.
                 job_input_options=(),
+                warnings=warnings,
             )
             # ``opt_route`` is the keyword line of the fine opt, not of the coarse stage.
             coarse.pop("parameters", None)
@@ -1992,6 +2001,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         *,
         calc_role: str,
         output_log_path: str | None = None,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> list[dict[str, Any]]:
         """Return the inline artifact list for one calc within a bundle.
 
@@ -2011,8 +2021,12 @@ class TCKDBAdapter(TCKDBUploaderBase):
             - artifacts globally disabled              → entire list = []
             - kind not in config.artifacts.kinds       → that kind only
             - record-field path missing / null         → that kind only
-            - resolved file not on disk                → that kind only
+            - resolved file not on disk                → that kind only (warn)
             - file > artifacts.max_size_mb             → that kind only (warn)
+
+        The two warned skips are also findings in ``warnings`` (the sidecar):
+        ``artifact_file_missing`` and ``artifact_over_size_cap``. A calculation
+        whose record names no path adds none; there is nothing to send.
         """
         artifact_cfg = self._config.artifacts
         if not artifact_cfg.upload:
@@ -2032,7 +2046,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     if not isinstance(log_path, str) or not log_path:
                         continue
                     artifact = self._read_artifact_file(
-                        log_path, calc_role=calc_role, kind=kind, label=species_record.get("label"))
+                        log_path, calc_role=calc_role, kind=kind, label=species_record.get("label"),
+                        warnings=warnings)
                     if artifact is not None and artifact not in artifacts:
                         artifacts.append(artifact)
                 continue
@@ -2056,6 +2071,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 kind=kind,
                 record_field=record_field,
                 path_value=path_value,
+                warnings=warnings,
             )
             if artifact is not None:
                 artifacts.append(artifact)
@@ -2069,15 +2085,16 @@ class TCKDBAdapter(TCKDBUploaderBase):
         kind: str,
         record_field: str | None,
         path_value: str | None = None,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Resolve, read, hash, and base64-encode one artifact for the bundle.
 
         ``path_value`` supplies the path directly (a rotor scan's log);
         otherwise it is read from ``record_field`` on the species record.
 
-        Returns ``None`` (with a debug or warning log) on any of:
-        unknown calc_key, missing/null record path, file not on disk, or
-        file exceeding ``max_size_mb``. Otherwise returns the
+        Returns ``None`` on any of: unknown calc_key, missing/null record path
+        (nothing to send, nothing reported), file not on disk or file exceeding
+        ``max_size_mb`` (both warned, and a finding in ``warnings``). Otherwise returns the
         ``ArtifactIn``-shaped dict ready to drop into ``calc.artifacts``.
         """
         if path_value is None:
@@ -2091,6 +2108,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             calc_role=calc_role,
             kind=kind,
             label=species_record.get("label"),
+            warnings=warnings,
         )
 
     def _decide_thermo_target(
@@ -2726,6 +2744,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             output_doc=output_doc,
             species_record=species_record,
             calc_key=opt_coarse_key,
+            warnings=warnings,
         )
         fine_opt_depends_on: list[Mapping[str, Any]] | None = None
         if opt_coarse_calc is not None:
@@ -2740,7 +2759,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 # TCKDB#610): no opt, coarse opt, freq or rotor scan exists to carry.
                 primary_calc = self._build_monatomic_primary_sp(
                     output_doc=output_doc, species_record=species_record,
-                    calc_key=sp_key, conformer_xyz_text=conformer_xyz_text)
+                    calc_key=sp_key, conformer_xyz_text=conformer_xyz_text, warnings=warnings)
                 opt_coarse_calc = None
                 fine_opt_depends_on = None
                 calc_keys: dict[str, str] = {_CALC_KEY_SP: sp_key}
@@ -2758,6 +2777,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     depends_on=fine_opt_depends_on,
                     tckdb_origin=None,
                     conformer_xyz_text=conformer_xyz_text,
+                    warnings=warnings,
                 )
                 calc_keys = {_CALC_KEY_OPT: opt_key}
         except ValueError as exc:
@@ -2827,6 +2847,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         _sp_reuse_origin(output_doc, species_record)
                     ),
                     conformer_xyz_text=conformer_xyz_text,
+                    warnings=warnings,
                 )
                 sp_calc["geometry_key"] = geom_key
                 additional.append(sp_calc)
@@ -2885,6 +2906,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     observed_version=scan_entry.get("ess_version"),
                     level_job_type=_scan_job_type(
                         output_doc, species_record, original_scan_key),
+                    warnings=warnings,
                 )
                 scan_calc["geometry_key"] = geom_key
                 additional.append(scan_calc)
@@ -3166,6 +3188,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         tckdb_origin=None,
                         conformer_xyz_text=None,
                         include_artifacts=include_artifacts,
+                        warnings=warnings,
                     )
                     # A parsed NEB band marks no image as the guess (see
                     # ``_build_path_search_result_payload``); the geometry ARC
@@ -3220,6 +3243,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 tckdb_origin=None,
                 conformer_xyz_text=conformer_xyz_text,
                 include_artifacts=include_artifacts,
+                warnings=warnings,
             )
         except ValueError as exc:
             raise ValueError(
@@ -3279,6 +3303,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     ),
                     conformer_xyz_text=conformer_xyz_text,
                     include_artifacts=include_artifacts,
+                    warnings=warnings,
                 ))
                 calc_keys[_CALC_KEY_SP] = ts_sp_key
             except ValueError as exc:
@@ -3359,6 +3384,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     tckdb_origin=None,
                     conformer_xyz_text=conformer_xyz_text,
                     include_artifacts=include_artifacts,
+                    warnings=warnings,
                 )
                 # IRC output geometries are derived by the server from
                 # ``irc_result.points``: ``_persist_irc_result`` writes a
@@ -3437,6 +3463,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     observed_version=scan_entry.get("ess_version"),
                     include_artifacts=include_artifacts,
                     level_job_type=_scan_job_type(output_doc, ts_record, scan_key),
+                    warnings=warnings,
                 )
                 additional.append(scan_calc)
             except ValueError as exc:
@@ -3622,11 +3649,14 @@ class TCKDBAdapter(TCKDBUploaderBase):
 
         * **Inline artifacts** (ESS logs / input decks). The bundle path
           base64-inlines these under each calc when
-          ``config.artifacts.upload`` is set; the standalone endpoint has
-          no artifact field, so ``_build_ts_block`` is called with
+          ``config.artifacts.upload`` is on (the default); the standalone
+          endpoint has no artifact field, so ``_build_ts_block`` is called with
           ``include_artifacts=False`` to skip the read+encode entirely
-          (rather than build-then-drop), and a one-time WARNING tells the
-          user their request can't be honored on this path.
+          (rather than build-then-drop). The route cannot carry logs whatever
+          the setting says, so while ``artifacts.upload`` is on each request's
+          sidecar gets ``ts_artifacts_not_uploaded`` and a one-time WARNING
+          says the TS record will be reference tier at TCKDB. An explicit
+          ``upload: false`` states no such expectation and stays quiet.
 
         Since tckdb-schemas 0.64 the request also takes rotor-``scan``
         calculations (with ``scan_result``) and ``applied_energy_corrections``
@@ -3648,17 +3678,30 @@ class TCKDBAdapter(TCKDBUploaderBase):
             ts_record.get("label") or ts_record.get("original_label") or "unlabeled-ts"
         )
 
-        if self._config.artifacts.upload and not self._warned_ts_artifacts_unsupported:
-            logger.warning(
-                "TCKDB: artifact upload (config.artifacts.upload=true) is not "
-                "supported for standalone transition-state uploads "
-                "(/uploads/transition-states has no artifact slot); ESS logs / "
-                "input decks will NOT be uploaded for TS records in this run. "
-                "Use computed_species/conformer mode for artifact uploads."
-            )
-            self._warned_ts_artifacts_unsupported = True
-
         ts_warnings: list[dict[str, Any]] = WarningSink(_PRODUCER_TAG)
+        if self._config.artifacts.upload:
+            # Artifact upload is on by default, so this reports a fact about the route, not a setting the
+            # user chose: the logs cannot travel here, and the record is then reference tier at TCKDB.
+            ts_warnings.add(
+                ArcWarning.TS_ARTIFACTS_NOT_UPLOADED.value,
+                f"The logs of transition state {ts_label} are not uploaded: /uploads/transition-states has no "
+                "artifact slot. TCKDB files a record whose calculations carry no output log as reference tier "
+                "(left out of default reads, not approvable); computed_reaction mode carries the logs "
+                "inside the bundle.",
+                None,
+                action="artifacts_not_sent", upload_mode=self._config.upload_mode,
+            )
+            if not self._warned_ts_artifacts_unsupported:
+                logger.warning(
+                    "TCKDB %s: artifact upload is not supported for standalone transition-state uploads "
+                    "(/uploads/transition-states has no artifact slot), so the ESS logs of the TS records "
+                    "in this run are NOT uploaded and TCKDB will file those records as reference tier "
+                    "(left out of default reads, not approvable). computed_reaction mode carries the "
+                    "TS logs inside the bundle.",
+                    ArcWarning.TS_ARTIFACTS_NOT_UPLOADED.value,
+                )
+                self._warned_ts_artifacts_unsupported = True
+
         ts_block, _ = self._build_ts_block(
             output_doc=output_doc,
             ts_record=ts_record,

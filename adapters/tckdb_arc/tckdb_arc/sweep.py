@@ -170,9 +170,10 @@ def _run_species_sweep(*, adapter, output_doc, tckdb_config):
     mode_label = 'computed-species bundle' if is_bundle_mode else 'conformer/calculation'
     print(f'TCKDB v0 ({mode_label}, {n_attempted} converged species):')
     print(f'  uploaded: {counts["uploaded"]}  skipped: {counts["skipped"]}  failed: {counts["failed"]}')
-    if not is_bundle_mode and tckdb_config.artifacts.upload:
+    if not is_bundle_mode and tckdb_config.artifacts.upload and tckdb_config.upload:
         # Bundle mode rolls artifacts into the same upload, so a
-        # standalone artifact summary line would be misleading.
+        # standalone artifact summary line would be misleading. An offline
+        # run (``upload`` false) posts no artifact, so it prints none either.
         print(
             f'  artifacts: uploaded {artifact_counts["uploaded"]}  '
             f'skipped {artifact_counts["skipped"]}  failed {artifact_counts["failed"]}'
@@ -622,6 +623,11 @@ def _sweep_artifacts_for_species(
             )
             if file_path is None:
                 counts['skipped'] = counts.get('skipped', 0) + 1
+                # Artifact upload is on by default, and a calculation with no log is a record TCKDB files
+                # as reference tier: say which one was left out.
+                print(
+                    f'  artifact skipped: {label} {kind}: '
+                    f'no {kind} file is recorded for the {calc_type} calculation')
                 continue
             artifact_items.append((kind, file_path))
         if not artifact_items:

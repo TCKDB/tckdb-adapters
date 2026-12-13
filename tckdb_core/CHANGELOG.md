@@ -29,6 +29,18 @@ and takes `include_reference="true"` to read such a record; `total` adds `refere
 `total`; `counts()` adds `species_entries_reference_only` and `reaction_entries_reference_only` (the entries a browse
 leaves out, from `request.reference_tier.not_shown`). The upload pipeline reads nothing from TCKDB and is unchanged.
 
+Calculation logs are uploaded by default. `TCKDBArtifactConfig.upload` is `True` (the kinds stay `("output_log",)` and
+`max_size_mb` 50), so a config with no `artifacts` and one whose `artifacts` omit `upload` upload them; only an explicit
+`upload=False` turns it off. A record whose calculations carry no output log is reference tier at TCKDB, so a run
+uploaded with the defaults sends its logs. A bundle producer that inlines files through `_read_artifact_file` now
+sends them under the default, so its payloads and their idempotency keys change. The top-level
+`TCKDBConfig.upload=False` still sends nothing, and now also stops an artifact request itself: `_prepare_artifact_upload`
+skips with `config.upload is False` (it checked only the artifact switch before, so a caller that passed a calculation
+ref to an offline config would have posted). `_read_artifact_file` takes `warnings=` and reports a file that is missing
+or over `max_size_mb` as a warning log and, when a list is passed, a sidecar finding with the new `CoreWarning` codes
+`artifact_file_missing` and `artifact_over_size_cap` (`context.source` `tckdb_core_self_check`; it logged the missing
+file at debug level and the oversize one without a finding before).
+
 New modules (`reaction_family`, `thermo_target`), which the ARC adapter 0.15.26 calls, new names in `level_rules`
 and the testing kit, and changes to existing functions in `level_rules` and `rules`:
 

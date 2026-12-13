@@ -6,9 +6,11 @@ Every self-check finding the ARC adapter writes to a sidecar's `warnings` list h
 server's shape, `{code, message, field, context}`, with `context.source` set to
 `tckdb_arc_self_check`. The `code` is registered below: the ARC adapter's own codes
 (`tckdb_arc/warning_codes.py`, `ArcWarning`) and the codes the shared upload code emits
-(`tckdb_core/warning_codes.py`, `CoreWarning`). The two the shared code writes to a sidecar
-carry the `source` `tckdb_core_self_check`, whichever adapter runs the upload;
-`calculation_ref_not_returned` is not written to a sidecar: it goes to a log line and to the
+(`tckdb_core/warning_codes.py`, `CoreWarning`). The shared code writes four of its codes to a
+sidecar (`payload_failed_local_validation`, `payload_local_validation_unavailable`,
+`artifact_file_missing`, `artifact_over_size_cap`); they carry the `source`
+`tckdb_core_self_check`, whichever adapter runs the upload, and the two artifact codes also go
+to a log line. `calculation_ref_not_returned` is not written to a sidecar: it goes to a log line and to the
 `skip_reason` of each skipped artifact outcome.
 
 The adapter is not the only emitter of warnings: the thermo enthalpy guard also passes
@@ -87,11 +89,14 @@ and the sidecar carries the server's own warnings beside these.
 | `reaction_family_not_listed` | The reaction family ARC states is not on TCKDB's list of reaction families and is close to none of them, so it is sent with reaction_family_not_listed true and a source note. |
 | `reaction_family_near_match_omitted` | The reaction family ARC states is not on TCKDB's list of reaction families but is close to listed ones (TCKDB would refuse it as a near match), so no reaction_family, source note or not-listed flag is sent for it; the rest of the reaction is uploaded and the sidecar entry names the suggestions. |
 | `reaction_species_labels_contradicted` | The reaction's stated species labels contradict its reactant or product labels, so the reaction is not uploaded. |
+| `ts_artifacts_not_uploaded` | A standalone transition-state upload (`computed_ts` mode) cannot carry the calculation logs because /uploads/transition-states has no artifact slot, so TCKDB files the record as reference tier (left out of default reads, not approvable); `computed_reaction` mode carries the TS logs inside the bundle. Emitted while `artifacts.upload` is on, which is the default. |
 
 ## Shared upload code (`CoreWarning`)
 
 | Code | Meaning |
 |------|---------|
 | `calculation_ref_not_returned` | The upload response carried no `calculation_ref`, so a calculation's artifacts were not uploaded: TCKDB (0.116) addresses a calculation by its `calc_` ref only and refuses an integer id. |
+| `artifact_file_missing` | A calculation's log (or input deck) is named by the producer's output, but the file is not on disk, so the bundle carries no artifact for it. A record whose calculations carry no output log is reference tier at TCKDB: its default reads leave it out and it cannot be approved. |
+| `artifact_over_size_cap` | A calculation's log (or input deck) is larger than `artifacts.max_size_mb`, so the bundle carries no artifact for it. A record whose calculations carry no output log is reference tier at TCKDB: its default reads leave it out and it cannot be approved. |
 | `payload_failed_local_validation` | A request did not match the tckdb-schemas contract for its route, so it was not posted: the payload file stays on disk and the sidecar is `failed`. This is the adapter's own check, not a server refusal; `validate_before_upload = false` turns it off. |
 | `payload_local_validation_unavailable` | The adapter's own pre-POST contract check raised an error of its own, so the request was posted unchecked: an internal checker failure is not a verdict on the request. |

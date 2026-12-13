@@ -51,7 +51,8 @@ The 0.207 contract changes no payload this adapter builds. The adapter reads not
 wall (a record that no calculation with an output log backs is left out of TCKDB's default reads and cannot be approved)
 touches it only through the logs it attaches: a log is attached by the path ARC records and the extension TCKDB
 accepts, whatever the program, so a Q-Chem log (which TCKDB now reads in full) goes up like an ORCA, Gaussian or Molpro
-log; with `artifacts.upload` off, or a log ARC does not record, the record is reference tier. The live gate reads
+log; with `artifacts: {upload: false}`, a log ARC does not record or a file that is not on disk, the record is reference
+tier (see "Calculation logs" below). The live gate reads
 a thermo or kinetics record back with `include_reference=true`. A SMILES in `output.yml` is the one RMG writes, which
 has no dative bond, so `species_smiles_dative_acceptor_hydrogens` and `species_smiles_hydrogen_dative_donor` cannot arise;
 the adapter sends no network record, so none of the `network_table_*` refusals can; and no rights matching of its
@@ -68,6 +69,25 @@ unchanged, and so is a computed-species payload with neither a thermo block nor 
 
 Payload changes:
 
+- Calculation logs. The default upload includes them: `artifacts.upload` is true when the `tckdb` block has no
+  `artifacts` key and when its `artifacts` block omits `upload`, and only an explicit `upload: false` turns it off. The
+  other defaults stay (`kinds: [output_log]`, `max_size_mb: 50`, under TCKDB's 64 MiB per-artifact cap). A record
+  whose calculations carry no output log is reference tier at TCKDB (its default reads leave it out and it cannot be
+  approved), so a run uploaded with the defaults sends its logs. A `computed_species` or `computed_reaction` bundle
+  therefore carries each calculation's `output_log` (base64) under `artifacts`, and so does the payload file an
+  offline run writes: the bundle's payload hash, and the idempotency key with it, is that of a bundle with its logs,
+  and TCKDB records a re-upload of an earlier run of it as a new deposit. The bundle is large: on 17 recorded ARC
+  reaction projects a reaction bundle holds 11 to 30 logs, up to 75 MB of logs and 100 MB of payload, close to the
+  100 MiB TCKDB's upload routes take behind its proxy. A `conformer` run posts the logs after the upload and its
+  payloads do not change; a `computed_ts` payload carries none, as before. The top-level `upload: false` (and
+  `tckdb-arc-upload --offline`) still sends nothing, and an offline conformer sweep prints no artifact line. A log
+  that is named but not on disk, or over `max_size_mb`, is skipped as before and now reported: a bundle logs a
+  warning and carries the sidecar finding `artifact_file_missing` or `artifact_over_size_cap` (core 0.5.24), and a
+  conformer sweep prints an `artifact skipped:` line, also for a calculation whose record names no log. A standalone
+  transition state (`computed_ts`) cannot carry logs (`/uploads/transition-states` has no artifact slot), so while
+  `artifacts.upload` is on each request's sidecar gets the new code `ts_artifacts_not_uploaded` and one log line per
+  adapter says that TCKDB will file the record as reference tier and that `computed_reaction` mode carries the TS logs;
+  an explicit `upload: false` stays quiet.
 - Reversibility. No reaction block carries `reversible` any more (computed-reaction bundle and standalone
   transition state); `direction: forward` stays. A kinetics block carries `reversible: true` when the
   project's Arkane kinetics `output.py` (`calcs/statmech/kinetics/output.py`) reports a reverse rate for the

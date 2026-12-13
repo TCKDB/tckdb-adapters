@@ -61,7 +61,7 @@ from tckdb_core.payload_writer import (
 )
 from tckdb_core.adapter_warnings import AdapterWarning
 from tckdb_core.standalone import StandaloneSubmitMixin
-from tckdb_core.validation import PreUploadValidationMixin
+from tckdb_core.validation import CHECK_SOURCE, PreUploadValidationMixin
 from tckdb_core.warning_codes import CoreWarning
 
 # Upload modes whose bundle payload already carries input/output_log
@@ -568,6 +568,8 @@ def _extract_calc_refs(
 
 
 _W_CALCULATION_REF_NOT_RETURNED = CoreWarning.CALCULATION_REF_NOT_RETURNED.value
+_W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
+_W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 
 
 def _extract_submission_refs(response_data: Any) -> tuple[str | None, dict[str, str]]:
@@ -718,28 +720,45 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         calc_role: str,
         kind: str,
         label: Any,
+        warnings: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any] | None:
         """Resolve, read, hash, and base64-encode one artifact for a bundle.
 
-        Returns ``None`` (with a debug or warning log) when the file is not on
-        disk or exceeds ``max_size_mb``. Otherwise returns the ``ArtifactIn``-shaped
-        dict ready to drop into ``calc.artifacts``.
+        Returns ``None`` when the file is not on disk or exceeds ``max_size_mb``;
+        otherwise the ``ArtifactIn``-shaped dict ready to drop into
+        ``calc.artifacts``. Each of the two skips is a logged warning and, when
+        ``warnings`` is given, a sidecar finding (``artifact_file_missing``,
+        ``artifact_over_size_cap``), because a record whose calculations carry
+        no output log is reference tier at TCKDB.
         """
         resolved = self._resolve_local_path(path_value)
         if resolved is None or not resolved.is_file():
-            self._log.debug(
-                "TCKDB bundle: %s %s artifact missing on disk for %s (path=%s)",
-                calc_role, kind, label, path_value,
-            )
+            message = (
+                f"the {calc_role} {kind} of {label} is not on disk ({path_value}), so the bundle "
+                "carries no such artifact")
+            self._log.warning("TCKDB %s: %s", _W_ARTIFACT_FILE_MISSING, message)
+            if warnings is not None:
+                warnings.append(AdapterWarning(
+                    _W_ARTIFACT_FILE_MISSING, message[:1].upper() + message[1:], None,
+                    {"action": "artifact_omitted", "calc_role": calc_role, "kind": kind,
+                     "label": str(label), "path": str(path_value)},
+                ).to_dict(CHECK_SOURCE))
             return None
         size_bytes = resolved.stat().st_size
         max_bytes = self._config.artifacts.max_size_mb * 1024 * 1024
         if size_bytes > max_bytes:
-            self._log.warning(
-                "TCKDB bundle: %s %s %s skipped (%s bytes > %s MB cap)",
-                calc_role, kind, resolved.name, size_bytes,
-                self._config.artifacts.max_size_mb,
-            )
+            message = (
+                f"the {calc_role} {kind} {resolved.name} of {label} is {size_bytes} bytes, over the "
+                f"{self._config.artifacts.max_size_mb} MB cap (artifacts.max_size_mb), so the bundle "
+                "carries no such artifact")
+            self._log.warning("TCKDB %s: %s", _W_ARTIFACT_OVER_SIZE_CAP, message)
+            if warnings is not None:
+                warnings.append(AdapterWarning(
+                    _W_ARTIFACT_OVER_SIZE_CAP, message[:1].upper() + message[1:], None,
+                    {"action": "artifact_omitted", "calc_role": calc_role, "kind": kind,
+                     "label": str(label), "filename": resolved.name, "bytes": size_bytes,
+                     "max_size_mb": self._config.artifacts.max_size_mb},
+                ).to_dict(CHECK_SOURCE))
             return None
         with resolved.open("rb") as fh:
             content = fh.read()
@@ -1125,6 +1144,9 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
 
         if not artifact_cfg.upload:
             return _skip(calculation_id, kind, "artifacts.upload is False", calculation_ref, log=self._log)
+        if not self._config.upload:
+            # Offline: the default now uploads artifacts, so the top-level switch is checked here too.
+            return _skip(calculation_id, kind, "config.upload is False", calculation_ref, log=self._log)
         if kind not in artifact_cfg.kinds:
             return _skip(calculation_id, kind, f"kind {kind!r} not in config.kinds", calculation_ref, log=self._log)
         if kind not in IMPLEMENTED_ARTIFACT_KINDS:

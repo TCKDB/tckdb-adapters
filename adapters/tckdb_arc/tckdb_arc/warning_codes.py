@@ -324,6 +324,12 @@ class ArcWarning(CodedEnum):
         "The reaction's stated species labels contradict its reactant or product labels, so the reaction is not uploaded.",
     )
 
+    # --- artifacts ----------------------------------------------------------------------
+    TS_ARTIFACTS_NOT_UPLOADED = (
+        "ts_artifacts_not_uploaded",
+        "A standalone transition-state upload (`computed_ts` mode) cannot carry the calculation logs because /uploads/transition-states has no artifact slot, so TCKDB files the record as reference tier (left out of default reads, not approvable); `computed_reaction` mode carries the TS logs inside the bundle. Emitted while `artifacts.upload` is on, which is the default.",
+    )
+
 
 #: The adaptive-level code by calculation kind (``opt``, ``freq``, ``sp``, ``scan``, ``irc``).
 ADAPTIVE_LEVEL_NOT_ATTRIBUTABLE = {
@@ -353,9 +359,11 @@ def render_markdown() -> str:
         "server's shape, `{code, message, field, context}`, with `context.source` set to",
         "`tckdb_arc_self_check`. The `code` is registered below: the ARC adapter's own codes",
         "(`tckdb_arc/warning_codes.py`, `ArcWarning`) and the codes the shared upload code emits",
-        "(`tckdb_core/warning_codes.py`, `CoreWarning`). The two the shared code writes to a sidecar",
-        "carry the `source` `tckdb_core_self_check`, whichever adapter runs the upload;",
-        "`calculation_ref_not_returned` is not written to a sidecar: it goes to a log line and to the",
+        "(`tckdb_core/warning_codes.py`, `CoreWarning`). The shared code writes four of its codes to a",
+        "sidecar (`payload_failed_local_validation`, `payload_local_validation_unavailable`,",
+        "`artifact_file_missing`, `artifact_over_size_cap`); they carry the `source`",
+        "`tckdb_core_self_check`, whichever adapter runs the upload, and the two artifact codes also go",
+        "to a log line. `calculation_ref_not_returned` is not written to a sidecar: it goes to a log line and to the",
         "`skip_reason` of each skipped artifact outcome.",
         "",
         "The adapter is not the only emitter of warnings: the thermo enthalpy guard also passes",

@@ -42,6 +42,18 @@ class CoreWarning(CodedEnum):
         "The upload response carried no `calculation_ref`, so a calculation's artifacts were not "
         "uploaded: TCKDB (0.116) addresses a calculation by its `calc_` ref only and refuses an integer id.",
     )
+    ARTIFACT_FILE_MISSING = (
+        "artifact_file_missing",
+        "A calculation's log (or input deck) is named by the producer's output, but the file is not on disk, so "
+        "the bundle carries no artifact for it. A record whose calculations carry no output log is reference tier "
+        "at TCKDB: its default reads leave it out and it cannot be approved.",
+    )
+    ARTIFACT_OVER_SIZE_CAP = (
+        "artifact_over_size_cap",
+        "A calculation's log (or input deck) is larger than `artifacts.max_size_mb`, so the bundle carries no "
+        "artifact for it. A record whose calculations carry no output log is reference tier at TCKDB: its default "
+        "reads leave it out and it cannot be approved.",
+    )
     PAYLOAD_FAILED_LOCAL_VALIDATION = (
         "payload_failed_local_validation",
         "A request did not match the tckdb-schemas contract for its route, so it was not posted: the payload "

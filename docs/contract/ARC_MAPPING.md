@@ -633,14 +633,16 @@ Atom maps:
 
 ## Artifacts
 
-With `artifacts.upload` on, a calculation's log (`output_log`) and input deck (`input`)
-are sent. How depends on the upload mode:
+With `artifacts.upload` on, which is the default (no `artifacts` block, or a block that omits `upload`), a
+calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. `artifacts: {upload: false}`
+sends none, and the top-level `upload: false` (offline) still sends nothing, with the logs in the payload files. How
+the files go depends on the upload mode:
 
 | Mode | Artifacts |
 |---|---|
 | `computed_species`, `computed_reaction` | Encoded in base64 inside the bundle, under each calculation's `artifacts`. No separate request is made, and the standalone artifact call is suppressed in these modes. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
-| `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. |
+| `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says the record will be reference tier; an explicit `upload: false` stays quiet. |
 
 An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
 Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one
@@ -652,7 +654,12 @@ apart under `include_reference=true`) and refuse to approve it. The adapter atta
 recorded and the extension TCKDB accepts, whatever the program; a Q-Chem log (banner `Welcome to Q-Chem`) is read
 by TCKDB in full like the others.
 
-A file larger than `max_size_mb` is skipped in every mode. In `conformer` mode a response
+A file larger than `max_size_mb` is skipped in every mode, and so is a file named in the output but missing from disk.
+In a bundle each skip is a log warning and a sidecar finding (`artifact_over_size_cap`, `artifact_file_missing`); in
+`conformer` mode it is an `artifact skipped:` line of the sweep's summary and the artifact's skip reason. A calculation
+whose record names no log is left without one and nothing is reported for it in a bundle (in `conformer` mode the sweep
+prints an `artifact skipped:` line). A bundle that carries its logs is large: the base64 body is a third larger than the
+logs, and TCKDB's upload routes take at most 100 MiB behind its proxy. In `conformer` mode a response
 that carries no `calculation_ref` leaves that calculation's artifacts unposted
 (`calculation_ref_not_returned`), and each artifact has its own sidecar and an idempotency
 key built from the calculation ref, the kind and the file's SHA-256.

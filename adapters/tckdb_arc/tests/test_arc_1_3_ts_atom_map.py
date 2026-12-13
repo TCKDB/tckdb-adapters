@@ -29,7 +29,7 @@ from tckdb_arc.adapter import (
     _ts_imaginary_mode_validation_evidence,
     _with_stated_participants,
 )
-from tckdb_arc.config import TCKDBConfig
+from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUploadRequest
 from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploadRequest
 from tckdb_schemas.workflows.transition_state_upload import TransitionStateUploadRequest
@@ -65,7 +65,9 @@ def _adapter():
     return TCKDBAdapter(
         TCKDBConfig(enabled=True, base_url="http://localhost:8000/api/v1", payload_dir=".",
                     api_key_env="X_TCKDB_API_KEY", project_label="proj-1-3",
-                    upload_mode="computed_reaction", upload=False),
+                    upload_mode="computed_reaction", upload=False,
+                    # these tests are about levels and atom maps; the fixture's logs are not on disk
+                    artifacts=TCKDBArtifactConfig(upload=False)),
         project_directory=".")
 
 

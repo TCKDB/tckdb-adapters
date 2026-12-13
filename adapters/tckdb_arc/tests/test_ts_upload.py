@@ -37,7 +37,7 @@ from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 _VALID_ORIGIN_KINDS = frozenset({"executed", "reused_result", "imported", "derived"})
 
 
-def _adapter(tmp_dir=None, *, upload=False):
+def _adapter(tmp_dir=None, *, upload=False, **config_fields):
     cfg = TCKDBConfig(
         enabled=True,
         base_url="http://localhost:8000/api/v1",
@@ -46,6 +46,7 @@ def _adapter(tmp_dir=None, *, upload=False):
         project_label="proj-ts",
         upload_mode="computed_ts",
         upload=upload,
+        **config_fields,
     )
     return TCKDBAdapter(cfg, project_directory=tmp_dir)
 
@@ -247,8 +248,8 @@ class TestTSArtifactShortCircuit(unittest.TestCase):
         self.assertTrue(adapter._warned_ts_artifacts_unsupported)
 
     def test_no_warning_when_artifacts_disabled(self):
-        # Default config (artifacts.upload=False) must not warn.
-        adapter = _adapter()
+        # An explicit ``artifacts.upload: false`` states no expectation of logs, so it does not warn.
+        adapter = _adapter(artifacts=TCKDBArtifactConfig(upload=False))
         doc = copy.deepcopy(_reaction_output_doc())
         doc["transition_states"][0]["converged"] = True
         with mock.patch.object(_logging.logger, "warning") as warning:
