@@ -409,6 +409,9 @@ from tckdb_arc.molpro_method import (  # noqa: F401
     ENERGY_TOLERANCE_HARTREE,
     REASON_DAVIDSON,
     REASON_F12B,
+    REASON_STATED,
+    STATED_METHODS,
+    STATED_METHODS_BY_RECORDED,
     UNCONFIRMED_LOG_UNREADABLE,
     UNCONFIRMED_NO_ENERGY,
     UNCONFIRMED_NO_LOG,
@@ -418,6 +421,8 @@ from tckdb_arc.molpro_method import (  # noqa: F401
     _W_MOLPRO_METHOD_DECLARED_AS_TAKEN,
     _W_MOLPRO_METHOD_NOT_CONFIRMED,
     molpro_method_taken,
+    _stated_reading,
+    _stated_sp_energy_method,
 )
 from tckdb_arc.thermo_target import (  # noqa: F401
     _count,
@@ -1640,6 +1645,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it, from the
                 # method the calculation actually carries (the rule is run on the method the calculation was
                 # built from, and a rename is noted only when the calculation holds its result).
+                # output.yml's ``sp_energy_method_taken`` names the method of ``sp_energy_hartree``, not of a screened
+                # conformer's own job, so it is not passed here.
                 if alt_additional:
                     sent = alt_additional[0]["level_of_theory"]["method"]
                     taken = molpro_method_taken(
@@ -4313,14 +4320,16 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if job_qualifiers.notes and qualifier_note_ref is not None:
             _note_level_qualifiers(output_doc, record, calc_type, job_qualifiers.notes, qualifier_note_ref)
 
-        # A Molpro single point is declared at the method ARC's parser took its energy for.
-        # The adapter decides it from the energy output.yml records and the log it exports for the job.
+        # A Molpro single point is declared at the method ARC's parser took its energy for: the one output.yml
+        # states (``sp_energy_method_taken``), else the one the adapter decides from the energy output.yml
+        # records and the log it exports for the job.
+        sp_energy = result_payload.get("electronic_energy_hartree") if isinstance(result_payload, Mapping) else None
         taken = molpro_method_taken(
             method=level_of_theory["method"],
             program=str(software_name), calc_type=calc_type,
-            energy_hartree=(
-                result_payload.get("electronic_energy_hartree") if isinstance(result_payload, Mapping) else None),
-            read_log=_attached_log_reader(output_doc, record, ess_job_key))
+            energy_hartree=sp_energy,
+            read_log=_attached_log_reader(output_doc, record, ess_job_key),
+            stated=_stated_sp_energy_method(output_doc, record, ess_job_key, sp_energy))
         if taken is not None and taken.declared is not None:
             if qualifier_note_ref is not None:
                 _note_level_qualifiers(

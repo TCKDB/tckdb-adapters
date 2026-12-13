@@ -4,8 +4,19 @@ TCKDB reads a Molpro log in full and checks the single-point energy against the 
 method names: ``MRCI`` the MRCI energy, ``MRCI+Q`` the Davidson-corrected one (relaxed reference),
 ``MRCI-F12`` and ``MRCI-F12+Q`` likewise, ``CCSD(T)-F12a`` and ``CCSD(T)-F12b`` that convention, and
 a bare ``CCSD(T)-F12`` the convention its basis names. ARC's level string states none of the
-refinements, so the adapter names the method the energy ARC recorded belongs to. A rename is reported in
-the sidecar as ``molpro_method_declared_as_taken``:
+refinements, so the method the energy ARC recorded belongs to is named from what ``output.yml`` states or, when
+it states nothing, from the adapter's reading of the log. A rename is reported in the sidecar as
+``molpro_method_declared_as_taken``:
+
+* A method ``output.yml`` states for the single-point energy (``sp_energy_method_taken``: ``ccsd(t)-f12a``,
+  ``ccsd(t)-f12b``, ``mrci+q`` or ``mrci``) is declared as stated, with the reason ``stated_by_output_yml``. ARC
+  writes it from the code path that picked the energy, so neither the log nor the basis is consulted. It is declared
+  only where it fits the recorded method (``ccsd(t)-f12a`` or ``ccsd(t)-f12b`` for a recorded ``ccsd(t)-f12``,
+  ``mrci+q`` or ``mrci`` for a recorded ``mrci``, the recorded method itself for a method already refined); a value
+  that does not fit, or is none of the four, is not sent: the recorded method is kept and
+  ``molpro_method_not_confirmed`` names the reason. A stated ``mrci`` is a plain MRCI energy and is kept as recorded
+  whatever the log shows. ARC states no method for a log that names MRCI-F12 (the key is null), so an ``mrci-f12``
+  single point is never declared from the statement. A null or absent key states nothing: the rules below apply.
 
 * ``mrci`` or ``mrci-f12``: ARC's parser takes the Davidson energy or the plain MRCI energy depending on
   which line it reaches first when it scans the log from the end, and that depends on the log's summary
@@ -32,7 +43,7 @@ the sidecar as ``molpro_method_declared_as_taken``:
   (-55.80867173 in TCKDB's NH2 log), while the ``MRCI-F12/<basis> energy=`` line holds the corrected one
   (-55.809235529505). A plain ``mrci-f12`` energy therefore equals no line of the log the adapter compares
   against, and is always reported as ``molpro_method_not_confirmed``; no method is declared for that value.
-* ``ccsd(t)-f12``: whatever the basis, the parser ends on the F12b energy. It searches the log from the
+* ``ccsd(t)-f12`` with no stated method: the adapter takes the F12b energy, because ARC's parser ends on it whatever the basis. It searches the log from the
   end and reaches the summary line ``CCSD(T)-F12/<basis> energy= <E>`` first: through its ``vtz``/``vdz``
   branch (which accepts that line) or, for a larger basis, through its generic ``CCSD`` / ``energy=``
   fallback. Molpro fills the summary line with the F12b energy; the ``CCSD(T)-F12b`` total-energy line above
@@ -46,9 +57,11 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from typing import Any
 
+from tckdb_arc.provenance import _output_schema_at_least
 from tckdb_arc.warning_codes import ArcWarning
 
 _W_MOLPRO_METHOD_DECLARED_AS_TAKEN = ArcWarning.MOLPRO_METHOD_DECLARED_AS_TAKEN.value
@@ -59,6 +72,18 @@ ENERGY_TOLERANCE_HARTREE = 1e-6
 
 REASON_DAVIDSON = "davidson_energy_found_in_the_log"
 REASON_F12B = "f12b_energy_taken_by_the_parser"
+REASON_STATED = "stated_by_output_yml"
+
+#: The methods ``output.yml`` states (``sp_energy_method_taken``) that fit each recorded method.
+STATED_METHODS_BY_RECORDED = {
+    "ccsd(t)-f12": ("ccsd(t)-f12a", "ccsd(t)-f12b"),
+    "ccsd(t)-f12a": ("ccsd(t)-f12a",),
+    "ccsd(t)-f12b": ("ccsd(t)-f12b",),
+    "mrci": ("mrci", "mrci+q"),
+    "mrci+q": ("mrci+q",),
+}
+#: Every method ``output.yml`` can state.
+STATED_METHODS = ("ccsd(t)-f12a", "ccsd(t)-f12b", "mrci+q", "mrci")
 
 UNCONFIRMED_NO_LOG = "no log is attached to the calculation"
 UNCONFIRMED_LOG_UNREADABLE = "the attached log cannot be read"
@@ -128,19 +153,61 @@ def _mrci_reading(
     return MolproMethodReading(unconfirmed=UNCONFIRMED_NO_MATCH)
 
 
+def _stated_reading(name: str, stated: object) -> MolproMethodReading | None:
+    """The reading of a method ``output.yml`` states for the energy, against the recorded method ``name``."""
+    value = stated.strip().lower() if isinstance(stated, str) else None
+    if value not in STATED_METHODS:
+        return MolproMethodReading(unconfirmed=(
+            f"output.yml states the single-point method {ascii(stated)}, which the adapter does not know"))
+    if value not in STATED_METHODS_BY_RECORDED.get(name, ()):
+        return MolproMethodReading(unconfirmed=(
+            f"output.yml states the single-point method {ascii(value)}, which does not fit the recorded "
+            f"method {ascii(name)}"))
+    if value == name:
+        return None  # the recorded method is the stated one
+    return MolproMethodReading(declared=value, reason=REASON_STATED)
+
+
+def _stated_sp_energy_method(
+    output_doc: Mapping[str, Any], record: Mapping[str, Any], ess_job_key: str, energy_hartree: object,
+) -> object:
+    """The method ``output.yml`` states for the single-point energy (``sp_energy_method_taken``), or ``None``.
+
+    The key describes ``sp_energy_hartree`` and nothing else, so it is returned only for the record's own ``sp``
+    job (not a screened conformer's) and only when the energy the calculation carries is that recorded energy
+    (a monoatomic's single point may carry ``opt_final_energy_hartree`` instead). A document of schema 1.2 or
+    earlier never states it. A null or absent key is ``None``: it states nothing.
+    """
+    if ess_job_key != "sp" or not _output_schema_at_least(output_doc, (1, 3)):
+        return None
+    recorded = record.get("sp_energy_hartree")
+    for value in (energy_hartree, recorded):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+    if not math.isclose(energy_hartree, recorded, rel_tol=1e-12, abs_tol=0.0):
+        return None
+    return record.get("sp_energy_method_taken")
+
+
 def molpro_method_taken(
     *, method: str, program: str | None, calc_type: str, energy_hartree: object = None,
-    read_log: Callable[[], str | None] | None = None,
+    read_log: Callable[[], str | None] | None = None, stated: object = None,
 ) -> MolproMethodReading | None:
     """The reading of a Molpro single point's method, or ``None`` to leave the method as ARC recorded it.
 
     ``energy_hartree`` is the single-point energy ``output.yml`` records for the calculation. ``read_log``
     returns the text of the log ARC exports for it, ``None`` when none is attached, and raises ``OSError``
-    when it cannot be read or ``LookupError`` when the project directory it resolves against is not known; it is called only for an ``mrci`` or ``mrci-f12`` single point.
+    when it cannot be read or ``LookupError`` when the project directory it resolves against is not known; it is called only for an ``mrci`` or ``mrci-f12`` single point with no ``stated`` method.
+
+    ``stated`` is the method ``output.yml`` states for this energy (``sp_energy_method_taken``), ``None`` when the key
+    is null or absent. A stated method is declared as stated where it fits the recorded one, and the log and the
+    basis are not consulted; any other value is not sent and is reported as unconfirmed.
     """
     if calc_type != "sp" or str(program or "").strip().lower() != "molpro":
         return None
     name = str(method).strip().lower()
+    if stated is not None:
+        return _stated_reading(name, stated)
     if name in ("mrci", "mrci-f12"):
         return _mrci_reading(name, energy_hartree, read_log)
     if name == "ccsd(t)-f12":

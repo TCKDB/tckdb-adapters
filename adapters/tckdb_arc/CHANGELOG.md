@@ -62,7 +62,7 @@ Hartree-Fock link leaves out an RI approximation the others state (the block dec
 a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`, and none for a species
 with no usable SMILES), a Molpro `mrci`,
-`mrci-f12` or `ccsd(t)-f12` single point (the declared method) or a calculation at a Hartree-Fock or density-functional
+`mrci-f12` or `ccsd(t)-f12` single point (the declared method; for a `ccsd(t)-f12` one whose record states `ccsd(t)-f12a`, that method) or a calculation at a Hartree-Fock or density-functional
 level whose deck states a PNO truncation (the level carries no `pno_truncation`). Such a payload has a new hash, so a re-upload of an
 earlier run of it is a new deposit. A conformer-route payload (it has no thermo slot) without such a single point is
 unchanged, and so is a computed-species payload with neither a thermo block nor such a single point.
@@ -164,22 +164,31 @@ Payload changes:
   listed name is sent with `reaction_family_not_listed: true` and a source note saying it is `reactions[].family` of
   `output.yml`, reported as `reaction_family_not_listed`. A listed name no longer carries the source note
   `ARC-reported family`.
-- Molpro single points. The sp calculation's method is `mrci+q` or `mrci-f12+q` when the single-point energy
-  `output.yml` records equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain
-  MRCI line (the deck's request for `E_mrci_Davidson=energd` does not say which energy ARC took; an energy equal to the
-  plain line, or to both, keeps `mrci`; with no log, an unreadable log, no recorded energy or no matching line the
-  recorded method is kept and the new code `molpro_method_not_confirmed` names the calculation and the reason; for
-  `mrci-f12` the plain value ARC records is the first column of the log's summary table, the energy without the
-  singles correction, which equals no line compared, so a plain `mrci-f12` is always reported, never confirmed),
-  and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
-  whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which Molpro fills with it); the thermo and
-  kinetics energy levels declared from it follow. The method is the one ARC's parser takes, known from ARC's
-  source rather than stated by `output.yml`, so the rename is reported on every output version and for a kept
-  screened-conformer single point as `molpro_method_declared_as_taken`. New codes `molpro_method_declared_as_taken`,
-  `molpro_method_not_confirmed` and `kinetics_energy_level_refinement_differs` (a kinetics block left without an energy
-  level because its links are at a method and its refinement, `mrci` and `mrci+q`; the core reported such a
-  refinement-only difference as `kinetics_energy_level_qualifiers_differ`, and did not report a link the reference
-  level refines at all).
+- Molpro single points. The sp calculation is declared at the method ARC states for its energy. A Molpro record's
+  `sp_energy_method_taken` (output.yml 1.3 or later: `ccsd(t)-f12a`, `ccsd(t)-f12b`, `mrci+q` or `mrci`, written by ARC
+  from the code path that picked `sp_energy_hartree`) is declared as stated where it fits the recorded method
+  (`ccsd(t)-f12a` or `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` or `mrci` for a recorded `mrci`); the log and
+  the basis are not consulted, a stated `mrci` stays `mrci` whatever the log shows, and the rename is reported as
+  `molpro_method_declared_as_taken` with the reason `stated_by_output_yml`. A value that is none of the four, or does not fit the recorded
+  method, is not sent: the recorded method is kept and `molpro_method_not_confirmed` names the reason. The key is read
+  for the record's own sp calculation only (species and transition state), when the energy the calculation carries is
+  `sp_energy_hartree`; a screened conformer's single point has no stated method. TCKDB checks the energy against the F12a or F12b line the declared method names (it reads the
+  F12a energy of a log for `ccsd(t)-f12a`, the F12b energy for `ccsd(t)-f12b`). With a null or absent key the adapter infers the method as before:
+  `mrci+q` or `mrci-f12+q` when the single-point energy `output.yml` records equals the Davidson (relaxed reference)
+  line of the log ARC exports for it and not its plain MRCI line (the deck's request for `E_mrci_Davidson=energd` does
+  not say which energy ARC took; an energy equal to the plain line, or to both, keeps `mrci`; with no log, an unreadable
+  log, no recorded energy or no matching line the recorded method is kept and `molpro_method_not_confirmed` names the
+  calculation and the reason; for `mrci-f12` the plain value ARC records is the first column of the log's summary table,
+  the energy without the singles correction, which equals no line compared, so a plain `mrci-f12` is always reported,
+  never confirmed), and `ccsd(t)-f12b` for every `ccsd(t)-f12` single point (ARC's parser ends on the F12b energy
+  whatever the basis: it scans from the end and reaches the summary line `CCSD(T)-F12/<basis> energy=` first, which
+  Molpro fills with it). The thermo and kinetics energy levels declared from the sp follow. The payload of a Molpro `ccsd(t)-f12` single point whose record states
+  `ccsd(t)-f12a` carries that method, so its hash differs from the same run declared `ccsd(t)-f12b`. The inferred rename is reported on every output version
+  and for a kept screened-conformer single point as `molpro_method_declared_as_taken`. New codes
+  `molpro_method_declared_as_taken`, `molpro_method_not_confirmed` and `kinetics_energy_level_refinement_differs` (a
+  kinetics block left without an energy level because its links are at a method and its refinement, `mrci` and `mrci+q`;
+  the core reported such a refinement-only difference as `kinetics_energy_level_qualifiers_differ`, and did not report
+  a link the reference level refines at all).
   TCKDB (tckdb-schemas 0.195) reads `mrci+q` and `mrci-f12+q` as the Davidson levels `mrci+davidson` and
   `mrci-f12+davidson`, one level with every other spelling of the method; the payload is unchanged.
 - Output logs. An IRC calculation carries each IRC log of the transition state as an `output_log`.

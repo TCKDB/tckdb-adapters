@@ -153,10 +153,11 @@ it. Two rules cover most of it:
 
 Three documented exceptions exist: the formation-enthalpy declaration for output before
 1.2, the opt level on an IRC calculation whose level is not stated, and the method of a
-Molpro single point (`ccsd(t)-f12b`, `mrci+q`), which the adapter names from its knowledge
-of ARC's parser (`ccsd(t)-f12b`) or from the recorded single-point energy and the attached log (`mrci+q`) and
-reports as `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method with
-`molpro_method_not_confirmed`. The mapping page lists
+Molpro single point where `output.yml` states none (`sp_energy_method_taken` null or absent), which the adapter names
+from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the recorded single-point energy and the attached log
+(`mrci+q`) and reports as `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method
+with `molpro_method_not_confirmed`. A method `output.yml` states is declared as stated (`ccsd(t)-f12a`,
+`ccsd(t)-f12b`, `mrci+q`, `mrci`) and is not an exception. The mapping page lists
 them under "Exceptions to rules 1 and 3".
 
 ## Module layout
@@ -186,7 +187,7 @@ listed before it, and `tckdb_arc.adapter` still exports every name that moved.
 - `reaction_payloads.py` builds the stated participants of a reaction and its atom map, and the reaction family fields (a listed family as its listed name alone, a near match omitted with `reaction_family_near_match_omitted`, any other unlisted name with `reaction_family_not_listed`).
 - `arkane_kinetics.py` reads the reverse rate Arkane reports for a reaction in the project's kinetics `output.py` (it decides a kinetics block's `reversible`).
 - `thermo_target.py` decides a thermo block's `thermodynamic_target` by calling TCKDB's `thermo_target_from_structure` with the species' SMILES and the rotor facts output.yml states (the rotors Arkane used from output 1.3, the succeeded scans and their delocalised marks from 1.4), sends the thermo block without a target when the SMILES is missing or unreadable (`thermo_target_not_decidable` says so), or refuses the species when its facts contradict each other; a target decided by the structure is marked in the thermo `note`.
-- `molpro_method.py` names the method a Molpro single point's energy was taken at (`ccsd(t)-f12b`; `mrci+q` where the recorded energy equals the attached log's Davidson line).
+- `molpro_method.py` names the method a Molpro single point's energy was taken at: the one `output.yml` states (`sp_energy_method_taken`), else `ccsd(t)-f12b`, or `mrci+q` where the recorded energy equals the attached log's Davidson line.
 - `finding_warnings.py` holds the `_warn_*` functions that log a finding and return its sidecar warning.
 
 The modules that were already separate:
