@@ -56,11 +56,14 @@ ARC or RMG conventions are not.
   (`irc_level_assumed_opt_level`), the `thermodynamic_target` where ARC states no rotor counts that decide it
   (TCKDB's own function decides from the SMILES; `thermo_target_declared` records its `source`) or only a
   pre-1.3 torsion `treatment` label, read as Arkane's use when a freq Hessian was found (marked in the sidecar's
-  `rotor_facts_note` and in the thermo `note`), and the method of a Molpro single point (`ccsd(t)-f12b`,
-  `mrci+q`), which the adapter names from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the
-  recorded single-point energy and the attached log (`mrci+q`) and reports as
-  `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method with
-  `molpro_method_not_confirmed`. `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
+  `rotor_facts_note` and in the thermo `note`), and the method of a Molpro single point in a document with no
+  `sp_energy_method_taken` key (schema below 1.4): the adapter names it from its knowledge of ARC's parser
+  (`ccsd(t)-f12b`, right only for the ARC writers from before ARC PR #1181) or from the recorded single-point energy and
+  the attached log (`mrci+q`, in a 1.4 or later document too where nothing is stated for the energy) and reports it as `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm
+  keeps the recorded method with `molpro_method_not_confirmed`. A method `output.yml` does state is declared as stated
+  and is not an exception (reason `stated_by_output_yml`); a stated value that does not fit the recorded method, or
+  is unknown, is not sent and is reported as `molpro_method_not_confirmed`, as is a `ccsd(t)-f12` single point in a 1.4 or
+  later document with nothing stated for its energy (no F12b is inferred). `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not
   copied into an adapter.
@@ -275,9 +278,19 @@ version bump changes its request body (not its idempotency keys).
   note, no flag (`tckdb_core.reaction_family.classify_reaction_family`).
 - **No reaction-level `reversible`.** TCKDB refuses it on a reaction. A kinetics record states its
   own, from Arkane's `output.py` (`tckdb_arc.arkane_kinetics`).
-- **A Molpro single point is declared at the method ARC's parser took its energy for**
-  (`tckdb_arc/molpro_method.py`): `ccsd(t)-f12b` for every `ccsd(t)-f12` (ARC's parser ends on the
-  F12b energy whatever the basis), `mrci+q` or `mrci-f12+q` where the energy `output.yml` records equals the
+- **A Molpro single point is declared at the method ARC took its energy for**
+  (`tckdb_arc/molpro_method.py`). Where `output.yml` states it (`sp_energy_method_taken`: `ccsd(t)-f12a`,
+  `ccsd(t)-f12b`, `mrci+q`, `mrci`; read for the record's own sp calculation only, from schema 1.4 on) it is declared
+  as stated, if it fits the recorded method (a contradicting or unknown value, or a stated value for a method the
+  adapter declares no refinement of, keeps the recorded method with `molpro_method_not_confirmed`); the log is not
+  consulted. In a 1.4 or later document, nothing stated for the energy (a null key, no key in the record, a screened
+  conformer's single point, a monoatomic's energy taken from `opt_final_energy_hartree`) states no method: a
+  `ccsd(t)-f12` single point keeps its recorded method with `molpro_method_not_confirmed` (TCKDB takes the F12
+  convention from the basis) and an `mrci` or `mrci-f12` one is read against the log as below. Only in a document of
+  schema below 1.4 does the adapter infer `ccsd(t)-f12b` for every `ccsd(t)-f12` (the ARC parser that wrote such output
+  ended on the F12b energy whatever the basis; ARC PR #1181 makes it take F12a for a vdz or vtz basis, so the
+  inference is right only for writers from before it, and a 1.4 writer may include it). For
+  `mrci` or `mrci-f12` it infers `mrci+q` or `mrci-f12+q` where the energy `output.yml` records equals the
   Davidson line of the log ARC exports for the single point and not its plain MRCI line (the deck does not decide it; with no
-  log or no match the recorded method is kept and `molpro_method_not_confirmed` is reported). It is one of
-  the four documented exceptions above.
+  log or no match the recorded method is kept and `molpro_method_not_confirmed` is reported). The inference is the
+  fourth documented exception above; the stated method is not one.

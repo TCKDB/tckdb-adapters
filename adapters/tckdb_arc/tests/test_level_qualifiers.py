@@ -688,6 +688,7 @@ def test_a_finding_is_not_reported_for_a_conformer_that_is_not_kept(tmp_path):
 
 def test_a_kept_molpro_conformer_single_point_is_renamed_and_reported_once_with_its_conformer(tmp_path):
     doc = _project(tmp_path)
+    doc["schema_version"] = "1.3"  # before sp_energy_method_taken: the F12b inference applies
     record = _record(doc, "nC3H7")
     sp_level = {"method": "CCSD(T)-F12", "basis": "cc-pvtz-f12"}
     record["conformer_energy_level"] = sp_level
@@ -701,6 +702,26 @@ def test_a_kept_molpro_conformer_single_point_is_renamed_and_reported_once_with_
     (note,) = _finding(warnings, "molpro_method_declared_as_taken")
     assert note["context"]["calculation"].startswith("screened conformer ")
     assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; f12b_energy_taken_by_the_parser"
+    assert note["field"] == "sp.level_of_theory"
+
+
+def test_a_kept_molpro_conformer_single_point_of_a_1_4_document_keeps_the_recorded_f12_method(tmp_path):
+    """A 1.4 writer may take F12a; the conformer's own job has no ``sp_energy_method_taken``, so no F12b is inferred."""
+    doc = _project(tmp_path)
+    doc["schema_version"] = "1.4"
+    record = _record(doc, "nC3H7")
+    sp_level = {"method": "CCSD(T)-F12", "basis": "cc-pvtz-f12"}
+    record["conformer_energy_level"] = sp_level
+    doc["conformer_sp_level"] = {**sp_level, "software": "molpro"}
+    overlay_decks(record, opt=GAUSSIAN_OPT, freq=GAUSSIAN_FREQ, sp=GAUSSIAN_SP,
+                  conformers=[GAUSSIAN_OPT, GAUSSIAN_OPT, None], conformer_energies=[None, None, None])
+    payload, warnings = _build_species(tmp_path, doc, "nC3H7")
+    (sp,) = payload["conformers"][1]["additional_calculations"]
+    assert sp["level_of_theory"]["method"] == "CCSD(T)-F12"
+    assert not _finding(warnings, "molpro_method_declared_as_taken")
+    (note,) = _finding(warnings, "molpro_method_not_confirmed")
+    assert note["context"]["calculation"].startswith("screened conformer ")
+    assert note["context"]["detail"] == "ccsd(t)-f12; output.yml states no method for this single-point energy"
     assert note["field"] == "sp.level_of_theory"
 
 
