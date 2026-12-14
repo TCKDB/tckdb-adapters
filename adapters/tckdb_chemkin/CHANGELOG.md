@@ -25,18 +25,29 @@ record is sent as before: (modified-)Arrhenius members that agree on the third b
 several PLOG lines at one pressure inside one reaction are already a sum in one record. Every other DUPLICATE group is
 skipped whole, with no member sent, and reported once as `duplicate_group_not_sent` (naming the equation, the line of
 each member and the reason): PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms (an Arrhenius member
-beside a PLOG one), Arrhenius members that disagree on the third body, and members that write the reaction
-differently (reversibility, swapped sides, stoichiometric multiples). A group is the DUPLICATE-marked reactions that are
-the same reaction under the check behind `undeclared_repeat` (`duplicates._same_reaction`), whatever their rate forms. A
-DUPLICATE marker with no partner is a whole rate and is still sent, with `duplicate_marker_without_partner`. The
-run report counts the skipped groups: the CLI prints "Kinetics DUPLICATE groups not sent (N)" with each equation and its
-lines, its JSON summary lists them under `duplicate_groups_skipped`, and the upload (and dry-run) report carries their
-number. The skip is temporary: `_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` names the group kinds that fit into one
-record, and a kind (PLOG, once TCKDB takes a PLOG DUPLICATE group as one `multi_plog` record) is switched back on by adding
-its merge function there. This changes which payloads are sent: a mechanism with such a group now uploads fewer kinetics
-records than before. A reaction repeated without DUPLICATE (an undeclared repeat; Cantera refuses such a model) is
-unchanged: every line is sent as written, with `undeclared_repeat`.
-No payload of any other reaction changes.
+beside a PLOG one), Arrhenius members that disagree on the third body, Arrhenius members one of which carries an
+auxiliary line the `multi_arrhenius` record cannot hold (`REV/`, `FORD/`, `RORD/` or another auxiliary line the adapter
+drops: the merge would not be exact; the reason names the keyword and the line), and members that write the reaction
+differently (reversibility or swapped sides). A line of the same reaction with no DUPLICATE marker is left out with a
+skipped group (sent alone it would read as the whole rate) and is named in the same warning. A group is the
+DUPLICATE-marked reactions that are the same reaction as written, whatever their rate forms (`duplicates.duplicate_groups`,
+which both the import report and the normalizer use): a stoichiometric multiple (`2A => 2B` beside `A => B`) is another
+reaction, as TCKDB files it, so it is not a group and each marker is sent as a whole rate with
+`duplicate_marker_without_partner`. A DUPLICATE marker with no partner is a whole rate and is still sent, with
+`duplicate_marker_without_partner`; the report gives that warning to every marked line sent on its own, which includes a
+marker beside a line with the same species but a different direction (`H+O2=>OH+O` and `OH+O=>H+O2`). The
+`undeclared_repeat` message states which of its lines are sent: a line of a skipped group is not, and the message says
+so. The run report counts the skipped groups: the CLI prints "Kinetics DUPLICATE groups not sent (N)" with each equation
+and its lines, its JSON summary lists them under `duplicate_groups_skipped`, and the upload (and dry-run) report carries
+their number. Equations in these messages are ASCII (a non-ASCII character of a species name is escaped). The skip is
+temporary: `_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` names the group kinds that fit into one record, and a kind
+(PLOG, once TCKDB takes a PLOG DUPLICATE group as one `multi_plog` record) is switched back on by adding its merge
+function there. This changes which payloads are sent: a mechanism with such a group now uploads fewer kinetics records
+than before. A reaction repeated without DUPLICATE (an undeclared repeat; Cantera refuses such a model) is otherwise
+unchanged: every line is sent as written, with `undeclared_repeat`. The body of no other reaction's payload changes. Idempotency keys:
+the ordinal that ends a kinetics key counts the records sent with the same identity text, so when records with that text
+are skipped (the members and unmarked repeats of a skipped group), a later record with that text can have another ordinal
+and so another key; the keys of reactions that share no identity text with a skipped group do not change.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,
@@ -97,7 +108,7 @@ every record; a thermo payload of a gas card does not.
   `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
   `duplicate_group_not_sent`, `duplicate_marker_without_partner`, `undeclared_repeat` and
   `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
-  `thermo_not_sent_not_gas_phase` and `thermo_blank_phase_read_as_gas`, which are new in this release. A reader that matched a warning by its first words matches
+  `thermo_not_sent_not_gas_phase`, `thermo_blank_phase_read_as_gas` and `duplicate_group_not_sent`, which are new in this release. A reader that matched a warning by its first words matches
   the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
   test fails when it is stale. The registry is inside this package: it does not depend on
   `tckdb-adapters-core`.
@@ -114,7 +125,7 @@ equalled the arrow, and a thermo key does not change. A line with `REV/` has its
 so the ordinal of a later record with the same participants and model kind no longer counts it: that record's
 ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while the `REV/` record has a new
 key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
-`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key.
+`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key, except that the ordinal of a record counts the records sent with the same identity text, so when members of a DUPLICATE group (or an unmarked repeat of one) with that text are skipped, the keys of the later records that share that identity text can change.
 
 There is no compatibility shim for records deposited by 0.7.22: the adapter does not rebuild 0.7.22's key
 for any record, so the keys above are the only ones it sends.

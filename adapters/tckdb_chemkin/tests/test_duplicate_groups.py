@@ -201,3 +201,172 @@ def test_the_dry_run_json_counts_the_skipped_groups(tmp_path, capsys):
 def test_a_run_with_no_skipped_group_says_nothing_about_them(tmp_path, capsys):
     rc, out = _cli(tmp_path, capsys, _ARR)
     assert rc == 0 and "not sent" not in out
+
+
+# --- unmarked repeats of a skipped group ---------------------------------------------------------
+
+_PLOG_A = "H+O2=>OH+O  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 10.0 2.0E+12 0.0 0.0 /\n"
+_PLOG_B = "H+O2=>OH+O  1.0E+12 0.0 0.0\n    PLOG / 1.0 3.0E+11 0.0 0.0 /\n    PLOG / 10.0 4.0E+11 0.0 0.0 /\n"
+
+
+def test_an_unmarked_repeat_is_left_out_with_a_skipped_group():
+    body = _dup(_PLOG_A, _PLOG_B) + _PLOG_A  # lines 8, 12 and 16
+    built = _kinetics(body)
+    assert built.kinetics == [], "the unmarked line sent alone would read as the whole rate"
+    group = _skipped(built)
+    assert group.line_numbers == [8, 12] and group.unmarked_line_numbers == [16]
+    assert "(2 reactions, lines 8, 12; the same reaction without DUPLICATE on line 16 is left out with it)" in group.message
+    # The undeclared-repeat message does not claim the lines are imported.
+    (repeat,) = [w for w in built.warnings if "[undeclared_repeat]" in w]
+    assert "None is sent" in repeat and "Imported as written" not in repeat
+    assert "duplicate_group_not_sent" in repeat
+
+
+def test_an_unmarked_repeat_of_another_rate_form_is_left_out_too():
+    built = _kinetics(_dup(_PLOG_A, _PLOG_B) + "H+O2=>OH+O  5.0E+10 0.0 0.0\n")
+    assert built.kinetics == []
+    assert _skipped(built).unmarked_line_numbers == [16]
+    assert not [w for w in built.warnings if "[undeclared_repeat]" in w]  # another rate type: no repeat to report
+
+
+def test_an_unmarked_repeat_of_another_reaction_is_still_sent():
+    built = _kinetics(_dup(_PLOG_A, _PLOG_B) + "H+HO2=>H2+O2  5.0E+10 0.0 0.0\n")
+    assert [p["model_kind"] for p in built.kinetics] == ["arrhenius"]
+    assert _skipped(built).unmarked_line_numbers == []
+
+
+def test_a_merged_group_leaves_its_unmarked_repeat_to_the_undeclared_repeat_report():
+    built = _kinetics(_ARR + "2OH=>H2O2  3.0E+10 0.0 0.0\n")
+    assert [p["model_kind"] for p in built.kinetics] == ["multi_arrhenius", "arrhenius"]
+    (repeat,) = [w for w in built.warnings if "[undeclared_repeat]" in w]
+    assert repeat.endswith("Imported as written.")
+
+
+def test_the_repeat_message_says_which_lines_are_sent():
+    from tckdb_chemkin.duplicates import duplicate_flag_warnings
+    from tckdb_chemkin.parser import parse_mechanism
+
+    text = "SPECIES\nA B\nEND\nREACTIONS\nA<=>B  1.0 0 0\nA<=>B  2.0 0 0\nEND\n"
+    reactions = parse_mechanism(text).reactions
+    (all_sent,) = duplicate_flag_warnings(reactions)
+    assert all_sent.endswith("Imported as written.")
+    (some,) = duplicate_flag_warnings(reactions, skipped_lines=frozenset({6}))
+    assert "Line(s) 5 imported as written; line(s) 6 belong to a DUPLICATE group that is not sent" in some
+    (none,) = duplicate_flag_warnings(reactions, skipped_lines=frozenset({5, 6}))
+    assert "None is sent" in none
+
+
+# --- stoichiometric multiples are not a group ----------------------------------------------------
+
+
+def test_a_multiple_is_another_reaction_so_each_marker_has_no_partner():
+    built = _kinetics("2OH=>2H2O  1.0E+10 0.0 0.0\nDUP\nOH=>H2O  5.0 0.0 0.0\nDUP\n")
+    assert [p["a"] for p in built.kinetics] == [1.0e10, 5.0]
+    assert built.duplicate_groups_skipped == []
+    assert len([w for w in built.warnings if "[duplicate_marker_without_partner]" in w]) == 2
+
+
+# --- one orphan definition -----------------------------------------------------------------------
+
+
+def test_a_marker_whose_only_same_participants_line_is_another_reaction_is_an_orphan_and_sent():
+    body = _dup(_PLOG_A, _PLOG_B) + "OH+O=>H+O2  1.0E+10 0.0 0.0\nDUP\n"  # an irreversible reverse line is not a swap
+    built = _kinetics(body)
+    (p,) = built.kinetics
+    assert p["model_kind"] == "arrhenius"
+    orphans = [w for w in built.warnings if "[duplicate_marker_without_partner]" in w]
+    assert len(orphans) == 1 and "'OH + O => H + O2'" in orphans[0] and "Imported as written" in orphans[0]
+
+
+def test_every_marker_sent_without_a_group_has_the_orphan_warning():
+    """Whatever the body, the sent records that carry a DUP marker are exactly the ones warned about."""
+    body = (
+        _dup(_PLOG_A, _PLOG_B)  # a skipped group: sent nowhere
+        + "OH+O=>H+O2  1.0E+10 0.0 0.0\nDUP\n"
+        + _dup("H+HO2=>H2+O2  1.0E+10 0.0 0.0\n", "H+HO2=>H2+O2  2.0E+10 0.0 0.0\n")  # a merged group
+        + "2OH=>H2O2  1.0E+10 0.0 0.0\nDUP\n"
+    )
+    built = _kinetics(body)
+    marked_sent = [p for p in built.kinetics if p.get("note", "").startswith("CHEMKIN DUPLICATE rate")]
+    assert len(marked_sent) == 2
+    assert len([w for w in built.warnings if "[duplicate_marker_without_partner]" in w]) == 2
+
+
+# --- grouping across buckets ---------------------------------------------------------------------
+
+
+def test_groups_stay_correct_across_participant_buckets():
+    from tckdb_chemkin.duplicates import duplicate_groups, unmarked_repeats
+    from tckdb_chemkin.parser import parse_mechanism
+
+    names = [f"S{i}" for i in range(30)]
+    lines = []
+    for i in range(0, 30, 2):
+        a, b = names[i], names[i + 1]
+        # Per bucket: two marked lines of one reaction, one marked line of another, an unmarked repeat.
+        lines += [f"{a}<=>{b}  1.0 0 0\nDUP\n", f"{b}<=>{a}  2.0 0 0\nDUP\n", f"2{a}=>{b}  3.0 0 0\nDUP\n", f"{a}<=>{b}  4.0 0 0\n"]
+    text = "SPECIES\n" + " ".join(names) + "\nEND\nREACTIONS\n" + "".join(lines) + "END\n"
+    reactions = parse_mechanism(text).reactions
+    groups = duplicate_groups(reactions)
+    assert len(groups) == 30  # per bucket: the swapped pair, and the multiple alone
+    assert groups == sorted(groups, key=lambda g: g[0])
+    assert sorted(len(g) for g in groups) == [1] * 15 + [2] * 15
+    pairs = [g for g in groups if len(g) == 2]
+    for g in pairs:
+        i = g[0]
+        assert g == [i, i + 1]
+        assert unmarked_repeats(reactions, g) == [i + 3]
+
+
+# --- ASCII ---------------------------------------------------------------------------------------
+
+
+def test_a_non_ascii_species_name_stays_escaped_in_every_message(tmp_path, capsys):
+    from tckdb_chemkin.identity import IdentityResolver, parse_species_map_csv
+    from tckdb_chemkin.parser import parse_mechanism
+    from tckdb_chemkin.payloads import ImportConfig, build_all_payloads
+
+    body = (
+        "Aé=>B  1.0 0 0\n    PLOG / 1.0 1.0E+12 0.0 0.0 /\nDUP\n"
+        "Aé=>B  1.0 0 0\n    PLOG / 1.0 3.0E+11 0.0 0.0 /\nDUP\n"
+        "Aé=>B  1.0 0 0\n    PLOG / 1.0 3.0E+11 0.0 0.0 /\n"  # unmarked repeat
+        "B=>Aé  1.0 0 0\nDUP\n"  # an orphan
+    )
+    text = f"SPECIES\nAé B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"
+    resolver = IdentityResolver(csv_map=parse_species_map_csv("Aé,[OH],0,2\nB,OO,0,1\n"))
+    built = build_all_payloads(parse_mechanism(text), resolver, ImportConfig())
+    codes = [w for w in built.warnings if "[duplicate_group_not_sent]" in w or "[undeclared_repeat]" in w
+             or "[duplicate_marker_without_partner]" in w]
+    assert len(codes) == 3
+    assert all(w.isascii() for w in built.warnings)
+    assert all("A\\xe9" in w for w in codes)
+    (group,) = built.duplicate_groups_skipped
+    assert group.equation.isascii() and group.message.isascii()
+    # And the text the CLI prints.
+    mech = tmp_path / "chem.inp"
+    mech.write_text(text, encoding="utf-8")
+    csv_path = tmp_path / "map.csv"
+    csv_path.write_text("Aé,[OH],0,2\nB,OO,0,1\n", encoding="utf-8")
+    assert cli.main([str(mech), "--species-map", str(csv_path), "--dry-run"]) == 0
+    assert capsys.readouterr().out.isascii()
+
+
+# --- a merge that would drop an auxiliary line ---------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("aux", "keyword"),
+    [("    REV / 1.0E+10 0.0 0.0 /\n", "REV"), ("    FORD / OH 1.5 /\n", "FORD"), ("    RORD / H2O2 0.5 /\n", "RORD")],
+)
+def test_an_arrhenius_group_with_an_auxiliary_line_the_record_drops_is_skipped(aux, keyword):
+    first = "2OH=>H2O2  1.0E+12 0.0 0.0\n" + aux
+    built = _kinetics(first + "DUP\n2OH=>H2O2  2.0E+11 0.0 0.0\nDUP\n")
+    assert built.kinetics == []
+    group = _skipped(built)
+    assert group.kind == "arrhenius"
+    assert "the merge would not be exact" in group.reason and f"{keyword} (reaction on line 8)" in group.reason
+
+
+def test_an_aux_on_the_second_member_is_named_with_its_line():
+    built = _kinetics(_dup("2OH=>H2O2  1.0E+12 0.0 0.0\n", "2OH=>H2O2  2.0E+11 0.0 0.0\n    FORD / OH 1.5 /\n"))
+    assert "FORD (reaction on line 10)" in _skipped(built).reason

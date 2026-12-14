@@ -314,25 +314,30 @@ a reaction lists one participant per occurrence, in the order written: `2H2 + O2
 (`M`, `(+M)`, a `(+X)` collider) is never a participant. A coefficient of 0, or above 32767 (the
 largest count TCKDB stores for one participant), is refused with the line number.
 
-A DUPLICATE group is the DUPLICATE-marked reactions that are the same reaction, whatever their rate forms (the check behind
-`undeclared_repeat`: the same species with the same stoichiometry up to a common factor, sides swapped where one is
-reversible). Members that TCKDB files as one reaction (the same species the same number of times on each side and the
-same reversibility, whatever the order of the terms: `2OH <=> H2O2` and `OH + OH <=> H2O2`, `A + B <=> C` and
-`B + A <=> C`) can be one record. `2A => 2B` and `A => B`, or `A <=> B` and `B <=> A`, are one group too, but TCKDB files
-them as different reactions. A group is sent as one record or not at all, because TCKDB never sums
-separate kinetics records (several records on one reaction are alternative determinations, and one of them is picked, so
-a member sent alone would read as the whole rate). A group whose members are plain or modified Arrhenius rates, with or
-without a simple `+M` third body, is sent as one multi-Arrhenius reaction when they agree on the third body (the same
-collider efficiencies). Several PLOG lines at one pressure inside one reaction are already one record and are sent as
-written. Every other group is skipped whole, with none of its members sent: PLOG, fall-off and Chebyshev duplicates, a
-group of mixed rate forms (an Arrhenius member beside a PLOG one), Arrhenius members that disagree on the third body, and
-members that write the reaction differently (a different reversibility, swapped sides or a stoichiometric multiple, which
-TCKDB files as different reactions). Each skipped group is one `duplicate_group_not_sent` warning that names the
-equation, the line of every member and the reason, and the run report counts them (the CLI lists them under "Kinetics
-DUPLICATE groups not sent", the JSON summary under `duplicate_groups_skipped`). Such groups stay skipped until TCKDB has a
-record form that sums them (`multi_plog` for PLOG is planned). The rest of the mechanism is sent. A DUPLICATE line with no
-partner is a whole rate: it is sent, with `duplicate_marker_without_partner`. A reaction repeated without DUPLICATE is sent
-line by line as written, with `undeclared_repeat`.
+A DUPLICATE group is the DUPLICATE-marked reactions that are the same reaction as written, whatever their rate forms:
+the same species the same number of times on each side, whatever the order of the terms (`2OH <=> H2O2` and
+`OH + OH <=> H2O2`, `A + B <=> C` and `B + A <=> C`), with the sides swapped where one of the two is reversible. Members
+that also share their written direction (the same sides and the same reversibility) can be one record. `A <=> B` with
+`B <=> A`, or `A + B <=> C` with `A + B => C`, are one group, but TCKDB files them as different reactions. A
+stoichiometric multiple is another reaction: `2A => 2B` and `A => B` are not a group, because TCKDB files them as two
+reactions and each record is the full mass-action rate of its own (they have different A-units), so neither is part of
+the other's sum. A group is sent as one record or not at all, because TCKDB never sums separate kinetics records (several
+records on one reaction are alternative determinations, and one of them is picked, so a member sent alone would read as
+the whole rate). A group whose members are plain or modified Arrhenius rates, with or without a simple `+M` third body, is
+sent as one multi-Arrhenius reaction when they agree on the third body (the same collider efficiencies) and none carries an
+auxiliary line the record cannot hold (`REV/`, `FORD/`, `RORD/` and the other auxiliary lines the adapter does not read;
+the merge would not be exact). Several PLOG lines at one pressure inside one reaction are already one record and are sent
+as written. Every other group is skipped whole, with none of its members sent: PLOG, fall-off and Chebyshev duplicates, a
+group of mixed rate forms (an Arrhenius member beside a PLOG one), Arrhenius members that disagree on the third body or
+carry such an auxiliary line, and members that write the reaction differently (a different reversibility or swapped
+sides). A line of the same reaction that carries no DUPLICATE marker is left out with a skipped group, because sent alone
+it would read as the whole rate. Each skipped group is one `duplicate_group_not_sent` warning that names the equation, the
+line of every member and of every unmarked repeat left out, and the reason, and the run report counts them (the CLI lists
+them under "Kinetics DUPLICATE groups not sent", the JSON summary under `duplicate_groups_skipped`). Such groups stay
+skipped until TCKDB has a record form that sums them (`multi_plog` for PLOG is planned). The rest of the mechanism is sent.
+A DUPLICATE line with no partner in its own group is a whole rate: it is sent, with `duplicate_marker_without_partner`
+(every marked line that is sent on its own has that warning). A reaction repeated without DUPLICATE is sent line by line
+as written, with `undeclared_repeat`, except when a skipped group takes it with it; the message says which lines are sent.
 
 The sign of an A factor is not checked by this adapter. TCKDB refuses a lone Arrhenius expression whose A is not a finite
 number above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422

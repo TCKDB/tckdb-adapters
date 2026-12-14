@@ -16,7 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .ast import ChebyshevBlock, Mechanism, Reaction
-from .duplicates import _eq, _same_reaction
+from .duplicates import _eq, duplicate_groups, unmarked_by_participants, unmarked_repeats
 from .warning_codes import ChemkinWarning, coded
 from .forms import (
     EA_TOKEN_TO_KJ_MOL,
@@ -139,11 +139,14 @@ class SkippedDuplicateGroup:
     #: The source line of each member, in file order.
     line_numbers: list[int]
     #: ``plog``, ``falloff``, ``chebyshev``, ``mixed`` or ``arrhenius`` (a group of plain or modified Arrhenius
-    #: members that no single multi-Arrhenius record can hold).
+    #: members that no single multi-Arrhenius record can hold exactly).
     kind: str
     reason: str
     #: The coded warning text for the import report.
     message: str
+    #: The source lines of the unmarked repeats of the reaction that are left out with the group (a line sent alone
+    #: would read as the whole rate).
+    unmarked_line_numbers: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -441,6 +444,15 @@ def _group_kind(members: list[NormalizedReaction]) -> str:
     return forms.pop() if len(forms) == 1 else "mixed"
 
 
+def _dropped_aux_keywords(rxn: NormalizedReaction) -> list[str]:
+    """The auxiliary keywords of a reaction that no payload states (``REV/``, ``FORD/``, ``RORD/``, ``LT/``, ...)."""
+    keywords = ["REV"] if rxn.has_explicit_reverse else []
+    for text in rxn.unsupported_aux:
+        word = text.split("/", 1)[0].split(None, 1)[0].upper() if text.strip() else "?"
+        keywords.append(word.encode("ascii", "backslashreplace").decode("ascii"))
+    return keywords
+
+
 def _group_skip_reason(kind: str, members: list[NormalizedReaction]) -> str | None:
     """Why a DUPLICATE group is not sent, or ``None`` when it fits into one record."""
     if kind not in _GROUP_MERGERS:
@@ -452,44 +464,23 @@ def _group_skip_reason(kind: str, members: list[NormalizedReaction]) -> str | No
         return _KIND_REASONS.get(kind, f"the members are {_FORM_NAME.get(kind, kind)} rates that no record form holds")
     if len({_duplicate_key(m) for m in members}) > 1:
         return (
-            "the members write the reaction differently (reversibility, swapped sides or stoichiometric "
-            "multiples), so they are not the same reaction in TCKDB and cannot be one record"
+            "the members write the reaction differently (reversibility or swapped sides), so they are not the "
+            "same reaction in TCKDB and cannot be one record"
         )
     if not _members_agree_third_body(members):
         return (
             "the members disagree on the third-body context (is_third_body, collider or efficiencies differ "
             "across the duplicate lines), which one multi-Arrhenius record cannot state per term"
         )
+    lossy = [
+        f"{kw} (reaction on line {m.line_no})" for m in members for kw in _dropped_aux_keywords(m)
+    ]
+    if lossy:
+        return (
+            f"a member carries an auxiliary line the record cannot hold, so the merge would not be exact: "
+            f"{', '.join(lossy)}"
+        )
     return None
-
-
-def _duplicate_groups(reactions: list[Reaction]) -> list[list[int]]:
-    """The DUPLICATE-marked reactions grouped by reaction identity, whatever the rate type.
-
-    Two marked reactions are in one group when ``duplicates._same_reaction`` says they are the same reaction
-    (the identity of the Cantera-style check behind ``undeclared_repeat``: the same species with the same
-    stoichiometry up to a common factor, sides swapped where one is reversible). That is wider than TCKDB's own
-    reaction identity (``_duplicate_key``), on purpose: a member that TCKDB would file as another reaction is
-    still part of the sum CHEMKIN states, so it must not be sent alone either. Groups are in order of their
-    first member; a marked reaction with no partner is a group of one (an orphan marker).
-    """
-    marked = [i for i, r in enumerate(reactions) if r.duplicate]
-    parent = {i: i for i in marked}
-
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for a, i in enumerate(marked):
-        for j in marked[a + 1:]:
-            if _same_reaction(reactions[i], reactions[j]):
-                parent[find(j)] = find(i)
-    groups: dict[int, list[int]] = {}
-    for i in marked:
-        groups.setdefault(find(i), []).append(i)
-    return sorted(groups.values(), key=lambda g: g[0])
 
 
 def _skipped_group(
@@ -498,17 +489,26 @@ def _skipped_group(
     members: list[NormalizedReaction],
     first_ast: Reaction,
     declared: frozenset[str],
+    unmarked: list[NormalizedReaction],
 ) -> SkippedDuplicateGroup:
     lines = [m.line_no for m in members if m.line_no is not None]
+    unmarked_lines = [m.line_no for m in unmarked if m.line_no is not None]
     equation = _eq(first_ast, declared)
+    also = (
+        f"; the same reaction without DUPLICATE on line{'s' if len(unmarked_lines) != 1 else ''} "
+        f"{', '.join(map(str, unmarked_lines))} is left out with it"
+        if unmarked_lines
+        else ""
+    )
     message = coded(
         ChemkinWarning.DUPLICATE_GROUP_NOT_SENT,
         f"CHEMKIN DUPLICATE group '{equation}' ({len(members)} reactions"
         + (f", lines {', '.join(map(str, lines))}" if lines else "")
-        + f") not sent: {reason}. No member is sent as the reaction's rate, because TCKDB never sums separate "
-        "kinetics records and a lone member would read as the whole rate; the rest of the mechanism is sent.",
+        + f"{also}) not sent: {reason}. No member is sent as the reaction's rate, because TCKDB never sums "
+        "separate kinetics records and a lone member would read as the whole rate; the rest of the mechanism "
+        "is sent.",
     )
-    return SkippedDuplicateGroup(equation, lines, kind, reason, message)
+    return SkippedDuplicateGroup(equation, lines, kind, reason, message, unmarked_lines)
 
 
 def _collapse_duplicates(
@@ -518,33 +518,48 @@ def _collapse_duplicates(
 ) -> tuple[list[NormalizedReaction], list[SkippedDuplicateGroup]]:
     """Resolve each DUPLICATE group, preserving first-occurrence order.
 
-    A group (two or more marked reactions that are the same reaction, whatever their rate forms) that fits
-    exactly into one record (``_GROUP_MERGERS``) becomes that record; every other group is skipped whole and
-    reported. A reaction that is not marked, and a marked one with no partner, passes through unchanged.
-    ``asts`` are the parsed reactions ``reactions`` was normalized from, in the same order.
+    A group (``duplicates.duplicate_groups``: two or more marked reactions that are the same reaction as written,
+    whatever their rate forms) that fits exactly into one record (``_GROUP_MERGERS``) becomes that record. Every
+    other group is skipped whole and reported, together with the unmarked repeats of its reaction (sent alone, one
+    of them would read as the whole rate). A reaction that is not marked, and a marked one with no partner, passes
+    through unchanged. ``asts`` are the parsed reactions ``reactions`` was normalized from, in the same order.
     """
     first_of: dict[int, list[int]] = {}
     in_group: set[int] = set()
-    for idxs in _duplicate_groups(asts):
+    for idxs in duplicate_groups(asts):
         if len(idxs) >= 2:
             first_of[idxs[0]] = idxs
             in_group.update(idxs)
 
     out: list[NormalizedReaction] = []
     skipped: list[SkippedDuplicateGroup] = []
+    left_out: set[int] = set()
+    plan: dict[int, tuple[str, str, list[int]]] = {}
+    unmarked = unmarked_by_participants(asts)
+    for first, idxs in first_of.items():
+        members = [reactions[j] for j in idxs]
+        kind = _group_kind(members)
+        reason = _group_skip_reason(kind, members)
+        if reason is not None:
+            repeats = [j for j in unmarked_repeats(asts, idxs, unmarked) if j not in left_out]
+            left_out.update(repeats)
+            plan[first] = (kind, reason, repeats)
     for i, rxn in enumerate(reactions):
+        if i in left_out:
+            continue
         if i not in in_group:
             out.append(rxn)
             continue
         if i not in first_of:
             continue  # a later member: handled with its group's first
         members = [reactions[j] for j in first_of[i]]
-        kind = _group_kind(members)
-        reason = _group_skip_reason(kind, members)
-        if reason is not None:
-            skipped.append(_skipped_group(kind, reason, members, asts[i], declared))
+        if i in plan:
+            kind, reason, repeats = plan[i]
+            skipped.append(
+                _skipped_group(kind, reason, members, asts[i], declared, [reactions[j] for j in repeats])
+            )
             continue
-        out.append(_GROUP_MERGERS[kind](members))
+        out.append(_GROUP_MERGERS[_group_kind(members)](members))
     return out, skipped
 
 

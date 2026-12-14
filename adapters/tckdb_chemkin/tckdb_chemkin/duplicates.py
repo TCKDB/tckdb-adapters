@@ -9,10 +9,13 @@ The rule follows Cantera 3.2's ``Kinetics::checkDuplicates``. Reactions are
 grouped by their participant set, ignoring side and direction. Within a group:
 
 * **Orphan marker.** A ``DUPLICATE``-marked reaction with no *other* marked
-  reaction in its group. Rate type, direction and stoichiometry do not matter
-  for this match: an Arrhenius row marked beside a marked Chebyshev row of the
-  same participants is accepted, because both are marked; the same Arrhenius
-  row marked beside an unmarked Chebyshev row is an orphan.
+  reaction that is the same reaction as written (:func:`duplicate_groups`: the
+  same species the same number of times on each side, sides swapped where one is
+  reversible; a stoichiometric multiple is another reaction). Rate type does not
+  matter for this match: an Arrhenius row marked beside a marked Chebyshev row of
+  the same reaction is accepted, because both are marked; the same Arrhenius
+  row marked beside an unmarked Chebyshev row is an orphan. Every orphan is sent
+  (it is a whole rate), so the adapter's one orphan rule is this one.
 * **Undeclared repeat.** Two reactions of the same rate type that are the same
   reaction (identical sides, or swapped sides where at least one is reversible)
   and are not both marked.
@@ -55,25 +58,99 @@ def _participants(rxn: Reaction) -> frozenset:
     return frozenset(n for _, n in rxn.reactants) | frozenset(n for _, n in rxn.products)
 
 
-def _proportional(x: tuple, y: tuple) -> bool:
-    """Whether two (reactants, products) coefficient maps agree up to a common positive factor."""
+def _proportional(x: tuple, y: tuple, scaled: bool = True) -> bool:
+    """Whether two (reactants, products) coefficient maps agree up to a common positive factor.
+
+    With ``scaled`` false the factor must be 1.
+    """
     dx = dict(x[0]) | {("p", k): v for k, v in x[1]}
     dy = dict(y[0]) | {("p", k): v for k, v in y[1]}
     if set(dx) != set(dy):
         return False
     ratios = {Fraction(dx[k], dy[k]) for k in dx}
-    return len(ratios) == 1
+    return len(ratios) == 1 and (scaled or ratios == {Fraction(1)})
 
 
-def _same_reaction(a: Reaction, b: Reaction) -> bool:
+def _same_reaction(a: Reaction, b: Reaction, scaled: bool = True) -> bool:
     """Same reaction up to a common positive stoichiometric factor (2H+2O2=2HO2 is H+O2=HO2).
 
-    Swapped sides count where at least one of the two is reversible.
+    Swapped sides count where at least one of the two is reversible. With ``scaled`` false the factor must be 1
+    (:func:`_same_as_written`).
     """
     ar, ap, br, bp = _side(a.reactants), _side(a.products), _side(b.reactants), _side(b.products)
-    if _proportional((ar, ap), (br, bp)):
+    if _proportional((ar, ap), (br, bp), scaled):
         return True
-    return _proportional((ar, ap), (bp, br)) and (a.reversible or b.reversible)
+    return _proportional((ar, ap), (bp, br), scaled) and (a.reversible or b.reversible)
+
+
+def _same_as_written(a: Reaction, b: Reaction) -> bool:
+    """The same reaction as TCKDB files it: the same species the same number of times on each side, whatever the
+    order of the terms (``2OH`` is ``OH+OH``), sides swapped where one is reversible. ``2A=>2B`` is not ``A=>B``:
+    TCKDB files them as two reactions, each record the full mass-action rate of its own, so neither is part of the
+    other's sum."""
+    return _same_reaction(a, b, scaled=False)
+
+
+def duplicate_groups(reactions: list[Reaction]) -> list[list[int]]:
+    """The ``DUPLICATE``-marked reactions grouped by reaction identity, whatever their rate forms.
+
+    Two marked reactions are in one group when they are :func:`_same_as_written` (a group is the union of such
+    pairs). Reactions are bucketed by participant set first, since reactions of one identity share it, so the cost
+    is quadratic only within a bucket. Groups are lists of indexes into ``reactions``, in order of their first
+    member; a marked reaction with no partner is a group of one (an orphan marker, unless it is part of an
+    undeclared repeat). This is the one definition of a group, used by the import report and by the normalizer.
+    """
+    buckets: dict[frozenset, list[int]] = defaultdict(list)
+    for i, rxn in enumerate(reactions):
+        if rxn.duplicate:
+            buckets[_participants(rxn)].append(i)
+    groups: list[list[int]] = []
+    for idxs in buckets.values():
+        parent = {i: i for i in idxs}
+
+        def find(i: int) -> int:
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        for a, i in enumerate(idxs):
+            for j in idxs[a + 1:]:
+                if _same_as_written(reactions[i], reactions[j]):
+                    parent[find(j)] = find(i)
+        by_root: dict[int, list[int]] = defaultdict(list)
+        for i in idxs:
+            by_root[find(i)].append(i)
+        groups.extend(by_root.values())
+    return sorted(groups, key=lambda g: g[0])
+
+
+def unmarked_by_participants(reactions: list[Reaction]) -> dict[frozenset, list[int]]:
+    """The indexes of the reactions with no ``DUPLICATE`` marker, by participant set (for :func:`unmarked_repeats`)."""
+    index: dict[frozenset, list[int]] = defaultdict(list)
+    for j, rxn in enumerate(reactions):
+        if not rxn.duplicate:
+            index[_participants(rxn)].append(j)
+    return index
+
+
+def unmarked_repeats(
+    reactions: list[Reaction], members: list[int], index: dict[frozenset, list[int]] | None = None
+) -> list[int]:
+    """The indexes of the reactions that carry no ``DUPLICATE`` marker and are the same reaction as written as a
+    member of a group (``members``: indexes into ``reactions``), in file order.
+
+    ``index`` is :func:`unmarked_by_participants` of ``reactions``, built once by a caller that asks for many groups.
+    """
+    if index is None:
+        index = unmarked_by_participants(reactions)
+    found = {
+        j
+        for participants in {_participants(reactions[i]) for i in members}
+        for j in index.get(participants, ())
+        if any(_same_as_written(reactions[j], reactions[i]) for i in members)
+    }
+    return sorted(found)
 
 
 def _eq(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
@@ -98,7 +175,8 @@ def _eq(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
         return text
 
     arrow = "<=>" if rxn.reversible else "=>"
-    return f"{side(rxn.reactants)} {arrow} {side(rxn.products)}"
+    # Species names are the file's own text; a message stays ASCII, so a non-ASCII character is escaped.
+    return f"{side(rxn.reactants)} {arrow} {side(rxn.products)}".encode("ascii", "backslashreplace").decode("ascii")
 
 
 def _lines(rxns: list[Reaction]) -> str:
@@ -110,29 +188,50 @@ def _orphan_message(rxn: Reaction, declared: frozenset[str] = frozenset()) -> st
     return coded(
         ChemkinWarning.DUPLICATE_MARKER_WITHOUT_PARTNER,
         f"CHEMKIN DUPLICATE marker has no partner: reaction '{_eq(rxn, declared)}' "
-        f"(line {rxn.line_no}{at}) has no other DUPLICATE reaction with the same "
-        "participants. Imported as written.",
+        f"(line {rxn.line_no}{at}) has no other DUPLICATE reaction that is the same reaction as written "
+        "(the same species the same number of times on each side; a stoichiometric multiple is another "
+        "reaction). Imported as written, as a whole rate.",
     )
 
 
+def _repeat_tail(rs: list[Reaction], skipped_lines: frozenset[int]) -> str:
+    """What happens to the lines of an undeclared repeat: sent as written, except the lines of a skipped group."""
+    left_out = [r for r in rs if r.line_no in skipped_lines]
+    if not left_out:
+        return "Imported as written."
+    sent = [r for r in rs if r.line_no not in skipped_lines]
+    skipped_text = (
+        f"line(s) {_lines(left_out)} belong to a DUPLICATE group that is not sent "
+        f"({ChemkinWarning.DUPLICATE_GROUP_NOT_SENT.value})"
+    )
+    if not sent:
+        return f"None is sent: {skipped_text}."
+    return f"Line(s) {_lines(sent)} imported as written; {skipped_text}."
+
+
 def duplicate_flag_warnings(
-    reactions: list[Reaction], declared: frozenset[str] = frozenset()
+    reactions: list[Reaction],
+    declared: frozenset[str] = frozenset(),
+    skipped_lines: frozenset[int] = frozenset(),
 ) -> list[str]:
     """Warnings for undeclared repeats and orphaned ``DUPLICATE`` markers.
 
-    ``declared`` (the SPECIES names) only decides how an equation is written in a message.
+    ``declared`` (the SPECIES names) only decides how an equation is written in a message. ``skipped_lines`` are
+    the source lines of the reactions that are not sent (the members and unmarked repeats of a skipped DUPLICATE
+    group), so that a message does not say a line is imported when it is not.
     """
-    groups: dict[frozenset, list[Reaction]] = defaultdict(list)
-    for rxn in reactions:
-        groups[_participants(rxn)].append(rxn)
+    group_size: dict[int, int] = {}
+    for idxs in duplicate_groups(reactions):
+        for i in idxs:
+            group_size[i] = len(idxs)
+
+    groups: dict[frozenset, list[int]] = defaultdict(list)
+    for i, rxn in enumerate(reactions):
+        groups[_participants(rxn)].append(i)
 
     warnings: list[str] = []
-    for members in groups.values():
-        marked = [m for m in members if m.duplicate]
-        if len(members) < 2:
-            if len(marked) == 1:
-                warnings.append(_orphan_message(marked[0], declared))
-            continue
+    for positions in groups.values():
+        members = [reactions[i] for i in positions]
         # Undeclared repeats: connected clusters of offending pairs.
         parent = list(range(len(members)))
 
@@ -151,10 +250,11 @@ def duplicate_flag_warnings(
                 if _rate_type(a) == _rate_type(b) and _same_reaction(a, b):
                     offending.update((i, j))
                     parent[find(i)] = find(j)
-        # A lone marker whose own row is part of an undeclared repeat is one defect,
-        # not two: adding the missing marker to the repeat fixes both.
-        if len(marked) == 1 and members.index(marked[0]) not in offending:
-            warnings.append(_orphan_message(marked[0], declared))
+        # A marked reaction with no partner is a whole rate and is sent. One whose own row is part of an
+        # undeclared repeat is one defect, not two: adding the missing marker to the repeat fixes both.
+        for pos, (i, m) in enumerate(zip(positions, members)):
+            if m.duplicate and group_size.get(i, 1) == 1 and pos not in offending:
+                warnings.append(_orphan_message(m, declared))
         clusters: dict[int, list[int]] = defaultdict(list)
         for i in sorted(offending):
             clusters[find(i)].append(i)
@@ -165,7 +265,7 @@ def duplicate_flag_warnings(
                 ChemkinWarning.UNDECLARED_REPEAT,
                 f"CHEMKIN reaction '{_eq(rs[0], declared)}' is written {len(rs)} times "
                 f"(lines {_lines(rs)}) but line(s) {_lines(unmarked)} carry no "
-                "DUPLICATE; the repeats are undeclared (Cantera refuses such a model). "
-                "Imported as written.",
+                f"DUPLICATE; the repeats are undeclared (Cantera refuses such a model). "
+                f"{_repeat_tail(rs, skipped_lines)}",
             ))
     return warnings

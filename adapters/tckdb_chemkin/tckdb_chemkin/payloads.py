@@ -408,7 +408,10 @@ def build_all_payloads(
 
     # CHEMKIN names TCKDB stores as one species are reported, not merged: each is sent with its own drawing.
     warnings: list[str] = one_species_warnings(resolved)
-    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names)))
+    skipped_lines = frozenset(
+        n for g in normalized.skipped_duplicate_groups for n in (*g.line_numbers, *g.unmarked_line_numbers)
+    )
+    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names), skipped_lines))
     warnings.extend(normalized.warnings)
     # What the parser read in a way the file does not state outright (see ``Mechanism.parse_warnings``).
     warnings.extend(mech.parse_warnings)

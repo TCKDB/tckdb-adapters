@@ -132,7 +132,8 @@ def test_a_rev_line_with_zero_parameters_states_no_reversible_either():
     assert "reversible" not in payload
 
 
-def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_level_reversible():
+def test_a_duplicate_group_with_a_reverse_rate_on_one_member_is_skipped_whole():
+    """A merge would drop the member's ``REV/`` rate and state no ``reversible`` for the sum, so it is not exact."""
     built = _build(
         "SPECIES\nH O2 O OH\nEND\nREACTIONS\n"
         "H + O2 <=> O + OH  2.0E+14 0.0 16800.0\n    DUP\n    REV / 1.0E+10 0.0 0.0 /\n"
@@ -140,12 +141,9 @@ def test_a_duplicate_group_with_a_reverse_rate_on_one_member_states_no_kinetics_
         "END\n",
         text=True,
     )
-    (payload,) = built.kinetics
-    assert payload["model_kind"] == "multi_arrhenius"
-    assert payload["direction"] == "forward"
-    assert "reversible" not in payload
-    assert "reversible" not in payload["reaction"]
-    assert len([w for w in built.warnings if "REV/" in w]) == 1
+    assert built.kinetics == []
+    (group,) = built.duplicate_groups_skipped
+    assert "auxiliary line" in group.reason and "REV (reaction on line 5)" in group.reason
 
 
 # --- nothing else changed ---------------------------------------------------

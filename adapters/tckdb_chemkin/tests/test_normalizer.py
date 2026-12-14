@@ -219,14 +219,16 @@ def test_a_coefficient_and_a_repeat_are_one_duplicate_group():
     assert r.reactant_occurrences == ["OH", "OH"]
 
 
-def test_reactions_that_differ_only_in_a_coefficient_are_not_one_record():
-    """2A=>2B and A=>B are one reaction up to a common factor (a CHEMKIN duplicate), but TCKDB files them
-    as two reactions with different A-units, so no one record holds them: the group is skipped whole."""
+def test_reactions_that_differ_only_in_a_coefficient_are_not_one_duplicate_group():
+    """2A=>2B and A=>B are two reactions to TCKDB, each record the full mass-action rate of its own, so neither is
+    part of the other's sum: two records, each a marker with no partner."""
     body = "2A=>2B  1.0E+10 0.0 0.0\nDUP\nA=>B  5.0 0.0 0.0\nDUP\n"
-    mech = normalize_mechanism(parse_mechanism(f"SPECIES\nA B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"))
-    assert mech.reactions == []
-    (group,) = mech.skipped_duplicate_groups
-    assert "write the reaction differently" in group.reason
+    reactions = _norm_rxns("A B", body)
+    assert len(reactions) == 2
+    assert all(r.model_kind != "multi_arrhenius" for r in reactions)
+    assert [r.a_units for r in reactions] == ["cm3_mol_s", "per_s"]
+    assert normalize_mechanism(parse_mechanism(
+        f"SPECIES\nA B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n")).skipped_duplicate_groups == []
 
 
 def test_a_duplicate_group_keeps_the_first_members_written_order():
