@@ -2,9 +2,11 @@
 
 TCKDB refuses a lone Arrhenius expression whose A is not a finite number above zero
 (422 ``kinetics_arrhenius_a_not_positive``), but a term of a sum may have either finite sign: only the
-sum is a rate. This adapter sends a sum in one record in two cases: a DUPLICATE group of plain or modified
-Arrhenius rates that agree on the third body (one ``multi_arrhenius`` record), and several PLOG lines at one
-pressure. A negative term there is accepted. Every other DUPLICATE group (PLOG, fall-off and Chebyshev
+sum is a rate. This adapter sends a sum in one record in three cases: a DUPLICATE group of plain or modified
+Arrhenius rates that agree on the third body (one ``multi_arrhenius`` record), several PLOG lines at one
+pressure, and a DUPLICATE group of PLOG rates (one ``multi_plog`` record; a negative entry is a term of a sum only
+when it shares its pressure with another entry of its own table, ``tests/test_multi_plog.py``). A negative term
+there is accepted. Every other DUPLICATE group (fall-off and Chebyshev
 duplicates, members that disagree on the third-body efficiencies) is not sent at all: TCKDB never sums separate
 kinetics records, so a negative member sent alone would be a lone expression that TCKDB refuses, and a positive
 one would read as the whole rate. A lone expression with an A not above zero is withheld by the pre-check
@@ -71,9 +73,9 @@ _SPLIT_DUPLICATES = {
     "fall-off duplicates": (
         "2CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n    LOW / 1.0E+30 -3.0 0.0 /\nDUP\n"
         "2CH3(+M)<=>C2H6(+M)  -4.0E+12 0.0 0.0\n    LOW / 1.0E+29 -3.0 0.0 /\nDUP\n"),
-    "PLOG duplicates": (
-        "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+12 0.0 0.0 /\nDUP\n"
-        "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 -3.0E+11 0.0 0.0 /\nDUP\n"),
+    "Chebyshev duplicates": (
+        "2OH(+M)<=>H2O2(+M)  1.0 0.0 0.0\n    TCHEB / 300.0 2500.0 /\n    PCHEB / 0.1 100.0 /\n    CHEB / 1 1 -1.0 /\nDUP\n"
+        "2OH(+M)<=>H2O2(+M)  1.0 0.0 0.0\n    TCHEB / 300.0 2500.0 /\n    PCHEB / 0.1 100.0 /\n    CHEB / 1 1 1.0 /\nDUP\n"),
 }
 
 

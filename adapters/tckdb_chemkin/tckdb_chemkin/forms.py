@@ -8,7 +8,7 @@ TCKDB target enum *values* (mirrored as plain strings so this stays
 dependency-light):
 
 * ``KineticsModelKind``:      arrhenius, modified_arrhenius, multi_arrhenius,
-                              lindemann, troe, sri, plog, chebyshev
+                              lindemann, troe, sri, plog, multi_plog, chebyshev
 * ``ArrheniusAUnits``:        per_s, cm3_mol_s, cm3_molecule_s, cm6_mol2_s,
                               cm6_molecule2_s, m3_mol_s, m6_mol2_s
 * ``ActivationEnergyUnits``:  j_mol, kj_mol, cal_mol, kcal_mol
@@ -28,6 +28,7 @@ MODEL_LINDEMANN = "lindemann"
 MODEL_TROE = "troe"
 MODEL_SRI = "sri"
 MODEL_PLOG = "plog"
+MODEL_MULTI_PLOG = "multi_plog"
 MODEL_CHEBYSHEV = "chebyshev"
 
 

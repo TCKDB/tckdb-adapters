@@ -22,7 +22,7 @@ from tckdb_schemas.thermo_declarations import thermo_declaration_error
 
 from .ast import Mechanism, ThermoEntry, TransportEntry
 from .duplicates import duplicate_flag_warnings
-from .forms import MODEL_CHEBYSHEV
+from .forms import MODEL_CHEBYSHEV, MODEL_MULTI_PLOG
 from .identity import IdentityResolver, ResolvedSpecies
 from .identity_key import one_species_warnings
 from .warning_codes import ChemkinWarning, coded
@@ -217,13 +217,13 @@ def build_kinetics_payload(
     """Build a ``KineticsUploadRequest`` dict for one normalized reaction.
 
     Covers every §6 form: modified/plain Arrhenius, a ``multi_arrhenius`` sum
-    (a collapsed CHEMKIN ``DUPLICATE`` group), Lindemann/Troe/SRI falloff,
+    or a ``multi_plog`` sum (a collapsed CHEMKIN ``DUPLICATE`` group), Lindemann/Troe/SRI falloff,
     third-body efficiencies, PLOG, and Chebyshev.
 
     ``direction`` is ``forward`` on every record and ``reversible`` repeats the arrow of its line. The reaction block
     carries no ``reversible``: TCKDB refuses it there (a reaction is one reaction whichever way it is written).
     Every A factor and the Chebyshev fit state their units (``a_units``, ``arrhenius_entries[].a_units``,
-    ``plog_entries[].a_units``, ``falloff.low_a_units``); a Chebyshev fit has no unit field of its own, so its
+    ``plog_entries[].a_units``, ``plog_terms[][].a_units``, ``falloff.low_a_units``); a Chebyshev fit has no unit field of its own, so its
     units are the record's ``a_units``.
 
     A participant has no coefficient field, so a species that takes part n times is listed n
@@ -252,7 +252,7 @@ def build_kinetics_payload(
     # it False: their main line is the high-pressure limit k∞ (marked by the
     # falloff block + model_kind), and the low-pressure k0 order is carried by
     # ``falloff.low_a_units``.
-    if rxn.is_third_body and not rxn.is_falloff:
+    if rxn.is_third_body and not rxn.is_falloff and rxn.model_kind != MODEL_MULTI_PLOG:
         payload["is_third_body"] = True
 
     # Top-level (high-pressure / plain) Arrhenius parameters.
@@ -298,6 +298,25 @@ def build_kinetics_payload(
             for p in rxn.plog
         ]
 
+    # A collapsed CHEMKIN ``DUPLICATE`` group of PLOG rates -> one ``multi_plog`` rate: one term per member, each the
+    # member's whole PLOG table in the shape of ``plog_entries`` (its own pressure grid; ``entry_index`` from 1 inside
+    # the term). ``plog_entries``, a scalar ``a`` and ``is_third_body`` are not sent on it (TCKDB refuses them).
+    if rxn.plog_terms:
+        payload["plog_terms"] = [
+            [
+                {
+                    "entry_index": p.entry_index,
+                    "pressure_bar": p.pressure_bar,
+                    "a": p.a,
+                    "a_units": p.a_units,
+                    "n": p.n,
+                    "ea_kj_mol": p.ea_kj_mol,
+                }
+                for p in term
+            ]
+            for term in rxn.plog_terms
+        ]
+
     # A collapsed CHEMKIN ``DUPLICATE`` group -> one ``multi_arrhenius`` rate
     # whose N summed modified-Arrhenius terms live here (scalar a/n/Ea stay
     # unset, per the backend upload contract). Each term's ``a_units`` shares
@@ -340,6 +359,11 @@ def build_kinetics_payload(
         notes.append(
             "CHEMKIN DUPLICATE group collapsed to a multi_arrhenius "
             f"sum of {len(rxn.arrhenius_entries)} modified-Arrhenius terms."
+        )
+    elif rxn.plog_terms:
+        notes.append(
+            "CHEMKIN DUPLICATE group collapsed to a multi_plog "
+            f"sum of {len(rxn.plog_terms)} PLOG tables."
         )
     elif rxn.duplicate:
         notes.append("CHEMKIN DUPLICATE rate (append-only result row).")
@@ -404,8 +428,10 @@ def build_all_payloads(
     Identity is resolved up front (fail-loud, all-or-nothing). A CHEMKIN
     ``DUPLICATE`` group of summable Arrhenius rates is collapsed (in the
     normalizer) into a single ``multi_arrhenius`` kinetics payload carrying one
-    term per line; every other DUPLICATE group is skipped whole and reported
-    (``duplicate_groups_skipped``), because TCKDB never sums separate records.
+    term per line, and one of PLOG rates into a single ``multi_plog`` payload
+    carrying one PLOG table per line; every other DUPLICATE group is skipped
+    whole and reported (``duplicate_groups_skipped``), because TCKDB never sums
+    separate records.
     """
     resolved = resolver.resolve_mechanism(mech)
     if normalized is None:
@@ -414,7 +440,8 @@ def build_all_payloads(
     # TCKDB's own rules on each kinetics payload, before anything is reported: a record it would refuse is not sent
     # (the rest of the mechanism is), and a warning it would store is reported. ``normalized.reactions`` has already
     # collapsed each CHEMKIN ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one ``multi_arrhenius``
-    # reaction (spec section 6) and left out every other DUPLICATE group, so this is one payload per logical reaction.
+    # reaction and each of PLOG rates into one ``multi_plog`` reaction (spec section 6) and left out every other
+    # DUPLICATE group, so this is one payload per logical reaction.
     judged: list[tuple[NormalizedReaction, str, dict, KineticsVerdict]] = []
     for rxn in normalized.reactions:
         arrow = "<=>" if rxn.reversible else "=>"

@@ -1,6 +1,6 @@
 """Judge a built kinetics record the way TCKDB will, before it is sent.
 
-TCKDB (0.210 and 0.211) refuses a lone Arrhenius expression whose A is not a finite number above zero
+TCKDB (0.210 to 0.212) refuses a lone Arrhenius expression whose A is not a finite number above zero
 (422 ``kinetics_arrhenius_a_not_positive``) and judges every sum of Arrhenius terms (a ``multi_arrhenius`` set,
 and the entries of one PLOG pressure) over the record's stated temperature range, or over 300 to 3000 K when it
 states none: a sum that is not finite and above zero is refused (``kinetics_arrhenius_sum_not_positive``), terms of
@@ -15,8 +15,15 @@ The groups are made from the payload this adapter built, which is what TCKDB rec
 * a term states its own ``a_units`` or takes the record's, and ``a`` is taken to one unit;
 * ``n`` and the activation energy default to zero, and the energy is taken to kJ/mol (``reported_ea_units`` for a
   term of a ``multi_arrhenius`` set, ``ea_kj_mol`` for a PLOG entry);
+* a ``multi_plog`` record's tables are ``plog_terms``: the entries at one pressure are a sum inside their own term
+  (field ``plog_terms[t]``, never across terms: two terms at one pressure are two tables, not one sum), and every
+  entry of every term is in one unit of A (``kinetics_arrhenius_sum_units_differ``, field ``plog_terms``);
 * the range is the record's own ``tmin_k`` and ``tmax_k``, or none: a CHEMKIN rate states no temperature range, so
   none is sent and none is invented here.
+
+TCKDB's ``validate_multi_plog_total`` (the total of a ``multi_plog`` record is finite at each pressure, read with the
+backend-only ``evaluate_multi_plog``) is not replicated: a record it refuses comes back from the server, and is reported
+by the upload as a server refusal (``kinetics_not_sent_server_rule`` for a code this adapter has no code of its own for).
 """
 
 from __future__ import annotations
@@ -34,11 +41,12 @@ from tckdb_schemas.fragments.kinetics_arrhenius import (
     ArrheniusSumGroup,
     ArrheniusTerm,
     arrhenius_a_refusal,
+    effective_units_refusal,
     judge_arrhenius_sums,
     summed_arrhenius_a_refusal,
 )
 
-from .forms import EA_TOKEN_TO_KJ_MOL, EA_TOKEN_TO_TCKDB_UNIT, MODEL_CHEBYSHEV, MODEL_MULTI_ARRHENIUS, MODEL_PLOG
+from .forms import EA_TOKEN_TO_KJ_MOL, EA_TOKEN_TO_TCKDB_UNIT, MODEL_CHEBYSHEV, MODEL_MULTI_ARRHENIUS, MODEL_MULTI_PLOG, MODEL_PLOG
 from .warning_codes import ChemkinWarning, coded
 
 #: kJ/mol per unit of each TCKDB ``ActivationEnergyUnits`` value this adapter sends, from the table that converts a
@@ -63,7 +71,8 @@ def _term(a: float, units: str | None, n: float | None, ea_kj_mol: float | None)
 
 
 def sum_groups(payload: dict) -> list[ArrheniusSumGroup]:
-    """The sums of the record: the terms of a ``multi_arrhenius`` set, and the entries of each PLOG pressure."""
+    """The sums of the record: the terms of a ``multi_arrhenius`` set, the entries of each PLOG pressure, and for a
+    ``multi_plog`` record the entries of each pressure of each term."""
     record_units = payload.get("a_units")
     groups: list[ArrheniusSumGroup] = []
     entries = payload.get("arrhenius_entries") or []
@@ -83,13 +92,22 @@ def sum_groups(payload: dict) -> list[ArrheniusSumGroup]:
         units = [e.get("a_units") or record_units for e in plog]
         terms = [_term(e["a"], u, e.get("n"), e.get("ea_kj_mol")) for e, u in zip(plog, units)]
         groups.append(ArrheniusSumGroup("plog_entries", tuple(terms), tuple(units), pressure))
+    # The pressure groups of a multi_plog record are per term: each term is its own table.
+    for t, table in enumerate(payload.get("plog_terms") or []):
+        by_term_pressure: dict[float, list[dict]] = {}
+        for e in table:
+            by_term_pressure.setdefault(e["pressure_bar"], []).append(e)
+        for pressure, plog in by_term_pressure.items():
+            units = [e.get("a_units") or record_units for e in plog]
+            terms = [_term(e["a"], u, e.get("n"), e.get("ea_kj_mol")) for e, u in zip(plog, units)]
+            groups.append(ArrheniusSumGroup(f"plog_terms[{t}]", tuple(terms), tuple(units), pressure))
     return groups
 
 
 def _a_refusal(payload: dict):
     """The lone-expression rule, as TCKDB applies it: a scalar ``a`` and a fall-off ``low_a`` need a finite A above
     zero; the terms of a sum, and each PLOG pressure, are judged as a sum (one entry at a pressure is alone)."""
-    scalar = payload.get("model_kind") not in {MODEL_PLOG, MODEL_CHEBYSHEV}
+    scalar = payload.get("model_kind") not in {MODEL_PLOG, MODEL_MULTI_PLOG, MODEL_CHEBYSHEV}
     refusal = arrhenius_a_refusal(payload.get("a"), field="a", alone=scalar)
     falloff = payload.get("falloff")
     if refusal is None and falloff is not None:
@@ -102,6 +120,13 @@ def _a_refusal(payload: dict):
         refusal = summed_arrhenius_a_refusal(
             (e.get("pressure_bar"), f"plog_entries[{i}].a", e.get("a"))
             for i, e in enumerate(payload.get("plog_entries") or [])
+        )
+    if refusal is None:
+        # Entries of two terms at one pressure are not a sum: each term is its own table.
+        refusal = summed_arrhenius_a_refusal(
+            ((t, e.get("pressure_bar")), f"plog_terms[{t}][{i}].a", e.get("a"))
+            for t, term in enumerate(payload.get("plog_terms") or [])
+            for i, e in enumerate(term)
         )
     return refusal
 
@@ -118,6 +143,14 @@ def judge_kinetics_payload(payload: dict) -> KineticsVerdict:
     judged = judge_arrhenius_sums(sum_groups(payload), tmin_k=payload.get("tmin_k"), tmax_k=payload.get("tmax_k"))
     if judged.refusal is not None:
         return KineticsVerdict(refusal=(judged.refusal.code, dict(judged.refusal.context)))
+    record_units = payload.get("a_units")
+    units = effective_units_refusal(
+        [e.get("a_units") or record_units for table in payload.get("plog_terms") or [] for e in table],
+        field="plog_terms",
+    )
+    if units is not None:
+        # The terms of a multi_plog record are summed, so every entry of every term is in one unit of A.
+        return KineticsVerdict(refusal=(units.code, dict(units.context)))
     return KineticsVerdict(warnings=[(code, dict(context)) for code, context in judged.warnings])
 
 

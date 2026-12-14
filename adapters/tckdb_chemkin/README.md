@@ -326,15 +326,23 @@ records on one reaction are alternative determinations, and one of them is picke
 the whole rate). A group whose members are plain or modified Arrhenius rates, with or without a simple `+M` third body, is
 sent as one multi-Arrhenius reaction when they agree on the third body (the same collider efficiencies) and none carries an
 auxiliary line the record cannot hold (`REV/`, `FORD/`, `RORD/` and the other auxiliary lines the adapter does not read;
-the merge would not be exact). Several PLOG lines at one pressure inside one reaction are already one record and are sent
-as written. Every other group is skipped whole, with none of its members sent: PLOG, fall-off and Chebyshev duplicates, a
-group of mixed rate forms (an Arrhenius member beside a PLOG one), Arrhenius members that disagree on the third body or
+the merge would not be exact). A group whose members are all PLOG is sent as one `multi_plog` record (TCKDB 0.212) under the
+same conditions: `plog_terms` holds one term per member line, in file order, and each term is that member's whole PLOG table
+in the shape of `plog_entries` (its own pressure grid; several entries at one pressure inside a member stay together in its
+term; entries are never merged across terms, because the rate is the sum of the terms' PLOG values). The record has no
+`plog_entries`, no scalar `a`, no `is_third_body` and no `t0_k`, and the members' main-line Arrhenius expressions (the
+reference expression a single PLOG sends) are not sent, because TCKDB refuses a scalar `a` on the kind and the terms hold
+the rate. Several PLOG lines at one pressure inside one reaction are already one record and are sent
+as written. Every other group is skipped whole, with none of its members sent: fall-off and Chebyshev duplicates, a
+group of mixed rate forms (an Arrhenius member beside a PLOG one, which waits for a TCKDB record form that holds both),
+members that disagree on the third body or
 carry such an auxiliary line, and members that write the reaction differently (a different reversibility or swapped
 sides). A line of the same reaction that carries no DUPLICATE marker is left out with a skipped group, because sent alone
 it would read as the whole rate. Each skipped group is one `duplicate_group_not_sent` warning that names the equation, the
 line of every member and of every unmarked repeat left out, and the reason, and the run report counts them (the CLI lists
 them under "Kinetics DUPLICATE groups not sent", the JSON summary under `duplicate_groups_skipped`). Such groups stay
-skipped until TCKDB has a record form that sums them (`multi_plog` for PLOG is planned). The rest of the mechanism is sent.
+skipped until TCKDB has a record form that sums them. `_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` is the one table of
+the group kinds that become one record. The rest of the mechanism is sent.
 A DUPLICATE group that has an unmarked repeat (the same reaction written again without DUPLICATE) is not sent as one
 record either: one record beside a separate record of the same reaction would be a partial rate, so the group is skipped
 with its unmarked repeats (found repeatedly, so a repeat of a repeat is included). A DUPLICATE line with no partner in its
@@ -348,13 +356,20 @@ skipped group; the message says which lines are sent.
 Before a kinetics record is sent, the adapter asks TCKDB's own rules about it (`tckdb_chemkin/sum_check.py`, calling
 `tckdb_schemas.fragments.kinetics_arrhenius`). TCKDB refuses a lone Arrhenius expression whose A is not a finite number
 above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
-`kinetics_arrhenius_a_not_positive`), and it judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure) as a
+`kinetics_arrhenius_a_not_positive`), and it judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure, and
+for a `multi_plog` record those of one pressure of one term) as a
 sum: the terms are in one unit (`kinetics_arrhenius_sum_units_differ`), and the sum is finite and above zero over the
 record's stated temperature range (`kinetics_arrhenius_sum_not_positive`). A CHEMKIN rate states no range, so none is sent
 and none is invented: the sum is judged on 300 to 3000 K, refused when it is not above zero anywhere in that window, and
 stored with a warning when it fails only part of it or nearly cancels. A term of a sum may have either sign, so a DUPLICATE
 group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, in which one term is negative is sent
-as written when the sum is above zero (`tests/test_negative_a_terms.py`). A record TCKDB would refuse is not sent: one
+as written when the sum is above zero (`tests/test_negative_a_terms.py`). In a `multi_plog` record the lone-entry rule and
+the sums are per term: a negative entry is a term of a sum only when another entry of its own table is at its pressure (entries
+of two terms at one pressure are two tables, not one sum), a refused entry is named `plog_terms[t][i].a` (0-based), and all
+entries of all terms are in one unit of A (`kinetics_arrhenius_sum_units_differ`, field `plog_terms`;
+`tests/test_multi_plog.py`). TCKDB also refuses a `multi_plog` record whose total is not finite at a fitted pressure
+(`validate_multi_plog_total`); the adapter does not replicate that check (it needs TCKDB's own evaluation of the PLOG tables),
+so such a record is refused by the server and reported as a server refusal. A record TCKDB would refuse is not sent: one
 coded warning (`kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_positive` or
 `kinetics_not_sent_sum_units_differ`) carries the server's code and context, the rest of the mechanism is sent, and the CLI
 lists the record under "Kinetics records not sent" (the JSON summary under `kinetics_withheld`). A record TCKDB would store
@@ -412,7 +427,7 @@ only. A line after a bare `REACTIONS` is not read as units: it is an auxiliary l
 
 Every record states the units of its rates, from the `REACTIONS` line (or its defaults, `MOLES`): a plain, third-body
 or fall-off high-pressure A in `a_units`, each term of a DUPLICATE group in `arrhenius_entries[].a_units`, each
-PLOG entry in `plog_entries[].a_units`, a fall-off low-pressure A in `falloff.low_a_units`, and a Chebyshev
+PLOG entry in `plog_entries[].a_units` (in `plog_terms[][].a_units` for a PLOG DUPLICATE group), a fall-off low-pressure A in `falloff.low_a_units`, and a Chebyshev
 fit in `a_units`. The fit has no unit field of its own: its coefficients are log10 of the rate in the units of
 the reaction's order (the third body of `(+M)` adds no order), so `a_units` is where TCKDB reads them, and its
 export lists a `kinetics_units_assumed` gap for a Chebyshev record without one. The Chebyshev placeholder

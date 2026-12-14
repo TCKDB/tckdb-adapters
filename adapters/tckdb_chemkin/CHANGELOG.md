@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires
-`tckdb-client>=0.274,<0.275` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.211,<0.212` (now a direct
+Tracks TCKDB 0db678d (tckdb-schemas 0.212.0, tckdb-client 0.276.0). Requires
+`tckdb-client>=0.276,<0.277` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.212,<0.213` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
@@ -32,19 +32,26 @@ TCKDB's rules that this adapter has no code of its own for (a later tckdb-schema
 `kinetics_not_sent_server_rule` (a refusal) or `kinetics_server_warning` (a stored warning), with the server's code and
 context in the message. This changes
 which payloads are sent: a record with an A not above zero, or a sum not above zero in the window, reaches TCKDB's 422 no
-longer. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, with a negative term
-whose sum is above zero is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
+longer. A DUPLICATE group sent as one multi-Arrhenius record, several PLOG lines at one pressure, or a PLOG group sent as
+one `multi_plog` record (below), with a negative term whose sum is above zero is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
 rule and the shipped schema, and `tests/test_sum_check.py` the pre-check.
 
 DUPLICATE groups are sent as one record or not at all. TCKDB never sums separate kinetics records: several records on
 one reaction are alternative determinations and one of them is picked, so a DUPLICATE group sent as separate records is
 stored wrong (one member reads as the whole rate, even when every A is positive). A group that fits exactly into one
 record is sent as before: (modified-)Arrhenius members that agree on the third body are one `multi_arrhenius` record, and
-several PLOG lines at one pressure inside one reaction are already a sum in one record. Every other DUPLICATE group is
+several PLOG lines at one pressure inside one reaction are already a sum in one record. Members that are all PLOG are one
+`multi_plog` record (TCKDB 0.212): `plog_terms` has one term per member line, in file order, and each term is that member's
+whole PLOG table in the shape of `plog_entries` (its own pressure grid, `entry_index` from 1 inside the term, several entries
+at one pressure staying together in their term; entries are never merged across terms, because the server sums the terms'
+PLOG values, not the entries). The record sends no `plog_entries`, no scalar `a` (TCKDB refuses it on the kind), no
+`is_third_body` and no `t0_k`; the members' main-line Arrhenius expressions, which a single PLOG sends as its reference
+expression, have no place in the record and are not sent. Every other DUPLICATE group is
 skipped whole, with no member sent, and reported once as `duplicate_group_not_sent` (naming the equation, the line of
-each member and the reason): PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms (an Arrhenius member
-beside a PLOG one), Arrhenius members that disagree on the third body, Arrhenius members one of which carries an
-auxiliary line the `multi_arrhenius` record cannot hold (`REV/`, `FORD/`, `RORD/` or another auxiliary line the adapter
+each member and the reason): fall-off and Chebyshev duplicates, groups of mixed rate forms (an Arrhenius member
+beside a PLOG one, which waits for a TCKDB record form that holds both), members that disagree on the third body, members
+one of which carries an
+auxiliary line the merged record cannot hold (`REV/`, `FORD/`, `RORD/` or another auxiliary line the adapter
 drops: the merge would not be exact; the reason names the keyword and the line), and members that write the reaction
 differently (reversibility or swapped sides). A line of the same reaction with no DUPLICATE marker is left out with a
 skipped group (sent alone it would read as the whole rate) and is named in the same warning. A group is the
@@ -61,15 +68,29 @@ direction, `H+O2=>OH+O` and `OH+O=>H+O2`). The
 `undeclared_repeat` message states which of its lines are sent: a line of a skipped group is not, and the message says
 so. The run report counts the skipped groups: the CLI prints "Kinetics DUPLICATE groups not sent (N)" with each equation
 and its lines, its JSON summary lists them under `duplicate_groups_skipped`, and the upload (and dry-run) report carries
-their number. Equations in these messages are ASCII (a non-ASCII character of a species name is escaped). The skip is
-temporary: `_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` names the group kinds that fit into one record, and a kind
-(PLOG, once TCKDB takes a PLOG DUPLICATE group as one `multi_plog` record) is switched back on by adding its merge
-function there. This changes which payloads are sent: a mechanism with such a group now uploads fewer kinetics records
-than before. A reaction repeated without DUPLICATE (an undeclared repeat; Cantera refuses such a model) is otherwise
+their number. Equations in these messages are ASCII (a non-ASCII character of a species name is escaped).
+`_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` names the group kinds that fit into one record (`arrhenius` and `plog`).
+This changes which payloads are sent: a mechanism with a PLOG DUPLICATE group sends one `multi_plog` record where 0.7.22
+sent one `plog` record per member line (each a lone member that TCKDB read as the whole rate), and a mechanism with another
+skipped group uploads fewer kinetics records than before. The payload of a PLOG DUPLICATE group is new, so TCKDB records its
+upload as a new deposit. A reaction repeated without DUPLICATE (an undeclared repeat; Cantera refuses such a model) is otherwise
 unchanged: every line is sent as written, with `undeclared_repeat`. The body of no other reaction's payload changes. Idempotency keys:
 the ordinal that ends a kinetics key counts the records sent with the same identity text, so when records with that text
 are skipped (the members and unmarked repeats of a skipped group), a later record with that text can have another ordinal
 and so another key; the keys of reactions that share no identity text with a skipped group do not change.
+
+Pre-check of a `multi_plog` record (`tckdb_chemkin/sum_check.py`), as TCKDB 0.212 judges it
+(`validate_arrhenius_a`, `_arrhenius_sum_groups`, `validate_arrhenius_sums` and `validate_multi_plog_units` of
+`backend/app/schemas/workflows/kinetics_upload.py`): an entry alone at its pressure in its term needs an A above zero
+(`kinetics_arrhenius_a_not_positive`, field `plog_terms[t][i].a`, 0-based; entries of two terms at one pressure are not a
+sum); the entries at one pressure of one term are a sum (`plog_terms[t]`), judged by `judge_arrhenius_sums` as for a `plog`
+record; and every entry of every term is in one unit of A (`kinetics_arrhenius_sum_units_differ`, field `plog_terms`). A
+record TCKDB would refuse is withheld with the coded warning of the matching `kinetics_not_sent_*` code, and every member
+line is reported as withheld. TCKDB's `validate_multi_plog_total` (the total of the terms is finite at each fitted pressure,
+read with the backend-only `evaluate_multi_plog`) is not replicated: a record it refuses comes back from the server. The
+backend comparison `tests/test_sum_check_backend_parity.py` (run with `TCKDB_BACKEND_PATH`) covers `multi_plog` payloads.
+The 0.212 contract changes nothing else here; the 0.211.2 refusal `kinetics_additive_component_needs_group` concerns a
+determination stated by `key` with `representation_role` `additive_component`, which this adapter never states.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,
