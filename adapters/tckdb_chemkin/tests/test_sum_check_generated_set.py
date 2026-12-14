@@ -2,10 +2,20 @@
 
 ``sum_check`` holds no rule of TCKDB's: ``judge_kinetics_payload`` is ``tckdb_schemas.fragments.kinetics_plog``'s
 ``kinetics_sum_refusal`` and, when that finds nothing, ``kinetics_sum_warnings`` on the payload this adapter built.
-TCKDB's own parity tests check both functions against the server. What is this adapter's is the payload it builds from
-CHEMKIN text (the energy unit of the header, the basis, DUPLICATE groups, PLOG pressures, fall-off and Chebyshev
-shapes), so these tests run the builder over every activation-energy header and both bases and assert that the verdict
-is the shipped functions' verdict on that payload, in their order, and that the set reaches each rule.
+TCKDB's own parity tests check both shipped functions against the server.
+
+These tests compare ``judge_kinetics_payload`` with the shipped functions on the same dict, so they cannot show that a
+shipped function is right, and they would pass if the shipped functions changed their verdict. What they check is this
+adapter's side of it:
+
+* the payloads the builder makes from CHEMKIN text (every activation-energy header and both bases, DUPLICATE groups,
+  PLOG pressures, fall-off and Chebyshev shapes) reach each refusal, each stored warning and each kind of sum field;
+* ``KineticsVerdict`` is filled from the shipped refusal and warnings unchanged: nothing is added, dropped or re-ordered,
+  and ``warning_fields`` pairs each warning with the field of its own sum. Some generated records have two or more stored
+  warnings (a multi_plog record whose terms warn differently, a PLOG with two pressures that each warn), so the order and
+  the pairing are exercised on more than one element.
+
+The literal verdicts, taken from the TCKDB server and written out in the test, are in ``tests/test_sum_check.py``.
 """
 
 from __future__ import annotations
@@ -92,6 +102,8 @@ def _cases(ea_scale: float) -> list[str]:
                 for i, s in enumerate(signs)
             )
             cases.append("2OH=>H2O2  1.0E+12 0.0 0.0\n" + lines + "    PLOG / 10.0 2.0E+12 0.0 0.0 /\n")
+    # records with two or more stored warnings: the order and the field of each are checked
+    cases += _multi_warning_cases(big)
     # PLOG sums that fail only part of the window, near cancellation, and a lone negative pressure beside a sum
     cases.append(
         "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+10 0.0 0.0 /\n"
@@ -122,6 +134,26 @@ def _cases(ea_scale: float) -> list[str]:
                   "    PLOG / 1.0 1.0E+308 0.0 0.0 /\n    PLOG / 10.0 3.0E+12 0.0 0.0 /\n"),
     ]
     return cases
+
+
+def _multi_warning_cases(big: str) -> list[str]:
+    """Records whose stored warnings are two or more: each pressure of a PLOG, each term of a multi_plog record."""
+    part = f"    PLOG / {{p}} 1.0E+10 0.0 0.0 /\n    PLOG / {{p}} -1.0E+13 0.0 {big} /\n"  # fails part of the window
+    near = "    PLOG / {p} 1.0E+12 0.0 0.0 /\n    PLOG / {p} -9.995E+11 0.0 0.0 /\n"  # nearly cancels
+    return [
+        # two pressures that each fail part of the window
+        "2OH=>H2O2  1.0E+12 0.0 0.0\n" + part.format(p="1.0") + part.format(p="10.0"),
+        # the first pressure fails part of the window, the second nearly cancels
+        "2OH=>H2O2  1.0E+12 0.0 0.0\n" + part.format(p="1.0") + near.format(p="10.0"),
+        # and the other way round
+        "2OH=>H2O2  1.0E+12 0.0 0.0\n" + near.format(p="1.0") + part.format(p="10.0"),
+        # multi_plog: term 0 fails part of the window, term 1 nearly cancels
+        _plog_dup(part.format(p="1.0"), near.format(p="1.0")),
+        # multi_plog: term 0 nearly cancels, term 1 fails part of the window
+        _plog_dup(near.format(p="1.0"), part.format(p="1.0")),
+        # multi_plog: both terms warn at two pressures
+        _plog_dup(part.format(p="1.0") + near.format(p="10.0"), near.format(p="1.0") + part.format(p="10.0")),
+    ]
 
 
 def _plog_dup(first: str, second: str) -> str:
@@ -155,6 +187,7 @@ def test_sum_check_gives_the_shipped_verdict_on_every_payload_of_a_generated_set
     seen_units: set[str] = set()
     seen_kinds: set[str] = set()
     count = 0
+    many: list[list[str]] = []  # the warning fields of each record that has two or more stored warnings
     for ea, basis in itertools.product(_EA_HEADERS, _BASES):
         for body in _cases(_EA_SCALE[ea]):
             for payload in _payloads(_mechanism(body, ea, basis)):
@@ -163,7 +196,10 @@ def test_sum_check_gives_the_shipped_verdict_on_every_payload_of_a_generated_set
                 if code:
                     seen_refusals.add(code)
                 seen_warnings.update(warnings)
-                seen_warning_fields.update(f for f in judge_kinetics_payload(payload).warning_fields)
+                fields = judge_kinetics_payload(payload).warning_fields
+                seen_warning_fields.update(fields)
+                if len(fields) > 1:
+                    many.append(fields)
                 for entry in payload.get("arrhenius_entries", []):
                     seen_units.add(entry["reported_ea_units"])
                 seen_kinds.add(payload["model_kind"])
@@ -173,6 +209,12 @@ def test_sum_check_gives_the_shipped_verdict_on_every_payload_of_a_generated_set
     assert seen_warnings == {"kinetics_arrhenius_sum_not_positive_in_window", "kinetics_arrhenius_sum_near_cancellation"}
     assert {"arrhenius_entries", "plog_entries"} <= {f.split("[")[0] for f in seen_warning_fields}
     assert any(f.startswith("plog_terms[") for f in seen_warning_fields)
+    # records with several stored warnings: of a multi_plog record (one per term, in term order) and of a PLOG
+    assert any(f[0].startswith("plog_terms[") for f in many) and any(f[0] == "plog_entries" for f in many)
+    for fields in many:
+        if fields[0].startswith("plog_terms["):
+            terms = [int(f.split("[")[1].split("]")[0]) for f in fields]
+            assert terms == sorted(terms), fields
     assert seen_units == {"cal_mol", "kcal_mol", "j_mol", "kj_mol"}
     assert {"multi_arrhenius", "plog", "multi_plog"} <= seen_kinds
 

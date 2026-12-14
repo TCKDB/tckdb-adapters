@@ -356,9 +356,11 @@ skipped group; the message says which lines are sent.
 
 Before a kinetics record is sent, the adapter asks TCKDB's own rules about it (`tckdb_chemkin/sum_check.py`, which holds
 no rule of its own: it calls `tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal` for the refusal and, when that
-finds none, `kinetics_sum_warnings` for the warnings TCKDB stores, in the server's order; the server calls the same
-functions, and TCKDB's own tests check them against it). `tests/test_sum_check_generated_set.py` checks the verdicts on the
-payloads this adapter builds from a generated set of mechanisms. TCKDB refuses a lone Arrhenius expression whose A is not a finite number
+finds none, `kinetics_sum_warnings` for the warnings TCKDB stores, in the server's order. The server stores its warnings
+from `kinetics_sum_warnings` and calls `kinetics_sum_groups`, `judge_arrhenius_sums` and `multi_plog_total_refusal`; it
+inlines the rest of its validator chain, which `kinetics_sum_refusal` copies, and TCKDB's own tests check both functions
+against it). `tests/test_sum_check_generated_set.py` runs the builder over generated mechanisms, and
+`tests/test_sum_check.py` pins literal verdicts. TCKDB refuses a lone Arrhenius expression whose A is not a finite number
 above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
 `kinetics_arrhenius_a_not_positive`), and it judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure, and
 for a `multi_plog` record those of one pressure of one term) as a

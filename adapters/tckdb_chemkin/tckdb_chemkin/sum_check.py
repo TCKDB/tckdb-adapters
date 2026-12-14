@@ -9,8 +9,11 @@ over part of the window, or that nearly cancels, is stored with a warning. A ``m
 across its terms and a finite total at each fitted pressure (``kinetics_arrhenius_sum_not_positive``, reason
 ``not_finite``, field ``plog_terms``).
 
-This module holds no rule of its own. tckdb-schemas ships them (0.213 the refusal and the groups, 0.214 the warnings),
-and the server calls the same functions from its own validators and stores its warnings from them:
+This module holds no rule of its own. tckdb-schemas ships them (0.213 the refusal and the groups, 0.214 the warnings).
+The server calls ``kinetics_sum_groups``, ``judge_arrhenius_sums``, ``multi_plog_total_refusal`` and, since 0.214,
+``kinetics_sum_warnings`` from its own validators, and inlines the rest of its validator chain (``validate_arrhenius_a``,
+``validate_multi_plog_units``); ``kinetics_sum_refusal`` is tckdb-schemas' copy of that chain, which the server does not
+call:
 
 * the refusal is ``tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal`` on the payload this adapter built,
   which is what TCKDB receives: the first refusal in the server's order (the A of a lone expression, the A of the
@@ -23,8 +26,9 @@ and the server calls the same functions from its own validators and stores its w
 * the range is the record's own ``tmin_k`` and ``tmax_k``, or none: a CHEMKIN rate states no temperature range, so
   none is sent and none is invented here.
 
-TCKDB's own parity tests check both functions against the server. ``tests/test_sum_check_generated_set.py`` runs this
-adapter's payload builder over generated mechanisms and checks that the verdicts are the shipped functions' on them.
+TCKDB's own parity tests check both shipped functions against the server. This adapter's tests check what is its own: the
+payloads it builds from CHEMKIN text, and that ``KineticsVerdict`` carries the shipped refusal, warnings, their order and
+their fields unchanged (``tests/test_sum_check_generated_set.py``, and the literal verdicts of ``tests/test_sum_check.py``).
 
 A refusal of the total of a ``multi_plog`` record is judged here like every other, so the record is withheld before
 the request with the coded warning of its code (``kinetics_not_sent_sum_not_positive`` for
