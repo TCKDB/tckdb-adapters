@@ -355,6 +355,23 @@ def test_the_wrapper_keeps_its_exception_and_messages():
     assert exc.value.__cause__ is None
 
 
+def test_a_problem_name_the_wrapper_does_not_list_is_still_a_species_smiles_error(monkeypatch):
+    """A later tckdb-schemas patch may add a problem name; it is refused like the others, not a KeyError."""
+    from tckdb_schemas.coded_error import CodedValidationError
+    from tckdb_chemkin import species_smiles
+
+    def refuse(text, **_):
+        raise CodedValidationError(
+            "species_smiles_invalid", "refused", context={"problem": "future_problem", "position": 4},
+            message_prefix=False)
+
+    monkeypatch.setattr(species_smiles, "_check_species_smiles", refuse)
+    with pytest.raises(species_smiles.SpeciesSmilesError) as exc:
+        species_smiles.check_species_smiles("CCO")
+    assert (exc.value.problem, exc.value.position) == ("future_problem", 4)
+    assert str(exc.value) == "future problem at position 4"
+
+
 @pytest.mark.parametrize("smiles", ["[5C]", "[100C]", "[1C]", "[5C]C"])
 def test_an_impossible_isotope_has_no_key(ik, smiles):
     """The backend validates isotopes and returns an empty key; the replica has none either."""
@@ -434,7 +451,7 @@ def test_identity_key_matches_the_tckdb_backend(ik):
     assert wrong == {}
 
 
-def test_the_text_check_reports_what_the_tckdb_schemas_module_refuses(ik):
+def test_the_text_check_reports_what_the_tckdb_schemas_module_refuses():
     """``tckdb_chemkin.species_smiles`` refuses exactly what ``tckdb_schemas.species_smiles`` refuses, with its
     problem and position."""
     from tckdb_schemas.coded_error import CodedValidationError

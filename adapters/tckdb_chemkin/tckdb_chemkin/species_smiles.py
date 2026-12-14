@@ -36,12 +36,15 @@ class SpeciesSmilesError(ValueError):
     :ivar problem: ``whitespace``, ``outside_alphabet``, ``wildcard_atom``, ``isotope_out_of_range``,
         ``charge_out_of_range`` or ``hydrogen_count_out_of_range``.
     :ivar position: A 0-based index into the text (0 for a wildcard atom found in a parsed molecule).
+
+    A problem name that ``tckdb_schemas`` adds later and this table does not list is reported by its own name.
     """
 
     def __init__(self, problem: str, position: int) -> None:
         self.problem = problem
         self.position = position
-        super().__init__(f"{_REASONS[problem]} at position {position}")
+        reason = _REASONS.get(problem) or problem.replace("_", " ").encode("ascii", "replace").decode("ascii")
+        super().__init__(f"{reason} at position {position}")
 
 
 def _translated(exc: CodedValidationError) -> SpeciesSmilesError:
