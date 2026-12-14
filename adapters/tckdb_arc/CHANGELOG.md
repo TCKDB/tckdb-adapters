@@ -71,6 +71,7 @@ stored itself (see the zstd item).
 A payload changes where one of the items below applies to it: it carries no kinetics block for a fit whose A is not a
 finite number above zero, a calculation's `software_release.version` is the Q-Chem banner ARC recorded, it carries a kinetics block whose one-electron
 Hartree-Fock link leaves out an RI approximation the others state (the block declares its `energy_level_of_theory`),
+a reaction bundle whose transition state records a statmech (the transition state gains a `statmech` block),
 a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`, and none for a species
 with no usable SMILES), a Molpro `mrci`,
@@ -81,6 +82,21 @@ unchanged, and so is a computed-species payload with neither a thermo block nor 
 
 Payload changes:
 
+- Transition-state statmech. The reaction bundle's transition state carries a `statmech` block
+  (`BundleTransitionStateIn.statmech`, TCKDB 0.211; TCKDB stores it as the saddle point's own statmech and answers
+  `transition_state_statmech_id`, which was null before). It is built by the species statmech builder from the TS
+  record's `statmech`, so the species rules apply: the treatment is `arkane_treatment` (output 1.3), the rigid-rotor
+  kind, symmetries, point group and linearity are sent as ARC states them, torsions are ARC's (with its rejected
+  rotors as `invalidated_reason`), and the declared `energy_level_of_theory` is the level of the linked energy
+  calculation. `source_calculations` are the TS's own `ts_opt`, `ts_freq` and `ts_sp`, and a torsion's scan is the TS's own
+  `ts_<scan key>` calculation (never a species'). The block has no field for a frequency list or for E0: the
+  saddle point's frequencies still reach TCKDB through the TS freq calculation, which the block cites. A TS record with
+  no `statmech`, one that is not a mapping or is empty, or one the adapter takes no field from is sent without the
+  block, with the new code `ts_statmech_not_sent` (field `transition_state.statmech`); the TS and the rest of
+  the reaction are sent as before. The standalone transition-state request has no statmech field and is unchanged.
+  This changes the payload of every reaction bundle whose TS records a statmech (new hash, new idempotency key; TCKDB
+  records a re-upload as a new deposit). A non-mapping `statmech` on a record no longer raises while the frequency
+  calculation is built; it is read as absent. Details: `docs/contract/ARC_MAPPING.md`, "Transition-state statmech".
 - A Q-Chem calculation's `software_release.version` is the bare version. ARC records Q-Chem's banner (`Q-Chem 6.1`) and
   the adapter splits it with the shared `SoftwareReleaseRef` rule, which from tckdb-schemas 0.210.5 reads `Q-Chem`,
   `QChem`, `Q_Chem` and `qchem` as one program: a Q-Chem banner is sent as `{name: qchem, version: "6.1"}` and raises no
