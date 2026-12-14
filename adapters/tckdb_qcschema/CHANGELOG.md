@@ -21,7 +21,8 @@ duplicate pre-check searches by the raw file's digest, which is what TCKDB still
 `--allow-duplicate` keys are unchanged. A scan bundle is validated by the published model, which decodes a frame, and is
 then dumped with the model's wire-form context so the request carries the frame, not the file. The idempotency keys derive from the
 document's canonical digest and not from the body, so they do not depend on the encoding, and TCKDB from df7b28e4 hashes each
-file as its raw content, so a resend that changes only the transport form replays the stored response. `precheck_duplicate` searches
+file as its raw content, so a resend that changes only the transport form replays the stored response of a key that TCKDB
+stored (a key stored before that deploy keeps answering 409 to every retry until it expires after 30 days). `precheck_duplicate` searches
 by the raw file's digest first and refuses a document TCKDB already holds (`already_imported`) before any request is
 made; `--allow-duplicate` skips that refusal and mints fresh keys.
 

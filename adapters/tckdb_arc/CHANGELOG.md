@@ -61,8 +61,13 @@ The 0.209 contract (`EnergyTransferIn` fields) and the server-side work of 0.210
 reading) change no payload (the `program_key` fold of a software banner changes one: see the Q-Chem item below); TCKDB's kinetics source-geometry rubric credits a
 species-owned energy source only when it is an opt or reaches one through `freq_on` or `single_point_on`, which every
 reactant and product single point this adapter sends does (a monatomic's own single point is a single-atom source, which
-the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). The 0.210 contract's new refusal is the
-kinetics item below. TCKDB from df7b28e4 replays a resend that changes only an artifact's transport form (see the zstd item).
+the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). TCKDB judges the sources of a thermo,
+statmech or transport record the same way: every freq and sp this adapter links from a species' thermo or statmech block
+has its `freq_on` or `single_point_on` edge to the species' own opt in the two bundle routes, and the conformer route
+(which has no `depends_on`) sends the opt as its primary calculation, from which TCKDB infers the edges
+(`tests/test_species_record_source_edges.py`); no payload changes for it. The 0.210 contract's new refusal is the
+kinetics item below. TCKDB from df7b28e4 replays a resend that changes only an artifact's transport form, for a key it
+stored itself (see the zstd item).
 A payload changes where one of the items below applies to it: it carries no kinetics block for a fit whose A is not a
 finite number above zero, a calculation's `software_release.version` is the Q-Chem banner ARC recorded, it carries a kinetics block whose one-electron
 Hartree-Fock link leaves out an RI approximation the others state (the block declares its `energy_level_of_theory`),
@@ -78,12 +83,13 @@ Payload changes:
 
 - A Q-Chem calculation's `software_release.version` is the bare version. ARC records Q-Chem's banner (`Q-Chem 6.1`) and
   the adapter splits it with the shared `SoftwareReleaseRef` rule, which from tckdb-schemas 0.210.5 reads `Q-Chem`,
-  `QChem`, `Q_Chem` and `qchem` as one program: `{name: qchem, version: "Q-Chem 6.1"}` is now `{name: qchem, version: "6.1"}`
-  (TCKDB warned `software_release_name_looks_wrong` for the banner kept whole). A banner that names another program is
-  still sent whole.
+  `QChem`, `Q_Chem` and `qchem` as one program: a Q-Chem banner is sent as `{name: qchem, version: "6.1"}` and raises no
+  `software_release_name_looks_wrong`. A banner that names another program is sent whole. A Q-Chem payload therefore has a
+  different hash, and so a different idempotency key, from one built from a tckdb-schemas before 0.210.5, and TCKDB records
+  a re-upload of an earlier run as a new deposit.
 - A kinetics fit whose A is zero, negative or not finite is not sent (TCKDB 0.210 refuses a lone Arrhenius expression
-  with 422 `kinetics_arrhenius_a_not_positive`). The adapter asks tckdb-schemas' `arrhenius_a_refusal` about the `a` it
-  would send (after the unit and `T0_k` checks), withholds the whole kinetics record and reports the new code
+  with 422 `kinetics_arrhenius_a_not_positive`). The adapter asks tckdb-schemas' `arrhenius_a_refusal` about the A ARC
+  states (also when `a` is omitted for a missing unit or an unusable `T0_k`), withholds the whole kinetics record and reports the new code
   `kinetics_not_sent_a_not_positive`, with the server's code and its `field`, `a`, `expression` and `reason` in the
   context. The reaction's other records are sent as before; a fit with a finite positive A is unchanged. Details:
   `docs/contract/ARC_MAPPING.md`, "Kinetics".
@@ -97,12 +103,15 @@ Payload changes:
   batch's key (`<namespace>:<project>:<species>:artifact:<calc ref>-<plan digest>:artifact-batch`) is over the same raw
   facts, so neither depends on the encoding, the level or the `zstandard` release. A rerun that changes only the encoding
   is a replay on TCKDB from df7b28e4, which hashes each attached file as its raw content; a server that hashes the body as
-  sent (an older one, or a current one for a keyed artifact request stored before that deploy) answers 409 `idempotency_conflict`,
-  keeps the earlier upload and stores nothing from the rerun. A 409 is the core's `upload_idempotency_conflict` finding in the
+  sent (an older one) answers 409 `idempotency_conflict`, keeps the earlier upload and stores nothing from the rerun. A
+  current server has no fallback for a key an older one stored: any keyed request that carries a file (a bundle with an
+  inline log as much as a post to a calculation's artifacts) stored before df7b28e4 answers 409 to every retry under that
+  key, even a byte-identical one, until the key expires after 30 days, so a rerun does not replay it and only a new key
+  (a new deposit) avoids the wait. A 409 is the core's `upload_idempotency_conflict` finding in the
   sidecar (with `server_error_code`; for a posted log it replaces `artifact_not_attached`). It states no single cause: with
-  a file in the request the other body is an earlier run's other encoding or frame, or this request's own other attempt after a
-  client timeout; with no file only the second. Run the upload again (with the earlier `artifacts.content_encoding` if you
-  changed it): it replays the stored response and, for a bundle, posts the logs this run did not. Bundle
+  a file in the request the other body is an earlier run's other encoding or frame (older server), this request's own other
+  attempt after a client timeout, or the key was stored before df7b28e4; with no file only the second. Run the upload again (with the earlier `artifacts.content_encoding` if you
+  changed it): it replays the stored response (not for a key stored before df7b28e4) and, for a bundle, posts the logs this run did not. Bundle
   keys change with this release (a bundle with an inline freq log hashed the file's base64 text before). The payload file
   in `tckdb_payloads/` holds the frames that were posted, and a retry within a run resends them byte for byte; the batches
   posted after a bundle are built and compressed again on every run (the frame is the client's own, so the same file

@@ -224,17 +224,21 @@ for a file `_read_artifact_file` reads inline. A producer that builds an inline 
   `context={WIRE_FORM_CONTEXT_KEY: True}` (`tckdb_schemas.fragments.artifact`) so it writes the frame again.
 - TCKDB from df7b28e4 hashes each attached file as its raw content (the raw sha256 and size, identity decoded; a zstd
   frame by its declared values), so the same idempotency key with the other encoding, or a frame made at another level,
-  replays the stored response. An older server hashes the body as sent and answers that resend 409 `idempotency_conflict`,
-  and so does a current one for a keyed artifact request stored before that deploy (within the 30-day idempotency window).
-  Key on the raw content, not on the transport form, so a change of transport is a replay (or, on those servers, that 409,
-  with TCKDB keeping the earlier upload) and not a silent second deposit under a new key. The core does: a bundle's key hashes its
+  replays the stored response when it stored the key. An older server hashes the body as sent and answers that resend 409
+  `idempotency_conflict`. A current server has no fallback for a key an older one stored: it compares the stored hash with
+  the raw-content hash, so any keyed request that carries a file (a computed bundle with an inline log, not only a post to
+  a calculation's artifacts) stored before df7b28e4 answers 409 to every retry under that key, even a byte-identical one,
+  until the key expires after 30 days. Key on the raw content, not on the transport form, so a change of transport is a
+  replay (or, on those servers, that 409, with TCKDB keeping the earlier upload) and not a silent second deposit under a
+  new key. The core does: a bundle's key hashes its
   payload with every inline file reduced to `{kind, filename, sha256, bytes}` (`idempotency.raw_content_view`), and the key of
   a posted batch is over the same raw facts (`artifact_batch_digest`). A key you build yourself from a payload must do the
   same; one built from a source document's canonical hash (the QCSchema adapter's) already does not see the transport.
   The core reports a 409 `idempotency_conflict` as `upload_idempotency_conflict` and states no single cause: with a file in
-  the request the other body is an earlier run's other transport form or this request's own attempt after a client timeout;
-  with no file, only the second. The fix in both cases is to run the upload again (a bundle then posts the logs the refused
-  run did not).
+  the request the other body is an earlier run's other transport form (older server), this request's own attempt after a
+  client timeout, or the key was stored before df7b28e4; with no file, only the second. For the first two the fix is to run
+  the upload again (a bundle then posts the logs the refused run did not); a key stored before df7b28e4 keeps answering 409
+  until it expires after 30 days, and only a new key (a new deposit) avoids the wait.
 - The payload file written before the request is the request. A retry within a run resends the same body byte for byte,
   and the write precedes the request as always. Artifact batches posted after a bundle have no written body: a rerun builds
   them and compresses again, and the frame is the client's own, so the same file gives the same bytes for a given client and

@@ -27,12 +27,16 @@ validates a standalone kinetics request against the shipped schema as before. 0.
 `scientific_origin` and `literature`; the core builds no transport. TCKDB's Q-Chem log binding and Hessian reading, its
 kinetics source-geometry rubric are server-side and change no request. Its `program_key` fold of a software banner
 (0.210.5: `Q-Chem`, `QChem`, `Q_Chem` and `qchem` are one program) reaches `software_release.split_version_banner`
-through the shared `SoftwareReleaseRef` rule, so `qchem` with `Q-Chem 6.1` now splits to the version `6.1`, where TCKDB
-used to keep the banner whole and warn `software_release_name_looks_wrong`; a banner that names another program is still
-kept whole.
+through the shared `SoftwareReleaseRef` rule, so `qchem` with the banner `Q-Chem 6.1` splits to the version `6.1` and
+raises no `software_release_name_looks_wrong`; a banner that names another program is kept whole. A payload that carries
+a Q-Chem banner therefore differs from one built from a tckdb-schemas before 0.210.5 (the splitter's output is in the
+payload hash, and so in the idempotency key).
 TCKDB from df7b28e4 hashes each attached file as its raw content, so a resend that changes only the transport form
-(identity against zstd, another zstd level) replays the stored response; `upload_idempotency_conflict` stays for older
-servers and for a keyed artifact request stored before that deploy (the registry text says so).
+(identity against zstd, another zstd level) replays the stored response when that TCKDB stored the key.
+`upload_idempotency_conflict` stays for older servers, and for any keyed request that carries a file (a bundle with an
+inline log as much as an artifact post) stored before that deploy: such a key has no fallback, so every retry under it,
+byte-identical or not, answers 409 until it expires after 30 days. The registry text and the finding's message say so
+and no longer promise that a rerun replays.
 
 Logs travel as zstd frames. TCKDB reads an artifact with `content_encoding: "zstd"` as one complete zstd frame of the
 file in `content_base64`, with the raw file's `sha256` and `bytes` beside it, on every route that takes artifacts

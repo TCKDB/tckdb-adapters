@@ -14,9 +14,12 @@ be sent as a zstd frame) changes nothing here: this adapter attaches no artifact
 Arrhenius expression whose A is not a finite number above zero (422 `kinetics_arrhenius_a_not_positive`: a plain,
 third-body or modified rate, a fall-off limit, a PLOG pressure with one entry) and accepts either finite sign on a term of
 a sum. This adapter runs no sign check of its own, so a lone expression with such an A reaches TCKDB's refusal and the
-upload report carries it; a DUPLICATE group or several PLOG lines at one pressure with a negative term are sent as
-written, which `tests/test_negative_a_terms.py` pins against the published rule and the shipped schema. No payload
-changes.
+upload report carries it. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure,
+with a negative term is sent as written and accepted. The DUPLICATE groups sent as separate reactions (PLOG, fall-off and
+Chebyshev duplicates, members that disagree on the third body) are not sums to TCKDB: a member with a negative A is a
+lone expression in its own record, which TCKDB refuses while the other records are stored; TCKDB plans to sum split
+duplicate rates. `tests/test_negative_a_terms.py` pins both cases against the published rule and the shipped schema.
+No payload changes.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,

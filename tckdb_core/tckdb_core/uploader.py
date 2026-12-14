@@ -352,8 +352,12 @@ _CONFLICT_HEAD = (
 _CONFLICT_FILES = (
     "The key covers the files' raw sha256 and size, not how they travelled, so either an earlier run sent the same "
     "files in another artifacts.content_encoding or as another zstd frame (a server that hashes the body as sent), "
-    "or a client timeout let this request race its own replay and the other attempt was stored. Run the upload "
-    "again (with the earlier artifacts.content_encoding if you changed it): it replays the stored response")
+    "or a client timeout let this request race its own replay and the other attempt was stored, or the key was "
+    "stored by a TCKDB older than df7b28e4, which hashed the files as sent (any request carrying a file stored "
+    "before that deploy answers every retry under its key with this 409, even a byte-identical one, until the key "
+    "expires after 30 days). Run the upload again (with the earlier artifacts.content_encoding if you changed it): "
+    "it replays the stored response, except for a key of that last kind, which needs a new key (a new deposit) or "
+    "the 30 days to pass")
 _CONFLICT_NO_FILES = (
     "The key covers the whole request, so the other body is this request's own other attempt after a client "
     "timeout, which was stored. Run the upload again: it replays the stored response")

@@ -96,19 +96,38 @@ def test_no_warning_sink_is_needed():
     assert _block(_record(A=-1.0)) is None
 
 
-@pytest.mark.parametrize("record", [
-    _record(A=0.0, A_units=None),
-    _record(A=0.0, A_units="no such unit"),
-    _record(A=-3.0, T0_k=None),
-    _record(A=-3.0, T0_k=0.0),
+@pytest.mark.parametrize("changes", [
+    {"A": -1.0e10, "A_units": None},
+    {"A": -1.0e10, "A_units": "no such unit"},
+    {"A": 0.0, "A_units": None},
+    {"A": float("nan"), "T0_k": None},
+    {"A": float("inf"), "T0_k": 0.0},
+    {"A": -3.0, "T0_k": 20000.0},
 ])
-def test_an_a_that_is_not_sent_anyway_is_not_judged(record):
-    """The rule judges the value on the wire: when the unit or T0 drops ``a``, the rest is kept."""
+def test_the_stated_a_is_judged_even_when_a_is_dropped_for_another_reason(changes):
+    """A missing unit or an unusable T0 omits ``a``; a stated A that is not a finite positive number still
+    withholds the whole record, as a sent one does."""
     warnings = []
-    block = _block(record, warnings)
-    assert block is not None and "a" not in block
-    assert block["reported_ea"] == 40.0
-    assert warnings == []
+    assert _block(_record(**changes), warnings) is None
+    (warning,) = warnings
+    assert warning["code"] == CODE
+    assert warning["context"]["server_code"] == "kinetics_arrhenius_a_not_positive"
+
+
+def test_a_not_sent_with_a_positive_stated_a_still_keeps_the_rest_of_the_record():
+    for changes in ({"A_units": None}, {"A_units": "no such unit"}, {"T0_k": None}, {"T0_k": 0.0}):
+        warnings = []
+        block = _block(_record(**changes), warnings)
+        assert block is not None and "a" not in block
+        assert block["reported_ea"] == 40.0
+        assert warnings == []
+
+
+def test_the_dropped_a_case_withholds_the_record_through_the_whole_reaction(tmp_path):
+    payload, found = _build(tmp_path, A=-1.0e10, A_units=None)
+    assert "kinetics" not in payload
+    (warning,) = found
+    assert warning["context"]["a"] == -1.0e10
 
 
 def test_a_kinetics_record_with_no_a_is_not_judged():

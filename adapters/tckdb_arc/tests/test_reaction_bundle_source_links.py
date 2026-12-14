@@ -104,7 +104,8 @@ def _thermo_fixture_reaction():
     import pathlib
     import tempfile
     from test_arc_schema_1_3_thermo import _doc, build_reaction
-    return build_reaction(pathlib.Path(tempfile.mkdtemp()), _doc())[0]
+    with tempfile.TemporaryDirectory() as tmp:
+        return build_reaction(pathlib.Path(tmp), _doc())[0]
 
 
 BUILDS = {
@@ -174,6 +175,12 @@ def _species_energy_sources(payload):
                     yield block, calcs[link["calculation_key"]], calcs
 
 
+def _atom_count(block):
+    """Atoms in the conformer geometry of a species block (XYZ text: a count line, a comment line, then atoms)."""
+    xyz = block["conformers"][0]["geometry"]["xyz_text"].strip().splitlines()
+    return len([line for line in xyz if len(line.split()) == 4 and line.split()[0].isalpha()])
+
+
 @pytest.mark.parametrize("name", list(BUILDS))
 def test_every_species_energy_source_reaches_its_own_opt_through_single_point_on(name):
     """TCKDB 0.210.5 judges a kinetics source's geometry on the opt it ran on: an energy source owned by a species
@@ -183,6 +190,7 @@ def test_every_species_energy_source_reaches_its_own_opt_through_single_point_on
     for block, calc, calcs in _species_energy_sources(BUILDS[name]()):
         if calc is block["conformers"][0]["calculation"]:
             assert calc["type"] == "sp" and "depends_on" not in calc, "only a monatomic's own sp is a primary source"
+            assert _atom_count(block) == 1, f"{block['key']}: a primary sp without an opt parent must be an atom's"
             continue
         parents = [calcs[e["parent_calculation_key"]] for e in calc["depends_on"]
                    if e["role"] in ("single_point_on", "freq_on")]

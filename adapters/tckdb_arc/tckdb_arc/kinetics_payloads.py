@@ -84,10 +84,10 @@ def _build_kinetics_block(
     ``BundleKineticsIn`` allows empty kinetics, but a totally empty
     record is just noise and easier to omit than to send.
 
-    Also returns ``None`` when the ``a`` that would be sent (a stated unit, a stated or
-    default T0) is zero, negative or not finite: a lone Arrhenius expression needs a finite A
-    above zero (TCKDB 0.210, 422 ``kinetics_arrhenius_a_not_positive``), and the adapter asks
-    tckdb-schemas' own ``arrhenius_a_refusal`` rather than a rule of its own. The whole
+    Also returns ``None`` when the A ARC states is zero, negative or not finite, whether or not
+    ``a`` would be sent (a missing unit or an unusable T0 drops it): a lone Arrhenius expression
+    needs a finite A above zero (TCKDB 0.210, 422 ``kinetics_arrhenius_a_not_positive``), and the
+    adapter asks tckdb-schemas' own ``arrhenius_a_refusal`` rather than a rule of its own. The whole
     record is withheld (``kinetics_not_sent_a_not_positive`` is appended to ``warnings``,
     carrying the server's code and context); the reaction's other records are unaffected.
 
@@ -142,6 +142,23 @@ def _build_kinetics_block(
         except (TypeError, ValueError) as exc:
             logger.warning("TCKDB kinetics: malformed A=%r (%s)", a, exc)
         else:
+            # The sign rule judges the A ARC states, whether or not ``a`` is sent in the end (a
+            # missing unit or an unusable T0_k below drop it): a fit whose A is zero, negative or
+            # not finite is a failed fit or a unit or sign slip, so the whole record is withheld, not
+            # only ``a`` (its n and Ea are not a rate either). The rule is TCKDB's own function
+            # (``kinetics_arrhenius_a_not_positive``), not a copy.
+            refusal = arrhenius_a_refusal(a_value, field=f"{field}.a", alone=True)
+            if refusal is not None:
+                message = (
+                    f"The kinetics record is not sent: its pre-exponential factor A is {a_value!r}, "
+                    "and TCKDB refuses a lone Arrhenius expression whose A is not a finite number above "
+                    f"zero ({refusal.code}). The reaction's other records are sent.")
+                logger.warning("TCKDB kinetics: %s", message)
+                if warnings is not None:
+                    warnings.append(_self_check(
+                        ArcWarning.KINETICS_NOT_SENT_A_NOT_POSITIVE.value, message, f"{field}.a",
+                        {"action": "kinetics_not_sent", "server_code": refusal.code, **refusal.context}))
+                return None
             a_units = arc_to_tckdb_a_units(kinetics_record.get("A_units"))
             if a_units is None:
                 logger.warning(
@@ -200,24 +217,6 @@ def _build_kinetics_block(
             )
             block.pop("a", None)
             block.pop("a_units", None)
-
-    # The sign rule on the A that is actually sent (after the unit and T0 checks above may
-    # have dropped it). A lone expression needs a finite A > 0; the rule is TCKDB's own
-    # function, not a copy. A refusal withholds the whole record, not only ``a``: a fit whose
-    # A is zero, negative or NaN is a failed fit, so its n and Ea are not a rate either.
-    if "a" in block:
-        refusal = arrhenius_a_refusal(block["a"], field=f"{field}.a", alone=True)
-        if refusal is not None:
-            message = (
-                f"The kinetics record is not sent: its pre-exponential factor A is {block['a']!r}, "
-                "and TCKDB refuses a lone Arrhenius expression whose A is not a finite number above "
-                f"zero ({refusal.code}). The reaction's other records are sent.")
-            logger.warning("TCKDB kinetics: %s", message)
-            if warnings is not None:
-                warnings.append(_self_check(
-                    ArcWarning.KINETICS_NOT_SENT_A_NOT_POSITIVE.value, message, f"{field}.a",
-                    {"action": "kinetics_not_sent", "server_code": refusal.code, **refusal.context}))
-            return None
 
     # Same policy as A/A_units above, and for the same reason: an
     # activation energy with no unit is not a smaller version of the

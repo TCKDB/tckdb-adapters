@@ -1,11 +1,13 @@
-"""A negative A on a term of a sum still uploads (TCKDB 0.210).
+"""A negative A on a term of a sum uploads; on a lone expression TCKDB refuses it (TCKDB 0.210).
 
 TCKDB refuses a lone Arrhenius expression whose A is not a finite number above zero
 (422 ``kinetics_arrhenius_a_not_positive``), but a term of a sum may have either finite sign: only the
-sum is a rate. CHEMKIN writes such sums as a DUPLICATE group and as several PLOG lines at one pressure.
-This adapter sends them unchanged, and the published rule (``tckdb_schemas.fragments.kinetics_arrhenius``)
-accepts what it builds. It runs no sign check of its own: a lone expression with a bad A reaches TCKDB's
-refusal, which the upload report carries.
+sum is a rate. This adapter sends a sum in one record in two cases: a DUPLICATE group of plain or modified
+Arrhenius rates that agree on the third body (one ``multi_arrhenius`` record), and several PLOG lines at one
+pressure. A negative term there is accepted. Every other DUPLICATE group (PLOG, fall-off and Chebyshev
+duplicates, members that disagree on the third-body efficiencies) is sent as separate reactions, so a negative
+member is a lone expression in its own record and TCKDB refuses that record (the others are stored). The
+adapter runs no sign check of its own: the refusal reaches the upload report.
 """
 
 import pytest
@@ -60,3 +62,28 @@ def test_the_rule_still_refuses_the_same_negative_value_as_a_lone_expression():
     assert arrhenius_a_refusal(-3.0e11, field="plog_entries[0].a", alone=False) is None
     refusal = arrhenius_a_refusal(-3.0e11, field="plog_entries[0].a", alone=True)
     assert refusal is not None and refusal.code == "kinetics_arrhenius_a_not_positive"
+
+
+_SPLIT_DUPLICATES = {
+    "members that disagree on the third body": (
+        "2O+M<=>O2+M  1.0E+17 -1.0 0.0\n    AR/0.83/\nDUP\n2O+M<=>O2+M  -3.0E+16 -1.0 0.0\nDUP\n"),
+    "fall-off duplicates": (
+        "2CH3(+M)<=>C2H6(+M)  1.0E+13 0.0 0.0\n    LOW / 1.0E+30 -3.0 0.0 /\nDUP\n"
+        "2CH3(+M)<=>C2H6(+M)  -4.0E+12 0.0 0.0\n    LOW / 1.0E+29 -3.0 0.0 /\nDUP\n"),
+}
+
+
+@pytest.mark.parametrize("name", list(_SPLIT_DUPLICATES))
+def test_a_split_duplicate_with_a_negative_member_is_a_lone_expression_tckdb_refuses(name):
+    """These duplicates are not summed: each member is its own record, so the negative one is refused by TCKDB.
+
+    Documents the behaviour of the import; it does not endorse it. TCKDB plans to sum split duplicate rates.
+    """
+    positive, negative = _kinetics(_SPLIT_DUPLICATES[name]).kinetics
+    assert positive["a"] > 0 > negative["a"]
+    assert "arrhenius_entries" not in positive and "arrhenius_entries" not in negative
+    assert arrhenius_a_refusal(positive["a"], field="a", alone=True) is None
+    refusal = arrhenius_a_refusal(negative["a"], field="a", alone=True)
+    assert refusal is not None and refusal.code == "kinetics_arrhenius_a_not_positive"
+    assert refusal.context["expression"] == "single" and refusal.context["reason"] == "not_positive"
+    _validated(negative)  # the shipped JSON Schema does not judge the sign: only TCKDB's handler does
