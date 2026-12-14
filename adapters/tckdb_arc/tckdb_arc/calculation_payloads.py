@@ -230,7 +230,9 @@ def _freq_result_payload(
     is the honest alternative: nothing is deposited that asserts
     something ARC's own frequency evidence contradicts.
     """
-    statmech = record.get("statmech") or {}
+    statmech = record.get("statmech")
+    if not isinstance(statmech, Mapping):
+        statmech = {}       # absent, or not a mapping (the statmech block is then not built either)
     raw_freqs = statmech.get("harmonic_frequencies_cm1")
     ess_order = record.get("freq_frequencies_cm1_ess_order") if (
         schema_1_3 and record.get("is_ts")) else None

@@ -478,18 +478,22 @@ from tckdb_arc.statmech_payloads import (  # noqa: F401
     _build_rejected_torsions,
     _build_slim_torsions,
     _build_statmech_block_for_species,
+    _build_ts_statmech_block,
     _neutral_scan_result_to_tckdb,
     _REJECTED_TORSION_NO_REASON,
+    _RUN_LEVEL_STATMECH_FIELDS,
     _scan_entries_from_record,
     _stated_arkane_treatment,
     _STATMECH_FIELDS_BY_TARGET,
     _TCKDB_RIGID_ROTOR_KINDS,
     _W_FREQ_SCALE_FACTOR_FITTED_FOR_OTHER_LEVEL,
     _W_REJECTED_TORSION_NOT_SENT,
+    _W_STATMECH_RECORD_NOT_READ,
     _W_STATMECH_TREATMENT_NOT_STATED,
     _W_TORSION_NOT_SENT,
     _W_TORSION_SCAN_NOT_BUILT,
     _W_TORSION_WITHOUT_COORDINATES,
+    _W_TS_STATMECH_NOT_SENT,
 )
 from tckdb_arc.kinetics_payloads import (  # noqa: F401
     _build_kinetics_block,
@@ -2627,6 +2631,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     reaction_record=reaction_record,
                     species_index=species_index,
                 ),
+                include_statmech=True,
                 warnings=warnings,
                 reaction_record=reaction_record,
                 species_index=species_index,
@@ -3118,11 +3123,17 @@ class TCKDBAdapter(TCKDBUploaderBase):
         reaction_multiplicity: int | None,
         unmapped_smiles: str | None = None,
         include_artifacts: bool = True,
+        include_statmech: bool = False,
         warnings: list[dict[str, Any]] | None = None,
         reaction_record: Mapping[str, Any] | None = None,
         species_index: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> tuple[dict[str, Any], dict[str, str]]:
         """Build one ``BundleTransitionStateIn`` dict + a calc-role → key map.
+
+        ``include_statmech`` adds the saddle point's ``statmech`` block (the reaction bundle's
+        ``BundleTransitionStateIn.statmech``, built from ``ts_record['statmech']`` by
+        :func:`_build_ts_statmech_block`). The standalone transition-state request
+        (``TransitionStateUploadRequest``) has no statmech field, so its caller leaves this off.
 
         ARC stores TS records in ``output_doc['transition_states']`` with
         the same shape as species records (the TS is just a stationary
@@ -3504,8 +3515,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 logger.debug("TCKDB computed-reaction: ts irc calc skipped: %s", exc)
 
         # ARC exports successful TS rotor scans through the same record
-        # contract as stable species. Preserve the calculation and its parent
-        # even though the TS upload root has no statmech/torsion slot.
+        # contract as stable species. The scan calculation and its parent are
+        # always sent; the torsion that names the scan is sent only on the
+        # reaction bundle (``include_statmech``), whose TS has a statmech slot.
+        # Scan keys are namespaced ``ts_*`` (calculation keys are unique across
+        # the whole bundle), and a torsion's reference is renamed to match.
+        scan_key_renames: dict[str, str] = {}
+        unbuilt_scans: dict[str, str] = {}
         for scan_entry in _scan_entries_from_record(ts_record):
             scan_key = scan_entry.get("key")
             scan_result = scan_entry.get("scan_result")
@@ -3537,8 +3553,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     warnings=warnings,
                 )
                 additional.append(scan_calc)
+                scan_key_renames[scan_key] = f"ts_{scan_key}"
             except ValueError as exc:
                 logger.warning("TCKDB transition-state: scan %s skipped: %s", scan_key, exc)
+                unbuilt_scans[scan_key] = str(exc)
 
         # TS multiplicity: the TS record's own field is authoritative;
         # fall back to the reaction's multiplicity when missing (some
@@ -3569,6 +3587,31 @@ class TCKDBAdapter(TCKDBUploaderBase):
         }
         if unmapped_smiles:
             ts_block["unmapped_smiles"] = str(unmapped_smiles)
+
+        if include_statmech:
+            # The saddle point's statmech: the species builder on the TS record, sourced from the TS's own
+            # calculations. The declared energy level is read as for a species: the level ARC computed the
+            # record's energy at, declared only when it is the level of a linked energy calculation.
+            ts_statmech = _build_ts_statmech_block(
+                output_doc=output_doc,
+                ts_record=ts_record,
+                ts_label=str(ts_label),
+                calc_keys_by_role=_with_composite_role(ts_record, calc_keys),
+                workflow_tool_release=_arc_workflow_tool_release(output_doc),
+                scan_key_renames=scan_key_renames or None,
+                unbuilt_scans=unbuilt_scans,
+                freq_hessian_available=self._freq_hessian_available(
+                    output_doc=output_doc, species_record=ts_record,
+                ),
+                energy_declaration=_energy_level_declaration(
+                    _thermo_energy_level(output_doc, ts_record),
+                    calc_keys_by_role=calc_keys,
+                    calculations=_calculations_by_key(primary_calc, additional),
+                ),
+                warnings=warnings,
+            )
+            if ts_statmech is not None:
+                ts_block["statmech"] = ts_statmech
 
         # ARC's verdict on whether the IRC connects the declared reactants and
         # products, from ``ts_checks['IRC']`` and nothing else (never

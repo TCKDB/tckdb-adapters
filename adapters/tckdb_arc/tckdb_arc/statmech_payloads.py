@@ -469,6 +469,19 @@ def _build_statmech_block_for_species(
     statmech_input = (
         species_record.get("statmech") if isinstance(species_record, Mapping) else None
     )
+    if statmech_input is not None and not isinstance(statmech_input, Mapping):
+        # A recorded statmech that is not a mapping (hand-written or third-party output.yml) says nothing the
+        # adapter can read; the species keeps whatever else it has, and the omission is reported.
+        message = (
+            f"ARC's statmech record is not a mapping ({type(statmech_input).__name__}), so none of it is read: "
+            f"the statmech block is built without its symmetry, treatment and torsions, and the frequency "
+            f"calculation without its frequency list."
+        )
+        logger.warning("TCKDB %s: %s: %s", warning_field, _W_STATMECH_RECORD_NOT_READ, message)
+        if warnings is not None:
+            warnings.append(_self_check(
+                _W_STATMECH_RECORD_NOT_READ, message, warning_field,
+                {"action": "statmech_record_ignored", "found": type(statmech_input).__name__}))
     if isinstance(statmech_input, Mapping):
         external_symmetry = statmech_input.get("external_symmetry")
         if isinstance(external_symmetry, int) and external_symmetry >= 1:
@@ -671,6 +684,82 @@ def _build_statmech_block_for_species(
             f"accepted by {target_model}: {sorted(disallowed)}"
         )
     return block
+
+
+_W_TS_STATMECH_NOT_SENT = ArcWarning.TS_STATMECH_NOT_SENT.value
+_W_STATMECH_RECORD_NOT_READ = ArcWarning.STATMECH_RECORD_NOT_READ.value
+
+# What the builder adds from the run, not from the record's own ``statmech``: the run-wide scale factor and the
+# links that name calculations. A block with only these says nothing ARC recorded about the saddle point.
+_RUN_LEVEL_STATMECH_FIELDS = frozenset({"freq_scale_factor", "source_calculations", "energy_level_of_theory"})
+
+
+def _build_ts_statmech_block(
+    *,
+    output_doc: Mapping[str, Any],
+    ts_record: Mapping[str, Any],
+    ts_label: str,
+    calc_keys_by_role: Mapping[str, str],
+    workflow_tool_release: Mapping[str, Any] | None,
+    scan_key_renames: Mapping[str, str] | None,
+    unbuilt_scans: Mapping[str, str],
+    freq_hessian_available: bool,
+    energy_declaration: tuple[str, Mapping[str, Any]] | None,
+    warnings: list[dict[str, Any]] | None,
+) -> dict[str, Any] | None:
+    """The statmech block of a reaction bundle's transition state, or ``None`` with a warning.
+
+    ``BundleTransitionStateIn.statmech`` is the block a species carries on the computed-species route
+    (``StatmechInBundle``), written through the same code, so the species builder is used as it is. Only what
+    surrounds it differs: its sources and scans are the saddle point's own (the caller passes the TS's calculation
+    keys, namespaced ``ts_*``), the warnings name ``transition_state.statmech``, and a record that states nothing
+    is not filled from the run. ARC's ``transition_states[].statmech`` has the species' keys; the species builder
+    reads the same ones from it. The block has no field for the frequencies or for E0, so neither is sent here, as
+    for a species; the TS's frequencies are those of the freq calculation the block cites.
+
+    No block is built, and ``ts_statmech_not_sent`` is reported, when ARC records no ``statmech`` for the
+    transition state, records one that is not a mapping or is empty, or records one from which the builder takes
+    no field (a block of only the run's scale factor and the calculation links would state nothing about the
+    saddle point).
+    """
+    statmech = ts_record.get("statmech")
+    reason: str | None = None
+    if statmech is None:
+        reason = "ARC recorded no statmech for it"
+    elif not isinstance(statmech, Mapping):
+        reason = "its recorded statmech is not a mapping"
+    elif not statmech:
+        reason = "its recorded statmech is empty"
+    block: dict[str, Any] | None = None
+    if reason is None:
+        block = _build_statmech_block_for_species(
+            output_doc=output_doc,
+            species_record=ts_record,
+            calc_keys_by_role=calc_keys_by_role,
+            workflow_tool_release=workflow_tool_release,
+            target_model="StatmechInBundle",
+            scan_key_renames=scan_key_renames,
+            unbuilt_scans=unbuilt_scans,
+            warnings=warnings,
+            warning_field="transition_state.statmech",
+            freq_hessian_available=freq_hessian_available,
+            energy_declaration=energy_declaration,
+        )
+        if block is None or not set(block) - _RUN_LEVEL_STATMECH_FIELDS:
+            block = None
+            reason = "the adapter takes no field from its recorded statmech"
+    if block is not None:
+        return block
+    message = (
+        f"The transition state {ts_label!r} is sent without a statmech block: {reason}. "
+        f"The adapter fills in nothing ARC did not record."
+    )
+    logger.warning("TCKDB %s: %s", _W_TS_STATMECH_NOT_SENT, message)
+    if warnings is not None:
+        warnings.append(_self_check(
+            _W_TS_STATMECH_NOT_SENT, message, "transition_state.statmech",
+            {"action": "ts_statmech_omitted", "reason": reason}))
+    return None
 
 
 _ARKANE_TREATMENTS = frozenset({"rrho", "rrho_1d", "rrho_nd", "rrho_1d_nd"})

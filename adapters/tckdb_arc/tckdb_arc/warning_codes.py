@@ -243,6 +243,14 @@ class ArcWarning(CodedEnum):
         "rejected_torsion_not_sent",
         "A rejected rotor has no usable atom indices, so it is not sent as a torsion.",
     )
+    STATMECH_RECORD_NOT_READ = (
+        "statmech_record_not_read",
+        "ARC's statmech record for a species is not a mapping, so none of it is read: no symmetry, treatment, torsions or frequency list is sent from it.",
+    )
+    TS_STATMECH_NOT_SENT = (
+        "ts_statmech_not_sent",
+        "A transition state is sent without a statmech block because ARC recorded none, or none the adapter can send.",
+    )
 
     # --- composite energies -------------------------------------------------------------
     G4_LOADER_SHIFTED_LABEL_GAUSSIAN16_A03 = (

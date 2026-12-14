@@ -71,6 +71,8 @@ and the sidecar carries the server's own warnings beside these.
 | `torsion_not_sent` | A torsion has no usable atom indices and the upload refuses a torsion without coordinates, so it is not sent. |
 | `torsion_without_coordinates` | A torsion is sent without dihedral coordinates because its atom indices are missing or unusable. |
 | `rejected_torsion_not_sent` | A rejected rotor has no usable atom indices, so it is not sent as a torsion. |
+| `statmech_record_not_read` | ARC's statmech record for a species is not a mapping, so none of it is read: no symmetry, treatment, torsions or frequency list is sent from it. |
+| `ts_statmech_not_sent` | A transition state is sent without a statmech block because ARC recorded none, or none the adapter can send. |
 | `g4_energy_loader_shifted_label_gaussian16_a03` | A G4-family composite run on Gaussian 16 A.03 has its 0 K label shifted by one entry, so its energies are withheld. |
 | `ts_guess_level_not_stated` | A TS guess's path-search calculation was not uploaded: no level of theory is exported for it. |
 | `ts_guess_software_not_stated` | A TS guess's path-search calculation was not uploaded: no program is exported for it. |

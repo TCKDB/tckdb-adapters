@@ -526,6 +526,45 @@ and any kinetics built on it are withheld
   sent as torsions with `invalidated_reason`.
 - The rigid-rotor kind is sent as stated.
 - Statmech `electronic_levels` are not sent; ARC exports no electronic level data.
+- A species' recorded `statmech` that is not a mapping is read as absent and reported as `statmech_record_not_read`
+  (field `species[...].statmech`, or `statmech`): no symmetry, treatment, torsions or frequency list come from it.
+
+### Transition-state statmech
+
+A reaction bundle's transition state carries a `statmech` block (`BundleTransitionStateIn.statmech`, tckdb-schemas
+0.64; the standalone `/uploads/transition-states` request has no such field and gets none). It is the block a
+species carries on the computed-species route, written through the same code with the same rules, and the adapter
+builds it with the same builder from the TS record's `statmech` (`output.yml` gives each `transition_states[]` entry the
+keys a species' has). What follows from that, and where a saddle point differs:
+
+- **Sources are the saddle point's own.** `source_calculations` name the TS's `ts_opt`, `ts_freq` and `ts_sp`
+  (roles `opt`, `freq`, `sp`), and a torsion's `source_scan_calculation_key` names the TS's own scan calculation
+  (`ts_<scan key>`, from the TS record's `rotor_scans`, never a species' scan). TCKDB refuses a cited calculation that
+  another subject owns. A scan the adapter cannot build leaves its torsion without the link
+  (`torsion_scan_not_built`, field `transition_state.statmech`).
+- **No frequency list and no E0.** The block has no field for either, as a species' has none. The harmonic
+  frequencies reach TCKDB through the TS freq calculation the block cites under the role `freq`: its `freq_result`
+  lists the imaginary mode first and ARC's real modes (`statmech.harmonic_frequencies_cm1`, which excludes the
+  imaginary mode) after it, with `freq_imag_freq_cm1` and the reaction-coordinate mode, which is what TCKDB's
+  `transition_state_frequency_findings` judges (see "Transition states"). Nothing about the frequencies changes with
+  the block. ARC's `e0_kj_mol` and `e0_*_corrections_applied` are read nowhere, for a saddle point as for a species.
+- **The three energy levels follow the species rule.** `energy_level_of_theory` is the level ARC states for the
+  record's energy job (the same reading as a species' energy level, here with no thermo to carry it), declared only
+  when it is the level of a linked energy calculation (the single point, or the opt where none is linked): TCKDB's
+  `assert_role_consistency`, read through `tckdb_core.rules.energy_level_declaration`. When ARC states no energy
+  level for the record (an adaptive run it cannot attribute), none is declared.
+- **Torsions and the treatment** are ARC's own for the saddle point: `statmech_treatment` is `arkane_treatment`
+  (output 1.3 on; before it a rotor-aware treatment needs a freq Hessian, `statmech_treatment_not_stated`), torsions
+  come from `statmech.torsions` and ARC's `rejected_torsions` are sent with `invalidated_reason`. A saddle point's
+  scan is often rejected (a program that cannot scan a TS); such a rotor is sent as a torsion with
+  `invalidated_reason` and no scan link, and it does not count toward the treatment, which then states `rrho`.
+- **Nothing species-only.** A saddle point has no thermo, so no `thermodynamic_target` and no rotor facts; no
+  `electronic_levels` (ARC exports none). The frequency scale factor, `software_release` and
+  `workflow_tool_release` follow the species rule (TCKDB fills the Arkane release from the bundle's).
+- **No block, with `ts_statmech_not_sent`** (field `transition_state.statmech`, the reason in its context), when ARC
+  records no `statmech` for the TS, one that is not a mapping or is empty, or one from which the adapter takes no
+  field (a block of only the run's scale factor and the calculation links would say nothing about the saddle point).
+  The TS and the rest of the reaction are sent as before; nothing is filled in.
 
 ## Energy corrections
 
@@ -643,7 +682,8 @@ The flag is never set for a listed name or a near match. Every family in the rep
 
 - The TS record becomes the transition state of a reaction bundle, or a standalone upload
   in `computed_ts` mode. The standalone request carries rotor scans and applied energy
-  corrections too.
+  corrections too. Only the bundle's transition state carries a `statmech` block (see
+  "Transition-state statmech").
 - Modes are the frequencies in ESS order. The reaction-coordinate mode is the one ARC's
   normal-mode displacement check validated (`reaction_coordinate_mode_index`). When none is
   stated, TCKDB's 50 cm-1 noise floor picks the one mode above it. Two or more above it
@@ -763,7 +803,6 @@ that carries no `calculation_ref` leaves that calculation's artifacts unposted
 |---|---|
 | Transport properties | ARC exports none. |
 | Dipole moment and polarizability | The routes this adapter uses have no field for them. |
-| TS `statmech` on the reaction bundle | ARC's TS statmech record has not been mapped. |
 | `tunneling_application`, `interpretation_assignments`, `network_kinetics_ref` | Each cites a record deposited earlier, and a bundle cannot cite what it is creating. |
 | Typed level-of-theory qualifiers outside the table under "Levels of theory" | An unmapped token, an explicit negation, a program other than ORCA and Gaussian, a deck that cannot be read, a calculation ARC records no deck for (scans, path searches, the coarse opt stage, a placeholder opt) or a level that is no job's (scale-factor and correction-scheme levels, header levels). |
 | Literature on correction schemes | ARC records no citation. |
