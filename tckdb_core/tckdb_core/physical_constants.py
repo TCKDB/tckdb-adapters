@@ -16,3 +16,5 @@ E_h = 4.35974434e-18
 Na = 6.02214179e23
 #: The Hartree energy in kJ/mol (1 Hartree = 2625.5 kJ/mol).
 E_h_kJmol = E_h * Na / 1000
+#: One kcal/mol in kJ/mol (the thermochemical calorie, 4.184 J).
+KCAL_MOL_TO_KJ_MOL = 4.184

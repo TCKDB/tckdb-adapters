@@ -192,6 +192,10 @@ and the testing kit, and changes to existing functions in `level_rules` and `rul
   `mrci`), the link is reported there and no longer in `qualifier_differing_calculations` (which keeps the links that
   differ in a typed qualifier alone). A link refined by the reference was reported in neither field before.
 
+Code tidy-ups, no payload change. `tckdb_core.xyz` gains `normalize_xyz_text` (moved from the ARC adapter; it adds the
+atom-count and comment header to an atom-only xyz text) and `packed_lower_triangle_length` (the length of the packed lower
+triangle of a Cartesian Hessian); `tckdb_core.physical_constants` gains `KCAL_MOL_TO_KJ_MOL` (4.184).
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores

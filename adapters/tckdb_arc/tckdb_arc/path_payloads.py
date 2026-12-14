@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from tckdb_arc.warning_codes import ArcWarning
+from tckdb_core.physical_constants import KCAL_MOL_TO_KJ_MOL as _KCAL_MOL_TO_KJ_MOL
 from tckdb_core.outcomes import UploadOutcome
 from tckdb_arc.self_check import _self_check
 from tckdb_arc.geometry import _normalize_xyz_text
@@ -38,7 +39,6 @@ _PATH_SEARCH_METHOD_PROPERTIES: dict[str, dict[str, Any]] = {
 # energies, when preserved, are absolute Hartrees and use ``E_h_kJmol``
 # instead — see the primary energy path in
 # ``_build_path_search_result_payload``.)
-_KCAL_MOL_TO_KJ_MOL = 4.184
 # A GSM stringfile whose relative-energy column spans less than this
 # (kcal/mol) is treated as the molecularGSM "no energy emitted" sentinel
 # (the entire column is ``0.000000`` in ARC's current xtb_gsm build)

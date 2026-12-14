@@ -9,6 +9,7 @@ from typing import Any
 
 from tckdb_arc import arc13
 from tckdb_core import composition as _composition, isotopes as _isotopes
+from tckdb_core.xyz import normalize_xyz_text as _normalize_xyz_text
 
 
 _xyz_element_symbols = _composition.xyz_element_symbols
@@ -28,33 +29,6 @@ def _species_element_symbols(record: Mapping[str, Any]) -> tuple[str, ...] | Non
     if symbols is None:
         symbols = _formula_element_symbols(record.get("formula"))
     return symbols
-
-
-def _normalize_xyz_text(xyz: str | None, label: str | None) -> str | None:
-    """Convert an ARC atom-only xyz string into TCKDB's standard XYZ format.
-
-    Input shape (what ``xyz_to_str`` emits):
-        ``"C 0.0 0.0 0.0\\nH 1.0 0.0 0.0"``
-    Output shape (what TCKDB ``GeometryPayload.xyz_text`` expects):
-        ``"<n_atoms>\\n<comment>\\n<atom lines>"``
-
-    If the input already has a valid integer atom-count header, it's
-    returned untouched. Returns ``None`` for null/empty input — the
-    format-translation boundary between ARC's internal convention and
-    the TCKDB schema, with no requirement that input be present.
-    """
-    if not xyz:
-        return None
-    text = str(xyz).strip()
-    if not text:
-        return None
-    lines = text.splitlines()
-    try:
-        int(lines[0].strip())
-        return text
-    except (ValueError, IndexError):
-        pass
-    return f"{len(lines)}\n{label or ''}\n{text}"
 
 
 def _require_xyz_text(record: Mapping[str, Any]) -> str:
