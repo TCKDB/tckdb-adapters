@@ -192,6 +192,79 @@ def test_the_run_report_counts_and_lists_the_withheld_records(tmp_path, capsys):
     assert summary["upload"]["kinetics_withheld"] == 1
 
 
+# --- literal verdicts: the codes, the fields in order and the contexts of records with several stored warnings ---------
+#
+# The expected values below are written out, not computed by the shipped functions. They were taken from a run of the
+# TCKDB backend at commit 3ed6f82de9925f3fb04dda776489061a1efa827b (tckdb-schemas 0.214.0): the payloads below, built by
+# this adapter, were parsed by ``KineticsUploadRequest.model_validate`` and read with ``arrhenius_sum_warnings()``; the
+# ``(field, code, context)`` it gave are these. A rule change in TCKDB that moves them is a change to read, not to copy.
+
+_IN_WINDOW = "kinetics_arrhenius_sum_not_positive_in_window"
+_NEAR_CANCEL = "kinetics_arrhenius_sum_near_cancellation"
+#: a pair of PLOG lines at one pressure whose sum is below zero between 1442.3 K and 3000 K (the second has 20000 cal/mol)
+_PART = "    PLOG / {p} 1.0E+10 0.0 0.0 /\n    PLOG / {p} -1.0E+13 0.0 20000.0 /\n"
+#: a pair of PLOG lines at one pressure whose sum is 0.05 percent of its positive term at 300 K
+_NEAR = "    PLOG / {p} 1.0E+12 0.0 0.0 /\n    PLOG / {p} -9.995E+11 0.0 0.0 /\n"
+_WINDOW_CONTEXT = {"window_tmin_k": 300.0, "window_tmax_k": 3000.0, "intervals": [[1442.3, 3000.0]]}
+
+
+def _dup(first, second):
+    return f"2OH=>H2O2  1.0E+12 0.0 0.0\n{first}DUP\n2OH=>H2O2  1.0E+12 0.0 0.0\n{second}DUP\n"
+
+
+def _verdict(body):
+    (payload,) = _kinetics(body).kinetics
+    verdict = judge_kinetics_payload(payload)
+    assert verdict.refusal is None
+    return payload, verdict
+
+
+def test_the_terms_of_a_multi_plog_record_warn_in_term_order_each_under_its_own_field():
+    payload, verdict = _verdict(_dup(_PART.format(p="1.0"), _NEAR.format(p="1.0")))
+    assert payload["model_kind"] == "multi_plog"
+    assert verdict.warning_fields == ["plog_terms[0]", "plog_terms[1]"]
+    assert [code for code, _ in verdict.warnings] == [_IN_WINDOW, _NEAR_CANCEL]
+    in_window, near = (context for _, context in verdict.warnings)
+    assert in_window == {**_WINDOW_CONTEXT, "pressure_bar": 1.01325}
+    assert near["pressure_bar"] == 1.01325 and near["temperature_k"] == 300.0 and near["threshold"] == 1e-3
+    assert near["tmin_k"] == 300.0 and near["tmax_k"] == 3000.0 and near["ratio"] == pytest.approx(5.0e-4)
+
+
+def test_the_terms_of_a_multi_plog_record_swapped_swap_the_warnings_and_their_fields():
+    _, verdict = _verdict(_dup(_NEAR.format(p="1.0"), _PART.format(p="1.0")))
+    assert verdict.warning_fields == ["plog_terms[0]", "plog_terms[1]"]
+    assert [code for code, _ in verdict.warnings] == [_NEAR_CANCEL, _IN_WINDOW]
+
+
+def test_the_pressures_of_a_plog_record_warn_in_pressure_order_under_plog_entries():
+    body = "2OH=>H2O2  1.0E+12 0.0 0.0\n" + _PART.format(p="1.0") + _PART.format(p="10.0")
+    payload, verdict = _verdict(body)
+    assert payload["model_kind"] == "plog"
+    assert verdict.warning_fields == ["plog_entries", "plog_entries"]
+    assert [code for code, _ in verdict.warnings] == [_IN_WINDOW, _IN_WINDOW]
+    assert [context for _, context in verdict.warnings] == [
+        {**_WINDOW_CONTEXT, "pressure_bar": 1.01325},
+        {**_WINDOW_CONTEXT, "pressure_bar": 10.1325},
+    ]
+
+
+def test_a_plog_record_with_a_warning_at_each_of_two_pressures_keeps_them_in_order():
+    body = "2OH=>H2O2  1.0E+12 0.0 0.0\n" + _PART.format(p="1.0") + _NEAR.format(p="10.0")
+    _, verdict = _verdict(body)
+    assert [code for code, _ in verdict.warnings] == [_IN_WINDOW, _NEAR_CANCEL]
+    assert [context["pressure_bar"] for _, context in verdict.warnings] == [1.01325, 10.1325]
+
+
+def test_the_reported_warnings_of_a_multi_plog_record_name_the_line_of_their_own_term():
+    """Term 0 is written on line 8 and term 1 on line 12: each message names the line of its own member, in order."""
+    built = _kinetics(_dup(_PART.format(p="1.0"), _NEAR.format(p="1.0")))
+    first, second = [w for w in built.warnings if w.startswith("[kinetics_sum_")]
+    assert first.startswith("[kinetics_sum_not_positive_in_window] ")
+    assert "The term in plog_terms[0] is written on line 8." in first
+    assert second.startswith("[kinetics_sum_near_cancellation] ")
+    assert "The term in plog_terms[1] is written on line 12." in second
+
+
 # --- a withheld line is not reported as imported ------------------------------------------------
 
 

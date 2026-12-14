@@ -355,13 +355,12 @@ repeated without DUPLICATE is sent line by line as written, with `undeclared_rep
 skipped group; the message says which lines are sent.
 
 Before a kinetics record is sent, the adapter asks TCKDB's own rules about it (`tckdb_chemkin/sum_check.py`, which holds
-no rule of its own: it calls `tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal` for the refusal and
-`tckdb_schemas.fragments.kinetics_arrhenius.kinetics_sum_groups` for the sums whose warnings TCKDB stores). The server
-calls `kinetics_sum_groups`, `judge_arrhenius_sums` and `multi_plog_total_refusal` itself and inlines the rest of its
-validator chain (`validate_arrhenius_a`, `validate_multi_plog_units`); `kinetics_sum_refusal` is tckdb-schemas' copy of that
-chain, checked upstream against the server on a few cases, and `tests/test_sum_check_backend_parity.py` compares this
-module's verdicts and stored warnings with the server's own validators over a generated set of payloads when
-`TCKDB_BACKEND_PATH` names a backend that imports. TCKDB refuses a lone Arrhenius expression whose A is not a finite number
+no rule of its own: it calls `tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal` for the refusal and, when that
+finds none, `kinetics_sum_warnings` for the warnings TCKDB stores, in the server's order. The server stores its warnings
+from `kinetics_sum_warnings` and calls `kinetics_sum_groups`, `judge_arrhenius_sums` and `multi_plog_total_refusal`; it
+inlines the rest of its validator chain, which `kinetics_sum_refusal` copies, and TCKDB's own tests check both functions
+against it). `tests/test_sum_check_generated_set.py` runs the builder over generated mechanisms, and
+`tests/test_sum_check.py` pins literal verdicts. TCKDB refuses a lone Arrhenius expression whose A is not a finite number
 above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
 `kinetics_arrhenius_a_not_positive`), and it judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure, and
 for a `multi_plog` record those of one pressure of one term) as a
