@@ -77,8 +77,9 @@ class ChemkinWarning(CodedEnum):
         "A DUPLICATE group that does not fit into one kinetics record is not sent, and none of its members is: "
         "PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms, and Arrhenius members that disagree "
         "on the third-body context or on how the reaction is written or one of which carries an auxiliary line the "
-        "record cannot hold (REV/, FORD/, RORD/). An unmarked repeat of the same reaction is left out with the "
-        "group. TCKDB never sums separate kinetics records, so a member sent alone would read as the whole rate. "
+        "record cannot hold (REV/, FORD/, RORD/), and any group whose reaction is also written without DUPLICATE. "
+        "The unmarked repeats of the reaction are left out with the group. TCKDB never sums separate kinetics "
+        "records, so a member sent alone would read as the whole rate. "
         "The rest of the mechanism is sent.",
     )
     DUPLICATE_MARKER_WITHOUT_PARTNER = (
@@ -89,7 +90,8 @@ class ChemkinWarning(CodedEnum):
     UNDECLARED_REPEAT = (
         "undeclared_repeat",
         "A reaction is written more than once and not every repeat carries DUPLICATE (Cantera refuses such a "
-        "model); it is imported as written.",
+        "model); its lines are imported as written, except lines left out with a skipped DUPLICATE group "
+        "(duplicate_group_not_sent), which the message names.",
     )
 
     # --- species --------------------------------------------------------------------------

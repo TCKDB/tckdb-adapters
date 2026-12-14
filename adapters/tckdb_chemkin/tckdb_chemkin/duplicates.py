@@ -138,18 +138,29 @@ def unmarked_repeats(
     reactions: list[Reaction], members: list[int], index: dict[frozenset, list[int]] | None = None
 ) -> list[int]:
     """The indexes of the reactions that carry no ``DUPLICATE`` marker and are the same reaction as written as a
-    member of a group (``members``: indexes into ``reactions``), in file order.
+    member of a group (``members``: indexes into ``reactions``) or as a line already found, in file order.
+
+    The match is repeated over the lines found until no more is found: sides are swapped only where one line is
+    reversible, so the relation is not transitive, and a line can repeat an earlier unmarked line without repeating
+    any member (``OH+O<=>H+O2`` repeats ``H+O2=>OH+O``, and ``OH+O=>H+O2`` repeats ``OH+O<=>H+O2``).
 
     ``index`` is :func:`unmarked_by_participants` of ``reactions``, built once by a caller that asks for many groups.
     """
     if index is None:
         index = unmarked_by_participants(reactions)
-    found = {
-        j
-        for participants in {_participants(reactions[i]) for i in members}
-        for j in index.get(participants, ())
-        if any(_same_as_written(reactions[j], reactions[i]) for i in members)
-    }
+    known = list(members)
+    found: set[int] = set()
+    candidates = [
+        j for participants in {_participants(reactions[i]) for i in members} for j in index.get(participants, ())
+    ]
+    grew = True
+    while grew:
+        grew = False
+        for j in candidates:
+            if j not in found and any(_same_as_written(reactions[j], reactions[i]) for i in known):
+                found.add(j)
+                known.append(j)
+                grew = True
     return sorted(found)
 
 
@@ -195,13 +206,14 @@ def _orphan_message(rxn: Reaction, declared: frozenset[str] = frozenset()) -> st
 
 
 def _repeat_tail(rs: list[Reaction], skipped_lines: frozenset[int]) -> str:
-    """What happens to the lines of an undeclared repeat: sent as written, except the lines of a skipped group."""
+    """What happens to the lines of an undeclared repeat: sent as written, except the lines left out with a skipped
+    DUPLICATE group."""
     left_out = [r for r in rs if r.line_no in skipped_lines]
     if not left_out:
         return "Imported as written."
     sent = [r for r in rs if r.line_no not in skipped_lines]
     skipped_text = (
-        f"line(s) {_lines(left_out)} belong to a DUPLICATE group that is not sent "
+        f"line(s) {_lines(left_out)} are left out with a DUPLICATE group that is not sent "
         f"({ChemkinWarning.DUPLICATE_GROUP_NOT_SENT.value})"
     )
     if not sent:

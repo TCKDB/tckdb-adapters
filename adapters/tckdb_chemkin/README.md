@@ -335,9 +335,15 @@ it would read as the whole rate. Each skipped group is one `duplicate_group_not_
 line of every member and of every unmarked repeat left out, and the reason, and the run report counts them (the CLI lists
 them under "Kinetics DUPLICATE groups not sent", the JSON summary under `duplicate_groups_skipped`). Such groups stay
 skipped until TCKDB has a record form that sums them (`multi_plog` for PLOG is planned). The rest of the mechanism is sent.
-A DUPLICATE line with no partner in its own group is a whole rate: it is sent, with `duplicate_marker_without_partner`
-(every marked line that is sent on its own has that warning). A reaction repeated without DUPLICATE is sent line by line
-as written, with `undeclared_repeat`, except when a skipped group takes it with it; the message says which lines are sent.
+A DUPLICATE group that has an unmarked repeat (the same reaction written again without DUPLICATE) is not sent as one
+record either: one record beside a separate record of the same reaction would be a partial rate, so the group is skipped
+with its unmarked repeats (found repeatedly, so a repeat of a repeat is included). A DUPLICATE line with no partner in its
+own group is a whole rate and is sent, and it carries exactly one of two warnings. It gets `undeclared_repeat` when an
+unmarked line repeats it (the same rate form, and the same reaction up to a stoichiometric multiple, the check Cantera
+makes), with the line named in that message; otherwise it gets `duplicate_marker_without_partner` (this includes a marker
+beside a line with the same species but another direction, and two markers that are multiples of each other). A reaction
+repeated without DUPLICATE is sent line by line as written, with `undeclared_repeat`, except the lines left out with a
+skipped group; the message says which lines are sent.
 
 The sign of an A factor is not checked by this adapter. TCKDB refuses a lone Arrhenius expression whose A is not a finite
 number above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422

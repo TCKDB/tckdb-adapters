@@ -521,7 +521,8 @@ def _collapse_duplicates(
     A group (``duplicates.duplicate_groups``: two or more marked reactions that are the same reaction as written,
     whatever their rate forms) that fits exactly into one record (``_GROUP_MERGERS``) becomes that record. Every
     other group is skipped whole and reported, together with the unmarked repeats of its reaction (sent alone, one
-    of them would read as the whole rate). A reaction that is not marked, and a marked one with no partner, passes
+    of them would read as the whole rate). A group that has an unmarked repeat is not exact as one record either, and
+    is skipped with it. A reaction that is not marked, and a marked one with no partner, passes
     through unchanged. ``asts`` are the parsed reactions ``reactions`` was normalized from, in the same order.
     """
     first_of: dict[int, list[int]] = {}
@@ -540,8 +541,15 @@ def _collapse_duplicates(
         members = [reactions[j] for j in idxs]
         kind = _group_kind(members)
         reason = _group_skip_reason(kind, members)
+        repeats = [j for j in unmarked_repeats(asts, idxs, unmarked) if j not in left_out]
+        if reason is None and repeats:
+            # One record beside a separate record of the same reaction is a partial rate, not the group's sum.
+            where = ", ".join(str(reactions[j].line_no) for j in repeats)
+            reason = (
+                f"the same reaction is also written without DUPLICATE (line(s) {where}), so one record of the "
+                "group would sit beside a separate record of that reaction as a partial rate"
+            )
         if reason is not None:
-            repeats = [j for j in unmarked_repeats(asts, idxs, unmarked) if j not in left_out]
             left_out.update(repeats)
             plan[first] = (kind, reason, repeats)
     for i, rxn in enumerate(reactions):

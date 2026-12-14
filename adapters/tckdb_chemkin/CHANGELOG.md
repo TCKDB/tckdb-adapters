@@ -33,9 +33,13 @@ skipped group (sent alone it would read as the whole rate) and is named in the s
 DUPLICATE-marked reactions that are the same reaction as written, whatever their rate forms (`duplicates.duplicate_groups`,
 which both the import report and the normalizer use): a stoichiometric multiple (`2A => 2B` beside `A => B`) is another
 reaction, as TCKDB files it, so it is not a group and each marker is sent as a whole rate with
-`duplicate_marker_without_partner`. A DUPLICATE marker with no partner is a whole rate and is still sent, with
-`duplicate_marker_without_partner`; the report gives that warning to every marked line sent on its own, which includes a
-marker beside a line with the same species but a different direction (`H+O2=>OH+O` and `OH+O=>H+O2`). The
+`duplicate_marker_without_partner`. A group that has an unmarked repeat is skipped too (one record beside a separate
+record of the same reaction is a partial rate), with its unmarked repeats, which are found repeatedly: a repeat of a
+repeat is left out as well. A DUPLICATE marker with no partner in its group is a whole rate and is still sent, with
+exactly one of two warnings: `undeclared_repeat` when an unmarked line repeats it (the same rate form and the same
+reaction up to a stoichiometric multiple, the check Cantera makes; the message names the line), otherwise
+`duplicate_marker_without_partner` (which includes a marker beside a line with the same species but a different
+direction, `H+O2=>OH+O` and `OH+O=>H+O2`). The
 `undeclared_repeat` message states which of its lines are sent: a line of a skipped group is not, and the message says
 so. The run report counts the skipped groups: the CLI prints "Kinetics DUPLICATE groups not sent (N)" with each equation
 and its lines, its JSON summary lists them under `duplicate_groups_skipped`, and the upload (and dry-run) report carries

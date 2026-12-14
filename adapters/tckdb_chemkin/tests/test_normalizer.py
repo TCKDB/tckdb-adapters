@@ -96,7 +96,7 @@ def test_duplicate_collapses_to_multi_arrhenius(norm):
     assert r6.a is None and r6.n is None and r6.reported_ea is None
     entries = r6.arrhenius_entries
     assert [e.entry_index for e in entries] == [1, 2]
-    # O + OH is bimolecular -> each summed term keeps cm3_mol_s.
+    # O + H2O is bimolecular -> each summed term keeps cm3_mol_s.
     assert all(e.a_units == "cm3_mol_s" for e in entries)
     assert sorted(e.a for e in entries) == pytest.approx([3.0e12, 1.0e13])
     assert all(e.reported_ea_units == "cal_mol" for e in entries)

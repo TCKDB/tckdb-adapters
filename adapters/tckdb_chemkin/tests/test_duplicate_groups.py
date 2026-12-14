@@ -235,11 +235,55 @@ def test_an_unmarked_repeat_of_another_reaction_is_still_sent():
     assert _skipped(built).unmarked_line_numbers == []
 
 
-def test_a_merged_group_leaves_its_unmarked_repeat_to_the_undeclared_repeat_report():
+def test_a_group_that_would_merge_is_skipped_when_its_reaction_is_also_written_without_the_marker():
+    """One multi_arrhenius record beside a separate arrhenius record of one reaction is a partial rate."""
     built = _kinetics(_ARR + "2OH=>H2O2  3.0E+10 0.0 0.0\n")
-    assert [p["model_kind"] for p in built.kinetics] == ["multi_arrhenius", "arrhenius"]
+    assert built.kinetics == []
+    group = _skipped(built)
+    assert group.kind == "arrhenius" and group.line_numbers == [8, 10] and group.unmarked_line_numbers == [12]
+    assert "also written without DUPLICATE (line(s) 12)" in group.reason
+    assert "without DUPLICATE on line 12 is left out with it" in group.message
     (repeat,) = [w for w in built.warnings if "[undeclared_repeat]" in w]
-    assert repeat.endswith("Imported as written.")
+    assert "None is sent" in repeat
+
+
+def test_a_repeat_of_a_repeat_is_left_out_too():
+    """Sides are swapped only where a line is reversible, so the relation is not transitive: line 16 repeats the
+    group, and line 19 repeats line 16 only."""
+    body = _dup(_PLOG_A, _PLOG_B) + "OH+O<=>H+O2  1.0E+10 0.0 0.0\n" + "OH+O=>H+O2  2.0E+10 0.0 0.0\n"
+    built = _kinetics(body)
+    assert built.kinetics == []
+    group = _skipped(built)
+    assert group.line_numbers == [8, 12] and group.unmarked_line_numbers == [16, 17]
+    assert not any(w.startswith("[undeclared_repeat] ") and "Imported as written." in w for w in built.warnings)
+
+
+def test_a_marker_sent_alone_carries_exactly_one_of_the_two_warnings():
+    import re
+
+    body = (
+        "2OH=>H2O2  1.0E+12 0.0 0.0\nDUP\n"                                   # alone: orphan
+        "H+HO2=>H2+O2  1.0E+12 0.0 0.0\nDUP\nH+HO2=>H2+O2  2.0E+12 0.0 0.0\n"  # marked + unmarked same form
+        "2H2O2=>4OH  1.0E+12 0.0 0.0\nDUP\nH2O2=>2OH  3.0E+12 0.0 0.0\n"  # marked, an unmarked multiple of it
+        "CH3+CH3=>C2H6  1.0E+12 0.0 0.0\nDUP\nCH3+CH3=>C2H6  1.0E+12 0.0 0.0\n"
+        "    PLOG / 1.0 1.0E+12 0.0 0.0 /\n"                                   # marked + unmarked, other form
+        "O+O2=>O+O2  1.0E+12 0.0 0.0\nDUP\nO+O2=>O+O2  1.0E+12 0.0 0.0\nDUP\n"  # a merged group: not alone
+        + _dup(_PLOG_A, _PLOG_B)                                                # a skipped group: not sent
+        + "2OH=>2H2O  1.0E+10 0.0 0.0\nDUP\nOH=>H2O  5.0 0.0 0.0\nDUP\n"        # two multiples: each alone
+    )
+    built = _kinetics(body)
+    sent_alone = [
+        int(where.split(":")[0].split()[1])
+        for payload, where in zip(built.kinetics, built.kinetics_where)
+        if payload.get("note", "").startswith("CHEMKIN DUPLICATE rate")
+    ]
+    assert len(sent_alone) >= 5
+    orphans = [int(m) for w in built.warnings if "[duplicate_marker_without_partner]" in w
+               for m in re.findall(r"\(line (\d+)", w)]
+    repeats = [int(n) for w in built.warnings if "[undeclared_repeat]" in w
+               for n in re.findall(r"\(lines ([\d, ]+)\)", w)[0].split(", ")]
+    for line in sent_alone:
+        assert (orphans.count(line), repeats.count(line)) in {(1, 0), (0, 1)}, line
 
 
 def test_the_repeat_message_says_which_lines_are_sent():
@@ -251,7 +295,7 @@ def test_the_repeat_message_says_which_lines_are_sent():
     (all_sent,) = duplicate_flag_warnings(reactions)
     assert all_sent.endswith("Imported as written.")
     (some,) = duplicate_flag_warnings(reactions, skipped_lines=frozenset({6}))
-    assert "Line(s) 5 imported as written; line(s) 6 belong to a DUPLICATE group that is not sent" in some
+    assert "Line(s) 5 imported as written; line(s) 6 are left out with a DUPLICATE group that is not sent" in some
     (none,) = duplicate_flag_warnings(reactions, skipped_lines=frozenset({5, 6}))
     assert "None is sent" in none
 

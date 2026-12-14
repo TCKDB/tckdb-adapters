@@ -1,6 +1,7 @@
 """The CHEMKIN warning-code registry, its generated page and the shape of what is emitted."""
 
 import ast
+import dataclasses
 import re
 from pathlib import Path
 
@@ -180,6 +181,7 @@ def test_every_warning_a_run_emits_starts_with_a_registered_code():
     mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
     mech.thermo["H2O"].phase = "L"
     mech.thermo["CH4"].phase = ""
+    mech.reactions.append(dataclasses.replace(mech.reactions[0], line_no=99))  # an undeclared repeat of R1
     resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
     built = build_all_payloads(mech, resolver, ImportConfig())
     codes = {PREFIX.match(w).group(1) for w in built.warnings}

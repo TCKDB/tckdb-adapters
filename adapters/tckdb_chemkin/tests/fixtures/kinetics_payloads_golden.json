@@ -1057,8 +1057,8 @@
        "species_entry": {
         "charge": 0,
         "molecule_kind": "molecule",
-        "multiplicity": 3,
-        "smiles": "[O][O]"
+        "multiplicity": 2,
+        "smiles": "[OH]"
        }
       },
       {
@@ -1066,7 +1066,7 @@
         "charge": 0,
         "molecule_kind": "molecule",
         "multiplicity": 2,
-        "smiles": "[H]"
+        "smiles": "[OH]"
        }
       }
      ],
@@ -1083,8 +1083,8 @@
        "species_entry": {
         "charge": 0,
         "molecule_kind": "molecule",
-        "multiplicity": 2,
-        "smiles": "[OH]"
+        "multiplicity": 1,
+        "smiles": "O"
        }
       }
      ],
@@ -1155,11 +1155,10 @@
    "line 21: OH + H2 <=> H + H2O",
    "line 26: H2 + O2 <=> OH + OH",
    "line 34: O + O => O2",
-   "line 36: O + OH <=> O2 + H",
+   "line 36: O + H2O <=> OH + OH",
    "line 41: H + OH <=> O + H2"
   ],
   "warnings": [
-   "CHEMKIN reaction 'H + O2 <=> O + OH' is written 3 times (lines 14, 36, 38) but line(s) 14 carry no DUPLICATE; the repeats are undeclared (Cantera refuses such a model). Imported as written.",
    "Unsupported aux construct on reaction (line 41): 'LT / 1.0 2.0 /' -- skipped (spec section 2 out-of-scope)."
   ]
  },
