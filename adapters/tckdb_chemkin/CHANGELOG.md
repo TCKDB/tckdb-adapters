@@ -24,7 +24,9 @@ Pre-check. The adapter now asks tckdb-schemas' own rules about each kinetics pay
 `judge_arrhenius_sums` (`tckdb_schemas.fragments.kinetics_arrhenius`) for the warnings it stores, group by group
 (`tckdb_chemkin/sum_check.py`; a term's own unit or the record's, the energy in kJ/mol by `ea_to_kj_mol`, no range
 because the payload states none and none is invented). The module holds no copy of a rule: tckdb-schemas 0.213 ships the
-groups, the energy conversion and the refusal, and the server calls the same functions. A record TCKDB would refuse is not sent: one coded warning
+groups, the energy conversion and the refusal. The server calls `kinetics_sum_groups`, `judge_arrhenius_sums` and
+`multi_plog_total_refusal` itself and inlines the rest of its validator chain; `kinetics_sum_refusal` is tckdb-schemas' copy
+of that chain, checked upstream against the server on a few cases. A record TCKDB would refuse is not sent: one coded warning
 (`kinetics_not_sent_a_not_positive` for a lone expression, a fall-off limit or a PLOG pressure with one entry whose A is not
 above zero; `kinetics_not_sent_sum_not_positive`; `kinetics_not_sent_sum_units_differ`) carries the server's code and
 context, the rest of the mechanism is sent, and the CLI lists the record under "Kinetics records not sent", its JSON summary
@@ -91,14 +93,14 @@ of the terms is finite at each fitted pressure over 300 to 3000 K (`kinetics_arr
 record TCKDB would refuse is withheld with the coded warning of the matching `kinetics_not_sent_*` code, and every member
 line is reported as withheld; a refusal or a stored warning that points into one term (`plog_terms[t]...`) also names the
 source line of that member, and a stored warning (`kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation`)
-names its term (the server's own context names only the pressure). The total, which tckdb-schemas did not ship before 0.213
-(it needs `evaluate_multi_plog`), is now judged here: a record whose total is not finite is withheld before the request
+names its term (the server's own context names only the pressure). The total of the terms is pre-checked too: a record whose total is not finite is withheld before the request
 with `kinetics_not_sent_sum_not_positive` (no member line is named: the total belongs to no one term) and is not an errored
-upload. This is the one behaviour change of the move to the shipped functions: a mechanism with such a record sends one record
-fewer and reports it as withheld, where it used to send it and TCKDB answered 422; no payload that is sent changes. The replicas this module held (the sum groups, the lone-A rule, the unit rule and the activation-energy table
-behind them) are gone, and so is the backend comparison `tests/test_sum_check_backend_parity.py`: TCKDB's own tests keep
-the shipped functions and its validators in step. `tests/test_sum_check.py` checks that the adapter's energy-token table
-agrees with `ea_to_kj_mol` for every token with a TCKDB unit of its own.
+upload. The sum groups, the lone-A rule, the unit rule and the activation-energy table are tckdb-schemas' (no copy here);
+what stays in this module is the loop that reads each group's stored warnings, a replica of the server's
+`arrhenius_sum_warnings`, so `tests/test_sum_check_backend_parity.py` (run with `TCKDB_BACKEND_PATH`) compares the module's
+refusals, warnings and `warning_fields` with the server's own validators over a generated set of payloads that includes
+`multi_plog` ones with an overflowing total. `tests/test_sum_check.py` checks that the adapter's energy-token table agrees
+with `ea_to_kj_mol` for every token with a TCKDB unit of its own.
 The 0.212 contract changes nothing else here; the 0.211.2 refusal `kinetics_additive_component_needs_group` concerns a
 determination stated by `key` with `representation_role` `additive_component`, which this adapter never states. The 0.212.1 contract stores a program under its one canonical
 spelling (`Q-Chem` for `qchem`), on the server's side of a request, and the 0.213 contract changes no schema: it ships the

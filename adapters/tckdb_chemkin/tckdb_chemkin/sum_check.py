@@ -9,15 +9,19 @@ over part of the window, or that nearly cancels, is stored with a warning. A ``m
 across its terms and a finite total at each fitted pressure (``kinetics_arrhenius_sum_not_positive``, reason
 ``not_finite``, field ``plog_terms``).
 
-This module holds no rule. tckdb-schemas 0.213 ships all of them, and the server calls the same functions:
+This module holds no rule of its own. tckdb-schemas 0.213 ships them. The server calls ``kinetics_sum_groups``,
+``judge_arrhenius_sums`` and ``multi_plog_total_refusal`` from its own validators and inlines the rest (its
+``validate_arrhenius_a`` and ``validate_multi_plog_units``); ``kinetics_sum_refusal`` is tckdb-schemas' copy of that
+validator chain, checked upstream against the server on a few cases. ``tests/test_sum_check_backend_parity.py`` compares
+this module's verdicts with the server's (when ``TCKDB_BACKEND_PATH`` names an importable backend):
 
 * the refusal is ``tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal`` on the payload this adapter built,
   which is what TCKDB receives: the first refusal in the server's order (the A of a lone expression, the A of the
   terms of a sum, the units of each sum and each sum over its range, the unit shared by the terms of a ``multi_plog``
   record, then its total);
 * the stored warnings are read from ``tckdb_schemas.fragments.kinetics_arrhenius.kinetics_sum_groups`` (the sums of the
-  record, with the energy of a ``multi_arrhenius`` term taken to kJ/mol by ``ea_to_kj_mol``), one group at a time, as the
-  server's ``arrhenius_sum_warnings`` does, so each warning is known by its group's field (``plog_terms[1]``);
+  record, with the energy of a ``multi_arrhenius`` term taken to kJ/mol by ``ea_to_kj_mol``), one group at a time, which
+  is how the server's ``arrhenius_sum_warnings`` reads them (this loop is a replica of it, and the parity test covers it), so each warning is known by its group's field (``plog_terms[1]``);
 * the range is the record's own ``tmin_k`` and ``tmax_k``, or none: a CHEMKIN rate states no temperature range, so
   none is sent and none is invented here.
 

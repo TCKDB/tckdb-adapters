@@ -101,7 +101,8 @@ class ChemkinWarning(CodedEnum):
         "A kinetics record is not sent because TCKDB would refuse it: a lone Arrhenius expression (a plain, third-body "
         "or modified rate, a fall-off limit, a PLOG pressure with one entry, in a multi_plog record the one entry of a "
         "term at a pressure) needs a finite A above zero (422 "
-        "kinetics_arrhenius_a_not_positive, judged here with tckdb-schemas' own arrhenius_a_refusal). A zero or "
+        "kinetics_arrhenius_a_not_positive, judged here through tckdb-schemas' kinetics_sum_refusal, which calls its "
+        "arrhenius_a_refusal). A zero or "
         "negative A is a failed fit or a unit or sign slip, never a rate constant. The rest of the mechanism is sent. "
         "The message carries the server's code and context.",
     )
