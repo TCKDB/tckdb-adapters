@@ -55,7 +55,7 @@ class ArcWarning(CodedEnum):
     )
     SPIN_TREATMENT_FROM_ARC_RULE = (
         "spin_treatment_from_arc_rule",
-        "A calculation's level declares spin_treatment unrestricted by ARC's rule, not from a statement about that job: the species or transition state has multiplicity above 1, the job's recorded deck states no SCF reference (or ARC records no deck for the job: a rotor scan, a path search, the coarse optimisation, a pre-1.3 document) and scf_reference states none for it. ARC runs every job of a multiplicity above 1 unrestricted (is_species_restricted), except at a force-field, composite or semi-empirical level, which gets none from this rule, and neither does a level whose method type is unknown. The sidecar records the calculation. This is a documented exception to sending only what the source states; a singlet with no deck states none.",
+        "A calculation's level declares spin_treatment unrestricted by ARC's rule, not from a statement about that job: the species or transition state has multiplicity above 1, the job's recorded deck states no SCF reference (or ARC records no deck for the job: a rotor scan, a path search, the coarse optimisation, a pre-1.3 document) and scf_reference states none for it. For Gaussian, Q-Chem, ORCA, TeraChem and PySCF, ARC runs every job of a multiplicity above 1 unrestricted (is_species_restricted; UKS in PySCF), except at a force-field, composite or semi-empirical level, which gets none from this rule, and neither does a level whose method type is unknown; Molpro, CFOUR and any other program get no rule (spin_treatment_not_stated). The sidecar records the calculation. This is a documented exception to sending only what the source states; a singlet with no deck states none.",
     )
     SPIN_TREATMENT_CONFLICTING = (
         "spin_treatment_conflicting",
@@ -63,7 +63,11 @@ class ArcWarning(CodedEnum):
     )
     SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL = (
         "spin_treatment_restricted_on_open_shell",
-        "A calculation's level states no spin_treatment because the job's deck (an r-prefixed Gaussian method, ORCA RHF or RKS) or ARC's scf_reference states a restricted reference for a species of multiplicity above 1; restricted is never sent for an open shell. A deck that shows a restricted open-shell reference (Q-Chem UNRESTRICTED false, ORCA ROHF or ROKS, Gaussian RO, Molpro hf or rhf) states restricted_open instead.",
+        "A calculation's level states no spin_treatment because the job's deck (an r-prefixed Gaussian method, ORCA RHF or RKS) or ARC's scf_reference states a restricted reference for a species of multiplicity above 1; restricted is never sent for an open shell. A deck that shows a restricted open-shell reference (Q-Chem UNRESTRICTED false, ORCA ROHF or ROKS, Gaussian RO, Molpro hf or rhf, CFOUR REF=ROHF) states restricted_open instead.",
+    )
+    SPIN_TREATMENT_NOT_STATED = (
+        "spin_treatment_not_stated",
+        "A calculation's level states no spin_treatment, and says why: either the job's deck is built on a multireference (CASSCF) reference (a Molpro mrci, mrci-f12, rs2 or casscf), which is neither restricted, restricted open-shell nor unrestricted, or the species has multiplicity above 1, the job's deck states no SCF reference (or ARC records none: a pre-1.3 document) and the program is one ARC's multiplicity rule does not describe (Molpro, whose scf_reference only says that ARC chose the open-shell command; CFOUR; any program the adapter does not know). A singlet with no statement is not reported.",
     )
     MOLPRO_METHOD_DECLARED_AS_TAKEN = (
         "molpro_method_declared_as_taken",

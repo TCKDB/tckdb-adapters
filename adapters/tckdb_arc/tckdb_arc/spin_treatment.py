@@ -11,19 +11,28 @@ conformer opts and energies, path searches):
    SCF reference the deck states is read by :func:`tckdb_core.deck_spin.spin_from_deck` as the program of the job
    (Q-Chem, Gaussian, ORCA, Molpro).
 2. **ARC's stated ``scf_reference``** (``freq_reference`` / ``sp_reference``), for the record's own freq and sp
-   calculations. Where a deck states a value too and the two differ, nothing is sent
+   calculations, except for Molpro (see below). Where a deck states a value too and the two differ, nothing is sent
    (``spin_treatment_conflicting``).
-3. **ARC's rule** (the fifth documented exception to "Send only what the source states"). A calculation that
-   ARC ran and that has no deck and no ``scf_reference`` statement, for a species or transition state of
-   multiplicity above 1, declares ``unrestricted``: ARC's ``is_species_restricted`` runs every job of a
-   multiplicity above 1 unrestricted, except at a force-field, composite or semi-empirical level, which has no
-   reference to name. It is reported as ``spin_treatment_from_arc_rule``. A singlet with no deck states none (ARC
-   may still have run it unrestricted, for a declared number of radicals or an adopted stability verdict), and so does
-   a level whose method type is not known.
+3. **ARC's rule** (the fifth documented exception to "Send only what the source states"), for the programs whose
+   ARC writer composes its reference from ``is_restricted`` (``RULE_PROGRAMS``: Gaussian, Q-Chem, ORCA including its
+   NEB writer, TeraChem) or from the multiplicity (PySCF, UKS above multiplicity 1). A calculation of such a program
+   that ARC ran and that has no deck and no ``scf_reference`` statement, for a species or transition state of
+   multiplicity above 1, declares ``unrestricted``, except at a force-field, composite or semi-empirical level, which
+   has no reference to name. It is reported as ``spin_treatment_from_arc_rule``. A singlet with no deck states none
+   (ARC may still have run it unrestricted, for a declared number of radicals or an adopted stability verdict), and so
+   does a level whose method type is not known. No other program (CFOUR, which writes no reference keyword and
+   defaults to RHF; Molpro; any unknown program) gets the rule: it states what its deck states, and where it states
+   nothing for a species above multiplicity 1 that is reported as ``spin_treatment_not_stated``.
 4. **Never ``restricted`` for an open shell.** A restricted reference stated by a deck or by ``scf_reference`` for a
    multiplicity above 1 is not sent (``spin_treatment_restricted_on_open_shell``); a deck that shows a restricted
    open-shell reference (Q-Chem ``UNRESTRICTED false``, ORCA ``ROHF`` / ``ROKS``, Gaussian ``RO``, Molpro ``hf`` /
-   ``rhf``) states ``restricted_open``.
+   ``rhf``, CFOUR ``REF=ROHF``) states ``restricted_open``.
+
+**Molpro** is decided by its deck alone: ARC's ``scf_reference`` for a Molpro job only says that ARC chose the
+open-shell command (``u<method>`` on the ROHF reference of ``{hf; wf,spin=2S}``), which names no reference, and
+ARC's multiplicity rule does not describe it. The deck is read as the SCF reference the method is built on
+(:mod:`tckdb_core.deck_spin`, ``MOLPRO_SCF_COMMANDS``); a multireference deck (CASSCF reference) and a pre-1.3 record
+with no deck state nothing.
 
 The placeholder opt of a job ARC did not run states none from the rule: no job ran.
 """
@@ -42,10 +51,21 @@ from tckdb_core.method_families import MethodFamily, classify_method
 _CODE_FROM_RULE = ArcWarning.SPIN_TREATMENT_FROM_ARC_RULE.value
 _CODE_CONFLICTING = ArcWarning.SPIN_TREATMENT_CONFLICTING.value
 _CODE_RESTRICTED_OPEN_SHELL = ArcWarning.SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL.value
+_CODE_NOT_STATED = ArcWarning.SPIN_TREATMENT_NOT_STATED.value
 
 #: ARC's ``REFERENCE_AGNOSTIC_METHOD_TYPES`` (``arc/job/adapters/common.py``): a level of one of these has no SCF
 #: prefix to choose, so ARC's rule composes none.
 REFERENCE_AGNOSTIC_METHOD_TYPES = frozenset({"force_field", "composite", "semiempirical"})
+
+#: The programs whose ARC writer composes the SCF reference of a job above multiplicity 1 as an unrestricted one
+#: (``arc/job/adapters/{gaussian,qchem,orca,terachem}.py`` and ``ts/orca_neb.py`` through ``is_restricted``;
+#: ``pyscf_adapter.py`` runs UKS above multiplicity 1): the only programs ARC's multiplicity rule is applied to.
+#: CFOUR writes no reference keyword, Molpro writes ``{hf}`` (ROHF) and then a ``u``/``r`` method, and any other
+#: program is unknown to the rule.
+RULE_PROGRAMS = frozenset({"gaussian", "qchem", "orca", "terachem", "pyscf"})
+
+#: Programs for which ``scf_reference`` is not a statement of the reference (see the module docstring).
+SCF_REFERENCE_NOT_READ_PROGRAMS = frozenset({"molpro"})
 
 #: ``scf_reference`` keys by calculation type: the record's own freq and sp jobs.
 _SCF_REFERENCE_KEYS = {"freq": "freq_reference", "sp": "sp_reference"}
@@ -70,6 +90,11 @@ _METHOD_TYPE_OF_FAMILY = {
     MethodFamily.semiempirical: "semiempirical",
     MethodFamily.force_field: "force_field",
 }
+
+
+def program_key(program: Any) -> str:
+    """The program name as the gates compare it: lower case, without ``-``, ``_`` and spaces (``Q-Chem`` is ``qchem``)."""
+    return "".join(ch for ch in str(program or "").lower() if ch not in "-_ ")
 
 
 def method_type_of(level: Mapping[str, Any] | None, method: str | None) -> str | None:
@@ -102,6 +127,9 @@ def _read_decks(
     for read in reads:
         if read.not_read is not None:
             return DeckSpin(not_read=read.not_read)
+    for read in reads:
+        if read.multireference is not None:
+            return DeckSpin(multireference=read.multireference)
     for read in reads:
         if read.conflicting is not None:
             return DeckSpin(conflicting=read.conflicting)
@@ -145,7 +173,9 @@ def decide_spin_treatment(
     """
     method_type = method_type_of(level, method)
     agnostic = method_type in REFERENCE_AGNOSTIC_METHOD_TYPES
-    scf_reference = _scf_reference(record, calc_type, ess_job_key)
+    program_name = program_key(program)
+    scf_reference = (None if program_name in SCF_REFERENCE_NOT_READ_PROGRAMS
+                     else _scf_reference(record, calc_type, ess_job_key))
     deck = DeckSpin()
     if job_was_run and not agnostic and program:
         deck = _read_decks(
@@ -155,6 +185,9 @@ def decide_spin_treatment(
         return SpinTreatment(None, notes=(QualifierNote(_CODE_CONFLICTING, deck.conflicting),))
     if deck.restricted_on_open_shell is not None:
         return SpinTreatment(None, notes=(QualifierNote(_CODE_RESTRICTED_OPEN_SHELL, deck.restricted_on_open_shell),))
+    if deck.multireference is not None:
+        return SpinTreatment(None, notes=(QualifierNote(
+            _CODE_NOT_STATED, f"the deck states a multireference reference: ({deck.multireference})"),))
     if deck.value is not None:
         if scf_reference is not None and scf_reference != deck.value:
             return SpinTreatment(None, notes=(QualifierNote(
@@ -167,14 +200,21 @@ def decide_spin_treatment(
                 _CODE_RESTRICTED_OPEN_SHELL,
                 f"scf_reference states restricted for multiplicity {multiplicity}"),))
         return SpinTreatment(scf_reference, "scf_reference")
-    if job_was_run and not agnostic and method_type is not None and multiplicity is not None and multiplicity > 1:
-        return SpinTreatment("unrestricted", "arc_rule", (QualifierNote(
-            _CODE_FROM_RULE,
-            f"unrestricted for multiplicity {multiplicity}: ARC runs every job of a species above multiplicity 1 "
-            "unrestricted; the job's deck and scf_reference state none"),))
+    open_shell = multiplicity is not None and multiplicity > 1
+    if job_was_run and not agnostic and method_type is not None and open_shell:
+        if program_name in RULE_PROGRAMS:
+            return SpinTreatment("unrestricted", "arc_rule", (QualifierNote(
+                _CODE_FROM_RULE,
+                f"unrestricted for multiplicity {multiplicity}: ARC runs every {program_name} job of a species "
+                "above multiplicity 1 unrestricted; the job's deck and scf_reference state none"),))
+        return SpinTreatment(None, notes=(QualifierNote(
+            _CODE_NOT_STATED,
+            f"the job's deck states no SCF reference and ARC's multiplicity rule does not describe "
+            f"its {program_name or 'unknown'} writer"),))
     return NOT_STATED
 
 
 __all__ = [
-    "REFERENCE_AGNOSTIC_METHOD_TYPES", "SpinTreatment", "decide_spin_treatment", "method_type_of", "multiplicity_of",
+    "REFERENCE_AGNOSTIC_METHOD_TYPES", "RULE_PROGRAMS", "SCF_REFERENCE_NOT_READ_PROGRAMS", "SpinTreatment",
+    "decide_spin_treatment", "method_type_of", "multiplicity_of", "program_key",
 ]

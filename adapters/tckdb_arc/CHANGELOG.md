@@ -86,18 +86,29 @@ Payload changes:
 - `spin_treatment` on every calculation. The level of theory of every calculation the adapter uploads (opt, coarse opt,
   freq, sp, rotor scans, IRC, path searches, screened conformer opts and energies, the transition state's own) declares
   `spin_treatment`, not only freq and sp. TCKDB stores it as declared and a missing value is another level row, so one
-  ARC job's opt (no value) and freq (`unrestricted`) were two level rows (seen for a doublet in a Q-Chem run). The source,
-  in order: the job's own recorded deck (output 1.3 or later; chosen as for the typed qualifiers, never copied from
-  another job; read by the core's `tckdb_core.deck_spin` per program), `scf_reference` for the record's own freq and sp
-  (a deck and `scf_reference` that differ send none, `spin_treatment_conflicting`), then ARC's own rule for a multiplicity
-  above 1, `unrestricted`, as the fifth documented exception (`spin_treatment_from_arc_rule`; none at a force-field,
-  composite or semi-empirical level, none for a singlet with no statement). A restricted reference stated for an
-  open shell is not sent (`spin_treatment_restricted_on_open_shell`). `scf_reference` is read for the record's own freq
-  and sp only (a screened conformer's single point no longer inherits it). The kinetics `energy_level_of_theory` logic is
-  unchanged; it sees a spin on more links, so a reaction whose open-shell links now state one reference declares it on
-  the block. This changes the payload of every record with an open-shell calculation and of a singlet whose deck
-  states a reference (new hash, new idempotency key; TCKDB records a re-upload as a new deposit). Details:
-  `docs/contract/ARC_MAPPING.md`, "Levels of theory" and "Exceptions to rules 1 and 3".
+  ARC job's opt (no value) and freq (`unrestricted`) were two level rows (seen for a doublet in a Q-Chem run). It is the SCF
+  reference the method was built on, as TCKDB defines it. The source, in order: the job's own recorded deck (output 1.3
+  or later; chosen as for the typed qualifiers, never copied from another job; read by the core's `tckdb_core.deck_spin`
+  per program), `scf_reference` for the record's own freq and sp (a deck and `scf_reference` that differ send none,
+  `spin_treatment_conflicting`; not read for Molpro), then ARC's own rule for a multiplicity above 1, `unrestricted`, as
+  the fifth documented exception (`spin_treatment_from_arc_rule`). The rule is applied only to the programs whose ARC
+  writer composes an open-shell job unrestricted: Gaussian, Q-Chem, ORCA (NEB included), TeraChem and PySCF (UKS). CFOUR,
+  Molpro and any other program get no rule, and nothing at a force-field, composite or semi-empirical level, for a
+  singlet with no statement or for an unknown method type. A restricted reference stated for an open shell is not sent
+  (`spin_treatment_restricted_on_open_shell`). A calculation that states nothing for a reason worth knowing is reported
+  as `spin_treatment_not_stated` (a Molpro or CFOUR open-shell job whose deck states no reference or whose output has
+  no deck; a Molpro `casscf`, `mrci`, `mrci-f12` or `rs2` deck, built on a CASSCF reference).
+  **Molpro open-shell single points move from `unrestricted` to `restricted_open`** (or to nothing): the earlier
+  reading took ARC's `scf_reference` `unrestricted` as the reference, but it only says ARC chose the open-shell
+  command (`{hf; wf,spin=2S}`, then `uccsd(t)`, `rccsd(t)` or `rmp2` on that ROHF reference). A Molpro deck's `hf`, `rhf`,
+  `rohf` or `ks` is `restricted_open` above multiplicity 1 and `restricted` for a singlet, `uhf`, `uks` and `ump2` are
+  `unrestricted`, and a Molpro record with no deck (output before 1.3) states none. `scf_reference` is read for the
+  record's own freq and sp only (a screened conformer's single point no longer inherits it). The kinetics
+  `energy_level_of_theory` logic is unchanged; it sees a spin on more links, so a reaction whose open-shell links now
+  state one reference declares it on the block, and a link whose spin is not stated (a Molpro single point) adds none.
+  This changes the payload of every record with an open-shell calculation, of a singlet whose deck states a reference, and
+  of every Molpro open-shell single point (new hash, new idempotency key; TCKDB records a re-upload as a new
+  deposit). Details: `docs/contract/ARC_MAPPING.md`, "Levels of theory" and "Exceptions to rules 1 and 3".
 - Transition-state statmech. The reaction bundle's transition state carries a `statmech` block
   (`BundleTransitionStateIn.statmech`, tckdb-schemas 0.64, in the 0.211 pin; TCKDB stores it as the saddle point's own statmech and answers
   `transition_state_statmech_id`, which was null before). It is built by the species statmech builder from the TS

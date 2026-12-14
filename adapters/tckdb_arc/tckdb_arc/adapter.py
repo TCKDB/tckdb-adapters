@@ -801,6 +801,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
             ArcWarning.SPIN_TREATMENT_CONFLICTING.value: (
                 "The level of theory of the {kind} calculation of {label!r}{where} states no spin_treatment: "
                 "{detail}."),
+            ArcWarning.SPIN_TREATMENT_NOT_STATED.value: (
+                "The level of theory of the {kind} calculation of {label!r}{where} states no spin_treatment: "
+                "{detail}."),
             ArcWarning.SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL.value: (
                 "The level of theory of the {kind} calculation of {label!r}{where} states no spin_treatment: "
                 "{detail}; restricted is never sent for an open shell."),
@@ -819,6 +822,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                                if code == ArcWarning.SPIN_TREATMENT_FROM_ARC_RULE.value
                                else "spin_treatment_not_sent"
                                if code in (ArcWarning.SPIN_TREATMENT_CONFLICTING.value,
+                                           ArcWarning.SPIN_TREATMENT_NOT_STATED.value,
                                            ArcWarning.SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL.value)
                                else "level_qualifier_not_sent"),
                     "label": label, "detail": detail}

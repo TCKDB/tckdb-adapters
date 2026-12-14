@@ -23,12 +23,13 @@ from _input_options import (
 from test_arc_schema_1_3_levels import (
     LVL, _adapter, _calcs, _doc13, _project, _record, _species_payload, _standalone, _ts_calcs)
 from test_level_qualifiers import _build_reaction, _build_species, _finding, _irc_doc
-from tckdb_arc.spin_treatment import decide_spin_treatment, method_type_of, multiplicity_of
+from tckdb_arc.spin_treatment import decide_spin_treatment, method_type_of, multiplicity_of, program_key
 
 RULE = "spin_treatment_from_arc_rule"
 CONFLICTING = "spin_treatment_conflicting"
 RESTRICTED_OPEN_SHELL = "spin_treatment_restricted_on_open_shell"
-SPIN_CODES = (RULE, CONFLICTING, RESTRICTED_OPEN_SHELL)
+NOT_STATED = "spin_treatment_not_stated"
+SPIN_CODES = (RULE, CONFLICTING, RESTRICTED_OPEN_SHELL, NOT_STATED)
 
 
 def _spin(calc):
@@ -48,12 +49,16 @@ def _spin_findings(warnings, code=None):
 #: ``(software, recorded banner, level, how a reference is spelled in the deck of job ``job``)``.
 _BANNERS = {
     "qchem": "Q-Chem 6.1", "gaussian": "Gaussian 16, Revision A.03", "orca": "ORCA 6.0.0", "molpro": "Molpro 2022.3",
+    "cfour": "CFOUR 2.1", "terachem": "TeraChem 1.9", "pyscf": "PySCF 2.6",
 }
 _LEVELS = {
     "qchem": {"method": "wb97x-d3", "basis": "def2-tzvp"},
     "gaussian": {"method": "b3lyp", "basis": "def2tzvp"},
     "orca": {"method": "b3lyp", "basis": "def2-svp"},
     "molpro": {"method": "ccsd(t)", "basis": "cc-pvtz"},
+    "cfour": {"method": "ccsd(t)", "basis": "cc-pvtz"},
+    "terachem": {"method": "b3lyp", "basis": "6-31g"},
+    "pyscf": {"method": "b3lyp", "basis": "def2-svp"},
 }
 
 
@@ -72,9 +77,12 @@ def _deck(program, job, ref, multiplicity):
         keyword = {"u": "uks", "r": "rks", "ro": "roks"}[ref]
         return (f"!{keyword} {method} def2-svp tightscf\n!{ {'opt': 'Opt', 'freq': 'Freq', 'sp': 'SP'}[job] }\n"
                 "%scf\nMaxIter 999\nend")
+    # What ARC writes for Molpro: the {hf} card with the spin for every species, then the method (u<method> on the
+    # ROHF reference of an open shell). A {uhf} card is not ARC's, but is a statement the reader has to understand.
     command = "uhf" if ref == "u" else "hf"
+    method = "{uccsd(t)}" if multiplicity > 1 else "{ccsd(t)}"
     return (f"basis=cc-pvtz\nint;\n{{{command};\nmaxit,999;\nwf,spin={multiplicity - 1},charge=0;\n}}\n"
-            "{ccsd(t)}\n" + {"opt": "optg", "freq": "{frequencies;thermo}", "sp": ""}[job])
+            f"{method}\n" + {"opt": "optg", "freq": "{frequencies;thermo}", "sp": ""}[job])
 
 
 def _program_doc(program, ref, label_index):
@@ -475,3 +483,163 @@ def test_the_conflict_and_refusal_messages_are_ascii(tmp_path):
     doc, label = _program_doc("orca", "r", DOUBLET)
     _, warnings = _build_species(tmp_path, doc, label)
     assert _spin_findings(warnings) and all(w["message"].isascii() for w in _spin_findings(warnings))
+
+
+# ---------------------------------------------------------------- Molpro: the deck decides, nothing else does
+
+def _molpro_doc(index=DOUBLET, *, method="ccsd(t)-f12", sp_deck=None, decks=True, scf_reference=None):
+    """A document whose record's opt, freq and sp are Molpro jobs at ``method`` (``sp_deck`` overrides the sp deck)."""
+    doc, label = _program_doc("molpro", "ro" if index == DOUBLET else "r", index)
+    record = _record(doc, label)
+    level = {"method": method, "basis": "cc-pvtz-f12"}
+    record["levels"] = {"opt": level, "freq": level, "sp": level, "composite": None, "irc": None}
+    for header in ("opt_level", "freq_level", "sp_level"):
+        doc[header] = {**level, "software": "molpro"}
+    if not decks:
+        record.pop("ess_input_options", None)
+        record.pop("levels", None)
+    elif sp_deck is not None:
+        record["ess_input_options"]["sp"] = sp_deck
+    if scf_reference is not None:
+        _with_scf_reference(record, **scf_reference)
+    return doc, label
+
+
+def test_a_realistic_molpro_open_shell_deck_is_restricted_open_whatever_scf_reference_says(tmp_path):
+    """ARC writes {hf} (ROHF) then uccsd(t)-f12; its scf_reference 'unrestricted' only says it chose the open-shell
+    command, so it is not read for Molpro and cannot conflict with the deck."""
+    deck = "basis=cc-pvtz-f12\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n{uccsd(t)-f12}"
+    doc, label = _molpro_doc(sp_deck=deck, scf_reference={"freq_reference": "unrestricted", "sp_reference": "unrestricted"})
+    payload, warnings = _build_species(tmp_path, doc, label)
+    calcs = _calcs(payload)
+    assert _spins(calcs, "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), "restricted_open")
+    assert not _spin_findings(warnings)
+    contract_validate(ComputedSpeciesUploadRequest, payload)
+
+
+def test_a_molpro_singlet_with_hf_and_a_plain_method_is_restricted(tmp_path):
+    doc, label = _molpro_doc(SINGLET, scf_reference={"freq_reference": "restricted", "sp_reference": "restricted"})
+    calcs = _calcs(_build_species(tmp_path, doc, label)[0])
+    assert _spins(calcs, "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), "restricted")
+
+
+def test_molpro_ump2_after_hf_is_unrestricted(tmp_path):
+    deck = "basis=cc-pvtz-f12\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n{ump2}"
+    doc, label = _molpro_doc(method="mp2", sp_deck=deck)
+    assert _spin(_calcs(_build_species(tmp_path, doc, label)[0])["sp"]) == "unrestricted"
+
+
+@pytest.mark.parametrize("index", [DOUBLET, SINGLET])
+def test_a_molpro_multireference_deck_states_nothing_and_says_why(tmp_path, index):
+    multiplicity = 2 if index == DOUBLET else 1
+    deck = (f"basis=cc-pvtz-f12\nint;\n{{hf;\nmaxit,999;\nwf,spin={multiplicity - 1},charge=0;\n}}\n"
+            f"{{casscf;\nmaxit,999;\nwf,spin={multiplicity - 1},charge=0;\n}}\n\n{{mrci;\nmaxit,999;\n}}")
+    doc, label = _molpro_doc(index, method="mrci", sp_deck=deck)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    assert _spin(_calcs(payload)["sp"]) is None
+    (finding,) = [w for w in _spin_findings(warnings, NOT_STATED) if w["field"] == "sp.level_of_theory"]
+    assert "multireference" in finding["message"] and "CASSCF" in finding["message"]
+    assert finding["context"]["action"] == "spin_treatment_not_sent" and finding["message"].isascii()
+
+
+def test_a_pre_1_3_molpro_record_with_no_deck_states_nothing_and_says_why(tmp_path):
+    doc, label = _molpro_doc(decks=False, scf_reference={"freq_reference": "unrestricted", "sp_reference": "unrestricted"})
+    payload, warnings = _build_species(tmp_path, doc, label)
+    calcs = _calcs(payload)
+    assert _spins(calcs, "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), None)
+    assert not _spin_findings(warnings, RULE)
+    assert {w["field"] for w in _spin_findings(warnings, NOT_STATED)} == {
+        "opt.level_of_theory", "freq.level_of_theory", "sp.level_of_theory"}
+    assert "molpro" in _spin_findings(warnings, NOT_STATED)[0]["message"]
+
+
+def test_a_molpro_singlet_with_no_deck_is_not_reported(tmp_path):
+    doc, label = _molpro_doc(SINGLET, decks=False)
+    _, warnings = _build_species(tmp_path, doc, label)
+    assert not _spin_findings(warnings)
+
+
+def test_a_molpro_sp_with_no_deck_gives_the_kinetics_level_no_spin(tmp_path):
+    """The open-shell links' energies are Molpro single points with no deck: no spin of theirs is known, so the
+    kinetics block names none (a closed-shell link never constrains)."""
+    from test_kinetics_energy_level_spin import CODE, LEVEL, _kinetics, _reaction_payload_with_findings
+    from test_arc_1_3_reactions import _fixture
+    doc = _fixture()
+    for record in (*doc["species"], *doc["transition_states"]):
+        record["scf_reference"] = {**(record.get("scf_reference") or {}), "sp_reference": "unrestricted"}
+        record["ess_software"] = {**record["ess_software"], "sp": "molpro"}
+    payload, warnings = _reaction_payload_with_findings(doc)
+    sp_spins = {calc["key"]: _spin(calc) for species in payload["species"]
+                for calc in [species["conformers"][0]["calculation"], *species.get("calculations", ())]
+                if calc["type"] == "sp"}
+    assert set(sp_spins.values()) == {None}
+    declared = _kinetics(payload)["energy_level_of_theory"]
+    assert "spin_treatment" not in declared and declared["basis"] == LEVEL["basis"]
+    assert CODE not in [w["code"] for w in warnings]
+
+
+# ---------------------------------------------------------------- ARC's rule is gated by program
+
+#: The programs whose ARC writer composes an unrestricted reference above multiplicity 1 (checked against
+#: ``arc/job/adapters/{gaussian,qchem,orca,terachem,pyscf_adapter}.py`` and ``ts/orca_neb.py``): the rule applies.
+RULE_PROGRAMS = ("gaussian", "qchem", "orca", "terachem", "pyscf")
+#: The programs it does not describe: CFOUR (no reference keyword written, default RHF), Molpro, any other.
+NO_RULE_PROGRAMS = ("cfour", "molpro", "psi4", "xtb", "somethingelse")
+
+
+def _no_deck_doc(program, index):
+    doc, label = _program_doc("gaussian", "u", index)
+    record = _record(doc, label)
+    level = {"method": "b3lyp", "basis": "def2-svp"}
+    record["levels"] = {"opt": level, "freq": level, "sp": level, "composite": None, "irc": None}
+    record["ess_software"] = {"opt": program, "freq": program, "sp": program}
+    record.pop("ess_input_options", None)
+    record["scf_reference"] = None
+    for header in ("opt_level", "freq_level", "sp_level"):
+        doc[header] = {**level, "software": program}
+    return doc, label
+
+
+@pytest.mark.parametrize("program", RULE_PROGRAMS)
+def test_the_rule_applies_to_the_programs_whose_writer_runs_an_open_shell_unrestricted(tmp_path, program):
+    doc, label = _no_deck_doc(program, DOUBLET)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    assert _spins(_calcs(payload), "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), "unrestricted")
+    assert {w["field"] for w in _spin_findings(warnings, RULE)} == {
+        "opt.level_of_theory", "freq.level_of_theory", "sp.level_of_theory"}
+    assert not _spin_findings(warnings, NOT_STATED)
+
+
+@pytest.mark.parametrize("program", NO_RULE_PROGRAMS)
+def test_the_rule_does_not_apply_to_any_other_program(tmp_path, program):
+    doc, label = _no_deck_doc(program, DOUBLET)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    assert _spins(_calcs(payload), "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), None)
+    assert not _spin_findings(warnings, RULE)
+    assert {w["field"] for w in _spin_findings(warnings, NOT_STATED)} == {
+        "opt.level_of_theory", "freq.level_of_theory", "sp.level_of_theory"}
+
+
+def test_a_cfour_doublet_with_a_rohf_deck_is_restricted_open_never_unrestricted(tmp_path):
+    doc, label = _no_deck_doc("cfour", DOUBLET)
+    deck = "*CFOUR(CALC=CCSD(T),BASIS=CC-PVTZ,CHARGE=0,MULTIPLICITY=2,REF=ROHF\nMEMORY_SIZE=1000)\n"
+    overlay_decks(_record(doc, label), opt=deck, freq=deck, sp=deck)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    assert _spins(_calcs(payload), "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), "restricted_open")
+    assert not _spin_findings(warnings)
+
+
+def test_a_cfour_doublet_deck_with_no_reference_keyword_states_nothing(tmp_path):
+    doc, label = _no_deck_doc("cfour", DOUBLET)
+    deck = "*CFOUR(CALC=CCSD(T),BASIS=CC-PVTZ,CHARGE=0,MULTIPLICITY=2)\n"
+    overlay_decks(_record(doc, label), opt=deck, freq=deck, sp=deck)
+    assert _spins(_calcs(_build_species(tmp_path, doc, label)[0]), "opt", "freq", "sp") == dict.fromkeys(
+        ("opt", "freq", "sp"), None)
+
+
+def test_the_program_name_is_compared_without_case_hyphens_or_underscores():
+    assert [program_key(name) for name in ("Q-Chem", "TeraChem", "PySCF", "q_chem", None)] == [
+        "qchem", "terachem", "pyscf", "qchem", ""]
+    assert _decide(program="Q-Chem").source == "arc_rule"
+    assert _decide(program="molpro").value is None and _decide(program="cfour").value is None
+    assert _decide(program=None).value is None

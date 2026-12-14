@@ -2,7 +2,7 @@
 
 TCKDB's level of theory carries ``spin_treatment`` (``restricted``, ``unrestricted``, ``restricted_open``) and
 stores it as declared; a missing value is a different level row (``unknown``). This module reads what the input-deck
-text a producer recorded for one job states about the reference, for Q-Chem, Gaussian, ORCA and Molpro. It reads
+text a producer recorded for one job states about the reference, for Q-Chem, Gaussian, ORCA, Molpro and CFOUR. It reads
 program syntax and no producer's key, so a producer passes the deck text, the program name, the species'
 multiplicity and the method of the level. Anything the deck does not settle is returned as no value, and the caller
 decides what else it may state.
@@ -15,7 +15,8 @@ The program semantics read (``multiplicity`` is the species', never the deck's o
   open-shell systems. ``TRUE`` -> ``unrestricted``. ``FALSE`` on a singlet -> ``restricted``; on a multiplicity above 1
   the orbitals are constrained to be spatially the same, which is restricted open-shell (ROHF / ROKS) ->
   ``restricted_open``. No keyword in any ``$rem`` block states the manual's default: ``restricted`` for a singlet,
-  ``unrestricted`` above it. Every ``$rem`` block of a multi-job deck (``@@@``) is read and they must agree.
+  ``unrestricted`` above it. Every ``$rem`` block of a multi-job deck (``@@@``) is read; a block with no keyword takes
+  that default, and the blocks must agree.
 * Gaussian 16: the prefix of the method in the route (``method/basis`` or a bare keyword): ``u`` -> ``unrestricted``;
   ``ro`` -> ``restricted_open`` above multiplicity 1; ``r`` and no prefix -> ``restricted`` for a singlet (the
   default for a closed-shell singlet is the restricted method). An ``r`` prefix on an open shell is a restricted
@@ -26,10 +27,19 @@ The program semantics read (``multiplicity`` is the species', never the deck's o
   ``HFTyp`` of the ``%scf`` block. The manual (Wavefunction Types: RHF/RKS, UHF/UKS, ROKS) says RKS, UKS and ROKS are
   synonyms of RHF, UHF and ROHF, and that with nothing given for ``HFTyp`` the program assumes RHF/RKS for
   multiplicity 1 and UHF/UKS above it, which is the default read when no keyword is present.
-* Molpro 2024 and later: the SCF command of the deck. ``hf`` / ``rhf`` (the manual: "closed and open-shell spin
-  restricted Hartree-Fock", the two directives being identical) and ``ks`` / ``rks`` -> ``restricted`` for a singlet
-  and ``restricted_open`` above it; ``rohf`` the same; ``uhf`` / ``uks`` -> ``unrestricted``. A deck with no such
-  command states nothing.
+* Molpro 2024 and later: the reference the correlated method is built on, which for the decks a producer writes (an
+  ``{hf; wf,spin=2S}`` card, then the method) is the SCF command. ``hf`` / ``rhf`` (the manual: "closed and open-shell
+  spin restricted Hartree-Fock", the two directives being identical), ``ks`` / ``rks`` and ``rohf`` -> ``restricted``
+  for a singlet and ``restricted_open`` above it, whatever correlated command follows (``uccsd(t)``, ``rccsd(t)``,
+  ``rmp2``: the amplitude variant belongs to the method name, not to the reference); ``uhf`` / ``uks`` and the
+  UHF-based ``ump2`` -> ``unrestricted`` (``ump2`` after ``{hf}`` is read as unrestricted). A deck with a
+  multireference command (``casscf``, ``mrci``, ``mrci-f12``, ``rs2``, ...) is built on a CASSCF reference, which is
+  none of the three, and states nothing (``multireference``). ``df-hf`` and the other density-fitted SCF commands are
+  not read (nothing is stated for them). The whole mapping is ``MOLPRO_SCF_COMMANDS``,
+  ``MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS`` and ``MOLPRO_MULTIREFERENCE_COMMANDS``.
+* CFOUR 2.1: the ``REF`` / ``REFERENCE`` keyword of the ``*CFOUR(...)`` line: ``RHF`` (0) -> ``restricted``, ``ROHF`` (2) ->
+  ``restricted_open``, ``UHF`` (1) -> ``unrestricted``; the manual's default is RHF, but a deck that does not state
+  the keyword states nothing here (an open shell has to state it explicitly in CFOUR). ``TCSCF`` and ``CASSCF`` state nothing.
 
 ``restricted`` for a multiplicity above 1 is never returned as a value: it is reported in
 ``restricted_on_open_shell`` and the caller sends nothing. Two different statements in one deck (two ``$rem`` blocks, two
@@ -77,13 +87,15 @@ class DeckSpin:
     a deck that states two references. ``restricted_on_open_shell`` is the detail of a deck that states a
     restricted reference for a multiplicity above 1 (nothing is sent for it). ``not_read`` is why a deck was not
     read (the ``DECK_SHAPE_MISMATCH`` / ``COMPOUND_DECK`` / ``ROUTE_COMMENT`` values of
-    :mod:`tckdb_core.deck_qualifiers`).
+    :mod:`tckdb_core.deck_qualifiers`). ``multireference`` is the detail (one ASCII line) of a deck built on a
+    multireference (CASSCF) reference, which is not a restricted, restricted-open or unrestricted one: nothing is stated.
     """
 
     value: str | None = None
     conflicting: str | None = None
     restricted_on_open_shell: str | None = None
     not_read: str | None = None
+    multireference: str | None = None
 
 
 NOT_STATED = DeckSpin()
@@ -133,14 +145,16 @@ _QCHEM_BOOLEANS = {"true": True, "1": True, "false": False, "0": False}
 def _read_qchem(lines: list[str], multiplicity: int | None) -> DeckSpin:
     if not lines[0].startswith("$"):
         return DeckSpin(not_read=DECK_SHAPE_MISMATCH)
-    stated: list[tuple[str, str]] = []
+    open_shell = isinstance(multiplicity, int) and not isinstance(multiplicity, bool) and multiplicity > 1
+    default = _default_for(multiplicity)
+    blocks: list[list[tuple[str, str]]] = []      # what each $rem block states (empty: nothing)
     in_rem = False
-    saw_rem = False
     unreadable = False
     for line in lines:
         text = line.split("!", 1)[0].strip()
         if _QCHEM_REM.match(text):
-            in_rem = saw_rem = True
+            in_rem = True
+            blocks.append([])
         elif _QCHEM_END.match(text):
             in_rem = False
         elif in_rem and text:
@@ -151,16 +165,22 @@ def _read_qchem(lines: list[str], multiplicity: int | None) -> DeckSpin:
                     unreadable = True
                     continue
                 if _QCHEM_BOOLEANS[value]:
-                    stated.append((_U, "UNRESTRICTED true"))
+                    blocks[-1].append((_U, "UNRESTRICTED true"))
                 else:
-                    stated.append((_RO if isinstance(multiplicity, int) and multiplicity > 1 else _R,
-                                   "UNRESTRICTED false"))
-    if unreadable:
+                    # ``UNRESTRICTED false`` on an open shell is a restricted-open reference.
+                    blocks[-1].append((_RO if open_shell else _R, "UNRESTRICTED false"))
+    if unreadable or not blocks:
         return NOT_STATED
-    if not saw_rem:
-        return NOT_STATED
-    # ``UNRESTRICTED false`` on an open shell was read above as a restricted-open reference.
-    return _settle(stated, multiplicity, default=_default_for(multiplicity))
+    stated: list[tuple[str, str]] = []
+    for block in blocks:
+        if block:
+            stated.extend(block)
+        elif default is not None:
+            # A block with no keyword takes the manual's default for the multiplicity, so it must agree with the others.
+            stated.append((_U if default == UNRESTRICTED else _R, f"no UNRESTRICTED (the default, {default})"))
+        elif any(blocks):
+            return NOT_STATED           # another block states one and this block's default is not known
+    return _settle(stated, multiplicity)
 
 
 # ------------------------------------------------------------------------------------------------ ORCA
@@ -255,22 +275,68 @@ def _read_gaussian(lines: list[str], multiplicity: int | None, method: str | Non
 
 # ------------------------------------------------------------------------------------------------ Molpro
 
-#: Molpro's ``hf``, ``rhf`` and ``ks`` are closed- and open-shell restricted programs, so they state the
-#: restricted-open kind, which :func:`_settle` reads as restricted for a singlet.
-_MOLPRO_COMMANDS = {
+#: The Molpro mapping, in one place. The SCF commands a deck states, as the kind of reference: ``hf``, ``rhf``, ``ks``,
+#: ``rks`` and ``rohf`` are the closed- and open-shell restricted programs (``_RO``: restricted for a singlet,
+#: restricted open-shell above it); ``uhf`` and ``uks`` are unrestricted. The correlated command that follows
+#: (``uccsd(t)``, ``rccsd(t)``, ``rmp2``) names an amplitude variant on the same reference and is not read.
+MOLPRO_SCF_COMMANDS = {
     "hf": _RO, "rhf": _RO, "hf-scf": _RO, "rhf-scf": _RO, "ks": _RO, "rks": _RO, "rohf": _RO,
     "uhf": _U, "uhf-scf": _U, "uks": _U,
 }
+#: Correlated commands that run on a UHF reference whatever SCF card precedes them: they state ``unrestricted`` and
+#: supersede a restricted SCF card (``{hf}`` then ``ump2``).
+MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS = frozenset({"ump2"})
+#: Commands built on a CASSCF (multireference) reference: it is neither restricted, restricted open-shell nor
+#: unrestricted, so a deck holding one states nothing.
+MOLPRO_MULTIREFERENCE_COMMANDS = frozenset({
+    "casscf", "mcscf", "multi", "mrci", "mrci-f12", "ci", "rs2", "rs2c", "rs3",
+})
 
 
-def _read_molpro(lines: list[str], multiplicity: int | None) -> DeckSpin:
-    stated: list[tuple[str, str]] = []
+def _molpro_commands(lines: list[str]) -> list[str]:
+    """The command of each statement of the deck (the text before its first comma), in order, lower case."""
+    commands: list[str] = []
     for line in lines:
         for statement in re.split(r"[;{}]", line):
             command = statement.split(",", 1)[0].strip().lower()
-            kind = _MOLPRO_COMMANDS.get(command)
-            if kind is not None:
-                stated.append((kind, command))
+            if command:
+                commands.append(command)
+    return commands
+
+
+def _read_molpro(lines: list[str], multiplicity: int | None) -> DeckSpin:
+    # Another program's deck is not read as Molpro's: Q-Chem ``$``, ORCA ``!`` / ``%``, Gaussian ``#`` and the CFOUR
+    # keyword line start differently from every line a Molpro card sequence has.
+    if lines[0].startswith(("$", "!", "#", "%", "@", "*CFOUR", "*ACES2", "*CRAPS")):
+        return DeckSpin(not_read=DECK_SHAPE_MISMATCH)
+    commands = _molpro_commands(lines)
+    multireference = sorted({c for c in commands if c in MOLPRO_MULTIREFERENCE_COMMANDS})
+    if multireference:
+        return DeckSpin(multireference=(
+            f"the deck holds {', '.join(multireference)}, a multireference method built on a CASSCF reference"))
+    stated = [(kind, c) for c in commands if (kind := MOLPRO_SCF_COMMANDS.get(c)) is not None]
+    unrestricted = [c for c in commands if c in MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS]
+    if unrestricted:
+        # The correlated command runs on UHF orbitals, so it decides over the restricted SCF card before it.
+        stated = [(kind, c) for kind, c in stated if kind == _U] + [(_U, c) for c in unrestricted]
+    return _settle(stated, multiplicity)
+
+
+# ------------------------------------------------------------------------------------------------ CFOUR
+
+_CFOUR_REFERENCE = re.compile(r"(?<![A-Za-z0-9_])REF(?:ERENCE)?\s*=\s*([A-Za-z0-9]+)", re.IGNORECASE)
+_CFOUR_REFERENCES = {"rhf": _R, "0": _R, "uhf": _U, "1": _U, "rohf": _RO, "2": _RO}
+
+
+def _read_cfour(lines: list[str], multiplicity: int | None) -> DeckSpin:
+    if not lines[0].upper().startswith(("*CFOUR", "*ACES2", "*CRAPS")):
+        return DeckSpin(not_read=DECK_SHAPE_MISMATCH)
+    stated: list[tuple[str, str]] = []
+    for value in _CFOUR_REFERENCE.findall("\n".join(lines)):
+        kind = _CFOUR_REFERENCES.get(value.lower())
+        if kind is None:
+            return NOT_STATED        # TCSCF, CASSCF or a value this module does not know
+        stated.append((kind, f"REF={value.upper()}"))
     return _settle(stated, multiplicity)
 
 
@@ -299,4 +365,6 @@ def spin_from_deck(
         return _read_gaussian(lines, multiplicity, method)
     if name == "molpro":
         return _read_molpro(lines, multiplicity)
+    if name == "cfour":
+        return _read_cfour(lines, multiplicity)
     return NOT_STATED

@@ -65,6 +65,14 @@ def test_q_chem_ignores_comments_and_a_keyword_outside_rem():
     assert _value("qchem", deck, 2) == UNRESTRICTED
 
 
+def test_q_chem_block_with_no_keyword_takes_the_default_and_must_agree_with_the_others():
+    stated = "$rem\nJOBTYPE opt\nUNRESTRICTED True\n$end\n@@@\n$rem\nJOBTYPE freq\n$end"
+    assert _value("qchem", stated, 2) == UNRESTRICTED                 # the doublet's default is unrestricted too
+    clash = spin_from_deck("qchem", stated, multiplicity=1)           # a singlet's default is restricted
+    assert clash.value is None and "more than one SCF reference" in clash.conflicting
+    assert spin_from_deck("qchem", stated, multiplicity=None) == NOT_STATED
+
+
 def test_q_chem_with_an_unreadable_value_states_nothing():
     assert spin_from_deck("qchem", _qchem("maybe"), multiplicity=2) == NOT_STATED
 
@@ -146,23 +154,78 @@ def test_orca_ignores_a_keyword_in_the_coordinates_and_rejects_new_job_and_other
 
 # ---------------------------------------------------------------- Molpro
 
-def _molpro(command):
-    return f"basis=cc-pvtz\nint;\n{{{command};\nmaxit,999;\nwf,spin=1,charge=0;\n}}\n{{ccsd(t)}}"
+def _molpro(scf, method="{ccsd(t)}", spin=1):
+    """The deck ARC records: an SCF card with the spin, then the method (``uccsd(t)`` for an open shell)."""
+    return f"basis=cc-pvtz\nint;\n{{{scf};\nmaxit,999;\nwf,spin={spin},charge=0;\n}}\n{method}"
 
 
-@pytest.mark.parametrize("command,multiplicity,expected", [
-    ("uhf", 2, UNRESTRICTED), ("uks", 2, UNRESTRICTED), ("uhf", 1, UNRESTRICTED),
-    ("hf", 1, RESTRICTED), ("rhf", 1, RESTRICTED), ("ks", 1, RESTRICTED),
-    ("hf", 2, RESTRICTED_OPEN), ("rhf", 2, RESTRICTED_OPEN), ("rohf", 3, RESTRICTED_OPEN),
+@pytest.mark.parametrize("scf,method,multiplicity,expected", [
+    # what ARC writes: {hf} for every species, then u<method> / the r form for an open shell
+    ("hf", "{uccsd(t)-f12}", 2, RESTRICTED_OPEN),
+    ("hf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
+    ("hf", "{rccsd(t)}", 2, RESTRICTED_OPEN),
+    ("hf", "{rmp2}", 2, RESTRICTED_OPEN),
+    ("hf", "{uccsd(t)-f12a}", 3, RESTRICTED_OPEN),
+    ("hf", "{ccsd(t)-f12}", 1, RESTRICTED),
+    ("hf", "{ccsd(t)}", 1, RESTRICTED),
+    # the SCF commands themselves
+    ("rhf", "{ccsd(t)}", 1, RESTRICTED), ("rhf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
+    ("ks", "{ccsd(t)}", 1, RESTRICTED), ("rohf", "{uccsd(t)}", 3, RESTRICTED_OPEN),
+    ("uhf", "{uccsd(t)}", 2, UNRESTRICTED), ("uks", "{ccsd(t)}", 2, UNRESTRICTED), ("uhf", "{ccsd(t)}", 1, UNRESTRICTED),
+    # UHF-based MP2 decides over the restricted card before it
+    ("hf", "{ump2}", 2, UNRESTRICTED), ("hf", "{ump2}", 1, UNRESTRICTED), ("uhf", "{ump2}", 2, UNRESTRICTED),
 ])
-def test_molpro_reads_the_scf_command(command, multiplicity, expected):
-    assert _value("molpro", _molpro(command), multiplicity) == expected
+def test_molpro_is_read_as_the_scf_reference_the_method_is_built_on(scf, method, multiplicity, expected):
+    assert _value("molpro", _molpro(scf, method, multiplicity - 1), multiplicity) == expected
 
 
-def test_molpro_with_no_scf_command_states_nothing_and_a_clash_is_reported():
-    assert spin_from_deck("molpro", "basis=cc-pvtz\nint;\n{casscf}", multiplicity=1) == NOT_STATED
+def test_molpro_ump2_does_not_clash_with_a_restricted_card_but_a_restricted_and_an_unrestricted_card_do():
+    assert _value("molpro", _molpro("hf", "{ump2}"), 2) == UNRESTRICTED
     clash = spin_from_deck("molpro", "{uhf}\n{rhf}", multiplicity=2)
     assert clash.value is None and clash.conflicting
+
+
+@pytest.mark.parametrize("method", ["{casscf}", "{mrci}", "{mrci-f12}", "{rs2}", "{casscf;\nocc,4;}\n{mrci}", "{casscf}\n{rs2c}"])
+@pytest.mark.parametrize("multiplicity", [1, 2])
+def test_a_molpro_multireference_deck_states_nothing_and_says_why(method, multiplicity):
+    """The reference of a CASSCF-based method is CASSCF, not a restricted, restricted-open or unrestricted one."""
+    result = spin_from_deck("molpro", _molpro("hf", method, multiplicity - 1), multiplicity=multiplicity)
+    assert result.value is None and result.multireference and "CASSCF" in result.multireference
+    assert result.conflicting is None and result.restricted_on_open_shell is None
+
+
+def test_molpro_with_no_scf_command_states_nothing():
+    assert spin_from_deck("molpro", "basis=cc-pvtz\nint;\n{ccsd(t)}", multiplicity=1) == NOT_STATED
+    # density-fitted SCF commands are not read
+    assert spin_from_deck("molpro", "{df-hf}\n{ccsd(t)}", multiplicity=1) == NOT_STATED
+    assert spin_from_deck("molpro", "{df-uhf}\n{ccsd(t)}", multiplicity=2) == NOT_STATED
+
+
+@pytest.mark.parametrize("deck", ["$rem\nUNRESTRICTED true\n$end", "!uks b3lyp def2-svp", "#P ub3lyp/6-31g",
+                                  "%scf\nend", "*CFOUR(CALC=CCSD(T),REF=UHF)"])
+def test_another_programs_deck_is_not_read_as_molpros(deck):
+    assert spin_from_deck("molpro", deck, multiplicity=2).not_read == DECK_SHAPE_MISMATCH
+
+
+# ---------------------------------------------------------------- CFOUR
+
+CFOUR_DECK = "*CFOUR(CALC=CCSD(T),BASIS=CC-PVTZ,CHARGE=0,MULTIPLICITY={m},REF={ref}\nSCF_CONV=10)\n"
+
+
+@pytest.mark.parametrize("ref,multiplicity,expected", [
+    ("ROHF", 2, RESTRICTED_OPEN), ("UHF", 2, UNRESTRICTED), ("RHF", 1, RESTRICTED), ("UHF", 1, UNRESTRICTED),
+    ("2", 2, RESTRICTED_OPEN), ("1", 2, UNRESTRICTED), ("0", 1, RESTRICTED),
+])
+def test_cfour_reads_the_reference_keyword(ref, multiplicity, expected):
+    assert _value("cfour", CFOUR_DECK.format(m=multiplicity, ref=ref), multiplicity) == expected
+
+
+def test_cfour_states_nothing_without_the_keyword_or_for_tcscf_and_reports_a_restricted_open_shell():
+    assert spin_from_deck("cfour", "*CFOUR(CALC=CCSD(T),BASIS=CC-PVTZ,MULTIPLICITY=2)", multiplicity=2) == NOT_STATED
+    assert spin_from_deck("cfour", CFOUR_DECK.format(m=1, ref="TCSCF"), multiplicity=1) == NOT_STATED
+    result = spin_from_deck("cfour", CFOUR_DECK.format(m=2, ref="RHF"), multiplicity=2)
+    assert result.value is None and "REF=RHF" in result.restricted_on_open_shell
+    assert spin_from_deck("cfour", "$rem\n$end", multiplicity=2).not_read == DECK_SHAPE_MISMATCH
 
 
 # ---------------------------------------------------------------- the entry point

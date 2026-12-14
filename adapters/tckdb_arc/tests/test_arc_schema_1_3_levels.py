@@ -590,7 +590,7 @@ def test_conformer_single_point_level_gets_its_own_sp_calculation(tmp_path):
                if c["key"].startswith("alt"))
     assert "opt_result" not in alt["primary_calculation"]
     (sp,) = alt["additional_calculations"]
-    assert sp["type"] == "sp" and sp["level_of_theory"] == {**sp_level, **OPEN}
+    assert sp["type"] == "sp" and sp["level_of_theory"] == sp_level          # Molpro: no deck, no rule
     assert sp["software_release"]["name"] == "molpro"
     assert sp["sp_result"] == {"electronic_energy_hartree": pytest.approx(-307143.0 / E_H_KJ_MOL, rel=1e-7)}
     assert sp["depends_on"] == [{"parent_calculation_key": "alt0_opt", "role": "single_point_on"}]

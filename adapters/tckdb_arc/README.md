@@ -162,7 +162,8 @@ with `molpro_method_not_confirmed`. A method `output.yml` states is declared as 
 `ccsd(t)-f12b`, `mrci+q`, `mrci`) and is not an exception; a `ccsd(t)-f12` single point in a 1.4 or later document with nothing stated for its energy keeps the
 recorded method with `molpro_method_not_confirmed`. The fifth is the `spin_treatment` of a calculation of a species
 or transition state above multiplicity 1 whose deck and `scf_reference` state none: `unrestricted`, ARC's own rule,
-reported as `spin_treatment_from_arc_rule`. The mapping page lists
+reported as `spin_treatment_from_arc_rule`, for Gaussian, Q-Chem, ORCA, TeraChem and PySCF only (not CFOUR, Molpro or
+any other program). The mapping page lists
 them under "Exceptions to rules 1 and 3".
 
 ## Module layout

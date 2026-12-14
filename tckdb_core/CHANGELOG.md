@@ -198,10 +198,14 @@ triangle of a Cartesian Hessian); `tckdb_core.physical_constants` gains `KCAL_MO
 
 New module `tckdb_core.deck_spin`: `spin_from_deck(program, text, *, multiplicity, method=None)` reads the SCF reference a
 job's recorded input deck states (Q-Chem `UNRESTRICTED`, the method prefix of a Gaussian route, ORCA `RHF`/`UHF`/`ROHF`
-keywords and `HFTyp`, the Molpro SCF command) as TCKDB's `spin_treatment`, with the program's own semantics and the
-multiplicity applied; `restricted` is never returned for an open shell, and two different statements state nothing.
-It reads program syntax and no producer's key. Nothing in the core's own requests changes; the ARC adapter's payloads
-do (see its changelog).
+keywords and `HFTyp`, the Molpro SCF command, the CFOUR `REF` keyword) as TCKDB's `spin_treatment`, with the program's
+own semantics and the multiplicity applied; `restricted` is never returned for an open shell, and two different
+statements state nothing. A Q-Chem block of a multi-job deck with no keyword takes the manual's default and must agree
+with the others. A Molpro deck is read as the reference the method is built on: `hf`/`rhf`/`ks`/`rohf` give `restricted`
+(singlet) or `restricted_open`, `uhf`/`uks`/`ump2` give `unrestricted`, and a multireference command (`casscf`, `mrci`,
+`mrci-f12`, `rs2`) states nothing (`DeckSpin.multireference`); the mapping is the constants `MOLPRO_SCF_COMMANDS`,
+`MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS` and `MOLPRO_MULTIREFERENCE_COMMANDS`. It reads program syntax and no producer's
+key. Nothing in the core's own requests changes; the ARC adapter's payloads do (see its changelog).
 
 ## 0.5.23
 
