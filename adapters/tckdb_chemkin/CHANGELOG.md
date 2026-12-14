@@ -46,7 +46,7 @@ whole PLOG table in the shape of `plog_entries` (its own pressure grid, `entry_i
 at one pressure staying together in their term; entries are never merged across terms, because the server sums the terms'
 PLOG values, not the entries). The record sends no `plog_entries`, no scalar `a` (TCKDB refuses it on the kind), no
 `is_third_body` and no `t0_k`; the members' main-line Arrhenius expressions, which a single PLOG sends as its reference
-expression, have no place in the record and are not sent. Every other DUPLICATE group is
+expression, have no place in the record and are not sent, and the record's `note` says so in one sentence. Every other DUPLICATE group is
 skipped whole, with no member sent, and reported once as `duplicate_group_not_sent` (naming the equation, the line of
 each member and the reason): fall-off and Chebyshev duplicates, groups of mixed rate forms (an Arrhenius member
 beside a PLOG one, which waits for a TCKDB record form that holds both), members that disagree on the third body, members
@@ -86,8 +86,12 @@ Pre-check of a `multi_plog` record (`tckdb_chemkin/sum_check.py`), as TCKDB 0.21
 sum); the entries at one pressure of one term are a sum (`plog_terms[t]`), judged by `judge_arrhenius_sums` as for a `plog`
 record; and every entry of every term is in one unit of A (`kinetics_arrhenius_sum_units_differ`, field `plog_terms`). A
 record TCKDB would refuse is withheld with the coded warning of the matching `kinetics_not_sent_*` code, and every member
-line is reported as withheld. TCKDB's `validate_multi_plog_total` (the total of the terms is finite at each fitted pressure,
-read with the backend-only `evaluate_multi_plog`) is not replicated: a record it refuses comes back from the server. The
+line is reported as withheld; a refusal or a stored warning that points into one term (`plog_terms[t]...`) also names the
+source line of that member, and a stored warning (`kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation`)
+names its term (the server's own context names only the pressure). TCKDB's `validate_multi_plog_total` (the total of the terms is finite at each fitted pressure,
+read with the backend-only `evaluate_multi_plog`) is not replicated: a record whose total overflows is sent, and the
+server's 422 reaches the upload as a failed record (counted in `errored_total` of the upload report, with the error text), not
+as a withheld record. The
 backend comparison `tests/test_sum_check_backend_parity.py` (run with `TCKDB_BACKEND_PATH`) covers `multi_plog` payloads.
 The 0.212 contract changes nothing else here; the 0.211.2 refusal `kinetics_additive_component_needs_group` concerns a
 determination stated by `key` with `representation_role` `additive_component`, which this adapter never states.

@@ -163,16 +163,18 @@ def _server_verdict(request_model, payload):
     except ValidationError as exc:
         coded = [e["ctx"]["error"] for e in exc.errors() if "error" in e.get("ctx", {}) and hasattr(e["ctx"]["error"], "code")]
         assert coded, f"the server refused the payload for a reason that is not a coded rule: {exc.errors()}"
-        return coded[0].code, dict(coded[0].context), []
-    return None, None, [(code, dict(context)) for _field, code, context in model.arrhenius_sum_warnings()]
+        return coded[0].code, dict(coded[0].context), [], []
+    warnings = model.arrhenius_sum_warnings()
+    return None, None, [(code, dict(context)) for _field, code, context in warnings], [f for f, _code, _ctx in warnings]
 
 
 def _compare(request_model, payload) -> tuple[str | None, list[str]]:
-    server_code, server_context, server_warnings = _server_verdict(request_model, payload)
+    server_code, server_context, server_warnings, server_fields = _server_verdict(request_model, payload)
     mine = judge_kinetics_payload(payload)
     if server_code is None:
         assert mine.refusal is None, (payload, mine.refusal)
         assert mine.warnings == server_warnings, payload
+        assert mine.warning_fields == server_fields, payload  # the term of a multi_plog record, named as the server names it
         return None, [code for code, _ in mine.warnings]
     assert mine.refusal == (server_code, server_context), payload
     return server_code, []

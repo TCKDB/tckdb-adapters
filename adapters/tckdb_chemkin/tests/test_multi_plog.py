@@ -19,7 +19,7 @@ import json
 import pytest
 
 from tckdb_chemkin import cli
-from tckdb_chemkin.sum_check import judge_kinetics_payload, sum_groups, withheld_message
+from tckdb_chemkin.sum_check import judge_kinetics_payload, member_line_for_field, sum_groups, withheld_message
 
 from test_payloads import _kinetics
 
@@ -52,7 +52,11 @@ def test_a_plog_duplicate_group_is_one_multi_plog_record_that_the_shipped_schema
     _validated(p)
     assert built.duplicate_groups_skipped == [] and built.kinetics_withheld == []
     assert not [w for w in built.warnings if "duplicate_group_not_sent" in w]
-    assert p["note"] == "CHEMKIN DUPLICATE group collapsed to a multi_plog sum of 2 PLOG tables."
+    assert p["note"] == (
+        "CHEMKIN DUPLICATE group collapsed to a multi_plog sum of 2 PLOG tables. The members' reaction-line "
+        "Arrhenius expressions are not sent, because multi_plog has no field for them."
+    )
+    assert p["note"].isascii()
 
 
 def test_the_record_carries_no_plog_entries_no_scalar_rate_no_third_body_flag_and_no_t0():
@@ -226,6 +230,44 @@ def test_a_sum_that_fails_part_of_the_window_is_a_stored_warning_naming_its_term
     verdict = judge_kinetics_payload(payload)
     assert verdict.refusal is None
     assert verdict.warnings and verdict.warnings[0][0] == "kinetics_arrhenius_sum_not_positive_in_window"
+    assert verdict.warning_fields == ["plog_terms[0]"] * len(verdict.warnings)
+
+
+def test_a_stored_warning_of_a_built_multi_plog_record_names_the_term_and_its_member_line():
+    first = "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"
+    second = (  # the second member's sum at 1 atm is below zero over part of 300 to 3000 K
+        "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+10 0.0 0.0 /\n    PLOG / 1.0 -1.0E+13 0.0 20000.0 /\n"
+    )
+    built = _kinetics(_dup(first, second))
+    (p,) = built.kinetics
+    assert p["model_kind"] == "multi_plog"
+    (warning,) = [w for w in built.warnings if w.startswith("[kinetics_sum_not_positive_in_window]")]
+    assert "TCKDB will store it with the warning kinetics_arrhenius_sum_not_positive_in_window" in warning
+    assert "The term in plog_terms[1] is written on line 11." in warning and warning.isascii()
+
+
+def test_a_refusal_names_the_member_line_of_its_term():
+    body = _dup(_T1, "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 4.0E+11 0.0 0.0 /\n    PLOG / 10.0 -4.0E+11 0.0 0.0 /\n")
+    built = _kinetics(body)
+    assert built.kinetics == []
+    (warning,) = [w for w in built.warnings if w.startswith("[kinetics_not_sent_a_not_positive]")]
+    assert "plog_terms[1][1].a" in warning
+    assert "The term in plog_terms[1] is written on line 12." in warning
+
+
+def test_a_units_refusal_across_terms_names_no_one_member_line():
+    payload = _multi([(1.0, 3.0)], [(1.0, 4.0)])
+    payload["plog_terms"][1][0]["a_units"] = "m3_mol_s"
+    code, context = judge_kinetics_payload(payload).refusal
+    assert "written on line" not in withheld_message("line 8: x", code, context, [8, 12])
+
+
+def test_member_line_for_field_follows_the_term_index_of_either_merged_kind():
+    """A multi-Arrhenius refusal names ``arrhenius_entries`` (its entries are one sum) so none arises with one line."""
+    assert member_line_for_field("arrhenius_entries[1].a", [8, 10]) == 10
+    assert member_line_for_field("arrhenius_entries", [8, 10]) is None
+    assert member_line_for_field("plog_entries[1].a", [8, 10]) is None
+    assert member_line_for_field("plog_terms[2]", [8, 10]) is None
 
 
 def test_a_withheld_multi_plog_record_is_not_sent_and_the_rest_of_the_mechanism_is():
@@ -240,15 +282,29 @@ def test_a_withheld_multi_plog_record_is_not_sent_and_the_rest_of_the_mechanism_
     assert "plog_terms[1][1].a" in warning and warning.isascii()
 
 
-def test_the_total_of_the_terms_is_left_to_the_server_and_its_code_has_its_own_fallback_report():
-    """``validate_multi_plog_total`` needs the backend-only ``evaluate_multi_plog``: no replica here. A refusal that
-    comes back is reported under the generic code for a rule this adapter has no code of its own for."""
-    text = withheld_message("line 8: A => B", "kinetics_arrhenius_sum_not_positive", {"field": "plog_terms", "reason": "not_finite"})
-    assert text.startswith("[kinetics_not_sent_sum_not_positive]")
-    text = withheld_message("line 8: A => B", "kinetics_some_other_total_rule", {"field": "plog_terms"})
-    assert text.startswith("[kinetics_not_sent_server_rule]")
-    # and a total that overflows is not judged here: the payload passes the pre-check
-    assert judge_kinetics_payload(_multi([(1.0, 1.0e300)], [(1.0, 1.0e300)])).refusal is None
+def test_the_total_of_the_terms_is_left_to_the_server_and_its_422_is_an_errored_record_of_the_upload():
+    """``validate_multi_plog_total`` needs the backend-only ``evaluate_multi_plog``: no replica here. A record whose
+    total overflows passes the pre-check and is sent; the server's 422 is a failed record of the upload report (it is
+    not a withheld record, so no ``kinetics_not_sent_*`` warning and no entry of ``kinetics_withheld``)."""
+    from types import SimpleNamespace
+
+    from tckdb_chemkin.uploader import upload_payloads
+
+    huge = _multi([(1.0, 1.0e300)], [(1.0, 1.0e300)])
+    assert judge_kinetics_payload(huge).refusal is None
+    payloads = SimpleNamespace(
+        thermo=[], transport=[], kinetics=[{**huge, "reaction": _kinetics(_dup(_T1, _T2)).kinetics[0]["reaction"]}],
+        warnings=[], thermo_names=[], transport_names=[], kinetics_where=["line 8: 2OH => H2O2"],
+    )
+
+    class _Refuses:
+        def request_json(self, method, path, json=None, idempotency_key=None):
+            raise RuntimeError("422 kinetics_arrhenius_sum_not_positive (field plog_terms, reason not_finite)")
+
+    report = upload_payloads(payloads, client=_Refuses(), mechanism_id="mech-1")
+    assert report.summary()["errored_total"] == 1 and report.summary()["kinetics_withheld"] == 0
+    (result,) = report.results
+    assert result.kind == "kinetics" and not result.ok and "not_finite" in result.error
 
 
 def test_the_run_report_lists_a_withheld_multi_plog_record(tmp_path, capsys):

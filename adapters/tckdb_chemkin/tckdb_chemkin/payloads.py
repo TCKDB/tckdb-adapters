@@ -22,7 +22,7 @@ from tckdb_schemas.thermo_declarations import thermo_declaration_error
 
 from .ast import Mechanism, ThermoEntry, TransportEntry
 from .duplicates import duplicate_flag_warnings
-from .forms import MODEL_CHEBYSHEV, MODEL_MULTI_PLOG
+from .forms import MODEL_CHEBYSHEV
 from .identity import IdentityResolver, ResolvedSpecies
 from .identity_key import one_species_warnings
 from .warning_codes import ChemkinWarning, coded
@@ -252,7 +252,7 @@ def build_kinetics_payload(
     # it False: their main line is the high-pressure limit k∞ (marked by the
     # falloff block + model_kind), and the low-pressure k0 order is carried by
     # ``falloff.low_a_units``.
-    if rxn.is_third_body and not rxn.is_falloff and rxn.model_kind != MODEL_MULTI_PLOG:
+    if rxn.is_third_body and not rxn.is_falloff:
         payload["is_third_body"] = True
 
     # Top-level (high-pressure / plain) Arrhenius parameters.
@@ -363,7 +363,8 @@ def build_kinetics_payload(
     elif rxn.plog_terms:
         notes.append(
             "CHEMKIN DUPLICATE group collapsed to a multi_plog "
-            f"sum of {len(rxn.plog_terms)} PLOG tables."
+            f"sum of {len(rxn.plog_terms)} PLOG tables. The members' reaction-line Arrhenius expressions are not "
+            "sent, because multi_plog has no field for them."
         )
     elif rxn.duplicate:
         notes.append("CHEMKIN DUPLICATE rate (append-only result row).")
@@ -516,11 +517,12 @@ def build_all_payloads(
         warnings.extend(rxn.warnings)
         if verdict.refusal is not None:
             code, context = verdict.refusal
-            warnings.append(withheld_message(where, code, context))
+            warnings.append(withheld_message(where, code, context, rxn.member_line_numbers))
             kinetics_withheld.append((where, code))
             continue
-        for code, context in verdict.warnings:
-            warnings.append(stored_warning_message(where, code, context))
+        group_fields = [*verdict.warning_fields, *[None] * (len(verdict.warnings) - len(verdict.warning_fields))]
+        for (code, context), group_field in zip(verdict.warnings, group_fields):
+            warnings.append(stored_warning_message(where, code, context, group_field, rxn.member_line_numbers))
         kinetics_where.append(where)
         kinetics_payloads.append(payload)
 

@@ -430,8 +430,10 @@ def _merge_multi_plog(
     inside the term. Entries are never merged across terms: the rate is the sum of the terms' PLOG values, not a
     PLOG table of summed entries. The members' main-line Arrhenius expressions are not sent: TCKDB refuses a scalar
     ``a`` on a ``multi_plog`` record (the terms live in ``plog_terms``), and a main-line ``n`` or energy with no ``a``
-    would state nothing. The scalar fields, the third-body flag and the efficiencies are therefore left unset, as for
-    a merged ``multi_arrhenius`` record.
+    would state nothing. The scalar fields (``a``, ``a_units``, ``n``, ``reported_ea``) and the third-body flag are
+    therefore left unset, as for a merged ``multi_arrhenius`` record; the payload's ``note`` says the main lines are
+    not sent. ``falloff_collider`` and ``efficiencies`` are taken from the first member, as the merge of
+    ``multi_arrhenius`` does (``_members_agree_third_body`` has already required every member to state the same).
     """
     first = members[0]
     merged = NormalizedReaction(

@@ -332,7 +332,8 @@ in the shape of `plog_entries` (its own pressure grid; several entries at one pr
 term; entries are never merged across terms, because the rate is the sum of the terms' PLOG values). The record has no
 `plog_entries`, no scalar `a`, no `is_third_body` and no `t0_k`, and the members' main-line Arrhenius expressions (the
 reference expression a single PLOG sends) are not sent, because TCKDB refuses a scalar `a` on the kind and the terms hold
-the rate. Several PLOG lines at one pressure inside one reaction are already one record and are sent
+the rate; the record's `note` says so ("The members' reaction-line Arrhenius expressions are not sent, because multi_plog
+has no field for them."). Several PLOG lines at one pressure inside one reaction are already one record and are sent
 as written. Every other group is skipped whole, with none of its members sent: fall-off and Chebyshev duplicates, a
 group of mixed rate forms (an Arrhenius member beside a PLOG one, which waits for a TCKDB record form that holds both),
 members that disagree on the third body or
