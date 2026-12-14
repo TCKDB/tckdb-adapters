@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB faab247 (tckdb-schemas 0.213.0, tckdb-client 0.277.0). Requires
-`tckdb-client>=0.277,<0.278` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.213,<0.214` (now a direct
+Tracks TCKDB 3ed6f82 (tckdb-schemas 0.214.0, tckdb-client 0.278.0). Requires
+`tckdb-client>=0.278,<0.279` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.214,<0.215` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
@@ -20,13 +20,15 @@ no stated range, which is every CHEMKIN record, it is judged on 300 to 3000 K, r
 in that window and stored with the warning `kinetics_arrhenius_sum_not_positive_in_window` when it fails only part of it,
 and a sum that falls below a thousandth of its positive terms earns `kinetics_arrhenius_sum_near_cancellation`.
 Pre-check. The adapter now asks tckdb-schemas' own rules about each kinetics payload it built: `kinetics_sum_refusal`
-(`tckdb_schemas.fragments.kinetics_plog`) for the first refusal in the server's order, and `kinetics_sum_groups` with
-`judge_arrhenius_sums` (`tckdb_schemas.fragments.kinetics_arrhenius`) for the warnings it stores, group by group
-(`tckdb_chemkin/sum_check.py`; a term's own unit or the record's, the energy in kJ/mol by `ea_to_kj_mol`, no range
-because the payload states none and none is invented). The module holds no copy of a rule: tckdb-schemas 0.213 ships the
-groups, the energy conversion and the refusal. The server calls `kinetics_sum_groups`, `judge_arrhenius_sums` and
-`multi_plog_total_refusal` itself and inlines the rest of its validator chain; `kinetics_sum_refusal` is tckdb-schemas' copy
-of that chain, checked upstream against the server on a few cases. A record TCKDB would refuse is not sent: one coded warning
+(`tckdb_schemas.fragments.kinetics_plog`) for the first refusal in the server's order and, when that finds none,
+`kinetics_sum_warnings` (the same module, tckdb-schemas 0.214) for the warnings TCKDB stores, each a
+`KineticsSumWarning(field, code, context)` in the server's order (`tckdb_chemkin/sum_check.py`; a term's own unit or the
+record's, the energy in kJ/mol by `ea_to_kj_mol`, no range because the payload states none and none is invented). The module
+holds no copy of a rule: tckdb-schemas ships the groups, the energy conversion, the refusal and the warnings. The server
+calls the same functions from its own validators and stores its sum warnings from `kinetics_sum_warnings`;
+`kinetics_sum_refusal` is tckdb-schemas' copy of the rest of the validator chain, which the server inlines, and TCKDB's own
+tests check both functions against the server. The adapter keeps no copy of a server rule, so it has no backend parity test.
+A record TCKDB would refuse is not sent: one coded warning
 (`kinetics_not_sent_a_not_positive` for a lone expression, a fall-off limit or a PLOG pressure with one entry whose A is not
 above zero; `kinetics_not_sent_sum_not_positive`; `kinetics_not_sent_sum_units_differ`) carries the server's code and
 context, the rest of the mechanism is sent, and the CLI lists the record under "Kinetics records not sent", its JSON summary
@@ -38,7 +40,8 @@ context in the message. This changes
 which payloads are sent: a record with an A not above zero, or a sum not above zero in the window, reaches TCKDB's 422 no
 longer. A DUPLICATE group sent as one multi-Arrhenius record, several PLOG lines at one pressure, or a PLOG group sent as
 one `multi_plog` record (below), with a negative term whose sum is above zero is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
-rule and the shipped schema, and `tests/test_sum_check.py` the pre-check.
+rule and the shipped schema, `tests/test_sum_check.py` the pre-check and `tests/test_sum_check_generated_set.py` its verdicts on
+the payloads the builder makes from a generated set of mechanisms.
 
 DUPLICATE groups are sent as one record or not at all. TCKDB never sums separate kinetics records: several records on
 one reaction are alternative determinations and one of them is picked, so a DUPLICATE group sent as separate records is
@@ -95,16 +98,19 @@ line is reported as withheld; a refusal or a stored warning that points into one
 source line of that member, and a stored warning (`kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation`)
 names its term (the server's own context names only the pressure). The total of the terms is pre-checked too: a record whose total is not finite is withheld before the request
 with `kinetics_not_sent_sum_not_positive` (no member line is named: the total belongs to no one term) and is not an errored
-upload. The sum groups, the lone-A rule, the unit rule and the activation-energy table are tckdb-schemas' (no copy here);
-what stays in this module is the loop that reads each group's stored warnings, a replica of the server's
-`arrhenius_sum_warnings`, so `tests/test_sum_check_backend_parity.py` (run with `TCKDB_BACKEND_PATH`) compares the module's
-refusals, warnings and `warning_fields` with the server's own validators over a generated set of payloads that includes
-`multi_plog` ones with an overflowing total. `tests/test_sum_check.py` checks that the adapter's energy-token table agrees
-with `ea_to_kj_mol` for every token with a TCKDB unit of its own.
+upload. The sum groups, the lone-A rule, the unit rule, the activation-energy table and the stored warnings are tckdb-schemas'
+(no copy here): the refusal is `kinetics_sum_refusal` and the warnings are `kinetics_sum_warnings` (tckdb-schemas 0.214),
+called after the refusal check finds nothing, each a `KineticsSumWarning(field, code, context)` in the server's order,
+which is how the term of a `multi_plog` record is named. This adapter keeps no copy of a server rule, so it has no
+backend parity test; TCKDB's own tests check both functions against the server.
+`tests/test_sum_check_generated_set.py` runs the payload builder over every activation-energy header and both bases, the
+fixture mechanisms and the unit arrangements of PLOG entries, and checks that `judge_kinetics_payload` gives the shipped
+functions' verdict, including `multi_plog` records with an overflowing total. `tests/test_sum_check.py` checks that the
+adapter's energy-token table agrees with `ea_to_kj_mol` for every token with a TCKDB unit of its own.
 The 0.212 contract changes nothing else here; the 0.211.2 refusal `kinetics_additive_component_needs_group` concerns a
 determination stated by `key` with `representation_role` `additive_component`, which this adapter never states. The 0.212.1 contract stores a program under its one canonical
-spelling (`Q-Chem` for `qchem`), on the server's side of a request, and the 0.213 contract changes no schema: it ships the
-rules the pre-check above calls.
+spelling (`Q-Chem` for `qchem`), on the server's side of a request, and the 0.213 and 0.214 contracts change no schema: they ship
+the rules the pre-check above calls.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,

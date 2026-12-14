@@ -1,6 +1,6 @@
 """Judge a built kinetics record the way TCKDB will, before it is sent.
 
-TCKDB (0.210 to 0.213) refuses a lone Arrhenius expression whose A is not a finite number above zero
+TCKDB (0.210 to 0.214) refuses a lone Arrhenius expression whose A is not a finite number above zero
 (422 ``kinetics_arrhenius_a_not_positive``) and judges every sum of Arrhenius terms (a ``multi_arrhenius`` set,
 and the entries of one PLOG pressure) over the record's stated temperature range, or over 300 to 3000 K when it
 states none: a sum that is not finite and above zero is refused (``kinetics_arrhenius_sum_not_positive``), terms of
@@ -9,21 +9,22 @@ over part of the window, or that nearly cancels, is stored with a warning. A ``m
 across its terms and a finite total at each fitted pressure (``kinetics_arrhenius_sum_not_positive``, reason
 ``not_finite``, field ``plog_terms``).
 
-This module holds no rule of its own. tckdb-schemas 0.213 ships them. The server calls ``kinetics_sum_groups``,
-``judge_arrhenius_sums`` and ``multi_plog_total_refusal`` from its own validators and inlines the rest (its
-``validate_arrhenius_a`` and ``validate_multi_plog_units``); ``kinetics_sum_refusal`` is tckdb-schemas' copy of that
-validator chain, checked upstream against the server on a few cases. ``tests/test_sum_check_backend_parity.py`` compares
-this module's verdicts with the server's (when ``TCKDB_BACKEND_PATH`` names an importable backend):
+This module holds no rule of its own. tckdb-schemas ships them (0.213 the refusal and the groups, 0.214 the warnings),
+and the server calls the same functions from its own validators and stores its warnings from them:
 
 * the refusal is ``tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal`` on the payload this adapter built,
   which is what TCKDB receives: the first refusal in the server's order (the A of a lone expression, the A of the
   terms of a sum, the units of each sum and each sum over its range, the unit shared by the terms of a ``multi_plog``
   record, then its total);
-* the stored warnings are read from ``tckdb_schemas.fragments.kinetics_arrhenius.kinetics_sum_groups`` (the sums of the
-  record, with the energy of a ``multi_arrhenius`` term taken to kJ/mol by ``ea_to_kj_mol``), one group at a time, which
-  is how the server's ``arrhenius_sum_warnings`` reads them (this loop is a replica of it, and the parity test covers it), so each warning is known by its group's field (``plog_terms[1]``);
+* the stored warnings are ``tckdb_schemas.fragments.kinetics_plog.kinetics_sum_warnings`` on the same payload, called
+  only after the refusal check found nothing (the server stores nothing for a refused record). Each is a
+  ``KineticsSumWarning(field, code, context)`` in the server's order, so each warning is known by the field of its sum
+  (``plog_terms[1]``);
 * the range is the record's own ``tmin_k`` and ``tmax_k``, or none: a CHEMKIN rate states no temperature range, so
   none is sent and none is invented here.
+
+TCKDB's own parity tests check both functions against the server. ``tests/test_sum_check_generated_set.py`` runs this
+adapter's payload builder over generated mechanisms and checks that the verdicts are the shipped functions' on them.
 
 A refusal of the total of a ``multi_plog`` record is judged here like every other, so the record is withheld before
 the request with the coded warning of its code (``kinetics_not_sent_sum_not_positive`` for
@@ -47,10 +48,8 @@ from tckdb_schemas.fragments.kinetics_arrhenius import (
     W_KINETICS_ARRHENIUS_SUM_NOT_POSITIVE,
     W_KINETICS_ARRHENIUS_SUM_NOT_POSITIVE_IN_WINDOW,
     W_KINETICS_ARRHENIUS_SUM_UNITS_DIFFER,
-    judge_arrhenius_sums,
-    kinetics_sum_groups,
 )
-from tckdb_schemas.fragments.kinetics_plog import kinetics_sum_refusal
+from tckdb_schemas.fragments.kinetics_plog import kinetics_sum_refusal, kinetics_sum_warnings
 
 from .warning_codes import ChemkinWarning, coded
 
@@ -77,16 +76,13 @@ def judge_kinetics_payload(payload: dict) -> KineticsVerdict:
     refusal = kinetics_sum_refusal(payload)
     if refusal is not None:
         return KineticsVerdict(refusal=(refusal.code, dict(refusal.context)))
-    # The warnings are read group by group, as TCKDB's ``arrhenius_sum_warnings`` does, so each is known by its group's
-    # field (the term of a multi_plog record). The joint judgement above has already found no refusal.
-    stored: list[tuple[str, dict]] = []
-    fields: list[str] = []
-    for group in kinetics_sum_groups(payload):
-        judged = judge_arrhenius_sums([group], tmin_k=payload.get("tmin_k"), tmax_k=payload.get("tmax_k"))
-        for code, context in judged.warnings:
-            stored.append((code, dict(context)))
-            fields.append(group.field)
-    return KineticsVerdict(warnings=stored, warning_fields=fields)
+    # The refusal check has found nothing, so the stored warnings are listed; each names the field of its sum (the term
+    # of a multi_plog record), in the server's order.
+    warnings = kinetics_sum_warnings(payload)
+    return KineticsVerdict(
+        warnings=[(w.code, dict(w.context)) for w in warnings],
+        warning_fields=[w.field for w in warnings],
+    )
 
 
 def _context_text(context: dict) -> str:
