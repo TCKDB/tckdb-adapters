@@ -2,7 +2,7 @@
 
 TCKDB never sums separate kinetics records: several records on one reaction are alternative determinations and
 one is picked. A group that fits into one record (a (modified-)Arrhenius set that agrees on the third body, which
-is one ``multi_arrhenius`` record) is sent as it. Every other group is skipped whole with one
+is one ``multi_arrhenius`` record, or a set of PLOG rates, which is one ``multi_plog`` record) is sent as it. Every other group is skipped whole with one
 ``duplicate_group_not_sent`` warning, because one member sent alone would read as the whole rate. A DUPLICATE
 marker with no partner is a whole rate and is sent.
 """
@@ -56,7 +56,8 @@ _SKIPPED = {
         "2O+M<=>O2+M  1.0E+17 -1.0 0.0\n    AR/0.83/\nDUP\n2O+M<=>O2+M  3.0E+16 -1.0 0.0\nDUP\n",
         "arrhenius", "disagree on the third-body context",
     ),
-    "PLOG pair": (_dup(_PLOG1, _PLOG2), "plog", "multi_plog is planned"),
+    "PLOG pair with an auxiliary line": (
+        _dup(_PLOG1 + "    FORD / OH 1.5 /\n", _PLOG2), "plog", "FORD (reaction on line 8)"),
     "fall-off pair": (_dup(_FALL1, _FALL2), "falloff", "fall-off rates"),
     "Chebyshev pair": (_dup(_CHEB, _CHEB), "chebyshev", "Chebyshev rates"),
     "Arrhenius and PLOG": (_dup("2OH=>H2O2  1.0E+12 0.0 0.0\n", _PLOG1), "mixed", "Arrhenius (line 8), PLOG (line 10)"),
@@ -91,7 +92,7 @@ def test_the_warning_names_the_equation_and_every_line():
 
 
 def test_a_group_of_three_is_one_group_and_one_warning():
-    built = _kinetics(_dup(_PLOG1, _PLOG2, _PLOG1))
+    built = _kinetics(_dup(_FALL1, _FALL2, _FALL1))
     assert built.kinetics == []
     assert len(built.duplicate_groups_skipped) == 1
     assert "(3 reactions," in built.duplicate_groups_skipped[0].message
@@ -106,9 +107,9 @@ def test_the_rest_of_the_mechanism_still_builds_in_order():
 
 
 def test_two_skipped_groups_are_two_warnings():
-    built = _kinetics(_dup(_FALL1, _FALL2) + _dup(_PLOG1, _PLOG2))
+    built = _kinetics(_dup(_FALL1, _FALL2) + _dup(_CHEB, _CHEB))
     assert built.kinetics == []
-    assert [g.kind for g in built.duplicate_groups_skipped] == ["falloff", "plog"]
+    assert [g.kind for g in built.duplicate_groups_skipped] == ["falloff", "chebyshev"]
     assert len([w for w in built.warnings if w.startswith(_CODE)]) == 2
 
 
@@ -154,12 +155,14 @@ def test_a_marked_member_beside_an_unmarked_repeat_is_not_a_group():
     assert built.duplicate_groups_skipped == []
 
 
-def test_a_group_kind_is_switched_back_on_in_one_place(monkeypatch):
-    """``_GROUP_MERGERS`` is the one table that says which kinds fit into one record (TCKDB's planned multi_plog)."""
-    assert list(normalizer._GROUP_MERGERS) == ["arrhenius"]
-    monkeypatch.setitem(normalizer._GROUP_MERGERS, "plog", lambda members: members[0])
+def test_a_group_kind_is_switched_on_and_off_in_one_place(monkeypatch):
+    """``_GROUP_MERGERS`` is the one table that says which kinds fit into one record."""
+    assert list(normalizer._GROUP_MERGERS) == ["arrhenius", "plog"]
+    assert [p["model_kind"] for p in _kinetics(_dup(_PLOG1, _PLOG2)).kinetics] == ["multi_plog"]
+    monkeypatch.delitem(normalizer._GROUP_MERGERS, "plog")
     built = _kinetics(_dup(_PLOG1, _PLOG2))
-    assert len(built.kinetics) == 1 and built.duplicate_groups_skipped == []
+    assert built.kinetics == []
+    assert _skipped(built).kind == "plog"
 
 
 # --- the run report and the dry run -----------------------------------------------------------
@@ -178,23 +181,23 @@ def _cli(tmp_path, capsys, body, *flags):
 
 
 def test_the_dry_run_text_lists_the_skipped_groups(tmp_path, capsys):
-    body = _PLAIN + _dup(_PLOG1, _PLOG2)
+    body = _PLAIN + _dup(_CHEB, _CHEB)
     rc, out = _cli(tmp_path, capsys, body)
     assert rc == 0
     assert "'kinetics': 1" in out
     assert "Kinetics DUPLICATE groups not sent (1):" in out
-    assert "  2OH => H2O2 (lines 6, 10)" in out
+    assert "  2OH (+M) <=> H2O2 (+M) (lines 6, 11)" in out
     assert "WARN: [duplicate_group_not_sent]" in out
 
 
 def test_the_dry_run_json_counts_the_skipped_groups(tmp_path, capsys):
-    body = _PLAIN + _dup(_PLOG1, _PLOG2)
+    body = _PLAIN + _dup(_CHEB, _CHEB)
     rc, out = _cli(tmp_path, capsys, body, "--json")
     assert rc == 0
     summary = json.loads(out)
     assert summary["counts"]["kinetics"] == 1
     (group,) = summary["duplicate_groups_skipped"]
-    assert group["kind"] == "plog" and group["lines"] == [6, 10] and group["equation"] == "2OH => H2O2"
+    assert group["kind"] == "chebyshev" and group["lines"] == [6, 11] and group["equation"] == "2OH (+M) <=> H2O2 (+M)"
     assert summary["upload"]["duplicate_groups_skipped"] == 1
 
 
@@ -207,6 +210,7 @@ def test_a_run_with_no_skipped_group_says_nothing_about_them(tmp_path, capsys):
 
 _PLOG_A = "H+O2=>OH+O  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 10.0 2.0E+12 0.0 0.0 /\n"
 _PLOG_B = "H+O2=>OH+O  1.0E+12 0.0 0.0\n    PLOG / 1.0 3.0E+11 0.0 0.0 /\n    PLOG / 10.0 4.0E+11 0.0 0.0 /\n"
+_FORD = "    FORD / H 1.0 /\n"  # an auxiliary line the record cannot hold: a group with it is skipped
 
 
 def test_an_unmarked_repeat_is_left_out_with_a_skipped_group():
@@ -230,7 +234,7 @@ def test_an_unmarked_repeat_of_another_rate_form_is_left_out_too():
 
 
 def test_an_unmarked_repeat_of_another_reaction_is_still_sent():
-    built = _kinetics(_dup(_PLOG_A, _PLOG_B) + "H+HO2=>H2+O2  5.0E+10 0.0 0.0\n")
+    built = _kinetics(_dup(_PLOG_A + _FORD, _PLOG_B) + "H+HO2=>H2+O2  5.0E+10 0.0 0.0\n")
     assert [p["model_kind"] for p in built.kinetics] == ["arrhenius"]
     assert _skipped(built).unmarked_line_numbers == []
 
@@ -314,7 +318,7 @@ def test_a_multiple_is_another_reaction_so_each_marker_has_no_partner():
 
 
 def test_a_marker_whose_only_same_participants_line_is_another_reaction_is_an_orphan_and_sent():
-    body = _dup(_PLOG_A, _PLOG_B) + "OH+O=>H+O2  1.0E+10 0.0 0.0\nDUP\n"  # an irreversible reverse line is not a swap
+    body = _dup(_PLOG_A + _FORD, _PLOG_B) + "OH+O=>H+O2  1.0E+10 0.0 0.0\nDUP\n"  # an irreversible reverse line is not a swap
     built = _kinetics(body)
     (p,) = built.kinetics
     assert p["model_kind"] == "arrhenius"
@@ -325,7 +329,7 @@ def test_a_marker_whose_only_same_participants_line_is_another_reaction_is_an_or
 def test_every_marker_sent_without_a_group_has_the_orphan_warning():
     """Whatever the body, the sent records that carry a DUP marker are exactly the ones warned about."""
     body = (
-        _dup(_PLOG_A, _PLOG_B)  # a skipped group: sent nowhere
+        _dup(_PLOG_A + _FORD, _PLOG_B)  # a skipped group: sent nowhere
         + "OH+O=>H+O2  1.0E+10 0.0 0.0\nDUP\n"
         + _dup("H+HO2=>H2+O2  1.0E+10 0.0 0.0\n", "H+HO2=>H2+O2  2.0E+10 0.0 0.0\n")  # a merged group
         + "2OH=>H2O2  1.0E+10 0.0 0.0\nDUP\n"

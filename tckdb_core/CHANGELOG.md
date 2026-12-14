@@ -5,9 +5,9 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires
-`tckdb-client>=0.274,<0.275` and `tckdb-schemas>=0.211,<0.212` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.211. The 0.207 contract changes nothing the core
+Tracks TCKDB 0db678d (tckdb-schemas 0.212.0, tckdb-client 0.276.0). Requires
+`tckdb-client>=0.276,<0.277` and `tckdb-schemas>=0.212,<0.213` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.212. The 0.207 contract changes nothing the core
 sends: a `rights.license` of `CC-BY-4.0` also covers `CC-BY-NC-4.0` (the core passes `config.rights` as stated, with
 no matching of its own); the seven `network_table_*` refusals and the `tabulated` model kind belong to
 `/uploads/networks/pdep`, which the core validates against the shipped schema and builds nothing for; and
@@ -20,7 +20,7 @@ either, with the warning `thermo_target_not_stated` or `thermo_enthalpy_referenc
 it until the field is stated) and drops `require_thermo_target`, `W_THERMO_TARGET_REQUIRED` and
 `W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and the 0.202 to 0.207 contracts change nothing else it sends
 (see the ARC adapter's changelog for the rules that moved). The 0.208 contract (zstd artifacts) is the next paragraph.
-The 0.209, 0.210 and 0.211 contracts change nothing the core sends. 0.210 adds the 422 `kinetics_arrhenius_a_not_positive` (a
+The 0.209, 0.210, 0.211 and 0.212 contracts change nothing the core sends (0.211.2 adds the 422 `kinetics_additive_component_needs_group`, and 0.212 the model kind `multi_plog` with `plog_terms`, which the core, building no kinetics, does not use; a standalone kinetics request is validated against the shipped schema, which accepts it). 0.210 adds the 422 `kinetics_arrhenius_a_not_positive` (a
 lone Arrhenius expression needs a finite A above zero; a term of a sum may have either finite sign), which a producer
 checks with `tckdb_schemas.fragments.kinetics_arrhenius.arrhenius_a_refusal`: the core builds no kinetics, and
 validates a standalone kinetics request against the shipped schema as before. 0.209 gives `EnergyTransferIn` an optional

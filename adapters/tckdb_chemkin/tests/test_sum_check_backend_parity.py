@@ -1,8 +1,9 @@
 """``sum_check`` against TCKDB's own validators, run on every payload the adapter builds from a generated set.
 
-``sum_check.sum_groups``, ``_a_refusal`` and ``_EA_UNIT_TO_KJ_MOL`` are REPLICAS of rules that exist only in TCKDB's
-backend: ``KineticsUploadRequest._arrhenius_sum_groups`` and ``validate_arrhenius_a`` (``backend/app/schemas/workflows/
-kinetics_upload.py``), and ``convert_ea_to_kj_mol`` with its ``_EA_TO_KJ_MOL`` table (``backend/app/chemistry/units.py``).
+``sum_check.sum_groups``, ``_a_refusal``, the unit rule of ``judge_kinetics_payload`` and ``_EA_UNIT_TO_KJ_MOL`` are
+REPLICAS of rules that exist only in TCKDB's backend: ``KineticsUploadRequest._arrhenius_sum_groups``,
+``validate_arrhenius_a`` and ``validate_multi_plog_units`` (``backend/app/schemas/workflows/kinetics_upload.py``;
+a ``multi_plog`` record's groups are per term and its field is ``plog_terms[t]``), and ``convert_ea_to_kj_mol`` with its ``_EA_TO_KJ_MOL`` table (``backend/app/chemistry/units.py``).
 tckdb-schemas ships the arithmetic (``judge_arrhenius_sums``) but not the builder of its groups or the energy
 conversion. Drop the replicas, and this test, once tckdb-schemas ships them.
 
@@ -10,7 +11,8 @@ The test needs ``TCKDB_BACKEND_PATH`` (a TCKDB ``backend/`` directory at the pin
 dependencies (sqlalchemy and others, which the minimal fetch of ``tools/fetch_tckdb_backend.sh`` does not hold): a
 backend that is not importable skips it, as ``tests/test_units.py`` does (also under ``TCKDB_REQUIRE_BACKEND=1``: CI's
 minimal fetch holds no sqlalchemy, so CI skips it; run it against a full backend checkout when ``sum_check.py``, the
-pin or the energy table moves). Each payload is validated by the server's ``KineticsUploadRequest.model_validate`` and
+pin or the energy table moves). ``validate_multi_plog_total`` (the total of the terms is finite) is NOT replicated, so
+no case of the set overflows a total. Each payload is validated by the server's ``KineticsUploadRequest.model_validate`` and
 ``arrhenius_sum_warnings()``; the refusal code and context, and the warnings, must equal ``judge_kinetics_payload``'s.
 """
 
@@ -122,7 +124,30 @@ def _cases(ea_scale: float) -> list[str]:
     cases.append(
         "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 -9.995E+11 0.0 0.0 /\n"
     )
+    # multi_plog: every sign pattern of one pressure of the first term beside a lone entry of a second term at the same
+    # pressure (two terms at one pressure are not a sum), a term that fails part of the window, and a lone negative
+    # entry in either term
+    for signs in itertools.product((1, -1), repeat=2):
+        first = "".join(
+            f"    PLOG / 1.0 {s * (1.0 + i):.3g}E+12 {0.5 * i} {mid if i == 1 else '0.0'} /\n" for i, s in enumerate(signs)
+        )
+        cases.append(_plog_dup(first + "    PLOG / 10.0 2.0E+12 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"))
+    cases += [
+        _plog_dup("    PLOG / 1.0 1.0E+12 0.0 0.0 /\n", "    PLOG / 1.0 -5.0E+11 0.0 0.0 /\n"),
+        _plog_dup("    PLOG / 1.0 -1.0E+12 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
+        _plog_dup("    PLOG / 0.1 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 2.0E+12 0.0 0.0 /\n",
+                  "    PLOG / 0.1 5.0E+11 0.0 0.0 /\n    PLOG / 10.0 -4.0E+11 0.0 0.0 /\n"),
+        _plog_dup("    PLOG / 1.0 1.0E+10 0.0 0.0 /\n" + f"    PLOG / 1.0 -1.0E+13 0.0 {big} /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
+        _plog_dup("    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 -9.995E+11 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
+        _plog_dup("    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 -2.0E+12 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
+        _plog_dup("    PLOG / 1.0 0.0 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
+    ]
     return cases
+
+
+def _plog_dup(first: str, second: str) -> str:
+    """A DUPLICATE group of two PLOG members (the main line is the reference expression and is not sent)."""
+    return f"2OH=>H2O2  1.0E+12 0.0 0.0\n{first}DUP\n2OH=>H2O2  1.0E+12 0.0 0.0\n{second}DUP\n"
 
 
 _EA_SCALE = {"CAL/MOLE": 1.0, "KCAL/MOLE": 1e-3, "JOULES/MOLE": 4.184, "KJOULES/MOLE": 4.184e-3,
@@ -138,16 +163,18 @@ def _server_verdict(request_model, payload):
     except ValidationError as exc:
         coded = [e["ctx"]["error"] for e in exc.errors() if "error" in e.get("ctx", {}) and hasattr(e["ctx"]["error"], "code")]
         assert coded, f"the server refused the payload for a reason that is not a coded rule: {exc.errors()}"
-        return coded[0].code, dict(coded[0].context), []
-    return None, None, [(code, dict(context)) for _field, code, context in model.arrhenius_sum_warnings()]
+        return coded[0].code, dict(coded[0].context), [], []
+    warnings = model.arrhenius_sum_warnings()
+    return None, None, [(code, dict(context)) for _field, code, context in warnings], [f for f, _code, _ctx in warnings]
 
 
 def _compare(request_model, payload) -> tuple[str | None, list[str]]:
-    server_code, server_context, server_warnings = _server_verdict(request_model, payload)
+    server_code, server_context, server_warnings, server_fields = _server_verdict(request_model, payload)
     mine = judge_kinetics_payload(payload)
     if server_code is None:
         assert mine.refusal is None, (payload, mine.refusal)
         assert mine.warnings == server_warnings, payload
+        assert mine.warning_fields == server_fields, payload  # the term of a multi_plog record, named as the server names it
         return None, [code for code, _ in mine.warnings]
     assert mine.refusal == (server_code, server_context), payload
     return server_code, []
@@ -166,6 +193,7 @@ def test_sum_check_gives_the_servers_verdict_on_every_payload_of_a_generated_set
     seen_refusals: set[str] = set()
     seen_warnings: set[str] = set()
     seen_units: set[str] = set()
+    seen_kinds: set[str] = set()
     count = 0
     for ea, basis in itertools.product(_EA_HEADERS, _BASES):
         for body in _cases(_EA_SCALE[ea]):
@@ -177,11 +205,13 @@ def test_sum_check_gives_the_servers_verdict_on_every_payload_of_a_generated_set
                 seen_warnings.update(warnings)
                 for entry in payload.get("arrhenius_entries", []):
                     seen_units.add(entry["reported_ea_units"])
+                seen_kinds.add(payload["model_kind"])
     assert count > 400
     # the set exercises each rule, and every energy unit the adapter sends
     assert seen_refusals == {"kinetics_arrhenius_a_not_positive", "kinetics_arrhenius_sum_not_positive"}
     assert seen_warnings == {"kinetics_arrhenius_sum_not_positive_in_window", "kinetics_arrhenius_sum_near_cancellation"}
     assert seen_units == {"cal_mol", "kcal_mol", "j_mol", "kj_mol"}
+    assert {"multi_arrhenius", "plog", "multi_plog"} <= seen_kinds
 
 
 @pytest.mark.parametrize("name", ["mini.inp", "directions.inp", "units_kcal.inp"])
@@ -200,6 +230,28 @@ def test_a_mixed_unit_sum_is_refused_by_both():
     payload["arrhenius_entries"][1]["a_units"] = "m3_mol_s"
     code, _ = _compare(request_model, payload)
     assert code == "kinetics_arrhenius_sum_units_differ"
+
+
+_TERMS = _plog_dup("    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 -2.0E+11 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n")
+
+
+def test_a_multi_plog_record_is_judged_as_the_server_judges_it_in_every_unit_arrangement():
+    request_model, _ = _backend()
+    (payload,) = _payloads(_mechanism(_TERMS, "CAL/MOLE", "MOLES"))
+    assert payload["model_kind"] == "multi_plog" and "a" not in payload and "plog_entries" not in payload
+    assert _compare(request_model, payload) == (None, [])
+    # one entry of the second term states another unit: the units of the terms differ across the record
+    mixed = _payloads(_mechanism(_TERMS, "CAL/MOLE", "MOLES"))[0]
+    mixed["plog_terms"][1][0]["a_units"] = "m3_mol_s"
+    assert _compare(request_model, mixed)[0] == "kinetics_arrhenius_sum_units_differ"
+    # the units of one sum differ inside a term: the sum's own refusal comes first, as on the server
+    inside = _payloads(_mechanism(_TERMS, "CAL/MOLE", "MOLES"))[0]
+    inside["plog_terms"][0][1]["a_units"] = "m3_mol_s"
+    assert _compare(request_model, inside)[0] == "kinetics_arrhenius_sum_units_differ"
+    # an entry that states no unit takes the record's, which a multi_plog record states none of: not a unit of its own
+    bare = _payloads(_mechanism(_TERMS, "CAL/MOLE", "MOLES"))[0]
+    del bare["plog_terms"][1][0]["a_units"]
+    assert _compare(request_model, bare)[0] == "kinetics_arrhenius_sum_units_differ"
 
 
 _PLOG_SUM = (

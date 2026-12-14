@@ -26,6 +26,7 @@ from .forms import (
     MODEL_LINDEMANN,
     MODEL_MODIFIED_ARRHENIUS,
     MODEL_MULTI_ARRHENIUS,
+    MODEL_MULTI_PLOG,
     MODEL_PLOG,
     MODEL_SRI,
     MODEL_TROE,
@@ -121,6 +122,9 @@ class NormalizedReaction:
     arrhenius_entries: list[NormalizedMultiArrheniusEntry] = field(
         default_factory=list
     )
+    #: The terms of a ``multi_plog`` record: one complete PLOG table per member of a merged DUPLICATE group, in file
+    #: order, each in the shape of ``plog`` (its own pressure grid, ``entry_index`` from 1 inside the term).
+    plog_terms: list[list[NormalizedPlogEntry]] = field(default_factory=list)
     chebyshev: NormalizedChebyshev | None = None
 
     duplicate: bool = False
@@ -141,8 +145,9 @@ class SkippedDuplicateGroup:
     equation: str
     #: The source line of each member, in file order.
     line_numbers: list[int]
-    #: ``plog``, ``falloff``, ``chebyshev``, ``mixed`` or ``arrhenius`` (a group of plain or modified Arrhenius
-    #: members that no single multi-Arrhenius record can hold exactly).
+    #: ``plog`` (members that no single ``multi_plog`` record can hold exactly), ``falloff``, ``chebyshev``,
+    #: ``mixed`` or ``arrhenius`` (a group of plain or modified Arrhenius members that no single multi-Arrhenius
+    #: record can hold exactly).
     kind: str
     reason: str
     #: The coded warning text for the import report.
@@ -415,6 +420,47 @@ def _merge_multi_arrhenius(
     return merged
 
 
+def _merge_multi_plog(
+    members: list[NormalizedReaction],
+) -> NormalizedReaction:
+    """Collapse a DUPLICATE group of PLOG rates into a single ``multi_plog`` reaction carrying one term per member.
+
+    Each term is the member's whole PLOG table, as the single-PLOG builder makes it: its own pressure grid, its
+    entries in the order written (several at one pressure stay together in their term) and ``entry_index`` from 1
+    inside the term. Entries are never merged across terms: the rate is the sum of the terms' PLOG values, not a
+    PLOG table of summed entries. The members' main-line Arrhenius expressions are not sent: TCKDB refuses a scalar
+    ``a`` on a ``multi_plog`` record (the terms live in ``plog_terms``), and a main-line ``n`` or energy with no ``a``
+    would state nothing. The scalar fields (``a``, ``a_units``, ``n``, ``reported_ea``) and the third-body flag are
+    therefore left unset, as for a merged ``multi_arrhenius`` record; the payload's ``note`` says the main lines are
+    not sent. ``falloff_collider`` and ``efficiencies`` are taken from the first member, as the merge of
+    ``multi_arrhenius`` does (``_members_agree_third_body`` has already required every member to state the same).
+    """
+    first = members[0]
+    merged = NormalizedReaction(
+        reactant_occurrences=list(first.reactant_occurrences),
+        product_occurrences=list(first.product_occurrences),
+        reversible=first.reversible,
+        model_kind=MODEL_MULTI_PLOG,
+        a=None,
+        a_units=None,
+        n=None,
+        reported_ea=None,
+        reported_ea_units=None,
+        is_third_body=False,
+        is_falloff=False,
+        falloff_collider=first.falloff_collider,
+        efficiencies=dict(first.efficiencies),
+        plog_terms=[list(m.plog) for m in members],
+        duplicate=True,
+        has_explicit_reverse=any(m.has_explicit_reverse for m in members),
+        line_no=first.line_no,
+        member_line_numbers=[m.line_no for m in members if m.line_no is not None],
+    )
+    for m in members:
+        merged.warnings.extend(m.warnings)
+    return merged
+
+
 #: The rate form of a DUPLICATE member, from its model kind.
 _RATE_FORM = {
     MODEL_ARRHENIUS: "arrhenius",
@@ -429,15 +475,18 @@ _RATE_FORM = {
 _FORM_NAME = {"arrhenius": "Arrhenius", "plog": "PLOG", "chebyshev": "Chebyshev", "falloff": "fall-off"}
 
 
-#: The group kinds that fit exactly into one record, each with the function that builds that record. Every
-#: other kind is skipped whole (no member is sent: TCKDB never sums separate kinetics records, so a member sent
-#: alone would read as the whole rate). This is the one place to switch a kind back on: when TCKDB takes a
-#: PLOG DUPLICATE group as one record (``multi_plog``), add ``"plog": <the function that merges the members>``.
-#: A merged kind is still skipped when its members are not one reaction as written or disagree on the third body.
-_GROUP_MERGERS = {"arrhenius": _merge_multi_arrhenius}
+#: The group kinds that fit exactly into one record, each with the function that builds that record: a group of
+#: (modified-)Arrhenius rates is one ``multi_arrhenius`` record, and a group of PLOG rates is one ``multi_plog``
+#: record. Every other kind is skipped whole (no member is sent: TCKDB never sums separate kinetics records, so a
+#: member sent alone would read as the whole rate). This is the one place to switch a kind on or back off. A merged
+#: kind is still skipped when its members are not one reaction as written, disagree on the third body, or carry an
+#: auxiliary line the record cannot hold.
+_GROUP_MERGERS = {"arrhenius": _merge_multi_arrhenius, "plog": _merge_multi_plog}
+
+#: The record form a mergeable kind becomes, for the messages.
+_RECORD_FORM = {"arrhenius": "multi-Arrhenius", "plog": "multi-PLOG"}
 
 _KIND_REASONS = {
-    "plog": "the members are PLOG rates and TCKDB has no single record form that sums them yet (multi_plog is planned)",
     "falloff": "the members are fall-off rates and TCKDB has no single record form that sums them yet",
     "chebyshev": "the members are Chebyshev rates and TCKDB has no single record form that sums them yet",
 }
@@ -474,7 +523,7 @@ def _group_skip_reason(kind: str, members: list[NormalizedReaction]) -> str | No
     if not _members_agree_third_body(members):
         return (
             "the members disagree on the third-body context (is_third_body, collider or efficiencies differ "
-            "across the duplicate lines), which one multi-Arrhenius record cannot state per term"
+            f"across the duplicate lines), which one {_RECORD_FORM[kind]} record cannot state per term"
         )
     lossy = [
         f"{kw} (reaction on line {m.line_no})" for m in members for kw in _dropped_aux_keywords(m)
@@ -582,8 +631,9 @@ def normalize_mechanism(mech: Mechanism) -> NormalizedMechanism:
     """Normalize every reaction in the mechanism against its header units.
 
     A Chemkin ``DUPLICATE`` group of summable (modified-)Arrhenius rates is collapsed into a single
-    ``multi_arrhenius`` reaction. Every other DUPLICATE group is left out whole and listed in
-    ``skipped_duplicate_groups``; every other reaction passes through one-to-one.
+    ``multi_arrhenius`` reaction, and one of PLOG rates into a single ``multi_plog`` reaction. Every other DUPLICATE
+    group is left out whole and listed in ``skipped_duplicate_groups``; every other reaction passes through
+    one-to-one.
     """
     normalized = [
         normalize_reaction(rxn, mech.a_conc_basis, mech.ea_units)

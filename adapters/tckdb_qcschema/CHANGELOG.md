@@ -5,11 +5,11 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires
-`tckdb-client>=0.274,<0.275` and `tckdb-schemas>=0.211,<0.212` (were `>=0.211,<0.212` and
+Tracks TCKDB 0db678d (tckdb-schemas 0.212.0, tckdb-client 0.276.0). Requires
+`tckdb-client>=0.276,<0.277` and `tckdb-schemas>=0.212,<0.213` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). It sends no thermo record, so the optional
 `thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here, and neither does anything the 0.209,
-0.210 and 0.211 contracts add (the Arrhenius A rule and sum checks, `EnergyTransferIn` fields): it sends no kinetics or transport record. TCKDB 0.211 stores a Hessian whose frame is a rigid rotation of its geometry's, rotated into that frame, with the warning `hessian_frame_aligned_to_input_geometry` (a Hessian it used to leave unstored with `hessian_not_stored_geometry_mismatch`): a server-side outcome that changes no request this adapter builds. The species-record source-geometry rubric (TCKDB #1145) judges records this adapter does not send.
+0.210, 0.211 and 0.212 contracts add (the Arrhenius A rule and sum checks, `EnergyTransferIn` fields, the `multi_plog` model kind and `kinetics_additive_component_needs_group`): it sends no kinetics or transport record. TCKDB 0.211 stores a Hessian whose frame is a rigid rotation of its geometry's, rotated into that frame, with the warning `hessian_frame_aligned_to_input_geometry` (a Hessian it used to leave unstored with `hessian_not_stored_geometry_mismatch`): a server-side outcome that changes no request this adapter builds. The species-record source-geometry rubric (TCKDB #1145) judges records this adapter does not send.
 
 The raw document travels as a zstd frame. TCKDB 0.208 reads an artifact with `content_encoding: "zstd"` as one complete
 zstd frame of the file in `content_base64`, with the raw file's `sha256` and `bytes` beside it, and stores and serves the
