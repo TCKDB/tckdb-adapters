@@ -344,6 +344,17 @@ def test_the_text_check_says_what_is_wrong_and_where(smiles, problem, position):
     assert str(exc.value).isascii() and f"position {position}" in str(exc.value)
 
 
+def test_the_wrapper_keeps_its_exception_and_messages():
+    from tckdb_chemkin.species_smiles import SpeciesSmilesError, check_species_smiles
+
+    assert check_species_smiles("CCO") == "CCO"
+    with pytest.raises(SpeciesSmilesError) as exc:
+        check_species_smiles("CC O")
+    assert isinstance(exc.value, ValueError)
+    assert str(exc.value) == "whitespace inside the SMILES at position 2"
+    assert exc.value.__cause__ is None
+
+
 @pytest.mark.parametrize("smiles", ["[5C]", "[100C]", "[1C]", "[5C]C"])
 def test_an_impossible_isotope_has_no_key(ik, smiles):
     """The backend validates isotopes and returns an empty key; the replica has none either."""
@@ -423,23 +434,25 @@ def test_identity_key_matches_the_tckdb_backend(ik):
     assert wrong == {}
 
 
-def test_the_text_check_matches_the_tckdb_schemas_module(ik):
-    """The copy in tckdb_chemkin.species_smiles refuses exactly what ``tckdb_schemas.species_smiles`` refuses."""
-    try:
-        from tckdb_schemas.species_smiles import check_species_smiles as theirs
-    except ImportError as exc:
-        _unavailable(f"tckdb_schemas.species_smiles is not importable (the pinned tckdb-schemas predates it): {exc}")
-    from tckdb_chemkin.species_smiles import check_species_smiles as ours
+def test_the_text_check_reports_what_the_tckdb_schemas_module_refuses(ik):
+    """``tckdb_chemkin.species_smiles`` refuses exactly what ``tckdb_schemas.species_smiles`` refuses, with its
+    problem and position."""
+    from tckdb_schemas.coded_error import CodedValidationError
+    from tckdb_schemas.species_smiles import check_species_smiles as theirs
+    from tckdb_chemkin.species_smiles import SpeciesSmilesError, check_species_smiles as ours
 
-    def refused(check, text):
+    def verdict(check, text, error):
         try:
             check(text)
-        except ValueError:
-            return True
-        return False
+        except error as exc:
+            return (exc.problem, exc.position) if error is SpeciesSmilesError else (
+                exc.context["problem"], exc.context["position"])
+        return None
 
     texts = ALL_SMILES + ["CC O", "C\tC", "[C+119]", "[C+118]", "[CH100]", "[CH99]", "[0013C]", "[C:12]", "[#00]", "[#10]"]
-    assert [t for t in texts if refused(ours, t) != refused(theirs, t)] == []
+    assert [t for t in texts
+            if verdict(ours, t, SpeciesSmilesError) != verdict(theirs, t, CodedValidationError)] == []
+    assert sum(verdict(ours, t, SpeciesSmilesError) is not None for t in texts) >= 8
 
 
 # --- a simulated round trip through TCKDB's export ---------------------------------------

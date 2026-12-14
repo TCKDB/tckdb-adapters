@@ -5,13 +5,9 @@ Emits plain JSON-serialisable dicts matching the backend upload schemas
 so the generic ``tckdb-client`` can POST them directly. No backend imports —
 the dict shapes are the contract, verified in tests.
 
-NASA coefficient mapping (see module note): CHEMKIN coefficients 1-7 apply to
-the *upper* temperature interval and 8-14 to the *lower* interval. Per the
-importer task's field definition, TCKDB ``a1..a7`` carry the **high** range and
-``b1..b7`` the **low** range. This single mapping lives here (``_nasa_payload``)
-so it is a one-line flip if the backend semantics turn out to be the reverse
-(the backend schema docstring currently labels ``a*`` low / ``b*`` high — see
-the importer's final report note).
+NASA coefficient mapping: CHEMKIN coefficients 1-7 apply to the *upper* temperature interval and 8-14 to the
+*lower* interval. TCKDB ``a1..a7`` carry the **low** range and ``b1..b7`` the **high** range
+(see ``_nasa_payload``, which holds this mapping).
 """
 
 from __future__ import annotations

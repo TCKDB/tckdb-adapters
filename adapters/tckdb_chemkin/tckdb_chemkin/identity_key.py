@@ -5,7 +5,7 @@ drawing, plus the charge and the multiplicity, so two drawings of one delocalise
 unpaired electron on either end, an ion written with the charge on either atom) are one species. The rule exists only
 in TCKDB's backend (``app/chemistry/identity_key.py`` and ``app/chemistry/species.py``; ``tckdb-schemas`` ships none
 of it), so this module replicates it. The SMILES text the backend refuses before RDKit reads it
-(``tckdb_schemas.species_smiles``, which the pinned ``tckdb-schemas`` does not ship yet) is copied in
+(``tckdb_schemas.species_smiles``, which ``tckdb-schemas`` ships) is asked through
 :mod:`tckdb_chemkin.species_smiles`, so a drawing TCKDB refuses has no key. Each step names the backend function it mirrors, and
 ``tests/test_identity_key.py`` checks the replica against a table of keys the backend produced and, when
 ``TCKDB_BACKEND_PATH`` is set, against the backend function itself.
