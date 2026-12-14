@@ -16,7 +16,7 @@ PACKAGE_DIR = Path(_adapter.__file__).resolve().parent
 NOT_ADAPTER_HELPERS = (
     "__init__", "_arc_optional", "_compat", "_logging", "_vendor", "adaptive", "adapter", "arc13", "artifact_plan",
     "arkane_kinetics", "cli", "config", "constraints", "evidence", "idempotency", "level_qualifiers", "level_rules", "orca_neb",
-    "payload_writer", "sweep", "warning_codes",
+    "payload_writer", "spin_treatment", "sweep", "warning_codes",
 )
 
 

@@ -100,14 +100,16 @@ def _without_interpretation(warnings):
 
     Asserts that exactly one such warning, on ``kinetics[0]``, is present. The one
     ``kinetics_reversible_not_stated`` of the fit (no Arkane output beside the document) goes too, and so
-    does the ``ts_statmech_not_sent`` of the default fixture's transition state (it records no statmech).
+    does the ``ts_statmech_not_sent`` of the default fixture's transition state (it records no statmech), and the
+    ``spin_treatment_from_arc_rule`` of each calculation of an open-shell species (no deck, no scf_reference).
     """
     interpreted = [w for w in warnings if w["code"] == "kinetics_declarations_interpreted"]
     assert [w["field"] for w in interpreted] == ["kinetics[0]"]
     not_stated = [w for w in warnings if w["code"] == "kinetics_reversible_not_stated"]
     assert [w["field"] for w in not_stated] == ["kinetics[0]"]
     return [w for w in warnings if w["code"] not in (
-        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated", "ts_statmech_not_sent")]
+        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated", "ts_statmech_not_sent",
+        "spin_treatment_from_arc_rule")]
 
 
 def _warning(code, level_source="not_recorded", field="thermo"):

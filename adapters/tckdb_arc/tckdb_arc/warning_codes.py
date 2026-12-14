@@ -53,6 +53,22 @@ class ArcWarning(CodedEnum):
         "level_qualifiers_not_applicable",
         "A typed level qualifier the job's deck states is read and not stated on the calculation's level because the level's method cannot carry it: a PNO truncation (TightPNO, NormalPNO, LoosePNO) on a Hartree-Fock or density-functional level, where ORCA ignores it; the other qualifiers the deck states are kept.",
     )
+    SPIN_TREATMENT_FROM_ARC_RULE = (
+        "spin_treatment_from_arc_rule",
+        "A calculation's level declares spin_treatment unrestricted by ARC's rule, not from a statement about that job: the species or transition state has multiplicity above 1, the job's recorded deck states no SCF reference (or ARC records no deck for the job: a rotor scan, a path search, the coarse optimisation, a pre-1.3 document) and scf_reference states none for it. For Gaussian, Q-Chem, ORCA, TeraChem and PySCF, ARC runs every job of a multiplicity above 1 unrestricted (is_species_restricted; UKS in PySCF), except at a force-field, composite or semi-empirical level, which gets none from this rule, and neither does a level whose method type is unknown; Molpro, CFOUR and any other program get no rule (spin_treatment_not_stated). The sidecar records the calculation. This is a documented exception to sending only what the source states; a singlet with no deck states none.",
+    )
+    SPIN_TREATMENT_CONFLICTING = (
+        "spin_treatment_conflicting",
+        "A calculation's level states no spin_treatment because its sources disagree: the job's deck states two SCF references (two $rem blocks, two route methods, a keyword and HFTyp, the decks of an IRC pair), or the deck states one and ARC's scf_reference for the job another.",
+    )
+    SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL = (
+        "spin_treatment_restricted_on_open_shell",
+        "A calculation's level states no spin_treatment because the job's deck (an r-prefixed Gaussian method, ORCA RHF or RKS) or ARC's scf_reference states a restricted reference for a species of multiplicity above 1; restricted is never sent for an open shell. A deck that shows a restricted open-shell reference (Q-Chem UNRESTRICTED false, ORCA ROHF or ROKS, Gaussian RO, Molpro hf or rhf, CFOUR REF=ROHF) states restricted_open instead.",
+    )
+    SPIN_TREATMENT_NOT_STATED = (
+        "spin_treatment_not_stated",
+        "A calculation's level states no spin_treatment, and says why: either the job's deck is built on a multireference (CASSCF) reference (a Molpro mrci, mrci-f12, rs2, casscf, caspt2 or nevpt2, density-fitted or not), which is neither restricted, restricted open-shell nor unrestricted, or a Molpro ump2 after a restricted SCF card on an open shell, which the manual leaves ambiguous, or the species has multiplicity above 1, the job's deck states no SCF reference (or ARC records none: a pre-1.3 document) and the program is one ARC's multiplicity rule does not describe (Molpro, whose scf_reference only says that ARC chose the open-shell command; CFOUR; any program the adapter does not know). A singlet with no statement is not reported.",
+    )
     MOLPRO_METHOD_DECLARED_AS_TAKEN = (
         "molpro_method_declared_as_taken",
         "A Molpro single point is sent with the method ARC's parser took the energy for (ccsd(t)-f12a, ccsd(t)-f12b, mrci+q or mrci-f12+q) rather than the method string ARC recorded. The reason in the message names the source: stated_by_output_yml (output.yml states the method in sp_energy_method_taken and it fits the recorded method), davidson_energy_found_in_the_log (output.yml states none, and the single-point energy it records equals the Davidson (relaxed reference) line of the attached log and not its plain MRCI line) or f12b_energy_taken_by_the_parser (output.yml states none, and ARC's parser ends on the F12b energy, which the adapter knows from ARC's source).",

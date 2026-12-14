@@ -205,7 +205,13 @@ def test_kinetics_declares_the_level_every_linked_energy_ran_at():
     by_key.update({c["key"]: c for c in payload["transition_state"]["calculations"]})
     energies = [by_key[link["calculation_key"]] for link in block["source_calculations"]
                 if link["role"] in ("reactant_energy", "product_energy", "ts_energy")]
-    assert energies and all(c["level_of_theory"] == declared for c in energies)
+    # Every linked energy ran at the declared level; the spin treatment is the open-shell links' one (TCKDB's
+    # per-participant rule: a singlet that states none does not constrain it).
+    assert energies and all(
+        {k: v for k, v in c["level_of_theory"].items() if k != "spin_treatment"}
+        == {k: v for k, v in declared.items() if k != "spin_treatment"} for c in energies)
+    assert declared["spin_treatment"] == "unrestricted"
+    assert {c["level_of_theory"].get("spin_treatment") for c in energies} <= {"unrestricted", None}
 
 
 def test_kinetics_declaration_is_withheld_when_the_energy_level_is_unattributable():

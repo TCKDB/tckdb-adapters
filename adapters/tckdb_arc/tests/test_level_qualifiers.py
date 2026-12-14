@@ -32,6 +32,12 @@ from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUpl
 QUALIFIERS = ("pno_truncation", "ri_approximation", "relativistic_hamiltonian", "core_treatment")
 
 
+def _no_spin(level):
+    """The level without ``spin_treatment``: these tests are about the typed qualifiers / the Molpro method, and the
+    open-shell records they build also declare the spin treatment ARC's rule gives (``test_spin_treatment.py``)."""
+    return {k: v for k, v in level.items() if k != "spin_treatment"}
+
+
 def _qualifiers(level):
     return {k: v for k, v in level.items() if k in QUALIFIERS}
 
@@ -74,9 +80,9 @@ def test_each_calculation_states_the_qualifiers_its_own_jobs_deck_states(tmp_pat
     doc, label = _doc_with_decks(opt=GAUSSIAN_OPT_DKH2, freq=GAUSSIAN_FREQ, sp=ORCA_SP_TIGHTPNO_RIJCOSX)
     payload, warnings = _build_species(tmp_path, doc, label)
     calcs = _calcs(payload)
-    assert calcs["opt"]["level_of_theory"] == {**LVL, "relativistic_hamiltonian": "dkh2"}
-    assert calcs["freq"]["level_of_theory"] == LVL
-    assert calcs["sp"]["level_of_theory"] == {**SP_LVL, "pno_truncation": "tight", "ri_approximation": "rijcosx"}
+    assert _no_spin(calcs["opt"]["level_of_theory"]) == {**LVL, "relativistic_hamiltonian": "dkh2"}
+    assert _no_spin(calcs["freq"]["level_of_theory"]) == LVL
+    assert _no_spin(calcs["sp"]["level_of_theory"]) == {**SP_LVL, "pno_truncation": "tight", "ri_approximation": "rijcosx"}
     assert not {"level_qualifiers_conflicting", "level_qualifiers_deck_not_read"} & set(_codes(warnings))
 
 
@@ -89,8 +95,8 @@ def test_a_default_token_ARC_wrote_is_read_like_any_other(tmp_path):
 def test_a_deck_that_states_nothing_adds_nothing(tmp_path):
     doc, label = _doc_with_decks(opt=GAUSSIAN_OPT, freq=GAUSSIAN_FREQ, sp=ORCA_SP_NORMALPNO.replace("normalpno", ""))
     calcs = _calcs(_build_species(tmp_path, doc, label)[0])
-    assert calcs["opt"]["level_of_theory"] == LVL and calcs["freq"]["level_of_theory"] == LVL
-    assert calcs["sp"]["level_of_theory"] == SP_LVL
+    assert _no_spin(calcs["opt"]["level_of_theory"]) == LVL and _no_spin(calcs["freq"]["level_of_theory"]) == LVL
+    assert _no_spin(calcs["sp"]["level_of_theory"]) == SP_LVL
 
 
 def _sp_level_of(tmp_path, deck, level):
@@ -195,8 +201,8 @@ def test_the_coarse_opt_does_not_read_the_fine_opts_deck(tmp_path):
     record.update({"coarse_opt_log": "calcs/c.log", "coarse_opt_output_xyz": "C 0.0 0.0 0.0\nH 1.0 0.0 0.1",
                    "coarse_opt_n_steps": 3})
     calcs = _calcs(_build_species(tmp_path, doc, label)[0])
-    assert calcs["opt"]["level_of_theory"] == {**LVL, "relativistic_hamiltonian": "dkh2"}
-    assert calcs["opt_coarse"]["level_of_theory"] == LVL
+    assert _no_spin(calcs["opt"]["level_of_theory"]) == {**LVL, "relativistic_hamiltonian": "dkh2"}
+    assert _no_spin(calcs["opt_coarse"]["level_of_theory"]) == LVL
 
 
 def test_an_sp_taken_from_the_opt_log_reads_the_opt_jobs_deck(tmp_path):
@@ -219,8 +225,8 @@ def test_a_composite_run_reads_the_composite_jobs_deck_for_its_calculations(tmp_
     record["opt_log"] = record["freq_log"] = record["sp_log"] = None
     payload = _species_payload(_adapter(tmp_path), doc, "SO2OO")
     calcs = _calcs(payload)
-    assert calcs["opt"]["level_of_theory"] == {"method": "cbs-qb3", "relativistic_hamiltonian": "dkh2"}
-    assert calcs["sp"]["level_of_theory"] == {"method": "cbs-qb3", "relativistic_hamiltonian": "dkh2"}
+    assert _no_spin(calcs["opt"]["level_of_theory"]) == {"method": "cbs-qb3", "relativistic_hamiltonian": "dkh2"}
+    assert _no_spin(calcs["sp"]["level_of_theory"]) == {"method": "cbs-qb3", "relativistic_hamiltonian": "dkh2"}
     # the composite log states a route and it says nothing about the Hamiltonian: the deck stands
 
 
@@ -250,9 +256,9 @@ def test_levels_no_job_stands_behind_state_none(tmp_path):
     overlay_decks(record, opt=GAUSSIAN_OPT_DKH2, freq=GAUSSIAN_FREQ_DKH2, sp=ORCA_SP_TIGHTPNO)
     payload, warnings = _build_species(tmp_path, doc, record["label"])
     calcs = _calcs(payload)
-    assert calcs["freq"]["level_of_theory"] == {**LVL, "relativistic_hamiltonian": "dkh2"}
+    assert _no_spin(calcs["freq"]["level_of_theory"]) == {**LVL, "relativistic_hamiltonian": "dkh2"}
     fsf = payload["statmech"]["freq_scale_factor"]
-    assert fsf["level_of_theory"] == LVL                               # a fitted level, no job's
+    assert _no_spin(fsf["level_of_theory"]) == LVL                               # a fitted level, no job's
     assert "freq_scale_factor_fitted_for_other_level" not in _codes(warnings)
 
 
@@ -277,7 +283,7 @@ def test_a_screened_conformers_opt_reads_its_own_decks_entry_and_the_primary_its
     payload = _species_payload(_adapter(tmp_path), doc, "nC3H7")
     primary, alt = payload["conformers"][0], payload["conformers"][1]
     assert not _qualifiers(primary["primary_calculation"]["level_of_theory"])
-    assert alt["primary_calculation"]["level_of_theory"] == {
+    assert _no_spin(alt["primary_calculation"]["level_of_theory"]) == {
         "method": "wb97xd", "basis": "def2svp", "relativistic_hamiltonian": "dkh2"}
 
 
@@ -307,7 +313,7 @@ def test_a_screened_conformers_single_point_reads_the_energys_deck(tmp_path):
     alt = _species_payload(_adapter(tmp_path), doc, "nC3H7")["conformers"][1]
     assert not _qualifiers(alt["primary_calculation"]["level_of_theory"])
     (sp,) = alt["additional_calculations"]
-    assert sp["level_of_theory"] == {"method": "dlpno-ccsd(t)", "basis": "cc-pvtz", "pno_truncation": "tight"}
+    assert _no_spin(sp["level_of_theory"]) == {"method": "dlpno-ccsd(t)", "basis": "cc-pvtz", "pno_truncation": "tight"}
 
 
 def test_a_conformer_single_point_deck_of_another_programs_shape_is_not_read_and_is_reported(tmp_path):
@@ -333,7 +339,7 @@ def test_an_irc_calculation_states_a_qualifier_when_every_logs_deck_does(tmp_pat
     payload, warnings = _build_reaction(
         tmp_path, _irc_doc([GAUSSIAN_IRC_FORWARD_DKH2, GAUSSIAN_IRC_REVERSE_DKH2]))
     calcs = _ts_calcs(payload)
-    assert calcs["ts_irc"]["level_of_theory"] == {**LVL, "relativistic_hamiltonian": "dkh2"}
+    assert _no_spin(calcs["ts_irc"]["level_of_theory"]) == {**LVL, "relativistic_hamiltonian": "dkh2"}
     assert not _qualifiers(calcs["ts_opt"]["level_of_theory"])          # the TS's own opt reads its own deck
     assert "level_qualifiers_conflicting" not in _codes(warnings)
 
@@ -355,7 +361,7 @@ def test_an_irc_log_without_a_recorded_deck_states_none_and_nothing_is_reported(
 
 def test_an_irc_pair_without_qualifiers_states_none(tmp_path):
     payload, _ = _build_reaction(tmp_path, _irc_doc([GAUSSIAN_IRC_FORWARD, GAUSSIAN_IRC_REVERSE]))
-    assert _ts_calcs(payload)["ts_irc"]["level_of_theory"] == LVL
+    assert _no_spin(_ts_calcs(payload)["ts_irc"]["level_of_theory"]) == LVL
 
 
 # ---------------------------------------------------------------- the log echo only vetoes
@@ -364,7 +370,7 @@ def test_a_log_echo_that_states_another_value_removes_the_field_and_is_reported(
     doc, label = _doc_with_decks(opt=GAUSSIAN_OPT_DKH2, freq=GAUSSIAN_FREQ, sp=ORCA_SP_TIGHTPNO)
     doc["species"][0]["opt_route"] = "#P opt=(calcfc) wb97xd/def2tzvp integral=(grid=ultrafine, dkh0)"
     payload, warnings = _build_species(tmp_path, doc, label)
-    assert _calcs(payload)["opt"]["level_of_theory"] == LVL
+    assert _no_spin(_calcs(payload)["opt"]["level_of_theory"]) == LVL
     (finding,) = _finding(warnings, "level_qualifiers_conflicting")
     assert finding["field"] == "opt.level_of_theory" and "echo" in finding["context"]["detail"]
 
@@ -385,7 +391,7 @@ def test_an_orca_echo_is_the_keyword_lines_and_the_blocks(tmp_path):
     record["sp_route"] = "uhf dlpno-ccsd(t)-f12 cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs loosepno"
     record["sp_blocks"] = "%method\nFrozenCore FC_NONE\nend"
     payload, warnings = _build_species(tmp_path, doc, label)
-    assert _calcs(payload)["sp"]["level_of_theory"] == SP_LVL               # both fields vetoed by the echo
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == SP_LVL               # both fields vetoed by the echo
     (finding,) = _finding(warnings, "level_qualifiers_conflicting")
     assert "pno_truncation" in finding["context"]["detail"] and "core_treatment" in finding["context"]["detail"]
 
@@ -416,7 +422,7 @@ def test_a_field_the_deck_states_twice_is_left_out_and_reported(tmp_path):
 def test_a_deck_of_the_wrong_shape_for_its_program_is_not_read_and_is_reported(tmp_path):
     doc, label = _doc_with_decks(opt=ORCA_SP_TIGHTPNO, freq=GAUSSIAN_FREQ, sp=ORCA_SP_TIGHTPNO)
     payload, warnings = _build_species(tmp_path, doc, label)
-    assert _calcs(payload)["opt"]["level_of_theory"] == LVL                  # the opt ran in Gaussian
+    assert _no_spin(_calcs(payload)["opt"]["level_of_theory"]) == LVL                  # the opt ran in Gaussian
     (finding,) = _finding(warnings, "level_qualifiers_deck_not_read")
     assert finding["field"] == "opt.level_of_theory"
 
@@ -591,7 +597,7 @@ def test_the_four_deck_keys_are_the_only_source(tmp_path):
     record["levels"]["sp"] = {**SP_LVL, "args": {"keyword": {"general": "tightpno rijcosx"}}}
     record["sp_route"] = "uhf dlpno-ccsd(t)-f12 cc-pvtz-f12 aug-cc-pvtz/c cc-pvtz-f12-cabs tightpno"
     calcs = _calcs(_build_species(tmp_path, doc, record["label"])[0])
-    assert calcs["sp"]["level_of_theory"] == SP_LVL
+    assert _no_spin(calcs["sp"]["level_of_theory"]) == SP_LVL
 
 
 # ---------------------------------------------------------------- IRC decks align with the IRC logs

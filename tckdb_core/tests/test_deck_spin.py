@@ -1,0 +1,282 @@
+"""``tckdb_core.deck_spin``: the SCF reference an input deck states, as TCKDB's ``spin_treatment``.
+
+Semantics per program (Q-Chem 6.1, Gaussian 16, ORCA 5 and 6, Molpro 2024 and later) are in the module docstring.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tckdb_core.deck_qualifiers import COMPOUND_DECK, DECK_SHAPE_MISMATCH, ROUTE_COMMENT
+from tckdb_core.deck_spin import (
+    NOT_STATED,
+    RESTRICTED,
+    RESTRICTED_OPEN,
+    SPIN_TREATMENTS,
+    UNRESTRICTED,
+    DeckSpin,
+    spin_from_deck,
+)
+
+
+def _qchem(unrestricted=None):
+    line = "" if unrestricted is None else f"UNRESTRICTED  {unrestricted}\n"
+    return f"$rem\nJOBTYPE opt\nMETHOD wb97x-d3\n{line}BASIS def2-tzvp\n$end"
+
+
+def _value(program, text, multiplicity, method=None):
+    return spin_from_deck(program, text, multiplicity=multiplicity, method=method).value
+
+
+def test_the_values_are_the_ones_tckdb_stores():
+    assert SPIN_TREATMENTS == ("restricted", "unrestricted", "restricted_open")
+
+
+# ---------------------------------------------------------------- Q-Chem
+
+@pytest.mark.parametrize("flag", ["True", "true", "TRUE", "1"])
+@pytest.mark.parametrize("multiplicity", [1, 2, 3])
+def test_q_chem_unrestricted_true_is_unrestricted_at_any_multiplicity(flag, multiplicity):
+    assert _value("qchem", _qchem(flag), multiplicity) == UNRESTRICTED
+
+
+def test_q_chem_unrestricted_false_is_restricted_for_a_singlet_and_restricted_open_above():
+    assert _value("qchem", _qchem("False"), 1) == RESTRICTED
+    assert _value("qchem", _qchem("false"), 2) == RESTRICTED_OPEN
+    assert _value("qchem", _qchem("0"), 3) == RESTRICTED_OPEN
+
+
+def test_q_chem_with_no_keyword_takes_the_manuals_default_by_multiplicity():
+    assert _value("qchem", _qchem(), 1) == RESTRICTED
+    assert _value("qchem", _qchem(), 2) == UNRESTRICTED
+    assert _value("qchem", _qchem(), None) is None
+
+
+def test_q_chem_reads_the_keyword_of_every_rem_block_and_they_must_agree():
+    deck = "$rem\nJOBTYPE opt\nUNRESTRICTED True\n$end\n@@@\n$rem\nJOBTYPE freq\nUNRESTRICTED True\n$end"
+    assert _value("qchem", deck, 2) == UNRESTRICTED
+    clash = deck.replace("UNRESTRICTED True\n$end\n@@@", "UNRESTRICTED False\n$end\n@@@")
+    result = spin_from_deck("qchem", clash, multiplicity=2)
+    assert result.value is None and "more than one SCF reference" in result.conflicting
+
+
+def test_q_chem_ignores_comments_and_a_keyword_outside_rem():
+    deck = "$rem\nJOBTYPE opt\n! UNRESTRICTED False\nUNRESTRICTED True ! the open shell\n$end\n$molecule\n0 2\nH 0 0 0\n$end"
+    assert _value("qchem", deck, 2) == UNRESTRICTED
+
+
+def test_q_chem_block_with_no_keyword_takes_the_default_and_must_agree_with_the_others():
+    stated = "$rem\nJOBTYPE opt\nUNRESTRICTED True\n$end\n@@@\n$rem\nJOBTYPE freq\n$end"
+    assert _value("qchem", stated, 2) == UNRESTRICTED                 # the doublet's default is unrestricted too
+    clash = spin_from_deck("qchem", stated, multiplicity=1)           # a singlet's default is restricted
+    assert clash.value is None and "more than one SCF reference" in clash.conflicting
+    assert spin_from_deck("qchem", stated, multiplicity=None) == NOT_STATED
+
+
+def test_q_chem_with_an_unreadable_value_states_nothing():
+    assert spin_from_deck("qchem", _qchem("maybe"), multiplicity=2) == NOT_STATED
+
+
+def test_q_chem_deck_of_another_shape_is_not_read():
+    assert spin_from_deck("qchem", "#P opt b3lyp/6-31g", multiplicity=1).not_read == DECK_SHAPE_MISMATCH
+
+
+# ---------------------------------------------------------------- Gaussian
+
+@pytest.mark.parametrize("route,multiplicity,expected", [
+    ("#P opt=(calcfc) ub3lyp/def2tzvp scf=tight", 2, UNRESTRICTED),
+    ("#P opt=(calcfc) ub3lyp/def2tzvp scf=tight", 1, UNRESTRICTED),
+    ("#P opt rob3lyp/def2tzvp", 2, RESTRICTED_OPEN),
+    ("#P opt b3lyp/def2tzvp", 1, RESTRICTED),
+    ("#P opt rb3lyp/def2tzvp", 1, RESTRICTED),
+    ("#P opt b3lyp/def2tzvp", 2, None),        # the method-dependent default of an open shell is not read
+])
+def test_gaussian_reads_the_method_prefix_of_the_route(route, multiplicity, expected):
+    assert _value("gaussian", route, multiplicity, "b3lyp") == expected
+
+
+def test_gaussian_restricted_prefix_on_an_open_shell_is_reported_not_sent():
+    result = spin_from_deck("gaussian", "#P opt rb3lyp/def2tzvp", multiplicity=2, method="b3lyp")
+    assert result.value is None and "restricted reference" in result.restricted_on_open_shell
+
+
+def test_gaussian_bare_scf_methods_and_options_on_the_method():
+    assert _value("gaussian", "#P uhf/6-31g", 2, "hf") == UNRESTRICTED
+    assert _value("gaussian", "#P rohf/6-31g", 2, "hf") == RESTRICTED_OPEN
+    assert _value("gaussian", "#P hf/6-31g", 1, "hf") == RESTRICTED
+    assert _value("gaussian", "#P uccsd(t,full)/cc-pvtz", 2, "ccsd(t)") == UNRESTRICTED
+
+
+def test_gaussian_needs_the_levels_method_to_find_the_prefix():
+    assert _value("gaussian", "#P opt ub3lyp/def2tzvp", 2, None) is None
+    assert _value("gaussian", "#P opt ub3lyp/def2tzvp", 2, "wb97xd") is None      # the route does not hold that method
+
+
+def test_gaussian_comment_and_compound_decks_are_not_read():
+    assert spin_from_deck("gaussian", "#P ub3lyp/6-31g ! note", multiplicity=2, method="b3lyp").not_read == ROUTE_COMMENT
+    compound = "#P ub3lyp/6-31g\n\n--Link1--\n#P ub3lyp/6-31g freq"
+    assert spin_from_deck("gaussian", compound, multiplicity=2, method="b3lyp").not_read == COMPOUND_DECK
+
+
+# ---------------------------------------------------------------- ORCA
+
+@pytest.mark.parametrize("keywords,multiplicity,expected", [
+    ("uks", 2, UNRESTRICTED), ("UHF", 1, UNRESTRICTED), ("roks", 2, RESTRICTED_OPEN), ("ROHF", 3, RESTRICTED_OPEN),
+    ("rks", 1, RESTRICTED), ("RHF", 1, RESTRICTED),
+])
+def test_orca_reads_the_reference_keyword(keywords, multiplicity, expected):
+    deck = f"!{keywords} b3lyp def2-svp tightscf\n!Opt\n%scf\nMaxIter 999\nend"
+    assert _value("orca", deck, multiplicity) == expected
+
+
+def test_orca_with_no_keyword_takes_the_manuals_default_by_multiplicity():
+    deck = "! b3lyp def2-svp\n!Opt"
+    assert _value("orca", deck, 1) == RESTRICTED and _value("orca", deck, 2) == UNRESTRICTED
+
+
+def test_orca_hftyp_of_the_scf_block_counts_and_must_agree_with_the_keywords():
+    assert _value("orca", "! b3lyp def2-svp\n%scf\n  HFTyp UHF\nend", 2) == UNRESTRICTED
+    clash = spin_from_deck("orca", "!uks b3lyp\n%scf\n  HFTyp ROHF\nend", multiplicity=2)
+    assert clash.value is None and "more than one SCF reference" in clash.conflicting
+
+
+def test_orca_restricted_keyword_on_an_open_shell_is_reported_not_sent():
+    result = spin_from_deck("orca", "!rks b3lyp def2-svp", multiplicity=2)
+    assert result.value is None and "rks" in result.restricted_on_open_shell
+
+
+def test_orca_ignores_a_keyword_in_the_coordinates_and_rejects_new_job_and_other_shapes():
+    deck = "! b3lyp def2-svp\n* xyz 0 2\nH 0 0 0\n*"
+    assert _value("orca", deck, 2) == UNRESTRICTED
+    assert spin_from_deck("orca", "!uks b3lyp\n$new_job\n!rks b3lyp", multiplicity=1).not_read == COMPOUND_DECK
+    assert spin_from_deck("orca", "METHOD b3lyp", multiplicity=1).not_read == DECK_SHAPE_MISMATCH
+
+
+# ---------------------------------------------------------------- Molpro
+
+def _molpro(scf, method="{ccsd(t)}", spin=1):
+    """The deck ARC records: an SCF card with the spin, then the method (``uccsd(t)`` for an open shell)."""
+    return f"basis=cc-pvtz\nint;\n{{{scf};\nmaxit,999;\nwf,spin={spin},charge=0;\n}}\n{method}"
+
+
+@pytest.mark.parametrize("scf,method,multiplicity,expected", [
+    # what ARC writes: {hf} for every species, then u<method> / the r form for an open shell
+    ("hf", "{uccsd(t)-f12}", 2, RESTRICTED_OPEN),
+    ("hf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
+    ("hf", "{rccsd(t)}", 2, RESTRICTED_OPEN),
+    ("hf", "{rmp2}", 2, RESTRICTED_OPEN),
+    ("hf", "{uccsd(t)-f12a}", 3, RESTRICTED_OPEN),
+    ("hf", "{ccsd(t)-f12}", 1, RESTRICTED),
+    ("hf", "{ccsd(t)}", 1, RESTRICTED),
+    # the SCF commands themselves
+    ("rhf", "{ccsd(t)}", 1, RESTRICTED), ("rhf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
+    ("ks", "{ccsd(t)}", 1, RESTRICTED), ("rohf", "{uccsd(t)}", 3, RESTRICTED_OPEN),
+    ("uhf", "{uccsd(t)}", 2, UNRESTRICTED), ("uks", "{ccsd(t)}", 2, UNRESTRICTED), ("uhf", "{ccsd(t)}", 1, UNRESTRICTED),
+    # ump3 / ump4 / ucisd / ci run the restricted open-shell variant after an RHF SCF (the manual's CC section)
+    ("hf", "{ump3}", 2, RESTRICTED_OPEN), ("hf", "{ump4}", 2, RESTRICTED_OPEN), ("hf", "{ucisd}", 2, RESTRICTED_OPEN),
+    ("hf", "{ci}", 2, RESTRICTED_OPEN), ("hf", "{ci}", 1, RESTRICTED), ("uhf", "{ump3}", 2, UNRESTRICTED),
+    # a singlet's ump2 follows its card; an unrestricted card decides ump2 on an open shell
+    ("hf", "{ump2}", 1, RESTRICTED), ("uhf", "{ump2}", 2, UNRESTRICTED),
+    # the density-fitted forms read as the plain commands
+    ("df-hf", "{df-ccsd(t)}", 1, RESTRICTED), ("df-hf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
+    ("df-uhf", "{uccsd(t)}", 2, UNRESTRICTED), ("ldf-hf", "{ccsd(t)}", 1, RESTRICTED), ("df-ks", "{ccsd(t)}", 1, RESTRICTED),
+])
+def test_molpro_is_read_as_the_scf_reference_the_method_is_built_on(scf, method, multiplicity, expected):
+    assert _value("molpro", _molpro(scf, method, multiplicity - 1), multiplicity) == expected
+
+
+def test_a_later_unrestricted_card_decides_over_an_earlier_restricted_one():
+    """ARC writes {hf} and then ``uhf;`` / ``uks;`` for an open-shell Hartree-Fock or density-functional level."""
+    deck = "basis=cc-pvtz\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n\nuhf;\n"
+    assert _value("molpro", deck, 2) == UNRESTRICTED
+    assert _value("molpro", deck.replace("{hf;", "{ks;").replace("uhf;", "uks;"), 2) == UNRESTRICTED
+    assert _value("molpro", deck.replace("uhf;", "df-uhf;"), 2) == UNRESTRICTED
+
+
+def test_an_unrestricted_card_before_a_restricted_one_is_a_clash():
+    clash = spin_from_deck("molpro", "{uhf}\n{rhf}", multiplicity=2)
+    assert clash.value is None and clash.conflicting
+
+
+def test_molpro_ump2_after_a_restricted_card_on_an_open_shell_is_not_stated_because_the_manual_is_ambiguous():
+    for multiplicity in (2, None):
+        result = spin_from_deck("molpro", _molpro("hf", "{ump2}"), multiplicity=multiplicity)
+        assert result.value is None and "ump2" in result.not_stated and "manual does not say" in result.not_stated
+    assert result.not_stated.isascii()
+
+
+MULTIREFERENCE = ["{casscf}", "{mrci}", "{mrci-f12}", "{rs2}", "{rs2c}", "{rs3}", "{caspt2}", "{nevpt2}",
+                  "{casscf;\nocc,4;}\n{mrci}", "{casscf}\n{rs2c}", "{df-casscf}\n{df-rs2}", "{ldf-casscf}\n{ldf-mrci}"]
+
+
+@pytest.mark.parametrize("method", MULTIREFERENCE)
+@pytest.mark.parametrize("multiplicity", [1, 2])
+def test_a_molpro_multireference_deck_states_nothing_and_says_why(method, multiplicity):
+    """The reference of a CASSCF-based method is CASSCF, not a restricted, restricted-open or unrestricted one."""
+    result = spin_from_deck("molpro", _molpro("hf", method, multiplicity - 1), multiplicity=multiplicity)
+    assert result.value is None and result.not_stated and "CASSCF" in result.not_stated
+    assert result.conflicting is None and result.restricted_on_open_shell is None and result.not_stated.isascii()
+
+
+def test_the_realistic_density_fitted_multireference_deck_of_a_split_method_states_nothing():
+    """ARC splits ``df-casscf_df-rs2`` on ``_`` into one card each, after ``gprint,orbitals;`` and the {hf} card."""
+    deck = ("gprint,orbitals;\nbasis=cc-pvtz\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n\n"
+            "{df-casscf;\n maxit,999;\n wf,spin=1,charge=0;\n occ,6,2;\n closed,3,1;\n state,1;\n}\n"
+            "{df-rs2;\n maxit,999;\n wf,spin=1,charge=0;\n}\n\nE_rs2=energy;\n---;")
+    result = spin_from_deck("molpro", deck, multiplicity=2)
+    assert result.value is None and "casscf" in result.not_stated and "rs2" in result.not_stated
+
+
+def test_molpro_with_no_scf_command_states_nothing():
+    assert spin_from_deck("molpro", "basis=cc-pvtz\nint;\n{ccsd(t)}", multiplicity=1) == NOT_STATED
+
+
+@pytest.mark.parametrize("deck", ["$rem\nUNRESTRICTED true\n$end", "!uks b3lyp def2-svp", "#P ub3lyp/6-31g",
+                                  "%scf\nend", "*CFOUR(CALC=CCSD(T),REF=UHF)"])
+def test_another_programs_deck_is_not_read_as_molpros(deck):
+    assert spin_from_deck("molpro", deck, multiplicity=2).not_read == DECK_SHAPE_MISMATCH
+
+
+# ---------------------------------------------------------------- CFOUR
+
+CFOUR_DECK = "*CFOUR(CALC=CCSD(T),BASIS=CC-PVTZ,CHARGE=0,MULTIPLICITY={m},REF={ref}\nSCF_CONV=10)\n"
+
+
+@pytest.mark.parametrize("ref,multiplicity,expected", [
+    ("ROHF", 2, RESTRICTED_OPEN), ("UHF", 2, UNRESTRICTED), ("RHF", 1, RESTRICTED), ("UHF", 1, UNRESTRICTED),
+    ("2", 2, RESTRICTED_OPEN), ("1", 2, UNRESTRICTED), ("0", 1, RESTRICTED),
+])
+def test_cfour_reads_the_reference_keyword(ref, multiplicity, expected):
+    assert _value("cfour", CFOUR_DECK.format(m=multiplicity, ref=ref), multiplicity) == expected
+
+
+def test_cfour_states_nothing_without_the_keyword_or_for_tcscf_and_reports_a_restricted_open_shell():
+    assert spin_from_deck("cfour", "*CFOUR(CALC=CCSD(T),BASIS=CC-PVTZ,MULTIPLICITY=2)", multiplicity=2) == NOT_STATED
+    assert spin_from_deck("cfour", CFOUR_DECK.format(m=1, ref="TCSCF"), multiplicity=1) == NOT_STATED
+    result = spin_from_deck("cfour", CFOUR_DECK.format(m=2, ref="RHF"), multiplicity=2)
+    assert result.value is None and "REF=RHF" in result.restricted_on_open_shell
+    assert spin_from_deck("cfour", "$rem\n$end", multiplicity=2).not_read == DECK_SHAPE_MISMATCH
+
+
+# ---------------------------------------------------------------- the entry point
+
+def test_an_unknown_program_an_empty_deck_and_no_multiplicity():
+    assert spin_from_deck("psi4", "uhf", multiplicity=2) == NOT_STATED
+    assert spin_from_deck("qchem", "", multiplicity=2) == NOT_STATED
+    assert spin_from_deck("qchem", None, multiplicity=2) == NOT_STATED
+    assert spin_from_deck(None, "$rem\n$end", multiplicity=2) == NOT_STATED
+    # with the multiplicity unknown only an unrestricted reference is stated
+    assert _value("orca", "!uks b3lyp", None) == UNRESTRICTED
+    assert _value("orca", "!rks b3lyp", None) is None
+
+
+def test_the_program_name_is_normalised_like_the_adapters_program_key():
+    assert _value("Q-Chem", _qchem("True"), 2) == UNRESTRICTED
+    assert _value("q_chem", _qchem("True"), 2) == UNRESTRICTED and _value(" QCHEM ", _qchem("True"), 2) == UNRESTRICTED
+    assert isinstance(spin_from_deck("Q-Chem", _qchem("True"), multiplicity=2), DeckSpin)
+
+
+def test_restricted_is_never_a_value_for_an_open_shell():
+    for program, deck in (("qchem", _qchem("False")), ("orca", "!rks b3lyp"), ("gaussian", "#P rb3lyp/6-31g"),
+                          ("molpro", "{rhf}")):
+        assert _value(program, deck, 2, "b3lyp") != RESTRICTED

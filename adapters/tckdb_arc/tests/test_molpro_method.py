@@ -23,6 +23,13 @@ from tckdb_arc.molpro_method import (
     ENERGY_TOLERANCE_HARTREE, STATED_ABSENT, STATED_UNAVAILABLE, molpro_method_taken)
 from tckdb_core.level_rules import levels_agree
 
+
+def _no_spin(level):
+    """The level without ``spin_treatment``: these tests are about the typed qualifiers / the Molpro method, and the
+    open-shell records they build also declare the spin treatment ARC's rule gives (``test_spin_treatment.py``)."""
+    return {k: v for k, v in level.items() if k != "spin_treatment"}
+
+
 MRCI_DECK = """***,X
 {casscf;
  maxit,999;
@@ -311,7 +318,7 @@ def test_the_davidson_value_is_declared_mrci_plus_q_and_the_sidecar_says_so(tmp_
     doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_WITHOUT_REQUEST), NH2_MRCI_LOG, NH2_DAVIDSON)
     payload, warnings = _build(tmp_path, doc)
     sp = _calcs(payload)["sp"]
-    assert sp["level_of_theory"] == {"method": "mrci+q", "basis": "cc-pvtz"}
+    assert _no_spin(sp["level_of_theory"]) == {"method": "mrci+q", "basis": "cc-pvtz"}
     (note,) = _notes(warnings, "molpro_method_declared_as_taken")
     assert note["field"] == "sp.level_of_theory"
     assert note["context"]["action"] == "method_declared_as_taken"
@@ -324,7 +331,7 @@ def test_the_plain_value_stays_mrci_although_the_deck_requests_the_davidson_ener
     # ARC took the plain MRCI energy (its summary header reads ``MRCI MULTI HF-SCF``), the deck asks for energd
     doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), NH2_MRCI_MULTI_LOG, NH2_PLAIN)
     payload, warnings = _build(tmp_path, doc)
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "mrci", "basis": "cc-pvtz"}
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == {"method": "mrci", "basis": "cc-pvtz"}
     assert not _notes(warnings, "molpro_method_declared_as_taken")
     assert not _notes(warnings, "molpro_method_not_confirmed")
 
@@ -340,7 +347,7 @@ def test_the_f12_davidson_value_is_declared_mrci_f12_plus_q(tmp_path):
 def test_mrci_with_no_attached_log_keeps_the_recorded_method_and_reports_it(tmp_path):
     doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), None, NH2_DAVIDSON)
     payload, warnings = _build(tmp_path, doc)
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "mrci", "basis": "cc-pvtz"}
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == {"method": "mrci", "basis": "cc-pvtz"}
     assert not _notes(warnings, "molpro_method_declared_as_taken")
     (note,) = _notes(warnings, "molpro_method_not_confirmed")
     assert note["field"] == "sp.level_of_theory"
@@ -363,7 +370,7 @@ def test_mrci_whose_log_is_missing_on_disk_keeps_the_recorded_method_and_reports
 def test_mrci_whose_energy_equals_no_line_of_the_log_keeps_the_recorded_method_and_reports_it(tmp_path):
     doc = _attach(tmp_path, _molpro_doc("mrci", "cc-pvtz", MRCI_DECK), NH2_MRCI_LOG, -55.5)
     payload, warnings = _build(tmp_path, doc)
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "mrci", "basis": "cc-pvtz"}
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == {"method": "mrci", "basis": "cc-pvtz"}
     (note,) = _notes(warnings, "molpro_method_not_confirmed")
     assert note["context"]["detail"] == "mrci; the recorded energy equals no MRCI energy line of the attached log"
 
@@ -379,7 +386,7 @@ def test_mrci_of_a_one_electron_atom_stays_mrci_without_a_warning(tmp_path):
 @pytest.mark.parametrize("basis", ["cc-pvtz-f12", "cc-pvqz-f12", "cc-pvdz-f12", "def2-qzvp"])
 def test_f12b_is_declared_on_the_sp_calculation_whatever_the_basis(tmp_path, basis):
     payload, warnings = _build(tmp_path, _molpro_doc("ccsd(t)-f12", basis, CCSD_DECK))
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12b", "basis": basis}
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == {"method": "ccsd(t)-f12b", "basis": basis}
     (note,) = [w for w in warnings if w["code"] == "molpro_method_declared_as_taken"]
     assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12b; f12b_energy_taken_by_the_parser"
 
@@ -393,7 +400,7 @@ def test_f12b_is_declared_with_no_recorded_deck_too(tmp_path):
 def test_only_the_sp_calculation_is_renamed(tmp_path):
     payload, _ = _build(tmp_path, _molpro_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK))
     calcs = _calcs(payload)
-    assert calcs["opt"]["level_of_theory"] == LVL and calcs["freq"]["level_of_theory"] == LVL
+    assert _no_spin(calcs["opt"]["level_of_theory"]) == LVL and _no_spin(calcs["freq"]["level_of_theory"]) == LVL
 
 
 def test_a_non_molpro_sp_is_not_renamed(tmp_path):
@@ -835,7 +842,7 @@ def test_the_ch3_f12a_energy_is_declared_f12a_and_the_sidecar_says_who_stated_it
     doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, "ccsd(t)-f12a", CH3_F12A_ENERGY)
     payload, warnings = _build(tmp_path, doc)
     sp = _calcs(payload)["sp"]
-    assert sp["level_of_theory"] == {"method": "ccsd(t)-f12a", "basis": "cc-pvtz-f12"}
+    assert _no_spin(sp["level_of_theory"]) == {"method": "ccsd(t)-f12a", "basis": "cc-pvtz-f12"}
     assert sp["sp_result"]["electronic_energy_hartree"] == CH3_F12A_ENERGY
     (note,) = _notes(warnings, "molpro_method_declared_as_taken")
     assert note["context"]["detail"] == "ccsd(t)-f12 -> ccsd(t)-f12a; stated_by_output_yml"
@@ -867,7 +874,7 @@ def test_a_1_4_record_without_the_key_keeps_the_recorded_f12_method_and_reports_
     for record in doc["species"]:
         del record["sp_energy_method_taken"]
     payload, warnings = _build(tmp_path, doc)
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
     assert not _notes(warnings, "molpro_method_declared_as_taken")
     (note,) = _notes(warnings, "molpro_method_not_confirmed")
     assert note["context"]["detail"] == "ccsd(t)-f12; output.yml states no method for this single-point energy"
@@ -903,7 +910,7 @@ def test_a_null_key_keeps_the_recorded_f12_method_and_reports_it(tmp_path):
     """No F12b is declared beside an energy ARC says it cannot name: TCKDB takes the convention from the basis."""
     doc = _stated_doc("ccsd(t)-f12", "cc-pvtz-f12", CCSD_DECK, None, CH3_F12A_ENERGY)
     payload, warnings = _build(tmp_path, doc)
-    assert _calcs(payload)["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert _no_spin(_calcs(payload)["sp"]["level_of_theory"]) == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
     assert not _notes(warnings, "molpro_method_declared_as_taken")
     (note,) = _notes(warnings, "molpro_method_not_confirmed")
     assert note["field"] == "sp.level_of_theory"

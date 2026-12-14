@@ -200,6 +200,19 @@ Code tidy-ups, no payload change. `tckdb_core.xyz` gains `normalize_xyz_text` (m
 atom-count and comment header to an atom-only xyz text) and `packed_lower_triangle_length` (the length of the packed lower
 triangle of a Cartesian Hessian); `tckdb_core.physical_constants` gains `KCAL_MOL_TO_KJ_MOL` (4.184).
 
+New module `tckdb_core.deck_spin`: `spin_from_deck(program, text, *, multiplicity, method=None)` reads the SCF reference a
+job's recorded input deck states (Q-Chem `UNRESTRICTED`, the method prefix of a Gaussian route, ORCA `RHF`/`UHF`/`ROHF`
+keywords and `HFTyp`, the Molpro SCF command, the CFOUR `REF` keyword) as TCKDB's `spin_treatment`, with the program's
+own semantics and the multiplicity applied; `restricted` is never returned for an open shell, and two different
+statements state nothing. A Q-Chem block of a multi-job deck with no keyword takes the manual's default and must agree
+with the others. A Molpro deck is read as the reference the method is built on: `hf`/`rhf`/`ks`/`rohf` give `restricted`
+(singlet) or `restricted_open`, `uhf`/`uks` give `unrestricted` (and decide over an earlier `hf`), a `df-` or `ldf-` prefix is
+dropped from every command, and a multireference command (`casscf`, `mrci`, `mrci-f12`, `rs2`, `caspt2`, `nevpt2`) or
+`ump2` after a restricted card on an open shell (the manual is ambiguous) states nothing (`DeckSpin.not_stated`); the
+mapping is the constants `MOLPRO_SCF_COMMANDS`, `MOLPRO_UNRESTRICTED_SCF_COMMANDS`, `MOLPRO_MP2_COMMANDS` and
+`MOLPRO_MULTIREFERENCE_COMMANDS`. It reads program syntax and no producer's
+key. Nothing in the core's own requests changes; the ARC adapter's payloads do (see its changelog).
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores

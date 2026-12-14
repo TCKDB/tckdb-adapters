@@ -302,12 +302,14 @@ class TestGoldenCorpus(unittest.TestCase):
         # rotor, so ``equilibrium_ensemble``, decided by the structure, which the thermo ``note`` says in one
         # sentence; both moved the two thermo-carrying hashes). The listed family ``H_Abstraction`` of computed_reaction
         # and transition_state carries no source note (a source note says where an unlisted name came
-        # from), and the transition state's reaction carries no ``reversible``.
+        # from), and the transition state's reaction carries no ``reversible``. The open-shell species of the
+        # reaction and its transition state (multiplicity above 1, no recorded deck) declare
+        # ``spin_treatment: unrestricted`` on every calculation by ARC's rule, which moved those two hashes.
         self.assertEqual(
             {
                 "computed_species": "cff2528b19a2d1c35ed135d48c2db8c28c0ede543ec1b1df6dba6ccbaa52a758",
-                "computed_reaction": "fdff85776cd67b8cbf4c2aeba9f759d82db5298c3abd0098b2cbff8246c15aef",
-                "transition_state": "bc82d56c48c3638cf961a7768325badd365580eeb53a40d390167f5e6b74d7c8",
+                "computed_reaction": "227b36e2b1dac3406e8ce328e5edd74f6266d0d0e55a2a9d196429efbd9a9579",
+                "transition_state": "80c2b57b6962e167bd56c822ad9ee2ce39511e78afee27917f275a7d45299f36",
             },
             {
                 "computed_species": self._canonical_sha256(species),
@@ -315,6 +317,44 @@ class TestGoldenCorpus(unittest.TestCase):
                 "transition_state": self._canonical_sha256(transition_state),
             },
         )
+
+        def with_calculation_spin_treatment_removed(payload):
+            restored = copy.deepcopy(payload)
+            found = []
+
+            def collect(obj):
+                if isinstance(obj, dict):
+                    if "type" in obj and "software_release" in obj and "level_of_theory" in obj:
+                        found.append(obj)
+                    for value in obj.values():
+                        collect(value)
+                elif isinstance(obj, list):
+                    for item in obj:
+                        collect(item)
+
+            collect(restored)
+            self.assertGreater(len(found), 0)
+            for calculation in found:
+                if "spin_treatment" in calculation["level_of_theory"]:
+                    self.assertEqual(calculation["level_of_theory"].pop("spin_treatment"), "unrestricted")
+            return restored
+
+        # The previous snapshots, before every calculation of an open-shell species declared ``spin_treatment``.
+        self.assertEqual(
+            {
+                "computed_species": "cff2528b19a2d1c35ed135d48c2db8c28c0ede543ec1b1df6dba6ccbaa52a758",
+                "computed_reaction": "fdff85776cd67b8cbf4c2aeba9f759d82db5298c3abd0098b2cbff8246c15aef",
+                "transition_state": "bc82d56c48c3638cf961a7768325badd365580eeb53a40d390167f5e6b74d7c8",
+            },
+            {
+                "computed_species": self._canonical_sha256(with_calculation_spin_treatment_removed(species)),
+                "computed_reaction": self._canonical_sha256(with_calculation_spin_treatment_removed(reaction)),
+                "transition_state": self._canonical_sha256(with_calculation_spin_treatment_removed(transition_state)),
+            },
+        )
+        species = with_calculation_spin_treatment_removed(species)
+        reaction = with_calculation_spin_treatment_removed(reaction)
+        transition_state = with_calculation_spin_treatment_removed(transition_state)
 
         def with_target_removed_and_reversible_restored(payload, *, thermo_blocks, reaction_reversible):
             restored = copy.deepcopy(payload)

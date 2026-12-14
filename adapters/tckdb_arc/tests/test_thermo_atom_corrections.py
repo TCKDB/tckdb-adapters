@@ -136,11 +136,17 @@ def test_corrections_not_applied_strips_enthalpy(tmp_path, label):
     extra = {"source_calculations": thermo["source_calculations"]}
     if label == "H":
         # The atom's primary is its real sp (tckdb-schemas 0.59), which thermo links, so the energy level
-        # the block declares is that sp's own level (the header sp_level), as for any linked sp.
+        # the block declares is that sp's own level (the header sp_level, with the spin treatment ARC's rule
+        # gives the doublet atom), as for any linked sp.
         assert thermo["source_calculations"] == [{"calculation_key": "sp", "role": "sp"}]
-        extra["energy_level_of_theory"] = {"method": "wb97x-d", "basis": "def2-tzvp"}
+        extra["energy_level_of_theory"] = {"method": "wb97x-d", "basis": "def2-tzvp", "spin_treatment": "unrestricted"}
     assert thermo == _expected_stripped(record["thermo"]) | extra | {"note": STRUCTURE_NOTE}
     _assert_stripped_block_is_valid(thermo)
+    if label == "H":
+        # The atom's sp is a doublet with no deck and no scf_reference: ARC's rule declares its spin treatment.
+        ruled = [w for w in warnings if w["code"] == "spin_treatment_from_arc_rule"]
+        assert [w["field"] for w in ruled] == ["sp.level_of_theory"]
+        warnings = [w for w in warnings if w not in ruled]
     assert _shape(warnings) == [_warning("enthalpy_atom_corrections_not_applied")]
 
 
