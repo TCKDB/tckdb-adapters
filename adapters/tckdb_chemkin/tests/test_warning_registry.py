@@ -25,7 +25,7 @@ EXPECTED_CODES = [
     "thermo_rule_lines_skipped",
     "explicit_reverse_rate_dropped",
     "unsupported_aux_skipped",
-    "duplicate_group_not_collapsed",
+    "duplicate_group_not_sent",
     "duplicate_marker_without_partner",
     "undeclared_repeat",
     "species_stored_as_one",

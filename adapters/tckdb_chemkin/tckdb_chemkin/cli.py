@@ -121,6 +121,10 @@ def _print_summary(args: argparse.Namespace, mech, payloads, summary: dict) -> N
         print(f"Payloads: {payloads.counts()}")
         for w in payloads.warnings:
             print(f"  WARN: {w}")
+        if payloads.duplicate_groups_skipped:
+            print(f"Kinetics DUPLICATE groups not sent ({len(payloads.duplicate_groups_skipped)}):")
+            for g in payloads.duplicate_groups_skipped:
+                print(f"  {g.equation} (lines {', '.join(map(str, g.line_numbers))})")
         if payloads.thermo_withheld:
             print(f"Thermo cards not sent ({len(payloads.thermo_withheld)}; phase is not gas):")
             for name, phase in payloads.thermo_withheld:
@@ -191,6 +195,10 @@ def _run(args: argparse.Namespace, notes: list[str]) -> int:
     summary = {
         "counts": payloads.counts(),
         "warnings": payloads.warnings,
+        "duplicate_groups_skipped": [
+            {"equation": g.equation, "lines": g.line_numbers, "kind": g.kind, "reason": g.reason}
+            for g in payloads.duplicate_groups_skipped
+        ],
         "thermo_withheld": [{"species": name, "phase": phase} for name, phase in payloads.thermo_withheld],
     }
 

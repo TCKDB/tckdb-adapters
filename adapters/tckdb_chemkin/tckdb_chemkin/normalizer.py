@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from .ast import ChebyshevBlock, Mechanism, Reaction
+from .duplicates import _eq, _same_reaction
 from .warning_codes import ChemkinWarning, coded
 from .forms import (
     EA_TOKEN_TO_KJ_MOL,
@@ -130,9 +131,32 @@ class NormalizedReaction:
 
 
 @dataclass
+class SkippedDuplicateGroup:
+    """A DUPLICATE group that is not sent: none of its members is a kinetics record."""
+
+    #: The first member's equation as written.
+    equation: str
+    #: The source line of each member, in file order.
+    line_numbers: list[int]
+    #: ``plog``, ``falloff``, ``chebyshev``, ``mixed`` or ``arrhenius`` (a group of plain or modified Arrhenius
+    #: members that no single multi-Arrhenius record can hold).
+    kind: str
+    reason: str
+    #: The coded warning text for the import report.
+    message: str
+
+
+@dataclass
 class NormalizedMechanism:
     reactions: list[NormalizedReaction]
     mechanism: Mechanism  # keep the raw AST for thermo/transport/identity
+    #: Every DUPLICATE group left out of ``reactions``, in file order.
+    skipped_duplicate_groups: list[SkippedDuplicateGroup] = field(default_factory=list)
+
+    @property
+    def warnings(self) -> list[str]:
+        """The coded warning of each skipped DUPLICATE group, in file order."""
+        return [g.message for g in self.skipped_duplicate_groups]
 
 
 def _ea_to_kj(value: float, ea_token: str) -> float:
@@ -292,22 +316,6 @@ def normalize_reaction(
     return out
 
 
-def _is_collapsible_duplicate(rxn: NormalizedReaction) -> bool:
-    """A DUPLICATE reaction that is a plain / simple-third-body (modified-)
-    Arrhenius rate — i.e. exactly a modified-Arrhenius term that can be summed
-    into a ``multi_arrhenius`` channel. Falloff / PLOG / Chebyshev
-    duplicates are *not* collapsed (they are not a sum-of-Arrhenius form) and
-    keep their existing one-payload-per-line handling.
-    """
-    return (
-        rxn.duplicate
-        and rxn.model_kind in (MODEL_ARRHENIUS, MODEL_MODIFIED_ARRHENIUS)
-        and rxn.falloff is None
-        and not rxn.plog
-        and rxn.chebyshev is None
-    )
-
-
 def _side_key(names: list[str]) -> tuple:
     """A side of a reaction as how many times each name occurs, whatever the order."""
     return tuple(sorted(Counter(names).items()))
@@ -400,72 +408,156 @@ def _merge_multi_arrhenius(
     return merged
 
 
+#: The rate form of a DUPLICATE member, from its model kind.
+_RATE_FORM = {
+    MODEL_ARRHENIUS: "arrhenius",
+    MODEL_MODIFIED_ARRHENIUS: "arrhenius",
+    MODEL_PLOG: "plog",
+    MODEL_CHEBYSHEV: "chebyshev",
+    MODEL_LINDEMANN: "falloff",
+    MODEL_TROE: "falloff",
+    MODEL_SRI: "falloff",
+}
+
+_FORM_NAME = {"arrhenius": "Arrhenius", "plog": "PLOG", "chebyshev": "Chebyshev", "falloff": "fall-off"}
+
+
+#: The group kinds that fit exactly into one record, each with the function that builds that record. Every
+#: other kind is skipped whole (no member is sent: TCKDB never sums separate kinetics records, so a member sent
+#: alone would read as the whole rate). This is the one place to switch a kind back on: when TCKDB takes a
+#: PLOG DUPLICATE group as one record (``multi_plog``), add ``"plog": <the function that merges the members>``.
+#: A merged kind is still skipped when its members are not one reaction as written or disagree on the third body.
+_GROUP_MERGERS = {"arrhenius": _merge_multi_arrhenius}
+
+_KIND_REASONS = {
+    "plog": "the members are PLOG rates and TCKDB has no single record form that sums them yet (multi_plog is planned)",
+    "falloff": "the members are fall-off rates and TCKDB has no single record form that sums them yet",
+    "chebyshev": "the members are Chebyshev rates and TCKDB has no single record form that sums them yet",
+}
+
+
+def _group_kind(members: list[NormalizedReaction]) -> str:
+    forms = {_RATE_FORM[m.model_kind] for m in members}
+    return forms.pop() if len(forms) == 1 else "mixed"
+
+
+def _group_skip_reason(kind: str, members: list[NormalizedReaction]) -> str | None:
+    """Why a DUPLICATE group is not sent, or ``None`` when it fits into one record."""
+    if kind not in _GROUP_MERGERS:
+        if kind == "mixed":
+            forms = ", ".join(
+                f"{_FORM_NAME[_RATE_FORM[m.model_kind]]} (line {m.line_no})" for m in members
+            )
+            return f"the members have different rate forms ({forms}) and no single record form holds them"
+        return _KIND_REASONS.get(kind, f"the members are {_FORM_NAME.get(kind, kind)} rates that no record form holds")
+    if len({_duplicate_key(m) for m in members}) > 1:
+        return (
+            "the members write the reaction differently (reversibility, swapped sides or stoichiometric "
+            "multiples), so they are not the same reaction in TCKDB and cannot be one record"
+        )
+    if not _members_agree_third_body(members):
+        return (
+            "the members disagree on the third-body context (is_third_body, collider or efficiencies differ "
+            "across the duplicate lines), which one multi-Arrhenius record cannot state per term"
+        )
+    return None
+
+
+def _duplicate_groups(reactions: list[Reaction]) -> list[list[int]]:
+    """The DUPLICATE-marked reactions grouped by reaction identity, whatever the rate type.
+
+    Two marked reactions are in one group when ``duplicates._same_reaction`` says they are the same reaction
+    (the identity of the Cantera-style check behind ``undeclared_repeat``: the same species with the same
+    stoichiometry up to a common factor, sides swapped where one is reversible). That is wider than TCKDB's own
+    reaction identity (``_duplicate_key``), on purpose: a member that TCKDB would file as another reaction is
+    still part of the sum CHEMKIN states, so it must not be sent alone either. Groups are in order of their
+    first member; a marked reaction with no partner is a group of one (an orphan marker).
+    """
+    marked = [i for i, r in enumerate(reactions) if r.duplicate]
+    parent = {i: i for i in marked}
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, i in enumerate(marked):
+        for j in marked[a + 1:]:
+            if _same_reaction(reactions[i], reactions[j]):
+                parent[find(j)] = find(i)
+    groups: dict[int, list[int]] = {}
+    for i in marked:
+        groups.setdefault(find(i), []).append(i)
+    return sorted(groups.values(), key=lambda g: g[0])
+
+
+def _skipped_group(
+    kind: str,
+    reason: str,
+    members: list[NormalizedReaction],
+    first_ast: Reaction,
+    declared: frozenset[str],
+) -> SkippedDuplicateGroup:
+    lines = [m.line_no for m in members if m.line_no is not None]
+    equation = _eq(first_ast, declared)
+    message = coded(
+        ChemkinWarning.DUPLICATE_GROUP_NOT_SENT,
+        f"CHEMKIN DUPLICATE group '{equation}' ({len(members)} reactions"
+        + (f", lines {', '.join(map(str, lines))}" if lines else "")
+        + f") not sent: {reason}. No member is sent as the reaction's rate, because TCKDB never sums separate "
+        "kinetics records and a lone member would read as the whole rate; the rest of the mechanism is sent.",
+    )
+    return SkippedDuplicateGroup(equation, lines, kind, reason, message)
+
+
 def _collapse_duplicates(
     reactions: list[NormalizedReaction],
-) -> list[NormalizedReaction]:
-    """Collapse each DUPLICATE group of summable Arrhenius rates into one
-    ``multi_arrhenius`` reaction, preserving first-occurrence order. Groups of
-    a single line (an unmatched ``DUP``) and non-collapsible duplicates pass
-    through unchanged."""
-    groups: dict[tuple, list[NormalizedReaction]] = {}
-    order: list[tuple[str, object]] = []
-    for rxn in reactions:
-        if _is_collapsible_duplicate(rxn):
-            key = _duplicate_key(rxn)
-            if key not in groups:
-                groups[key] = []
-                order.append(("group", key))
-            groups[key].append(rxn)
-        else:
-            order.append(("single", rxn))
+    asts: list[Reaction],
+    declared: frozenset[str] = frozenset(),
+) -> tuple[list[NormalizedReaction], list[SkippedDuplicateGroup]]:
+    """Resolve each DUPLICATE group, preserving first-occurrence order.
+
+    A group (two or more marked reactions that are the same reaction, whatever their rate forms) that fits
+    exactly into one record (``_GROUP_MERGERS``) becomes that record; every other group is skipped whole and
+    reported. A reaction that is not marked, and a marked one with no partner, passes through unchanged.
+    ``asts`` are the parsed reactions ``reactions`` was normalized from, in the same order.
+    """
+    first_of: dict[int, list[int]] = {}
+    in_group: set[int] = set()
+    for idxs in _duplicate_groups(asts):
+        if len(idxs) >= 2:
+            first_of[idxs[0]] = idxs
+            in_group.update(idxs)
 
     out: list[NormalizedReaction] = []
-    for kind, val in order:
-        if kind == "single":
-            out.append(val)  # type: ignore[arg-type]
+    skipped: list[SkippedDuplicateGroup] = []
+    for i, rxn in enumerate(reactions):
+        if i not in in_group:
+            out.append(rxn)
             continue
-        members = groups[val]  # type: ignore[index]
-        if len(members) < 2:
-            # A lone DUP with no matching partner is not a valid sum; keep the
-            # single line as its own (modified-)Arrhenius payload.
-            out.extend(members)
+        if i not in first_of:
+            continue  # a later member: handled with its group's first
+        members = [reactions[j] for j in first_of[i]]
+        kind = _group_kind(members)
+        reason = _group_skip_reason(kind, members)
+        if reason is not None:
+            skipped.append(_skipped_group(kind, reason, members, asts[i], declared))
             continue
-        if not _members_agree_third_body(members):
-            # Same reactants/products/reversibility but a MISMATCHED third-body
-            # context (different is_third_body / collider / efficiency mapping).
-            # Summing would silently drop the differing bath-gas information, so
-            # pass the members through unchanged (separate scalar DUP rows, as
-            # before the multi_arrhenius collapse existed) and flag why.
-            lines = ", ".join(
-                str(m.line_no) for m in members if m.line_no is not None
-            )
-            for m in members:
-                m.warnings.append(coded(
-                    ChemkinWarning.DUPLICATE_GROUP_NOT_COLLAPSED,
-                    "CHEMKIN DUPLICATE group NOT collapsed to multi_arrhenius: "
-                    "members disagree on third-body context (is_third_body / "
-                    "collider / efficiencies differ across the duplicate lines"
-                    + (f" {lines}" if lines else "")
-                    + "); kept as separate rates to avoid discarding per-line "
-                    "efficiencies.",
-                ))
-            out.extend(members)
-            continue
-        out.append(_merge_multi_arrhenius(members))
-    return out
+        out.append(_GROUP_MERGERS[kind](members))
+    return out, skipped
 
 
 def normalize_mechanism(mech: Mechanism) -> NormalizedMechanism:
     """Normalize every reaction in the mechanism against its header units.
 
-    A Chemkin ``DUPLICATE`` group of summable (modified-)Arrhenius rates is
-    collapsed into a single ``multi_arrhenius`` reaction; every other
-    reaction passes through one-to-one.
+    A Chemkin ``DUPLICATE`` group of summable (modified-)Arrhenius rates is collapsed into a single
+    ``multi_arrhenius`` reaction. Every other DUPLICATE group is left out whole and listed in
+    ``skipped_duplicate_groups``; every other reaction passes through one-to-one.
     """
     normalized = [
         normalize_reaction(rxn, mech.a_conc_basis, mech.ea_units)
         for rxn in mech.reactions
     ]
-    return NormalizedMechanism(
-        reactions=_collapse_duplicates(normalized), mechanism=mech
-    )
+    reactions, skipped = _collapse_duplicates(normalized, mech.reactions, frozenset(mech.species_names))
+    return NormalizedMechanism(reactions=reactions, mechanism=mech, skipped_duplicate_groups=skipped)

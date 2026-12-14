@@ -17,7 +17,7 @@ reported by the upload, not by this registry.
 | `thermo_rule_lines_skipped` | Lines of a THERMO section made only of the characters # - = * ~ _ were skipped where a card's first line belongs. |
 | `explicit_reverse_rate_dropped` | A reaction's explicit REV/ reverse-rate parameters are dropped, because TCKDB has no reverse-linkage field; the kinetics record states no reversible flag for that rate. |
 | `unsupported_aux_skipped` | An auxiliary line of a reaction that the adapter does not support is skipped. |
-| `duplicate_group_not_collapsed` | The reactions of a DUPLICATE group disagree on their third-body context, so they are not summed into one multi-Arrhenius record and are sent as separate rates. |
+| `duplicate_group_not_sent` | A DUPLICATE group that does not fit into one kinetics record is not sent, and none of its members is: PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms, and Arrhenius members that disagree on the third-body context or on how the reaction is written. TCKDB never sums separate kinetics records, so a member sent alone would read as the whole rate. The rest of the mechanism is sent. |
 | `duplicate_marker_without_partner` | A DUPLICATE-marked reaction has no other DUPLICATE-marked reaction with the same participants; it is imported as written. |
 | `undeclared_repeat` | A reaction is written more than once and not every repeat carries DUPLICATE (Cantera refuses such a model); it is imported as written. |
 | `species_stored_as_one` | Two or more CHEMKIN names resolve to one TCKDB species (same identity key, charge and multiplicity); each is sent with its own drawing. |

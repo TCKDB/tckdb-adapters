@@ -101,6 +101,8 @@ class UploadReport:
 
     results: list[RecordResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    #: How many DUPLICATE groups were left out whole (none of their members is a record).
+    duplicate_groups_skipped: int = 0
 
     def add(self, result: RecordResult) -> None:
         self.results.append(result)
@@ -121,6 +123,7 @@ class UploadReport:
             "by_kind": by_kind,
             "errored_total": sum(1 for r in self.results if not r.ok),
             "warnings": len(self.warnings),
+            "duplicate_groups_skipped": self.duplicate_groups_skipped,
         }
 
 
@@ -151,7 +154,10 @@ def upload_payloads(
     """
     from tckdb_client import make_idempotency_key  # lazy: M1-M3 stay client-free
 
-    report = UploadReport(warnings=list(payloads.warnings))
+    report = UploadReport(
+        warnings=list(payloads.warnings),
+        duplicate_groups_skipped=len(getattr(payloads, "duplicate_groups_skipped", [])),
+    )
 
     # Phase 1: plan every record and its key.
     planned: list[tuple[str, str, dict, str]] = []

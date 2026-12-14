@@ -314,24 +314,31 @@ a reaction lists one participant per occurrence, in the order written: `2H2 + O2
 (`M`, `(+M)`, a `(+X)` collider) is never a participant. A coefficient of 0, or above 32767 (the
 largest count TCKDB stores for one participant), is refused with the line number.
 
-A DUPLICATE group is the reactions that have the same species the same number of times on each
-side and the same reversibility, whatever the order of the terms: `2OH <=> H2O2` and
-`OH + OH <=> H2O2` are one group, as are `A + B <=> C` and `B + A <=> C`, while `2A => 2B` and
-`A => B`, or `A <=> B` and `B <=> A`, are not. The members of a group that are plain or modified
-Arrhenius rates, with or without a simple `+M` third body, are sent as one multi-Arrhenius
-reaction when they agree on the third body (the same collider efficiencies); PLOG, fall-off and
-Chebyshev duplicates, and members that disagree on the third body, are sent as separate reactions,
-and so is a DUPLICATE line with no partner.
+A DUPLICATE group is the DUPLICATE-marked reactions that are the same reaction, whatever their rate forms (the check behind
+`undeclared_repeat`: the same species with the same stoichiometry up to a common factor, sides swapped where one is
+reversible). Members that TCKDB files as one reaction (the same species the same number of times on each side and the
+same reversibility, whatever the order of the terms: `2OH <=> H2O2` and `OH + OH <=> H2O2`, `A + B <=> C` and
+`B + A <=> C`) can be one record. `2A => 2B` and `A => B`, or `A <=> B` and `B <=> A`, are one group too, but TCKDB files
+them as different reactions. A group is sent as one record or not at all, because TCKDB never sums
+separate kinetics records (several records on one reaction are alternative determinations, and one of them is picked, so
+a member sent alone would read as the whole rate). A group whose members are plain or modified Arrhenius rates, with or
+without a simple `+M` third body, is sent as one multi-Arrhenius reaction when they agree on the third body (the same
+collider efficiencies). Several PLOG lines at one pressure inside one reaction are already one record and are sent as
+written. Every other group is skipped whole, with none of its members sent: PLOG, fall-off and Chebyshev duplicates, a
+group of mixed rate forms (an Arrhenius member beside a PLOG one), Arrhenius members that disagree on the third body, and
+members that write the reaction differently (a different reversibility, swapped sides or a stoichiometric multiple, which
+TCKDB files as different reactions). Each skipped group is one `duplicate_group_not_sent` warning that names the
+equation, the line of every member and the reason, and the run report counts them (the CLI lists them under "Kinetics
+DUPLICATE groups not sent", the JSON summary under `duplicate_groups_skipped`). Such groups stay skipped until TCKDB has a
+record form that sums them (`multi_plog` for PLOG is planned). The rest of the mechanism is sent. A DUPLICATE line with no
+partner is a whole rate: it is sent, with `duplicate_marker_without_partner`. A reaction repeated without DUPLICATE is sent
+line by line as written, with `undeclared_repeat`.
 
 The sign of an A factor is not checked by this adapter. TCKDB refuses a lone Arrhenius expression whose A is not a finite
 number above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
 `kinetics_arrhenius_a_not_positive`), and the upload report carries that refusal for the record. A term of a sum may
 have either sign, so a DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, in
-which one term is negative is sent as written and TCKDB accepts it. The DUPLICATE groups that are sent as separate
-reactions (PLOG, fall-off and Chebyshev duplicates, and members that disagree on the third body) are not sums to TCKDB:
-a member with a negative A is a lone expression in its own record, TCKDB refuses that record, and the other records of the
-import are stored. TCKDB plans to sum split duplicate rates; until it does, such a mechanism uploads with those
-refusals (`tests/test_negative_a_terms.py`).
+which one term is negative is sent as written and TCKDB accepts it (`tests/test_negative_a_terms.py`).
 
 Every kinetics record states `direction: forward`: a CHEMKIN line gives the rate of the reaction as
 written, left to right. It also states the kinetics-level `reversible`: `true` for `<=>` and `=`, `false`

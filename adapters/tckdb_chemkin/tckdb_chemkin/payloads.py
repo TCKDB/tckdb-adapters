@@ -29,6 +29,7 @@ from .warning_codes import ChemkinWarning, coded
 from .normalizer import (
     NormalizedMechanism,
     NormalizedReaction,
+    SkippedDuplicateGroup,
     normalize_mechanism,
 )
 
@@ -375,6 +376,9 @@ class BuiltPayloads:
     #: Where each ``kinetics`` payload came from, in the same order, for an error message: the source line and the
     #: equation as CHEMKIN names the species (for example ``line 5: H + C3H4 <=> CH3 + C2H2``).
     kinetics_where: list[str] = field(default_factory=list)
+    #: The DUPLICATE groups left out whole (no member is a ``kinetics`` payload), in file order. Each is also a
+    #: ``duplicate_group_not_sent`` warning. Not in :meth:`counts`, which counts payloads.
+    duplicate_groups_skipped: list[SkippedDuplicateGroup] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         return {
@@ -395,7 +399,8 @@ def build_all_payloads(
     Identity is resolved up front (fail-loud, all-or-nothing). A CHEMKIN
     ``DUPLICATE`` group of summable Arrhenius rates is collapsed (in the
     normalizer) into a single ``multi_arrhenius`` kinetics payload carrying one
-    term per line.
+    term per line; every other DUPLICATE group is skipped whole and reported
+    (``duplicate_groups_skipped``), because TCKDB never sums separate records.
     """
     resolved = resolver.resolve_mechanism(mech)
     if normalized is None:
@@ -404,6 +409,7 @@ def build_all_payloads(
     # CHEMKIN names TCKDB stores as one species are reported, not merged: each is sent with its own drawing.
     warnings: list[str] = one_species_warnings(resolved)
     warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names)))
+    warnings.extend(normalized.warnings)
     # What the parser read in a way the file does not state outright (see ``Mechanism.parse_warnings``).
     warnings.extend(mech.parse_warnings)
 
@@ -458,8 +464,8 @@ def build_all_payloads(
         kinetics_where.append(f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation)
         # ``normalized.reactions`` has already collapsed each CHEMKIN
         # ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one
-        # ``multi_arrhenius`` reaction (spec §6), so this is one
-        # payload per logical reaction.
+        # ``multi_arrhenius`` reaction (spec §6) and left out every other
+        # DUPLICATE group, so this is one payload per logical reaction.
         kinetics_payloads.append(build_kinetics_payload(rxn, resolved, config))
 
     return BuiltPayloads(
@@ -471,4 +477,5 @@ def build_all_payloads(
         thermo_names=thermo_names,
         transport_names=transport_names,
         kinetics_where=kinetics_where,
+        duplicate_groups_skipped=list(normalized.skipped_duplicate_groups),
     )

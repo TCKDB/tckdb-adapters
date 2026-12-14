@@ -15,11 +15,28 @@ Arrhenius expression whose A is not a finite number above zero (422 `kinetics_ar
 third-body or modified rate, a fall-off limit, a PLOG pressure with one entry) and accepts either finite sign on a term of
 a sum. This adapter runs no sign check of its own, so a lone expression with such an A reaches TCKDB's refusal and the
 upload report carries it. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure,
-with a negative term is sent as written and accepted. The DUPLICATE groups sent as separate reactions (PLOG, fall-off and
-Chebyshev duplicates, members that disagree on the third body) are not sums to TCKDB: a member with a negative A is a
-lone expression in its own record, which TCKDB refuses while the other records are stored; TCKDB plans to sum split
-duplicate rates. `tests/test_negative_a_terms.py` pins both cases against the published rule and the shipped schema.
-No payload changes.
+with a negative term is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
+rule and the shipped schema.
+
+DUPLICATE groups are sent as one record or not at all. TCKDB never sums separate kinetics records: several records on
+one reaction are alternative determinations and one of them is picked, so a DUPLICATE group sent as separate records is
+stored wrong (one member reads as the whole rate, even when every A is positive). A group that fits exactly into one
+record is sent as before: (modified-)Arrhenius members that agree on the third body are one `multi_arrhenius` record, and
+several PLOG lines at one pressure inside one reaction are already a sum in one record. Every other DUPLICATE group is
+skipped whole, with no member sent, and reported once as `duplicate_group_not_sent` (naming the equation, the line of
+each member and the reason): PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms (an Arrhenius member
+beside a PLOG one), Arrhenius members that disagree on the third body, and members that write the reaction
+differently (reversibility, swapped sides, stoichiometric multiples). A group is the DUPLICATE-marked reactions that are
+the same reaction under the check behind `undeclared_repeat` (`duplicates._same_reaction`), whatever their rate forms. A
+DUPLICATE marker with no partner is a whole rate and is still sent, with `duplicate_marker_without_partner`. The
+run report counts the skipped groups: the CLI prints "Kinetics DUPLICATE groups not sent (N)" with each equation and its
+lines, its JSON summary lists them under `duplicate_groups_skipped`, and the upload (and dry-run) report carries their
+number. The skip is temporary: `_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` names the group kinds that fit into one
+record, and a kind (PLOG, once TCKDB takes a PLOG DUPLICATE group as one `multi_plog` record) is switched back on by adding
+its merge function there. This changes which payloads are sent: a mechanism with such a group now uploads fewer kinetics
+records than before. A reaction repeated without DUPLICATE (an undeclared repeat; Cantera refuses such a model) is
+unchanged: every line is sent as written, with `undeclared_repeat`.
+No payload of any other reaction changes.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,
@@ -78,7 +95,7 @@ every record; a thermo payload of a gas card does not.
   each warning text starts with its code, `[<code>] <message>`: `thermo_not_sent_not_gas_phase`,
   `thermo_blank_phase_read_as_gas`, `thermo_comment_continuation_skipped`, `thermo_rule_lines_skipped`,
   `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
-  `duplicate_group_not_collapsed`, `duplicate_marker_without_partner`, `undeclared_repeat` and
+  `duplicate_group_not_sent`, `duplicate_marker_without_partner`, `undeclared_repeat` and
   `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
   `thermo_not_sent_not_gas_phase` and `thermo_blank_phase_read_as_gas`, which are new in this release. A reader that matched a warning by its first words matches
   the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a

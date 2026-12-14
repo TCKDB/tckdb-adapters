@@ -72,10 +72,12 @@ class ChemkinWarning(CodedEnum):
         "unsupported_aux_skipped",
         "An auxiliary line of a reaction that the adapter does not support is skipped.",
     )
-    DUPLICATE_GROUP_NOT_COLLAPSED = (
-        "duplicate_group_not_collapsed",
-        "The reactions of a DUPLICATE group disagree on their third-body context, so they are not summed into "
-        "one multi-Arrhenius record and are sent as separate rates.",
+    DUPLICATE_GROUP_NOT_SENT = (
+        "duplicate_group_not_sent",
+        "A DUPLICATE group that does not fit into one kinetics record is not sent, and none of its members is: "
+        "PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms, and Arrhenius members that disagree "
+        "on the third-body context or on how the reaction is written. TCKDB never sums separate kinetics records, "
+        "so a member sent alone would read as the whole rate. The rest of the mechanism is sent.",
     )
     DUPLICATE_MARKER_WITHOUT_PARTNER = (
         "duplicate_marker_without_partner",
