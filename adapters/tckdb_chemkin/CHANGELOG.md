@@ -148,6 +148,13 @@ ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while
 key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
 `REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key, except that the ordinal of a record counts the records sent with the same identity text, so when members of a DUPLICATE group (or an unmarked repeat of one) with that text are skipped, the keys of the later records that share that identity text can change.
 
+The ordinal also does not count a record that is withheld because TCKDB would refuse it (see the pre-check above), so a
+withheld record shifts the keys of the later records with the same identity text, as a skipped one does. For
+`2OH=>H2O2  -1.0E+12 0.0 0.0` on line 8 followed by `2OH=>H2O2  2.0E+12 0.0 0.0` on line 9, the plain line 9 has the
+ordinal `:0` (the key a file holding only line 9 gives it), not `:1`. If the withheld line is later corrected, it takes
+`:0` and line 9 moves to `:1`: a re-import after the correction deposits both lines under keys that differ from the
+keys of the first import.
+
 There is no compatibility shim for records deposited by 0.7.22: the adapter does not rebuild 0.7.22's key
 for any record, so the keys above are the only ones it sends.
 

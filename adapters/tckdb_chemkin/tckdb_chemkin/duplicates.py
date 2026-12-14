@@ -27,6 +27,7 @@ marker, the line of the ``DUPLICATE`` keyword.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Mapping
 from fractions import Fraction
 
 from .ast import Reaction
@@ -164,6 +165,12 @@ def unmarked_repeats(
     return sorted(found)
 
 
+#: Why a line is not sent, as the tail of "line(s) N ...": it is left out with a skipped DUPLICATE group.
+NOT_SENT_WITH_GROUP = (
+    f"are left out with a DUPLICATE group that is not sent ({ChemkinWarning.DUPLICATE_GROUP_NOT_SENT.value})"
+)
+
+
 def _eq(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
     """The equation as written, third body and falloff included.
 
@@ -194,28 +201,33 @@ def _lines(rxns: list[Reaction]) -> str:
     return ", ".join(str(r.line_no) for r in rxns)
 
 
-def _orphan_message(rxn: Reaction, declared: frozenset[str] = frozenset()) -> str:
+def _orphan_message(rxn: Reaction, declared: frozenset[str] = frozenset(), not_sent: str | None = None) -> str:
     at = f", DUPLICATE on line {rxn.duplicate_line_no}" if rxn.duplicate_line_no is not None else ""
+    ending = (
+        "Imported as written, as a whole rate."
+        if not_sent is None
+        else f"Not imported: line(s) {rxn.line_no} {not_sent}."
+    )
     return coded(
         ChemkinWarning.DUPLICATE_MARKER_WITHOUT_PARTNER,
         f"CHEMKIN DUPLICATE marker has no partner: reaction '{_eq(rxn, declared)}' "
         f"(line {rxn.line_no}{at}) has no other DUPLICATE reaction that is the same reaction as written "
         "(the same species the same number of times on each side; a stoichiometric multiple is another "
-        "reaction). Imported as written, as a whole rate.",
+        f"reaction). {ending}",
     )
 
 
-def _repeat_tail(rs: list[Reaction], skipped_lines: frozenset[int]) -> str:
-    """What happens to the lines of an undeclared repeat: sent as written, except the lines left out with a skipped
-    DUPLICATE group."""
-    left_out = [r for r in rs if r.line_no in skipped_lines]
+def _repeat_tail(rs: list[Reaction], not_sent: Mapping[int, str]) -> str:
+    """What happens to the lines of an undeclared repeat: sent as written, except the lines that are not sent (left
+    out with a skipped DUPLICATE group, or withheld because TCKDB would refuse the record), each with its reason."""
+    left_out = [r for r in rs if r.line_no in not_sent]
     if not left_out:
         return "Imported as written."
-    sent = [r for r in rs if r.line_no not in skipped_lines]
-    skipped_text = (
-        f"line(s) {_lines(left_out)} are left out with a DUPLICATE group that is not sent "
-        f"({ChemkinWarning.DUPLICATE_GROUP_NOT_SENT.value})"
-    )
+    sent = [r for r in rs if r.line_no not in not_sent]
+    reasons: dict[str, list[Reaction]] = {}
+    for r in left_out:
+        reasons.setdefault(not_sent[r.line_no], []).append(r)
+    skipped_text = "; ".join(f"line(s) {_lines(group)} {reason}" for reason, group in reasons.items())
     if not sent:
         return f"None is sent: {skipped_text}."
     return f"Line(s) {_lines(sent)} imported as written; {skipped_text}."
@@ -224,14 +236,19 @@ def _repeat_tail(rs: list[Reaction], skipped_lines: frozenset[int]) -> str:
 def duplicate_flag_warnings(
     reactions: list[Reaction],
     declared: frozenset[str] = frozenset(),
-    skipped_lines: frozenset[int] = frozenset(),
+    skipped_lines: Mapping[int, str] | frozenset[int] = frozenset(),
 ) -> list[str]:
     """Warnings for undeclared repeats and orphaned ``DUPLICATE`` markers.
 
     ``declared`` (the SPECIES names) only decides how an equation is written in a message. ``skipped_lines`` are
-    the source lines of the reactions that are not sent (the members and unmarked repeats of a skipped DUPLICATE
-    group), so that a message does not say a line is imported when it is not.
+    the source lines of the reactions that are not sent, each with the phrase that says why ("are left out with a
+    DUPLICATE group that is not sent (...)", "are withheld because TCKDB would refuse them (...)"), so that a message
+    does not say a line is imported when it is not. A set of lines means the members and unmarked repeats of a
+    skipped DUPLICATE group.
     """
+    not_sent: Mapping[int, str] = (
+        skipped_lines if isinstance(skipped_lines, Mapping) else {n: NOT_SENT_WITH_GROUP for n in skipped_lines}
+    )
     group_size: dict[int, int] = {}
     for idxs in duplicate_groups(reactions):
         for i in idxs:
@@ -266,7 +283,8 @@ def duplicate_flag_warnings(
         # undeclared repeat is one defect, not two: adding the missing marker to the repeat fixes both.
         for pos, (i, m) in enumerate(zip(positions, members)):
             if m.duplicate and group_size.get(i, 1) == 1 and pos not in offending:
-                warnings.append(_orphan_message(m, declared))
+                why = not_sent.get(m.line_no)
+                warnings.append(_orphan_message(m, declared, why))
         clusters: dict[int, list[int]] = defaultdict(list)
         for i in sorted(offending):
             clusters[find(i)].append(i)
@@ -278,6 +296,6 @@ def duplicate_flag_warnings(
                 f"CHEMKIN reaction '{_eq(rs[0], declared)}' is written {len(rs)} times "
                 f"(lines {_lines(rs)}) but line(s) {_lines(unmarked)} carry no "
                 f"DUPLICATE; the repeats are undeclared (Cantera refuses such a model). "
-                f"{_repeat_tail(rs, skipped_lines)}",
+                f"{_repeat_tail(rs, not_sent)}",
             ))
     return warnings

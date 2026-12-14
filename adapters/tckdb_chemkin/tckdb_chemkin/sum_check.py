@@ -125,8 +125,18 @@ def _context_text(context: dict) -> str:
     return json.dumps(context, sort_keys=True, separators=(", ", ": "))
 
 
+def withheld_reason(code: str) -> str:
+    """The tail of "line(s) N ..." for a record that is withheld because TCKDB would refuse it."""
+    return f"are withheld because TCKDB would refuse them ({code})"
+
+
 def withheld_message(where: str, code: str, context: dict) -> str:
-    """The coded warning of a record that is not sent because TCKDB would refuse it (ASCII: JSON escapes the rest)."""
+    """The coded warning of a record that is not sent because TCKDB would refuse it (ASCII: JSON escapes the rest).
+
+    A code this adapter does not know (a later tckdb-schemas 0.211.x may add one) is reported under the generic
+    ``kinetics_not_sent_server_rule``, with the server's code and context in the message: the record is withheld
+    as the judgement says.
+    """
     text = (
         f"Kinetics record {where} not sent: TCKDB would refuse it (422 {code}, judged here with tckdb-schemas' own "
         f"rule on the payload this adapter built). Context: {_context_text(context)}. The rest of the mechanism "
@@ -138,11 +148,14 @@ def withheld_message(where: str, code: str, context: dict) -> str:
         return coded(ChemkinWarning.KINETICS_NOT_SENT_SUM_NOT_POSITIVE, text)
     if code == W_KINETICS_ARRHENIUS_SUM_UNITS_DIFFER:
         return coded(ChemkinWarning.KINETICS_NOT_SENT_SUM_UNITS_DIFFER, text)
-    raise ValueError(f"no warning code is registered for the TCKDB refusal {code!r}")
+    return coded(ChemkinWarning.KINETICS_NOT_SENT_SERVER_RULE, text)
 
 
 def stored_warning_message(where: str, code: str, context: dict) -> str:
-    """The coded warning of a record that is sent and that TCKDB will store with a warning of its own."""
+    """The coded warning of a record that is sent and that TCKDB will store with a warning of its own.
+
+    A code this adapter does not know is reported under the generic ``kinetics_server_warning``.
+    """
     text = (
         f"Kinetics record {where} is sent, and TCKDB will store it with the warning {code}. "
         f"Context: {_context_text(context)}."
@@ -151,4 +164,4 @@ def stored_warning_message(where: str, code: str, context: dict) -> str:
         return coded(ChemkinWarning.KINETICS_SUM_NOT_POSITIVE_IN_WINDOW, text)
     if code == W_KINETICS_ARRHENIUS_SUM_NEAR_CANCELLATION:
         return coded(ChemkinWarning.KINETICS_SUM_NEAR_CANCELLATION, text)
-    raise ValueError(f"no warning code is registered for the TCKDB warning {code!r}")
+    return coded(ChemkinWarning.KINETICS_SERVER_WARNING, text)

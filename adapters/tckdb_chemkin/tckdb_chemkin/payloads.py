@@ -26,7 +26,8 @@ from .forms import MODEL_CHEBYSHEV
 from .identity import IdentityResolver, ResolvedSpecies
 from .identity_key import one_species_warnings
 from .warning_codes import ChemkinWarning, coded
-from .sum_check import judge_kinetics_payload, stored_warning_message, withheld_message
+from .duplicates import NOT_SENT_WITH_GROUP
+from .sum_check import KineticsVerdict, judge_kinetics_payload, stored_warning_message, withheld_message, withheld_reason
 from .normalizer import (
     NormalizedMechanism,
     NormalizedReaction,
@@ -410,12 +411,31 @@ def build_all_payloads(
     if normalized is None:
         normalized = normalize_mechanism(mech)
 
+    # TCKDB's own rules on each kinetics payload, before anything is reported: a record it would refuse is not sent
+    # (the rest of the mechanism is), and a warning it would store is reported. ``normalized.reactions`` has already
+    # collapsed each CHEMKIN ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one ``multi_arrhenius``
+    # reaction (spec section 6) and left out every other DUPLICATE group, so this is one payload per logical reaction.
+    judged: list[tuple[NormalizedReaction, str, dict, KineticsVerdict]] = []
+    for rxn in normalized.reactions:
+        arrow = "<=>" if rxn.reversible else "=>"
+        equation = (
+            f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
+        ).encode("ascii", "backslashreplace").decode("ascii")
+        where = f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation
+        payload = build_kinetics_payload(rxn, resolved, config)
+        judged.append((rxn, where, payload, judge_kinetics_payload(payload)))
+
     # CHEMKIN names TCKDB stores as one species are reported, not merged: each is sent with its own drawing.
     warnings: list[str] = one_species_warnings(resolved)
-    skipped_lines = frozenset(
-        n for g in normalized.skipped_duplicate_groups for n in (*g.line_numbers, *g.unmarked_line_numbers)
-    )
-    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names), skipped_lines))
+    # The lines that are not sent, and why, so that a repeat or an orphan marker message does not say they are imported.
+    not_sent: dict[int, str] = {}
+    for g in normalized.skipped_duplicate_groups:
+        for n in (*g.line_numbers, *g.unmarked_line_numbers):
+            not_sent[n] = NOT_SENT_WITH_GROUP
+    for rxn, _where, _payload, verdict in judged:
+        if verdict.refusal is not None and rxn.line_no is not None:
+            not_sent[rxn.line_no] = withheld_reason(verdict.refusal[0])
+    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names), not_sent))
     warnings.extend(normalized.warnings)
     # What the parser read in a way the file does not state outright (see ``Mechanism.parse_warnings``).
     warnings.extend(mech.parse_warnings)
@@ -463,21 +483,8 @@ def build_all_payloads(
     kinetics_payloads: list[dict] = []
     kinetics_where: list[str] = []
     kinetics_withheld: list[tuple[str, str]] = []
-    for rxn in normalized.reactions:
+    for rxn, where, payload, verdict in judged:
         warnings.extend(rxn.warnings)
-        arrow = "<=>" if rxn.reversible else "=>"
-        equation = (
-            f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
-        ).encode("ascii", "backslashreplace").decode("ascii")
-        where = f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation
-        # ``normalized.reactions`` has already collapsed each CHEMKIN
-        # ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one
-        # ``multi_arrhenius`` reaction (spec §6) and left out every other
-        # DUPLICATE group, so this is one payload per logical reaction.
-        payload = build_kinetics_payload(rxn, resolved, config)
-        # TCKDB's own rules on the payload, before the request: a record it would refuse is not sent (the rest of the
-        # mechanism is), and a warning it would store is reported now.
-        verdict = judge_kinetics_payload(payload)
         if verdict.refusal is not None:
             code, context = verdict.refusal
             warnings.append(withheld_message(where, code, context))

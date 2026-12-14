@@ -131,6 +131,19 @@ class ChemkinWarning(CodedEnum):
         "the rate is a small difference of large terms. The message carries the temperature and the ratio.",
     )
 
+    KINETICS_NOT_SENT_SERVER_RULE = (
+        "kinetics_not_sent_server_rule",
+        "A kinetics record is not sent because tckdb-schemas' Arrhenius rules refuse it with a code this adapter has no "
+        "code of its own for (a later tckdb-schemas release may add one). The message carries the server's code and "
+        "context. The rest of the mechanism is sent.",
+    )
+    KINETICS_SERVER_WARNING = (
+        "kinetics_server_warning",
+        "A kinetics record is sent, and tckdb-schemas' Arrhenius rules say TCKDB will store it with a warning whose code "
+        "this adapter has no code of its own for (a later tckdb-schemas release may add one). The message carries the "
+        "server's code and context.",
+    )
+
     # --- species --------------------------------------------------------------------------
     SPECIES_STORED_AS_ONE = (
         "species_stored_as_one",

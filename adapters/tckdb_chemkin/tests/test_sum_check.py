@@ -179,3 +179,79 @@ def test_the_run_report_counts_and_lists_the_withheld_records(tmp_path, capsys):
     assert summary["counts"]["kinetics"] == 0
     assert summary["kinetics_withheld"][0]["code"] == "kinetics_arrhenius_a_not_positive"
     assert summary["upload"]["kinetics_withheld"] == 1
+
+
+# --- a withheld line is not reported as imported ------------------------------------------------
+
+
+def test_an_undeclared_repeat_does_not_say_a_withheld_line_is_imported():
+    built = _kinetics("2OH=>H2O2  -1.0E+12 0.0 0.0\n2OH=>H2O2  2.0E+12 0.0 0.0\n")
+    assert [p["a"] for p in built.kinetics] == [2.0e12]
+    (repeat,) = [w for w in built.warnings if w.startswith("[undeclared_repeat]")]
+    assert "(lines 8, 9)" in repeat
+    assert repeat.endswith(
+        "Line(s) 9 imported as written; line(s) 8 are withheld because TCKDB would refuse them "
+        "(kinetics_arrhenius_a_not_positive)."
+    )
+
+
+def test_a_lone_duplicate_marker_with_a_negative_a_is_not_reported_as_imported():
+    built = _kinetics("2OH=>H2O2  -1.0E+12 0.0 0.0\nDUP\n")
+    assert built.kinetics == []
+    (orphan,) = [w for w in built.warnings if w.startswith("[duplicate_marker_without_partner]")]
+    assert "Imported as written" not in orphan
+    assert orphan.endswith("Not imported: line(s) 8 are withheld because TCKDB would refuse them (kinetics_arrhenius_a_not_positive).")
+    assert _codes(built, "kinetics_not_sent_a_not_positive")
+
+
+def test_both_lines_of_a_repeat_withheld_say_none_is_sent():
+    built = _kinetics("2OH=>H2O2  -1.0E+12 0.0 0.0\n2OH=>H2O2  -2.0E+12 0.0 0.0\n")
+    assert built.kinetics == []
+    (repeat,) = [w for w in built.warnings if w.startswith("[undeclared_repeat]")]
+    assert "None is sent: line(s) 8, 9 are withheld because TCKDB would refuse them" in repeat
+
+
+def test_a_withheld_record_shifts_the_ordinal_of_the_later_records_with_the_same_identity():
+    """The ordinal of a kinetics key counts the records sent: with line 8 withheld, line 9 is ``:0``."""
+    from tckdb_chemkin.uploader import upload_payloads
+
+    def keys(body):
+        report = upload_payloads(_kinetics(body), client=None, mechanism_id="m", dry_run=True)
+        return [r.key for r in report.results]
+
+    withheld_first = keys("2OH=>H2O2  -1.0E+12 0.0 0.0\n2OH=>H2O2  2.0E+12 0.0 0.0\n")
+    alone = keys("2OH=>H2O2  2.0E+12 0.0 0.0\n")
+    both_sent = keys("2OH=>H2O2  1.0E+12 0.0 0.0\n2OH=>H2O2  2.0E+12 0.0 0.0\n")
+    assert withheld_first == alone
+    assert both_sent[1] != alone[0]
+
+
+# --- a code this adapter does not know -----------------------------------------------------------
+
+
+def test_an_unknown_server_refusal_is_reported_under_the_generic_code_and_the_record_is_withheld(monkeypatch):
+    from tckdb_chemkin import payloads
+    from tckdb_chemkin.sum_check import KineticsVerdict
+
+    monkeypatch.setattr(
+        payloads, "judge_kinetics_payload",
+        lambda payload: KineticsVerdict(refusal=("kinetics_fake_future_rule", {"field": "a", "x": 1})),
+    )
+    built = _kinetics(_OK)
+    assert built.kinetics == [] and built.kinetics_withheld == [("line 8: H + HO2 => H2 + O2", "kinetics_fake_future_rule")]
+    (warning,) = _codes(built, "kinetics_not_sent_server_rule")
+    assert "422 kinetics_fake_future_rule" in warning and '"x": 1' in warning and warning.isascii()
+
+
+def test_an_unknown_server_warning_is_reported_under_the_generic_code_and_the_record_is_sent(monkeypatch):
+    from tckdb_chemkin import payloads
+    from tckdb_chemkin.sum_check import KineticsVerdict
+
+    monkeypatch.setattr(
+        payloads, "judge_kinetics_payload",
+        lambda payload: KineticsVerdict(warnings=[("kinetics_fake_future_warning", {"ratio": 0.5})]),
+    )
+    built = _kinetics(_OK)
+    assert len(built.kinetics) == 1
+    (warning,) = _codes(built, "kinetics_server_warning")
+    assert "kinetics_fake_future_warning" in warning and '"ratio": 0.5' in warning

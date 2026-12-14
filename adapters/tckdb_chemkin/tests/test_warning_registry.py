@@ -34,6 +34,8 @@ EXPECTED_CODES = [
     "kinetics_not_sent_sum_units_differ",
     "kinetics_sum_not_positive_in_window",
     "kinetics_sum_near_cancellation",
+    "kinetics_not_sent_server_rule",
+    "kinetics_server_warning",
     "species_stored_as_one",
 ]
 
