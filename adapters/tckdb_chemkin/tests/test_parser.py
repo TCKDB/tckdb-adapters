@@ -87,7 +87,7 @@ def test_simple_third_body_irreversible(mech):
 def test_duplicate_pair(mech):
     r6a, r6b = mech.reactions[5], mech.reactions[6]
     assert r6a.duplicate and r6b.duplicate
-    assert r6a.reactant_names == r6b.reactant_names == ["O", "OH"]
+    assert r6a.reactant_names == r6b.reactant_names == ["O", "H2O"]
     assert r6a.a != r6b.a
 
 

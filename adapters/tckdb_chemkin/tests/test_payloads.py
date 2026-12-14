@@ -131,7 +131,7 @@ def test_duplicate_collapses_to_multi_arrhenius(built):
     dups = [
         p for p in built.kinetics
         if sorted(x["species_entry"]["smiles"] for x in p["reaction"]["reactants"])
-        == sorted([canon("[O]"), canon("[OH]")])
+        == sorted([canon("[O]"), canon("O")])
     ]
     assert len(dups) == 1
     p = dups[0]
@@ -140,7 +140,7 @@ def test_duplicate_collapses_to_multi_arrhenius(built):
     entries = p["arrhenius_entries"]
     assert [e["entry_index"] for e in entries] == [1, 2]
     assert sorted(e["a"] for e in entries) == pytest.approx([3.0e12, 1.0e13])
-    # O + OH is bimolecular -> each term shares cm3_mol_s.
+    # O + H2O is bimolecular -> each term shares cm3_mol_s.
     assert all(e["a_units"] == "cm3_mol_s" for e in entries)
     assert sorted(e["reported_ea"] for e in entries) == pytest.approx([500.0, 700.0])
     assert all(e["reported_ea_units"] == "cal_mol" for e in entries)
@@ -613,7 +613,7 @@ def test_a_mechanism_without_coefficients_sends_one_participant_per_term(built):
         (["[OH]", "[H][H]"], ["[H]", "O"]),
         (["[H][H]", "[O][O]"], ["[OH]", "[OH]"]),
         (["[O]", "[O]"], ["[O][O]"]),
-        (["[O]", "[OH]"], ["[O][O]", "[H]"]),
+        (["[O]", "O"], ["[OH]", "[OH]"]),
         (["[H]", "[OH]"], ["[O]", "[H][H]"]),
     ]
     got = [(_smiles(p["reaction"]["reactants"]), _smiles(p["reaction"]["products"])) for p in built.kinetics]

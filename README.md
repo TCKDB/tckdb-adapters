@@ -50,8 +50,8 @@ TCKDB packages come from the TCKDB commit this repository is tested against:
 
 ```bash
 pip install \
-  "tckdb-client @ git+https://github.com/TCKDB/TCKDB.git@5d962cec6e261f67c523f36008da727977a4e461#subdirectory=clients/python" \
-  "tckdb-schemas @ git+https://github.com/TCKDB/TCKDB.git@5d962cec6e261f67c523f36008da727977a4e461#subdirectory=schemas/python/tckdb-schemas"
+  "tckdb-client @ git+https://github.com/TCKDB/TCKDB.git@15c1db9520a41c4445a098228f77302a791b408a#subdirectory=clients/python" \
+  "tckdb-schemas @ git+https://github.com/TCKDB/TCKDB.git@15c1db9520a41c4445a098228f77302a791b408a#subdirectory=schemas/python/tckdb-schemas"
 pip install -e tckdb_core -e adapters/tckdb_arc
 pip install -e adapters/tckdb_chemkin -e adapters/tckdb_qcschema   # the file-format adapters, as needed
 ```
@@ -100,7 +100,7 @@ TCKDB backend running on the same machine and reads the stored rows back. See
 
 ## The TCKDB pin
 
-The tested contract is `tckdb-client` 0.273.x with `tckdb-schemas` 0.210.x. Every package
+The tested contract is `tckdb-client` 0.274.x with `tckdb-schemas` 0.211.x. Every package
 that depends on them bounds them to those release lines, and `tckdb-pin.toml` names the TCKDB
 commit that CI installs them from.
 

@@ -96,7 +96,7 @@ def test_duplicate_collapses_to_multi_arrhenius(norm):
     assert r6.a is None and r6.n is None and r6.reported_ea is None
     entries = r6.arrhenius_entries
     assert [e.entry_index for e in entries] == [1, 2]
-    # O + OH is bimolecular -> each summed term keeps cm3_mol_s.
+    # O + H2O is bimolecular -> each summed term keeps cm3_mol_s.
     assert all(e.a_units == "cm3_mol_s" for e in entries)
     assert sorted(e.a for e in entries) == pytest.approx([3.0e12, 1.0e13])
     assert all(e.reported_ea_units == "cal_mol" for e in entries)
@@ -105,10 +105,10 @@ def test_duplicate_collapses_to_multi_arrhenius(norm):
 
 def test_mismatched_efficiencies_do_not_collapse():
     """Two ``+M`` DUPLICATE lines with DIFFERENT per-line efficiency lists must
-    NOT be summed into a multi_arrhenius — that would silently discard the
-    second line's efficiencies and store a scientifically wrong rate. They stay
-    as two separate rates, each keeping its own efficiencies and carrying a
-    ``NOT collapsed`` warning."""
+    NOT be summed into a multi_arrhenius (that would silently discard the
+    second line's efficiencies and store a scientifically wrong rate), and
+    neither is sent alone (TCKDB never sums separate records, so one member
+    would read as the whole rate). The group is skipped whole and reported."""
     text = """ELEMENTS
 H O AR
 END
@@ -125,17 +125,12 @@ O + O + M <=> O2 + M      2.000E+13   0.000   0.0
 END
 """
     norm = normalize_mechanism(parse_mechanism(text))
-    # Not collapsed: still two separate third-body reactions.
-    assert len(norm.reactions) == 2
-    assert all(r.model_kind != "multi_arrhenius" for r in norm.reactions)
-    assert all(r.is_third_body for r in norm.reactions)
-    # Each preserves its OWN efficiency mapping (nothing silently dropped).
-    effs = sorted(tuple(sorted(r.efficiencies.items())) for r in norm.reactions)
-    assert effs == [(("AR", 2.0), ("H2O", 3.0)), (("H2O", 6.0),)]
-    # Each carries a "not collapsed" warning explaining the mismatch.
-    assert all(
-        any("NOT collapsed" in w for w in r.warnings) for r in norm.reactions
-    )
+    assert norm.reactions == []
+    (group,) = norm.skipped_duplicate_groups
+    assert group.kind == "arrhenius" and group.line_numbers == [8, 11]
+    assert "disagree on the third-body context" in group.reason
+    assert norm.warnings == [group.message]
+    assert group.message.startswith("[duplicate_group_not_sent] ")
 
 
 def test_agreeing_arrhenius_duplicates_collapse():
@@ -225,11 +220,15 @@ def test_a_coefficient_and_a_repeat_are_one_duplicate_group():
 
 
 def test_reactions_that_differ_only_in_a_coefficient_are_not_one_duplicate_group():
+    """2A=>2B and A=>B are two reactions to TCKDB, each record the full mass-action rate of its own, so neither is
+    part of the other's sum: two records, each a marker with no partner."""
     body = "2A=>2B  1.0E+10 0.0 0.0\nDUP\nA=>B  5.0 0.0 0.0\nDUP\n"
     reactions = _norm_rxns("A B", body)
     assert len(reactions) == 2
     assert all(r.model_kind != "multi_arrhenius" for r in reactions)
     assert [r.a_units for r in reactions] == ["cm3_mol_s", "per_s"]
+    assert normalize_mechanism(parse_mechanism(
+        f"SPECIES\nA B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n")).skipped_duplicate_groups == []
 
 
 def test_a_duplicate_group_keeps_the_first_members_written_order():
@@ -253,11 +252,12 @@ def test_terms_written_in_another_order_are_one_duplicate_group():
     assert [e.entry_index for e in r.arrhenius_entries] == [1, 2]
 
 
-def test_swapped_sides_are_not_one_duplicate_group():
+def test_swapped_sides_are_skipped_whole_not_sent_one_by_one():
     body = "A<=>B  1.0 0.0 0.0\nDUP\nB<=>A  2.0 0.0 0.0\nDUP\n"
-    reactions = _norm_rxns("A B", body)
-    assert len(reactions) == 2
-    assert all(r.model_kind != "multi_arrhenius" for r in reactions)
+    mech = normalize_mechanism(parse_mechanism(f"SPECIES\nA B\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"))
+    assert mech.reactions == []
+    (group,) = mech.skipped_duplicate_groups
+    assert "write the reaction differently" in group.reason
 
 
 @pytest.mark.parametrize(
@@ -310,12 +310,12 @@ def test_a_reactant_coefficient_of_five_is_an_unsupported_rate_order():
         _norm_rxns("A B", "5A=>B  1.0 0.0 0.0\n")
 
 
-def test_duplicate_lines_that_differ_only_in_reversibility_are_not_one_group():
+def test_duplicate_lines_that_differ_only_in_reversibility_are_skipped_whole():
     body = "A+B<=>C  1.0 0.0 0.0\nDUP\nA+B=>C  2.0 0.0 0.0\nDUP\n"
-    reactions = _norm_rxns("A B C", body)
-    assert len(reactions) == 2
-    assert all(r.model_kind != "multi_arrhenius" for r in reactions)
-    assert [r.reversible for r in reactions] == [True, False]
+    mech = normalize_mechanism(parse_mechanism(f"SPECIES\nA B C\nEND\nREACTIONS  CAL/MOLE  MOLES\n{body}END\n"))
+    assert mech.reactions == []
+    (group,) = mech.skipped_duplicate_groups
+    assert "write the reaction differently" in group.reason
 
 
 def test_two_duplicate_lines_of_a_reaction_between_ions_are_one_group():

@@ -1,6 +1,7 @@
 """The CHEMKIN warning-code registry, its generated page and the shape of what is emitted."""
 
 import ast
+import dataclasses
 import re
 from pathlib import Path
 
@@ -25,9 +26,16 @@ EXPECTED_CODES = [
     "thermo_rule_lines_skipped",
     "explicit_reverse_rate_dropped",
     "unsupported_aux_skipped",
-    "duplicate_group_not_collapsed",
+    "duplicate_group_not_sent",
     "duplicate_marker_without_partner",
     "undeclared_repeat",
+    "kinetics_not_sent_a_not_positive",
+    "kinetics_not_sent_sum_not_positive",
+    "kinetics_not_sent_sum_units_differ",
+    "kinetics_sum_not_positive_in_window",
+    "kinetics_sum_near_cancellation",
+    "kinetics_not_sent_server_rule",
+    "kinetics_server_warning",
     "species_stored_as_one",
 ]
 
@@ -106,7 +114,7 @@ WARNING_LISTS = {"warnings", "parse_warnings"}
 NOTES_ARE_WARNINGS_IN = {"parser.py"}
 
 #: Functions that return coded warning text (a string) or a list of it; each is checked below.
-CODED_TEXT_HELPERS = {"_orphan_message", "_ruled_note", "_skipped_note"}
+CODED_TEXT_HELPERS = {"_orphan_message", "_ruled_note", "_skipped_note", "withheld_message", "stored_warning_message"}
 CODED_LIST_HELPERS = {"duplicate_flag_warnings", "one_species_warnings"}
 
 
@@ -180,6 +188,7 @@ def test_every_warning_a_run_emits_starts_with_a_registered_code():
     mech = parse_mechanism(read("mini.inp"), thermo_text=read("therm.dat"))
     mech.thermo["H2O"].phase = "L"
     mech.thermo["CH4"].phase = ""
+    mech.reactions.append(dataclasses.replace(mech.reactions[0], line_no=99))  # an undeclared repeat of R1
     resolver = IdentityResolver(rmg_dict=parse_species_dictionary(read("species_dictionary.txt")))
     built = build_all_payloads(mech, resolver, ImportConfig())
     codes = {PREFIX.match(w).group(1) for w in built.warnings}

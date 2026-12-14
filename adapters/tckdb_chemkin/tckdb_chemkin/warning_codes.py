@@ -72,20 +72,76 @@ class ChemkinWarning(CodedEnum):
         "unsupported_aux_skipped",
         "An auxiliary line of a reaction that the adapter does not support is skipped.",
     )
-    DUPLICATE_GROUP_NOT_COLLAPSED = (
-        "duplicate_group_not_collapsed",
-        "The reactions of a DUPLICATE group disagree on their third-body context, so they are not summed into "
-        "one multi-Arrhenius record and are sent as separate rates.",
+    DUPLICATE_GROUP_NOT_SENT = (
+        "duplicate_group_not_sent",
+        "A DUPLICATE group that does not fit into one kinetics record is not sent, and none of its members is: "
+        "PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms, and Arrhenius members that disagree "
+        "on the third-body context or on how the reaction is written or one of which carries an auxiliary line the "
+        "record cannot hold (REV/, FORD/, RORD/), and any group whose reaction is also written without DUPLICATE. "
+        "The unmarked repeats of the reaction are left out with the group. TCKDB never sums separate kinetics "
+        "records, so a member sent alone would read as the whole rate. "
+        "The rest of the mechanism is sent.",
     )
     DUPLICATE_MARKER_WITHOUT_PARTNER = (
         "duplicate_marker_without_partner",
-        "A DUPLICATE-marked reaction has no other DUPLICATE-marked reaction with the same participants; it is "
-        "imported as written.",
+        "A DUPLICATE-marked reaction has no other DUPLICATE-marked reaction that is the same reaction as written "
+        "(a stoichiometric multiple is another reaction); it is imported as written, as a whole rate.",
     )
     UNDECLARED_REPEAT = (
         "undeclared_repeat",
         "A reaction is written more than once and not every repeat carries DUPLICATE (Cantera refuses such a "
-        "model); it is imported as written.",
+        "model); its lines are imported as written, except lines left out with a skipped DUPLICATE group "
+        "(duplicate_group_not_sent), which the message names.",
+    )
+
+    KINETICS_NOT_SENT_A_NOT_POSITIVE = (
+        "kinetics_not_sent_a_not_positive",
+        "A kinetics record is not sent because TCKDB would refuse it: a lone Arrhenius expression (a plain, third-body "
+        "or modified rate, a fall-off limit, a PLOG pressure with one entry) needs a finite A above zero (422 "
+        "kinetics_arrhenius_a_not_positive, judged here with tckdb-schemas' own arrhenius_a_refusal). A zero or "
+        "negative A is a failed fit or a unit or sign slip, never a rate constant. The rest of the mechanism is sent. "
+        "The message carries the server's code and context.",
+    )
+    KINETICS_NOT_SENT_SUM_NOT_POSITIVE = (
+        "kinetics_not_sent_sum_not_positive",
+        "A kinetics record is not sent because TCKDB would refuse its sum of Arrhenius terms (a multi-Arrhenius set, or "
+        "the entries of one PLOG pressure): the sum is not finite and above zero at a temperature it is judged at (422 "
+        "kinetics_arrhenius_sum_not_positive, judged here with tckdb-schemas' judge_arrhenius_sums). A CHEMKIN rate "
+        "states no temperature range, so the sum is judged on 300 to 3000 K; a sum that is not above zero anywhere in "
+        "that window is refused, and one that fails only part of it is sent with a warning. The rest of the mechanism is "
+        "sent. The message carries the server's code and context.",
+    )
+    KINETICS_NOT_SENT_SUM_UNITS_DIFFER = (
+        "kinetics_not_sent_sum_units_differ",
+        "A kinetics record is not sent because the terms of one sum state different units of A (422 "
+        "kinetics_arrhenius_sum_units_differ, judged here with tckdb-schemas' judge_arrhenius_sums); a term with no "
+        "unit takes the record's, and a number of a known unit cannot be summed with one of an unknown unit. The rest of "
+        "the mechanism is sent. The message carries the server's code and context.",
+    )
+    KINETICS_SUM_NOT_POSITIVE_IN_WINDOW = (
+        "kinetics_sum_not_positive_in_window",
+        "A kinetics record is sent, and TCKDB will store it with the warning kinetics_arrhenius_sum_not_positive_in_window: "
+        "its sum of Arrhenius terms, judged on 300 to 3000 K because a CHEMKIN rate states no temperature range, is not "
+        "above zero over part of that window. The message carries the window and the temperature intervals.",
+    )
+    KINETICS_SUM_NEAR_CANCELLATION = (
+        "kinetics_sum_near_cancellation",
+        "A kinetics record is sent, and TCKDB will store it with the warning kinetics_arrhenius_sum_near_cancellation: "
+        "its sum of Arrhenius terms falls below a thousandth of its positive terms at a temperature it is judged at, so "
+        "the rate is a small difference of large terms. The message carries the temperature and the ratio.",
+    )
+
+    KINETICS_NOT_SENT_SERVER_RULE = (
+        "kinetics_not_sent_server_rule",
+        "A kinetics record is not sent because tckdb-schemas' Arrhenius rules refuse it with a code this adapter has no "
+        "code of its own for (a later tckdb-schemas release may add one). The message carries the server's code and "
+        "context. The rest of the mechanism is sent.",
+    )
+    KINETICS_SERVER_WARNING = (
+        "kinetics_server_warning",
+        "A kinetics record is sent, and tckdb-schemas' Arrhenius rules say TCKDB will store it with a warning whose code "
+        "this adapter has no code of its own for (a later tckdb-schemas release may add one). The message carries the "
+        "server's code and context.",
     )
 
     # --- species --------------------------------------------------------------------------

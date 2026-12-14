@@ -36,8 +36,8 @@ dependencies = [
     # tckdb-client and tckdb-schemas are 0.x and a minor may break, so each
     # window holds the line this release was tested with. Move them, and bump
     # this package, before releasing against newer ones.
-    "tckdb-client>=0.273,<0.274",
-    "tckdb-schemas>=0.210,<0.211",
+    "tckdb-client>=0.274,<0.275",
+    "tckdb-schemas>=0.211,<0.212",
     "qcelemental==0.51.2",
     # Imported directly, not only through qcelemental.
     "numpy>=1.26",

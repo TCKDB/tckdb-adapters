@@ -5,21 +5,71 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 5d962ce (tckdb-schemas 0.210.5, tckdb-client 0.273.0). Requires
-`tckdb-client>=0.273,<0.274` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.210,<0.211` (now a direct
+Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires
+`tckdb-client>=0.274,<0.275` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.211,<0.212` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
 be sent as a zstd frame) changes nothing here: this adapter attaches no artifact. The 0.210 contract refuses a lone
 Arrhenius expression whose A is not a finite number above zero (422 `kinetics_arrhenius_a_not_positive`: a plain,
 third-body or modified rate, a fall-off limit, a PLOG pressure with one entry) and accepts either finite sign on a term of
-a sum. This adapter runs no sign check of its own, so a lone expression with such an A reaches TCKDB's refusal and the
-upload report carries it. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure,
-with a negative term is sent as written and accepted. The DUPLICATE groups sent as separate reactions (PLOG, fall-off and
-Chebyshev duplicates, members that disagree on the third body) are not sums to TCKDB: a member with a negative A is a
-lone expression in its own record, which TCKDB refuses while the other records are stored; TCKDB plans to sum split
-duplicate rates. `tests/test_negative_a_terms.py` pins both cases against the published rule and the shipped schema.
-No payload changes.
+a sum. The 0.211 contract judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure) as a sum: the terms
+are in one unit (422 `kinetics_arrhenius_sum_units_differ`) and the sum is finite and above zero at both ends of the
+record's stated temperature range and at about 200 points between them (422 `kinetics_arrhenius_sum_not_positive`); with
+no stated range, which is every CHEMKIN record, it is judged on 300 to 3000 K, refused when it is not above zero anywhere
+in that window and stored with the warning `kinetics_arrhenius_sum_not_positive_in_window` when it fails only part of it,
+and a sum that falls below a thousandth of its positive terms earns `kinetics_arrhenius_sum_near_cancellation`.
+Pre-check. The adapter now asks `tckdb_schemas.fragments.kinetics_arrhenius` (`arrhenius_a_refusal`,
+`summed_arrhenius_a_refusal` and `judge_arrhenius_sums`) about each kinetics payload it built, with the groups TCKDB builds
+from the same record (`tckdb_chemkin/sum_check.py`; a term's own unit or the record's, the energy in kJ/mol, no range
+because the payload states none and none is invented). A record TCKDB would refuse is not sent: one coded warning
+(`kinetics_not_sent_a_not_positive` for a lone expression, a fall-off limit or a PLOG pressure with one entry whose A is not
+above zero; `kinetics_not_sent_sum_not_positive`; `kinetics_not_sent_sum_units_differ`) carries the server's code and
+context, the rest of the mechanism is sent, and the CLI lists the record under "Kinetics records not sent", its JSON summary
+under `kinetics_withheld`, and the upload report carries their number. A record TCKDB would store with a warning is sent, and
+`kinetics_sum_not_positive_in_window` or `kinetics_sum_near_cancellation` reports the warning before the upload. A code of
+TCKDB's rules that this adapter has no code of its own for (a later tckdb-schemas 0.211.x may add one) is reported under
+`kinetics_not_sent_server_rule` (a refusal) or `kinetics_server_warning` (a stored warning), with the server's code and
+context in the message. This changes
+which payloads are sent: a record with an A not above zero, or a sum not above zero in the window, reaches TCKDB's 422 no
+longer. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, with a negative term
+whose sum is above zero is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
+rule and the shipped schema, and `tests/test_sum_check.py` the pre-check.
+
+DUPLICATE groups are sent as one record or not at all. TCKDB never sums separate kinetics records: several records on
+one reaction are alternative determinations and one of them is picked, so a DUPLICATE group sent as separate records is
+stored wrong (one member reads as the whole rate, even when every A is positive). A group that fits exactly into one
+record is sent as before: (modified-)Arrhenius members that agree on the third body are one `multi_arrhenius` record, and
+several PLOG lines at one pressure inside one reaction are already a sum in one record. Every other DUPLICATE group is
+skipped whole, with no member sent, and reported once as `duplicate_group_not_sent` (naming the equation, the line of
+each member and the reason): PLOG, fall-off and Chebyshev duplicates, groups of mixed rate forms (an Arrhenius member
+beside a PLOG one), Arrhenius members that disagree on the third body, Arrhenius members one of which carries an
+auxiliary line the `multi_arrhenius` record cannot hold (`REV/`, `FORD/`, `RORD/` or another auxiliary line the adapter
+drops: the merge would not be exact; the reason names the keyword and the line), and members that write the reaction
+differently (reversibility or swapped sides). A line of the same reaction with no DUPLICATE marker is left out with a
+skipped group (sent alone it would read as the whole rate) and is named in the same warning. A group is the
+DUPLICATE-marked reactions that are the same reaction as written, whatever their rate forms (`duplicates.duplicate_groups`,
+which both the import report and the normalizer use): a stoichiometric multiple (`2A => 2B` beside `A => B`) is another
+reaction, as TCKDB files it, so it is not a group and each marker is sent as a whole rate with
+`duplicate_marker_without_partner`. A group that has an unmarked repeat is skipped too (one record beside a separate
+record of the same reaction is a partial rate), with its unmarked repeats, which are found repeatedly: a repeat of a
+repeat is left out as well. A DUPLICATE marker with no partner in its group is a whole rate and is still sent, with
+exactly one of two warnings: `undeclared_repeat` when an unmarked line repeats it (the same rate form and the same
+reaction up to a stoichiometric multiple, the check Cantera makes; the message names the line), otherwise
+`duplicate_marker_without_partner` (which includes a marker beside a line with the same species but a different
+direction, `H+O2=>OH+O` and `OH+O=>H+O2`). The
+`undeclared_repeat` message states which of its lines are sent: a line of a skipped group is not, and the message says
+so. The run report counts the skipped groups: the CLI prints "Kinetics DUPLICATE groups not sent (N)" with each equation
+and its lines, its JSON summary lists them under `duplicate_groups_skipped`, and the upload (and dry-run) report carries
+their number. Equations in these messages are ASCII (a non-ASCII character of a species name is escaped). The skip is
+temporary: `_GROUP_MERGERS` in `tckdb_chemkin/normalizer.py` names the group kinds that fit into one record, and a kind
+(PLOG, once TCKDB takes a PLOG DUPLICATE group as one `multi_plog` record) is switched back on by adding its merge
+function there. This changes which payloads are sent: a mechanism with such a group now uploads fewer kinetics records
+than before. A reaction repeated without DUPLICATE (an undeclared repeat; Cantera refuses such a model) is otherwise
+unchanged: every line is sent as written, with `undeclared_repeat`. The body of no other reaction's payload changes. Idempotency keys:
+the ordinal that ends a kinetics key counts the records sent with the same identity text, so when records with that text
+are skipped (the members and unmarked repeats of a skipped group), a later record with that text can have another ordinal
+and so another key; the keys of reactions that share no identity text with a skipped group do not change.
 
 Dative bonds. A species whose SMILES TCKDB's reading refuses is not sent, and the message names the species, the source
 text and the TCKDB code (`tckdb_chemkin/smiles_reading.py`, copies of two rules that exist only in TCKDB's backend,
@@ -78,9 +128,11 @@ every record; a thermo payload of a gas card does not.
   each warning text starts with its code, `[<code>] <message>`: `thermo_not_sent_not_gas_phase`,
   `thermo_blank_phase_read_as_gas`, `thermo_comment_continuation_skipped`, `thermo_rule_lines_skipped`,
   `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
-  `duplicate_group_not_collapsed`, `duplicate_marker_without_partner`, `undeclared_repeat` and
-  `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
-  `thermo_not_sent_not_gas_phase` and `thermo_blank_phase_read_as_gas`, which are new in this release. A reader that matched a warning by its first words matches
+  `duplicate_group_not_sent`, `duplicate_marker_without_partner`, `undeclared_repeat`,
+  `kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_positive`, `kinetics_not_sent_sum_units_differ`,
+  `kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation`, `kinetics_not_sent_server_rule`,
+  `kinetics_server_warning` and `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
+  `thermo_not_sent_not_gas_phase`, `thermo_blank_phase_read_as_gas`, `duplicate_group_not_sent` and the seven `kinetics_*` codes, which are new in this release. A reader that matched a warning by its first words matches
   the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
   test fails when it is stale. The registry is inside this package: it does not depend on
   `tckdb-adapters-core`.
@@ -97,7 +149,14 @@ equalled the arrow, and a thermo key does not change. A line with `REV/` has its
 so the ordinal of a later record with the same participants and model kind no longer counts it: that record's
 ordinal drops by one and its key is the key 0.7.22 gave the `REV/` record, while the `REV/` record has a new
 key. For `H+O2<=>O+OH` with `REV/`, followed by `H+O2<=>O+OH` without it, 0.7.22 sent `K:0` and `K:1`; now the
-`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key.
+`REV/` line has a new key and the plain line has `K:0`. Every other kinetics key is the 0.7.22 key, except that the ordinal of a record counts the records sent with the same identity text, so when members of a DUPLICATE group (or an unmarked repeat of one) with that text are skipped, the keys of the later records that share that identity text can change.
+
+The ordinal also does not count a record that is withheld because TCKDB would refuse it (see the pre-check above), so a
+withheld record shifts the keys of the later records with the same identity text, as a skipped one does. For
+`2OH=>H2O2  -1.0E+12 0.0 0.0` on line 8 followed by `2OH=>H2O2  2.0E+12 0.0 0.0` on line 9, the plain line 9 has the
+ordinal `:0` (the key a file holding only line 9 gives it), not `:1`. If the withheld line is later corrected, it takes
+`:0` and line 9 moves to `:1`: a re-import after the correction deposits both lines under keys that differ from the
+keys of the first import.
 
 There is no compatibility shim for records deposited by 0.7.22: the adapter does not rebuild 0.7.22's key
 for any record, so the keys above are the only ones it sends.

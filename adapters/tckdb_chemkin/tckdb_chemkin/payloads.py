@@ -26,9 +26,12 @@ from .forms import MODEL_CHEBYSHEV
 from .identity import IdentityResolver, ResolvedSpecies
 from .identity_key import one_species_warnings
 from .warning_codes import ChemkinWarning, coded
+from .duplicates import NOT_SENT_WITH_GROUP
+from .sum_check import KineticsVerdict, judge_kinetics_payload, stored_warning_message, withheld_message, withheld_reason
 from .normalizer import (
     NormalizedMechanism,
     NormalizedReaction,
+    SkippedDuplicateGroup,
     normalize_mechanism,
 )
 
@@ -375,6 +378,12 @@ class BuiltPayloads:
     #: Where each ``kinetics`` payload came from, in the same order, for an error message: the source line and the
     #: equation as CHEMKIN names the species (for example ``line 5: H + C3H4 <=> CH3 + C2H2``).
     kinetics_where: list[str] = field(default_factory=list)
+    #: The kinetics records that are not sent because TCKDB would refuse them, as ``(where, the server's code)``, in
+    #: file order. Each is also a coded warning (``kinetics_not_sent_*``).
+    kinetics_withheld: list[tuple[str, str]] = field(default_factory=list)
+    #: The DUPLICATE groups left out whole (no member is a ``kinetics`` payload), in file order. Each is also a
+    #: ``duplicate_group_not_sent`` warning. Not in :meth:`counts`, which counts payloads.
+    duplicate_groups_skipped: list[SkippedDuplicateGroup] = field(default_factory=list)
 
     def counts(self) -> dict[str, int]:
         return {
@@ -395,15 +404,41 @@ def build_all_payloads(
     Identity is resolved up front (fail-loud, all-or-nothing). A CHEMKIN
     ``DUPLICATE`` group of summable Arrhenius rates is collapsed (in the
     normalizer) into a single ``multi_arrhenius`` kinetics payload carrying one
-    term per line.
+    term per line; every other DUPLICATE group is skipped whole and reported
+    (``duplicate_groups_skipped``), because TCKDB never sums separate records.
     """
     resolved = resolver.resolve_mechanism(mech)
     if normalized is None:
         normalized = normalize_mechanism(mech)
 
+    # TCKDB's own rules on each kinetics payload, before anything is reported: a record it would refuse is not sent
+    # (the rest of the mechanism is), and a warning it would store is reported. ``normalized.reactions`` has already
+    # collapsed each CHEMKIN ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one ``multi_arrhenius``
+    # reaction (spec section 6) and left out every other DUPLICATE group, so this is one payload per logical reaction.
+    judged: list[tuple[NormalizedReaction, str, dict, KineticsVerdict]] = []
+    for rxn in normalized.reactions:
+        arrow = "<=>" if rxn.reversible else "=>"
+        equation = (
+            f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
+        ).encode("ascii", "backslashreplace").decode("ascii")
+        where = f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation
+        payload = build_kinetics_payload(rxn, resolved, config)
+        judged.append((rxn, where, payload, judge_kinetics_payload(payload)))
+
     # CHEMKIN names TCKDB stores as one species are reported, not merged: each is sent with its own drawing.
     warnings: list[str] = one_species_warnings(resolved)
-    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names)))
+    # The lines that are not sent, and why, so that a repeat or an orphan marker message does not say they are imported.
+    not_sent: dict[int, str] = {}
+    for g in normalized.skipped_duplicate_groups:
+        for n in (*g.line_numbers, *g.unmarked_line_numbers):
+            not_sent[n] = NOT_SENT_WITH_GROUP
+    for rxn, _where, _payload, verdict in judged:
+        if verdict.refusal is not None:
+            # A merged record is made of several lines; every one of them is withheld with it.
+            for n in rxn.member_line_numbers or ([rxn.line_no] if rxn.line_no is not None else []):
+                not_sent[n] = withheld_reason(verdict.refusal[0])
+    warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names), not_sent))
+    warnings.extend(normalized.warnings)
     # What the parser read in a way the file does not state outright (see ``Mechanism.parse_warnings``).
     warnings.extend(mech.parse_warnings)
 
@@ -449,18 +484,18 @@ def build_all_payloads(
 
     kinetics_payloads: list[dict] = []
     kinetics_where: list[str] = []
-    for rxn in normalized.reactions:
+    kinetics_withheld: list[tuple[str, str]] = []
+    for rxn, where, payload, verdict in judged:
         warnings.extend(rxn.warnings)
-        arrow = "<=>" if rxn.reversible else "=>"
-        equation = (
-            f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
-        ).encode("ascii", "backslashreplace").decode("ascii")
-        kinetics_where.append(f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation)
-        # ``normalized.reactions`` has already collapsed each CHEMKIN
-        # ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one
-        # ``multi_arrhenius`` reaction (spec §6), so this is one
-        # payload per logical reaction.
-        kinetics_payloads.append(build_kinetics_payload(rxn, resolved, config))
+        if verdict.refusal is not None:
+            code, context = verdict.refusal
+            warnings.append(withheld_message(where, code, context))
+            kinetics_withheld.append((where, code))
+            continue
+        for code, context in verdict.warnings:
+            warnings.append(stored_warning_message(where, code, context))
+        kinetics_where.append(where)
+        kinetics_payloads.append(payload)
 
     return BuiltPayloads(
         thermo=thermo_payloads,
@@ -471,4 +506,6 @@ def build_all_payloads(
         thermo_names=thermo_names,
         transport_names=transport_names,
         kinetics_where=kinetics_where,
+        kinetics_withheld=kinetics_withheld,
+        duplicate_groups_skipped=list(normalized.skipped_duplicate_groups),
     )
