@@ -200,3 +200,55 @@ def test_a_mixed_unit_sum_is_refused_by_both():
     payload["arrhenius_entries"][1]["a_units"] = "m3_mol_s"
     code, _ = _compare(request_model, payload)
     assert code == "kinetics_arrhenius_sum_units_differ"
+
+
+_PLOG_SUM = (
+    "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 {a1} 0.0 0.0 /\n    PLOG / 1.0 {a2} 0.0 0.0 /\n"
+    "    PLOG / 10.0 2.0E+12 0.0 0.0 /\n"
+)
+
+
+def _plog_payload(a1: str, a2: str) -> dict:
+    (payload,) = _payloads(_mechanism(_PLOG_SUM.format(a1=a1, a2=a2), "CAL/MOLE", "MOLES"))
+    assert payload["model_kind"] == "plog" and payload["a_units"] == "cm3_mol_s"
+    return payload
+
+
+def _first_pressure(payload: dict) -> list[dict]:
+    """The entries at the lowest pressure of a PLOG payload (the two lines written at 1 atm)."""
+    low = min(e["pressure_bar"] for e in payload["plog_entries"])
+    entries = [e for e in payload["plog_entries"] if e["pressure_bar"] == low]
+    assert len(entries) == 2
+    return entries
+
+
+def test_a_plog_entry_unit_beside_the_records_unit_is_read_as_the_server_reads_it():
+    """An entry that states its own unit uses it (not the record's); one that states none uses the record's."""
+    request_model, _ = _backend()
+    # 1. the two entries of one pressure state different units: the sum is refused as mixed, whatever the signs
+    for a1, a2 in (("1.0E+12", "-4.0E+11"), ("1.0E+12", "2.0E+11"), ("1.0E+12", "-2.0E+12")):
+        payload = _plog_payload(a1, a2)
+        entries = _first_pressure(payload)
+        entries[1]["a_units"] = "m3_mol_s"
+        code, _ = _compare(request_model, payload)
+        assert code == "kinetics_arrhenius_sum_units_differ"
+    # 2. both entries of the pressure state a unit other than the record's: the same verdicts as with the record's
+    for a1, a2 in (("1.0E+12", "-4.0E+11"), ("1.0E+12", "-2.0E+12"), ("1.0E+12", "-9.995E+11")):
+        stated = _plog_payload(a1, a2)
+        for entry in stated["plog_entries"]:
+            entry["a_units"] = "m3_mol_s"
+        recorded = _plog_payload(a1, a2)
+        assert _compare(request_model, stated) == _compare(request_model, recorded)
+    # 3. entries that state no unit take the record's: an entry's own unit and the record's agree
+    for a1, a2 in (("1.0E+12", "-4.0E+11"), ("1.0E+12", "-2.0E+12")):
+        payload = _plog_payload(a1, a2)
+        for entry in payload["plog_entries"]:
+            del entry["a_units"]
+        reference = _plog_payload(a1, a2)
+        assert _compare(request_model, payload) == _compare(request_model, reference)
+    # 4. one entry states the record's unit and the other states none: the same unit, so the sum is judged
+    payload = _plog_payload("1.0E+12", "-2.0E+12")
+    entries = _first_pressure(payload)
+    del entries[1]["a_units"]
+    code, _ = _compare(request_model, payload)
+    assert code == "kinetics_arrhenius_sum_not_positive"

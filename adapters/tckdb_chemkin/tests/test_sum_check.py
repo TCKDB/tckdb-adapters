@@ -255,3 +255,18 @@ def test_an_unknown_server_warning_is_reported_under_the_generic_code_and_the_re
     assert len(built.kinetics) == 1
     (warning,) = _codes(built, "kinetics_server_warning")
     assert "kinetics_fake_future_warning" in warning and '"ratio": 0.5' in warning
+
+
+def test_a_withheld_merged_record_withholds_every_line_it_is_made_of():
+    """The merged record of lines 8 and 10 has a sum below zero; the repeat message names both lines as withheld."""
+    body = (
+        "H2O2=>2OH  1.0E+12 0.0 0.0\nDUP\n"
+        "H2O2=>OH+OH  -2.0E+12 0.0 0.0\nDUP\n"
+        "2H2O2=>4OH  3.0 0.0 0.0\n"
+    )
+    built = _kinetics(body)
+    assert [w for _where, w in built.kinetics_withheld] == ["kinetics_arrhenius_sum_not_positive"]
+    assert [p["model_kind"] for p in built.kinetics] == ["arrhenius"]
+    (repeat,) = _codes(built, "undeclared_repeat")
+    assert "(lines 8, 10, 12)" in repeat
+    assert "Line(s) 12 imported as written; line(s) 8, 10 are withheld because TCKDB would refuse them" in repeat

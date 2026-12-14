@@ -433,8 +433,10 @@ def build_all_payloads(
         for n in (*g.line_numbers, *g.unmarked_line_numbers):
             not_sent[n] = NOT_SENT_WITH_GROUP
     for rxn, _where, _payload, verdict in judged:
-        if verdict.refusal is not None and rxn.line_no is not None:
-            not_sent[rxn.line_no] = withheld_reason(verdict.refusal[0])
+        if verdict.refusal is not None:
+            # A merged record is made of several lines; every one of them is withheld with it.
+            for n in rxn.member_line_numbers or ([rxn.line_no] if rxn.line_no is not None else []):
+                not_sent[n] = withheld_reason(verdict.refusal[0])
     warnings.extend(duplicate_flag_warnings(mech.reactions, frozenset(mech.species_names), not_sent))
     warnings.extend(normalized.warnings)
     # What the parser read in a way the file does not state outright (see ``Mechanism.parse_warnings``).

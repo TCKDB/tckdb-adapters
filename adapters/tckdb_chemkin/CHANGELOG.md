@@ -27,7 +27,10 @@ because the payload states none and none is invented). A record TCKDB would refu
 above zero; `kinetics_not_sent_sum_not_positive`; `kinetics_not_sent_sum_units_differ`) carries the server's code and
 context, the rest of the mechanism is sent, and the CLI lists the record under "Kinetics records not sent", its JSON summary
 under `kinetics_withheld`, and the upload report carries their number. A record TCKDB would store with a warning is sent, and
-`kinetics_sum_not_positive_in_window` or `kinetics_sum_near_cancellation` reports the warning before the upload. This changes
+`kinetics_sum_not_positive_in_window` or `kinetics_sum_near_cancellation` reports the warning before the upload. A code of
+TCKDB's rules that this adapter has no code of its own for (a later tckdb-schemas 0.211.x may add one) is reported under
+`kinetics_not_sent_server_rule` (a refusal) or `kinetics_server_warning` (a stored warning), with the server's code and
+context in the message. This changes
 which payloads are sent: a record with an A not above zero, or a sum not above zero in the window, reaches TCKDB's 422 no
 longer. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, with a negative term
 whose sum is above zero is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
@@ -127,9 +130,9 @@ every record; a thermo payload of a gas card does not.
   `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
   `duplicate_group_not_sent`, `duplicate_marker_without_partner`, `undeclared_repeat`,
   `kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_positive`, `kinetics_not_sent_sum_units_differ`,
-  `kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation` and
-  `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
-  `thermo_not_sent_not_gas_phase`, `thermo_blank_phase_read_as_gas`, `duplicate_group_not_sent` and the five `kinetics_*` codes, which are new in this release. A reader that matched a warning by its first words matches
+  `kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation`, `kinetics_not_sent_server_rule`,
+  `kinetics_server_warning` and `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
+  `thermo_not_sent_not_gas_phase`, `thermo_blank_phase_read_as_gas`, `duplicate_group_not_sent` and the seven `kinetics_*` codes, which are new in this release. A reader that matched a warning by its first words matches
   the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
   test fails when it is stale. The registry is inside this package: it does not depend on
   `tckdb-adapters-core`.

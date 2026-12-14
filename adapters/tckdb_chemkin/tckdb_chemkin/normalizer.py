@@ -128,6 +128,9 @@ class NormalizedReaction:
     unsupported_aux: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     line_no: int | None = None
+    #: The source line of every reaction this record is made of: the members of a merged DUPLICATE group, in file
+    #: order. Empty for a record that is one reaction (its ``line_no`` is its line).
+    member_line_numbers: list[int] = field(default_factory=list)
 
 
 @dataclass
@@ -405,6 +408,7 @@ def _merge_multi_arrhenius(
         duplicate=True,
         has_explicit_reverse=any(m.has_explicit_reverse for m in members),
         line_no=first.line_no,
+        member_line_numbers=[m.line_no for m in members if m.line_no is not None],
     )
     for m in members:
         merged.warnings.extend(m.warnings)

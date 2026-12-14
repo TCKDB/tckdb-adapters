@@ -359,7 +359,9 @@ coded warning (`kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_po
 `kinetics_not_sent_sum_units_differ`) carries the server's code and context, the rest of the mechanism is sent, and the CLI
 lists the record under "Kinetics records not sent" (the JSON summary under `kinetics_withheld`). A record TCKDB would store
 with a warning is sent, and `kinetics_sum_not_positive_in_window` or `kinetics_sum_near_cancellation` reports the warning
-before the upload (`tests/test_sum_check.py`).
+before the upload (`tests/test_sum_check.py`). A code of TCKDB's rules that this adapter has no code of its own for is
+reported under `kinetics_not_sent_server_rule` (a refusal) or `kinetics_server_warning` (a stored warning), with the
+server's code and context in the message.
 
 Every kinetics record states `direction: forward`: a CHEMKIN line gives the rate of the reaction as
 written, left to right. It also states the kinetics-level `reversible`: `true` for `<=>` and `=`, `false`
