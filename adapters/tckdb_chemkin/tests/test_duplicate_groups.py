@@ -414,3 +414,33 @@ def test_an_arrhenius_group_with_an_auxiliary_line_the_record_drops_is_skipped(a
 def test_an_aux_on_the_second_member_is_named_with_its_line():
     built = _kinetics(_dup("2OH=>H2O2  1.0E+12 0.0 0.0\n", "2OH=>H2O2  2.0E+11 0.0 0.0\n    FORD / OH 1.5 /\n"))
     assert "FORD (reaction on line 10)" in _skipped(built).reason
+
+
+# --- the skip does not depend on file order ------------------------------------------------------
+
+_ARR_FWD = _dup("H+O2=>OH+O  1.0E+10 0.0 0.0\n", "H+O2=>OH+O  2.0E+10 0.0 0.0\n")
+_ARR_REV = _dup("OH+O=>H+O2  1.0E+09 0.0 0.0\n", "OH+O=>H+O2  2.0E+09 0.0 0.0\n")
+_UNMARKED_BOTH = "H+O2<=>OH+O  5.0E+10 0.0 0.0\n"
+
+
+@pytest.mark.parametrize("groups", [_ARR_FWD + _ARR_REV, _ARR_REV + _ARR_FWD])
+def test_both_groups_beside_one_unmarked_repeat_are_skipped_whatever_the_order(groups):
+    """The reversible unmarked line repeats both groups: it is left out with the first and names the second's reason."""
+    built = _kinetics(groups + _UNMARKED_BOTH)
+    assert built.kinetics == []
+    first, second = built.duplicate_groups_skipped
+    assert first.unmarked_line_numbers == [16] and second.unmarked_line_numbers == []
+    assert "also written without DUPLICATE (line(s) 16)" in first.reason
+    assert "also written without DUPLICATE (line(s) 16)" in second.reason
+
+
+def test_an_unmarked_repeat_before_a_reversed_mergeable_pair_skips_the_pair():
+    """The mini.inp shape: an unmarked reversible line, then the reverse written twice with DUP."""
+    built = _kinetics(
+        "H+O2<=>O+OH  5.0E+10 0.0 0.0\n" + _dup("O+OH<=>O2+H  1.0E+09 0.0 0.0\n", "O+OH<=>O2+H  2.0E+09 0.0 0.0\n")
+    )
+    assert built.kinetics == []
+    group = _skipped(built)
+    assert group.kind == "arrhenius" and group.line_numbers == [9, 11] and group.unmarked_line_numbers == [8]
+    (repeat,) = [w for w in built.warnings if "[undeclared_repeat]" in w]
+    assert "None is sent" in repeat

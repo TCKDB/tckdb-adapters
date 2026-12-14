@@ -541,10 +541,13 @@ def _collapse_duplicates(
         members = [reactions[j] for j in idxs]
         kind = _group_kind(members)
         reason = _group_skip_reason(kind, members)
-        repeats = [j for j in unmarked_repeats(asts, idxs, unmarked) if j not in left_out]
-        if reason is None and repeats:
+        # Whether a group is skipped must not depend on file order, so the decision uses every unmarked repeat; a
+        # line is named in (and left out with) the first group that finds it.
+        every_repeat = unmarked_repeats(asts, idxs, unmarked)
+        repeats = [j for j in every_repeat if j not in left_out]
+        if reason is None and every_repeat:
             # One record beside a separate record of the same reaction is a partial rate, not the group's sum.
-            where = ", ".join(str(reactions[j].line_no) for j in repeats)
+            where = ", ".join(str(reactions[j].line_no) for j in every_repeat)
             reason = (
                 f"the same reaction is also written without DUPLICATE (line(s) {where}), so one record of the "
                 "group would sit beside a separate record of that reaction as a partial rate"
