@@ -185,3 +185,36 @@ def xyz_to_str(xyz_dict: dict, isotope_format: str | None = None) -> str | None:
         row += "{0:14.8f}{1:14.8f}{2:14.8f}".format(*coord)
         xyz_list.append(row)
     return "\n".join(xyz_list)
+
+
+def normalize_xyz_text(xyz: str | None, label: str | None) -> str | None:
+    """Convert an atom-only xyz string into TCKDB's standard XYZ format.
+
+    Input shape (what :func:`xyz_to_str` emits):
+        ``"C 0.0 0.0 0.0\\nH 1.0 0.0 0.0"``
+    Output shape (what TCKDB ``GeometryPayload.xyz_text`` expects):
+        ``"<n_atoms>\\n<comment>\\n<atom lines>"``
+
+    If the input already has a valid integer atom-count header, it's
+    returned untouched. Returns ``None`` for null/empty input: the
+    format-translation boundary between a producer's internal convention and
+    the TCKDB schema, with no requirement that input be present.
+    """
+    if not xyz:
+        return None
+    text = str(xyz).strip()
+    if not text:
+        return None
+    lines = text.splitlines()
+    try:
+        int(lines[0].strip())
+        return text
+    except (ValueError, IndexError):
+        pass
+    return f"{len(lines)}\n{label or ''}\n{text}"
+
+
+def packed_lower_triangle_length(n_atoms: int) -> int:
+    """Entries in the lower triangle, diagonal included, of the 3N x 3N Cartesian Hessian of ``n_atoms`` atoms."""
+    dimension = 3 * n_atoms
+    return dimension * (dimension + 1) // 2

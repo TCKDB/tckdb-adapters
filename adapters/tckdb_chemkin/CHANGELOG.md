@@ -175,6 +175,12 @@ such a card within TCKDB's receipt window therefore meets 409 `idempotency_confl
 earlier TCKDB accepted the 0.7.22 body (one that did not yet require `thermodynamic_target`) and still holds
 its receipt. Only a `G` card's thermo record is unchanged.
 
+Code tidy-ups, no payload change. `tckdb_chemkin/species_smiles.py` no longer carries its own copy of TCKDB's SMILES
+text check: it asks `tckdb_schemas.species_smiles` (default flags) and reports the refusal as the same
+`SpeciesSmilesError(problem, position)` with the same message as before, so every refusal, message and payload is
+unchanged. The module docstrings that said the pinned `tckdb-schemas` does not ship that module are corrected, as is the
+`payloads.py` docstring on the NASA mapping (`a1..a7` carry the low range, `b1..b7` the high, as the code does).
+
 ## 0.7.22
 
 Inputs that 0.7.21 read without saying what it dropped or guessed are refused, and the idempotency key of a

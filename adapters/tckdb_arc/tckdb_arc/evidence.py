@@ -10,6 +10,8 @@ from pathlib import Path
 import re
 from typing import Any, Mapping
 
+from tckdb_core.xyz import packed_lower_triangle_length
+
 
 logger = logging.getLogger("tckdb_arc")
 
@@ -149,7 +151,7 @@ def _validate_hessian(value: Mapping[str, Any]) -> None:
     if value["source"] not in {"parsed_log", "parsed_hess"} or value["parser_version"] != "arc-hessian-1":
         raise ValueError("unsupported Hessian source/parser")
     triangle = value["lower_triangle"]
-    if not isinstance(triangle, list) or len(triangle) != dimension * (dimension + 1) // 2:
+    if not isinstance(triangle, list) or len(triangle) != packed_lower_triangle_length(atom_count):
         raise ValueError("Hessian triangle length mismatch")
     for item in triangle:
         _number(item, "freq_hessian.lower_triangle")

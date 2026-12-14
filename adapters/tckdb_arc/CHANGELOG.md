@@ -312,6 +312,10 @@ Payload changes:
   name the document's own `schema_version` (`output.yml 1.4` for a 1.4 document, `output.yml 1.2` for a 1.2 one), or
   plain "output.yml" when it cannot be read. This changes message text only, no payload and no idempotency key.
 
+Code tidy-ups, no payload change. The xyz text normaliser, the kcal/mol to kJ/mol factor and the packed-Hessian length
+check come from `tckdb_core` (`xyz.normalize_xyz_text`, `physical_constants.KCAL_MOL_TO_KJ_MOL`,
+`xyz.packed_lower_triangle_length`); the values and results are the same.
+
 ## 0.15.25
 
 Payload change: a calculation no longer carries `quality: "raw"`. TCKDB removes the calculation

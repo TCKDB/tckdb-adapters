@@ -10,8 +10,15 @@ from tckdb_schemas import stationary_point as schemas_stationary_point
 
 from tckdb_core import composition, isotopes, reaction_flatten, rmg_units, route_level, rules
 from tckdb_core import software_release, thermo_numerics
-from tckdb_core.physical_constants import E_h_kJmol
-from tckdb_core.xyz import ConverterError, check_xyz_dict, xyz_from_data, xyz_to_str
+from tckdb_core.physical_constants import E_h_kJmol, KCAL_MOL_TO_KJ_MOL
+from tckdb_core.xyz import (
+    ConverterError,
+    check_xyz_dict,
+    normalize_xyz_text,
+    packed_lower_triangle_length,
+    xyz_from_data,
+    xyz_to_str,
+)
 
 
 # --- rmg_units -----------------------------------------------------------------------
@@ -141,6 +148,31 @@ def test_xyz_helpers_round_trip():
     with pytest.raises(ConverterError):
         check_xyz_dict("H 0 0 0")
     assert E_h_kJmol == pytest.approx(2625.4998583629967)
+
+
+def test_the_kcal_to_kj_factor_is_the_thermochemical_calorie():
+    assert KCAL_MOL_TO_KJ_MOL == 4.184
+
+
+def test_normalize_xyz_text_adds_the_atom_count_and_comment_header():
+    assert normalize_xyz_text("C 0.0 0.0 0.0\nH 1.0 0.0 0.0", "CH") == "2\nCH\nC 0.0 0.0 0.0\nH 1.0 0.0 0.0"
+    assert normalize_xyz_text("  H 0 0 0\n", None) == "1\n\nH 0 0 0"
+
+
+def test_normalize_xyz_text_returns_text_that_has_a_count_header_untouched():
+    text = "2\ncomment\nC 0 0 0\nH 1 0 0"
+    assert normalize_xyz_text(f"\n{text}\n", "ignored") == text
+
+
+@pytest.mark.parametrize("empty", [None, "", "   \n "])
+def test_normalize_xyz_text_returns_none_for_no_text(empty):
+    assert normalize_xyz_text(empty, "X") is None
+
+
+@pytest.mark.parametrize(("n_atoms", "length"), [(1, 6), (2, 21), (3, 45), (5, 120)])
+def test_packed_lower_triangle_length_counts_the_diagonal(n_atoms, length):
+    dimension = 3 * n_atoms
+    assert packed_lower_triangle_length(n_atoms) == length == sum(range(1, dimension + 1))
 
 
 # --- isotopes and route_level --------------------------------------------------------

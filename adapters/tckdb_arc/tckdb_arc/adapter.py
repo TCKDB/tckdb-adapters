@@ -2293,12 +2293,12 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 )
                 return None
             from tckdb_arc._vendor import xyz_to_str
+            from tckdb_core.xyz import packed_lower_triangle_length
 
             geometry_xyz_text = _normalize_xyz_text(xyz_to_str(frame_xyz), species_record.get("label"))
             if geometry_xyz_text is None:
                 return None
-            dimension = 3 * int(geometry_xyz_text.splitlines()[0])
-            if len(triangle) != dimension * (dimension + 1) // 2:
+            if len(triangle) != packed_lower_triangle_length(int(geometry_xyz_text.splitlines()[0])):
                 logger.warning("TCKDB bundle: Hessian omitted: matrix dimension disagrees with frame geometry")
                 return None
         except Exception as exc:  # noqa: BLE001 — Hessian is best-effort only.
