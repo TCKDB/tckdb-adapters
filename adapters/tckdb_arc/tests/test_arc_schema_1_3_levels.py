@@ -126,6 +126,9 @@ def _lot(level):
 # A hand-built 1.3 reaction document: levels on every record, programs in ess_software.
 LVL = {"method": "wb97xd", "basis": "def2tzvp"}
 SP_LVL = {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+#: The open-shell species of these records state no deck and no scf_reference, so their calculations declare the
+#: spin treatment ARC's rule gives a multiplicity above 1.
+OPEN = {"spin_treatment": "unrestricted"}
 
 
 def _doc13(*, irc=True, adaptive=False):
@@ -176,9 +179,9 @@ def test_levels_are_per_record_and_beat_the_header_under_adaptive_levels(tmp_pat
     small = _calcs(_species_payload(adapter, doc, "iC3H7"))
     big = _calcs(_species_payload(adapter, doc, "nC3H7"))
     assert doc["opt_level"]["method"] == "uhf"          # the run-level default is not what ran
-    assert small["opt"]["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g"}
-    assert big["opt"]["level_of_theory"] == {"method": "wb97xd", "basis": "def2tzvp"}
-    assert big["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert small["opt"]["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g", **OPEN}
+    assert big["opt"]["level_of_theory"] == {"method": "wb97xd", "basis": "def2tzvp", **OPEN}
+    assert big["sp"]["level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12", **OPEN}
     assert big["freq"]["level_of_theory"] == big["opt"]["level_of_theory"]
 
 
@@ -208,7 +211,7 @@ def test_restart_yml_does_not_override_a_record_that_states_its_levels(tmp_path)
             "method": "b3lyp", "basis": "6-31g", "software": "gaussian"}}}],
         "species": [{"label": doc["species"][0]["label"]}]}))
     calcs = _calcs(_species_payload(_adapter(tmp_path), doc, doc["species"][0]["label"]))
-    assert calcs["opt"]["level_of_theory"] == LVL
+    assert calcs["opt"]["level_of_theory"] == {**LVL, **OPEN}
 
 
 def test_unrecorded_level_with_a_log_falls_back_to_the_header_only_for_a_plain_run(tmp_path):
@@ -216,7 +219,7 @@ def test_unrecorded_level_with_a_log_falls_back_to_the_header_only_for_a_plain_r
     record = doc["species"][0]
     record["levels"] = {k: None for k in record["levels"]}     # a restart that predates level recording
     calcs = _calcs(_species_payload(_adapter(tmp_path), doc, record["label"]))
-    assert calcs["opt"]["level_of_theory"] == LVL                # header opt_level (pre-1.3 rule)
+    assert calcs["opt"]["level_of_theory"] == {**LVL, **OPEN}    # header opt_level (pre-1.3 rule)
     adaptive = _doc13(adaptive=True)
     adaptive["species"][0]["levels"] = {k: None for k in record["levels"]}
     with pytest.raises(ValueError, match="adaptive_levels"):
@@ -270,11 +273,11 @@ def test_levels_on_the_ts_route(tmp_path):
     doc = _doc13()
     doc["transition_states"][0]["levels"]["opt"] = {"method": "b3lyp", "basis": "6-31g"}
     calcs = _ts_calcs(_reaction_payload(_adapter(tmp_path), doc))
-    assert calcs["ts_opt"]["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g"}
-    assert calcs["ts_freq"]["level_of_theory"] == LVL
-    assert calcs["ts_sp"]["level_of_theory"] == SP_LVL
+    assert calcs["ts_opt"]["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g", **OPEN}
+    assert calcs["ts_freq"]["level_of_theory"] == {**LVL, **OPEN}
+    assert calcs["ts_sp"]["level_of_theory"] == {**SP_LVL, **OPEN}
     standalone = _standalone(_adapter(tmp_path), doc)
-    assert standalone["primary_opt"]["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g"}
+    assert standalone["primary_opt"]["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g", **OPEN}
 
 
 def test_sp_energy_read_from_the_opt_log_is_marked_reused_and_pairs_with_the_opt_level(tmp_path):
@@ -293,7 +296,7 @@ def test_thermo_energy_level_is_the_records_own_under_adaptive_levels(tmp_path):
                         "atom_corrections_level": SP_LVL}
     payload = _species_payload(_adapter(tmp_path), doc, record["label"])
     # the record's sp level (not the header sp_level) is the level the enthalpy check compares with
-    assert payload["thermo"]["energy_level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
+    assert payload["thermo"]["energy_level_of_theory"] == {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12", **OPEN}
     assert payload["thermo"]["h298_kj_mol"] == -100.0
 
 
@@ -306,11 +309,11 @@ def test_irc_uses_the_recorded_level_and_the_observed_program(tmp_path):
     warnings = []
     payload = _reaction_payload(_adapter(tmp_path), doc, warnings)
     irc = _ts_calcs(payload)["ts_irc"]
-    assert irc["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g"}
+    assert irc["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g", **OPEN}
     assert irc["software_release"] == {"name": "gaussian", "version": "16", "revision": "A.03"}
     assert "irc_level_assumed_opt_level" not in _codes(warnings)
     assert _standalone(_adapter(tmp_path), doc)["additional_calculations"][-1]["level_of_theory"] == \
-        {"method": "b3lyp", "basis": "6-31g"}
+        {"method": "b3lyp", "basis": "6-31g", **OPEN}
 
 
 def test_irc_level_from_per_job_levels_when_levels_irc_is_null_but_they_agree(tmp_path):
@@ -319,7 +322,7 @@ def test_irc_level_from_per_job_levels_when_levels_irc_is_null_but_they_agree(tm
     ts["levels"]["irc"] = None
     ts["irc_log_levels"] = [{"method": "b3lyp", "basis": "6-31g"}] * 2
     irc = _ts_calcs(_reaction_payload(_adapter(tmp_path), doc))["ts_irc"]
-    assert irc["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g"}
+    assert irc["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g", **OPEN}
 
 
 def test_irc_jobs_at_different_levels_file_no_single_irc_calculation(tmp_path):
@@ -341,7 +344,7 @@ def test_irc_falls_back_to_the_header_irc_level_then_to_nothing_never_to_opt(tmp
     ts["irc_log_levels"] = [None, None]
     doc["irc_level"] = {"method": "b3lyp", "basis": "6-31g", "software": "gaussian"}
     assert _ts_calcs(_reaction_payload(_adapter(tmp_path), doc))["ts_irc"]["level_of_theory"] == \
-        {"method": "b3lyp", "basis": "6-31g"}
+        {"method": "b3lyp", "basis": "6-31g", **OPEN}
     doc["irc_level"] = None
     warnings = []
     assert "ts_irc" not in _ts_calcs(_reaction_payload(_adapter(tmp_path), doc, warnings))
@@ -390,7 +393,7 @@ def _scan_doc():
 def test_scan_program_is_the_scans_own_and_its_level_the_header_scan_level(tmp_path):
     doc = _scan_doc()
     calc = _calcs(_species_payload(_adapter(tmp_path), doc, doc["species"][0]["label"]))["scan_rotor_0"]
-    assert calc["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g"}
+    assert calc["level_of_theory"] == {"method": "b3lyp", "basis": "6-31g", **OPEN}
     assert calc["software_release"] == {"name": "gaussian", "version": "09", "revision": "D.01"}
 
 
@@ -528,7 +531,7 @@ def test_screened_conformers_are_filed_at_their_stated_level_with_an_electronic_
     alts = [c for c in payload["conformers"] if c["key"].startswith("alt")]
     assert len(alts) == 1
     opt = alts[0]["primary_calculation"]
-    assert opt["level_of_theory"] == {"method": "wb97xd", "basis": "def2svp"}
+    assert opt["level_of_theory"] == {"method": "wb97xd", "basis": "def2svp", **OPEN}
     assert opt["software_release"]["name"] == "gaussian"
     assert opt["opt_result"] == {"final_energy_hartree": pytest.approx(-307143.0 / E_H_KJ_MOL, rel=1e-7)}
     assert opt["parameters_json"]["tckdb_origin"]["origin_detail"] == "screened_conformer"
@@ -587,7 +590,7 @@ def test_conformer_single_point_level_gets_its_own_sp_calculation(tmp_path):
                if c["key"].startswith("alt"))
     assert "opt_result" not in alt["primary_calculation"]
     (sp,) = alt["additional_calculations"]
-    assert sp["type"] == "sp" and sp["level_of_theory"] == sp_level
+    assert sp["type"] == "sp" and sp["level_of_theory"] == {**sp_level, **OPEN}
     assert sp["software_release"]["name"] == "molpro"
     assert sp["sp_result"] == {"electronic_energy_hartree": pytest.approx(-307143.0 / E_H_KJ_MOL, rel=1e-7)}
     assert sp["depends_on"] == [{"parent_calculation_key": "alt0_opt", "role": "single_point_on"}]
@@ -608,7 +611,7 @@ def test_conformer_sp_differing_from_the_opt_only_by_args_is_a_single_point_not_
                if c["key"].startswith("alt"))
     assert "opt_result" not in alt["primary_calculation"]
     (sp,) = alt["additional_calculations"]
-    assert sp["type"] == "sp" and sp["level_of_theory"] == {"method": "wb97xd", "basis": "def2svp"}
+    assert sp["type"] == "sp" and sp["level_of_theory"] == {"method": "wb97xd", "basis": "def2svp", **OPEN}
     assert "keywords" not in sp["level_of_theory"]
     assert sp["sp_result"] == {"electronic_energy_hartree": pytest.approx(-307143.0 / E_H_KJ_MOL, rel=1e-7)}
     assert sp["depends_on"] == [{"parent_calculation_key": "alt0_opt", "role": "single_point_on"}]
@@ -990,7 +993,7 @@ def test_samples_are_1_3_and_the_missing_sidecar_falls_back(tmp_path, name):
 def test_species_thermo_sample_builds_on_the_species_route(tmp_path):
     doc = _sample("species_thermo")
     calcs = _calcs(_species_payload(_adapter(tmp_path), doc, "iC3H7"))
-    assert calcs["opt"]["level_of_theory"] == {"method": "uhf", "basis": "3-21g"}
+    assert calcs["opt"]["level_of_theory"] == {"method": "uhf", "basis": "3-21g", **OPEN}
     assert calcs["opt"]["software_release"]["name"] == "gaussian"
 
 

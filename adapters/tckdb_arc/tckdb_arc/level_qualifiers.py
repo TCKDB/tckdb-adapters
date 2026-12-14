@@ -92,6 +92,57 @@ def _conflict_detail(fields: Sequence[str], why: str) -> QualifierNote:
     return QualifierNote(_CODE_CONFLICTING, f"{', '.join(fields)}: {why}")
 
 
+@dataclass(frozen=True)
+class JobDecks:
+    """The deck text(s) recorded for the job(s) behind one calculation, and the log echo of each."""
+
+    decks: tuple[str | None, ...]
+    echoes: tuple[tuple[str | None, str | None], ...]
+
+
+def job_decks(
+    record: Mapping[str, Any],
+    *,
+    calc_type: str,
+    ess_job_key: str,
+    job_input_options: Any = AUTO_JOB_OPTIONS,
+) -> JobDecks | None:
+    """The deck(s) of the job(s) behind the calculation ``calc_type``, or ``None`` when no deck belongs to it.
+
+    The one choice of deck for a calculation, shared by every reader of a deck (the typed level qualifiers and
+    the SCF reference): never one job's deck for another job.
+
+    ``job_input_options`` is :data:`AUTO_JOB_OPTIONS` (the default), or the deck texts of the jobs behind
+    the calculation (``()`` for a calculation whose job has no deck of its own). With the default:
+
+    * an IRC calculation reads every entry of ``irc_log_input_options`` (one per IRC log, ``None`` where ARC
+      recorded none);
+    * an opt, freq or sp calculation run under its own kind reads ``ess_input_options`` at the job key its
+      program is read from (:func:`tckdb_arc.arc13.input_options_for`);
+    * every other calculation (rotor scans, path searches) has none, because ARC records no deck for them.
+
+    A record before 1.3, and an opt that is the placeholder for a job ARC did not run, have none.
+    """
+    if not arc13.has_levels(record):
+        return None
+    if (job_input_options is AUTO_JOB_OPTIONS and calc_type == "opt"
+            and arc13.primary_opt_placeholder(record) == "no_opt_job"):
+        return None    # no opt job ran: the opt slot of ``ess_input_options`` is not a deck of this opt
+    if job_input_options is AUTO_JOB_OPTIONS:
+        if calc_type == "irc":
+            decks = arc13.irc_input_options(record) or []
+            echoes = arc13.irc_echoes(record, len(decks))
+        elif calc_type == ess_job_key and calc_type in ("opt", "freq", "sp"):
+            decks = [arc13.input_options_for(record, calc_type)]
+            echoes = [arc13.echo_for(record, calc_type)]
+        else:
+            return None
+    else:
+        decks = list(job_input_options)
+        echoes = [(None, None)] * len(decks)
+    return JobDecks(tuple(decks), tuple(echoes))
+
+
 def read_job_qualifiers(
     record: Mapping[str, Any],
     *,
@@ -120,24 +171,12 @@ def read_job_qualifiers(
     A record before 1.3 states none.
     """
     name = str(program or "").strip().lower()
-    if not name or not arc13.has_levels(record):
+    if not name:
         return NO_QUALIFIERS
-    if (job_input_options is AUTO_JOB_OPTIONS and calc_type == "opt"
-            and arc13.primary_opt_placeholder(record) == "no_opt_job"):
-        return NO_QUALIFIERS    # no opt job ran: the opt slot of ``ess_input_options`` is not a deck of this opt
-    echoes: list[tuple[str | None, str | None]]
-    if job_input_options is AUTO_JOB_OPTIONS:
-        if calc_type == "irc":
-            decks = arc13.irc_input_options(record) or []
-            echoes = arc13.irc_echoes(record, len(decks))
-        elif calc_type == ess_job_key and calc_type in ("opt", "freq", "sp"):
-            decks = [arc13.input_options_for(record, calc_type)]
-            echoes = [arc13.echo_for(record, calc_type)]
-        else:
-            return NO_QUALIFIERS
-    else:
-        decks = list(job_input_options)
-        echoes = [(None, None)] * len(decks)
+    selected = job_decks(record, calc_type=calc_type, ess_job_key=ess_job_key, job_input_options=job_input_options)
+    if selected is None:
+        return NO_QUALIFIERS
+    decks, echoes = list(selected.decks), list(selected.echoes)
     if not decks or any(not isinstance(deck, str) or not deck.strip() for deck in decks):
         return NO_QUALIFIERS
     reads = [_read_job(name, deck, echo) for deck, echo in zip(decks, echoes)]

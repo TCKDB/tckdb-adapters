@@ -1,0 +1,3337 @@
+adaptive_levels: null
+arc_aec_yml_sha256: null
+arc_git_commit: f50aec7f120222ac9d83cf19ad9bad0a1801e292
+arc_version: 1.1.0
+arkane_git_commit: e6f47b425c9dc37ee65c072fac46c932aa265603
+arkane_level_of_theory:
+  basis: def2-tzvpd
+  method: wb97m-v
+  method_type: dft
+  software: qchem
+arkane_version: 4.0.0
+atom_energy_corrections:
+  Br: -2573.9713149056824
+  C: -37.84772407774059
+  Cl: -460.1117669506163
+  F: -99.74200231175924
+  H: -0.49338216995809725
+  N: -54.59351384873174
+  O: -75.0774947462408
+  S: -398.0820818202818
+bac_type: p
+bond_additivity_corrections:
+  Br-Br: 3.141582479299774
+  Br-C: 1.639554260206417
+  Br-Cl: 1.6286724310473555
+  Br-F: 3.0166822668343674
+  Br-H: 1.982177664995783
+  Br-O: 0.04275401978713398
+  C#C: -3.1717397157929743
+  C#N: -1.0633066056556169
+  C#O: -1.1600692784334292
+  C-C: 0.014252623169268175
+  C-Cl: 0.10395569463041669
+  C-F: 1.5945260087989959
+  C-H: -0.02991058487671204
+  C-N: 0.9340428985023135
+  C-O: 0.015236186458294216
+  C-S: -0.22107913768914
+  C=C: -0.6483643220895527
+  C=N: -0.20572745989472555
+  C=O: -0.7732637114989037
+  C=S: -1.5372009523458168
+  Cl-Cl: 0.25340132435804535
+  Cl-F: 1.5791840699673472
+  Cl-H: -0.05717749671183725
+  Cl-N: 1.0243375166017996
+  Cl-O: 0.0010782136371266001
+  Cl-S: -0.24673103133295177
+  F-F: 0.6857342010242872
+  F-H: -0.770451924445311
+  F-O: 0.795022814426595
+  F-S: 1.0147438850219526
+  H-H: -0.45207789121610636
+  H-N: 0.22530087903954854
+  H-O: -0.18665998013097249
+  H-S: 0.7279682055687443
+  N#N: 0.4266926529304437
+  N-N: 2.5918235837232673
+  N-O: 1.0928525967897216
+  N=N: 0.8349533441037057
+  N=O: -2.5380909847502546
+  O-O: -1.2822539038091285
+  O-S: -1.2861775067488435
+  O=O: -9.168021980597509
+  O=S: -2.18756700393691
+  S-S: 0.13710935731962776
+  S=S: -3.297428933660899
+composite_method: null
+conformer_opt_level:
+  basis: def2-svp
+  method: wb97x-d3
+  method_type: dft
+  software: qchem
+conformer_sp_level: null
+datetime_completed: 2026-12-13 13:50
+datetime_started: 2026-12-13 10:28
+freq_level:
+  basis: def2-tzvp
+  method: wb97x-d3
+  method_type: dft
+  software: qchem
+freq_scale_factor: 0.984
+freq_scale_factor_key: null
+freq_scale_factor_source: null
+gsm_level: null
+irc_level:
+  basis: def2-tzvp
+  method: wb97x-d3
+  method_type: dft
+  software: qchem
+opt_level:
+  basis: def2-tzvp
+  method: wb97x-d3
+  method_type: dft
+  software: qchem
+parser_evidence:
+  document_id: 0315d9526f314f51bb21179bdac0c10e
+  path: parser_evidence.json
+  schema_name: arc-parser-evidence
+  schema_version: '1.0'
+project: qc_ch3oh_h
+reactions:
+- atom_map:
+  - 0
+  - 1
+  - 6
+  - 3
+  - 2
+  - 4
+  - 5
+  atom_map_method: 'arc.mapping.driver.map_reaction (family: H_Abstraction)'
+  atom_map_product_labels:
+  - CH2OH
+  - H2
+  atom_map_reactant_labels:
+  - CH3OH
+  - H
+  atom_map_source: inferred
+  family: H_Abstraction
+  family_candidates:
+  - dropped_by: null
+    family: H_Abstraction
+  family_source: rule
+  family_tie: null
+  identity_reaction: false
+  kinetics:
+    A: 8707.68
+    A_units: cm^3/(mol*s)
+    Ea: 13.6052
+    Ea_units: kJ/mol
+    T0_k: 1.0
+    Tmax_k: 3000.0
+    Tmin_k: 300.0
+    atom_corrections_applied: true
+    comment: Fitted to 50 data points; dA = *|/ 1.32732, dn = +|- 0.0368825, dEa = +|- 0.210921 kJ/mol
+    dA: 1.32732
+    dEa: 0.210921
+    dEa_units: kJ/mol
+    dn: 0.0368825
+    n: 2.99303
+    n_data_points: 50
+    reverse_rate_computed: true
+    ts_validation: null
+    tunneling: Eckart
+  label: CH3OH + H <=> CH2OH + H2
+  multiplicity: 2
+  n_family_candidates: 1
+  product_labels:
+  - CH2OH
+  - H2
+  product_species_labels:
+  - CH2OH
+  - H2
+  reactant_labels:
+  - CH3OH
+  - H
+  reactant_species_labels:
+  - CH3OH
+  - H
+  reversible: true
+  ts_adapter_failures: []
+  ts_atom_map: null
+  ts_atom_map_unavailable_reason: irc_start_geometry_unavailable
+  ts_label: TS0
+rmg_database:
+  git_commit: d7411deb9e3a55399b88273da888dabbcc342d4e
+  path_kind: git
+  quantum_corrections_sha256: ffb2d196f4f73bc293968b65b3bc737f4b703e50fd5d2293307e23f4d9e9a468
+  version: null
+scan_level:
+  basis: def2-tzvp
+  method: wb97x-d3
+  method_type: dft
+  software: qchem
+schema_version: '1.4'
+sp_level:
+  basis: def2-tzvpd
+  method: wb97m-v
+  method_type: dft
+  software: qchem
+species:
+- charge: 0
+  coarse_opt_final_energy_hartree: -115.73724838805299
+  coarse_opt_final_settings:
+    optimization_stage: coarse
+  coarse_opt_input_xyz: 'C       0.65668324   -0.03944071    0.00239320
+
+    O      -0.74456071    0.13025265   -0.00214804
+
+    H       1.01336027   -0.56916322   -0.88831238
+
+    H       1.00754504   -0.57159471    0.89392848
+
+    H       1.09903672    0.95612772    0.00524898
+
+    H      -1.15949459   -0.73268233    0.00656897'
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: calcs/Species/CH3OH/opt_a4933/output.out
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: 'C       0.65668324   -0.03944071    0.00239320
+
+    O      -0.74456071    0.13025265   -0.00214804
+
+    H       1.01336027   -0.56916322   -0.88831238
+
+    H       1.00754504   -0.57159471    0.89392848
+
+    H       1.09903672    0.95612772    0.00524898
+
+    H      -1.15949459   -0.73268233    0.00656897'
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energies:
+  - 0.6657707212797778
+  conformer_energy_input_options:
+  - null
+  conformer_energy_kind: force_field_kcal_mol
+  conformer_energy_level: null
+  conformer_ess_software:
+  - null
+  conformer_ess_version:
+  - null
+  conformer_force_field: MMFF94s (rdkit)
+  conformer_input_options:
+  - null
+  conformer_levels:
+  - null
+  conformers:
+  - 'C      -0.36848162   -0.03889184   -0.02265038
+
+    O       0.98355090   -0.39758578   -0.24093779
+
+    H      -0.56493882    0.00874072    1.05124761
+
+    H      -1.01426265   -0.79474153   -0.47572777
+
+    H      -0.56797130    0.93149369   -0.48381953
+
+    H       1.11662584   -1.27099143    0.16516317'
+  conformers_isotopes:
+  - null
+  converged: true
+  energy_corrections: []
+  ess_input_options:
+    composite: null
+    freq: '$rem
+
+      JOBTYPE       freq
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  False
+
+      BASIS         def2-tzvp
+
+      XC_GRID 3
+
+      VIBMAN_PRINT  4
+
+      $end'
+    opt: '$rem
+
+      JOBTYPE       opt
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  False
+
+      BASIS         def2-tzvp
+
+      GEOM_OPT_TOL_GRADIENT 15
+
+      GEOM_OPT_TOL_DISPLACEMENT 60
+
+      GEOM_OPT_TOL_ENERGY 5
+
+      XC_GRID 3
+
+      $end'
+    sp: '$rem
+
+      JOBTYPE       sp
+
+      METHOD        wb97m-v
+
+      UNRESTRICTED  False
+
+      BASIS         def2-tzvpd
+
+      XC_GRID 3
+
+      $end'
+  ess_software:
+    freq: qchem
+    opt: qchem
+    sp: qchem
+  ess_versions:
+    freq: Q-Chem 6.1
+    opt: Q-Chem 6.1
+    sp: Q-Chem 6.1
+  formula: CH4O
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: null
+  freq_input: calcs/Species/CH3OH/freq_a4966/input.in
+  freq_log: calcs/Species/CH3OH/freq_a4966/output.out
+  freq_n_imag: 0
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: InChI=1S/CH4O/c1-2/h2H,1H3
+  inchi_key: OKKJLVBELUTLKV-UHFFFAOYSA-N
+  internal_rotors:
+    delocalised: 0
+    failed: 0
+    identified: 1
+    not_run: 0
+    searched: true
+    succeeded: 1
+  irc_endpoint_direction: null
+  irc_endpoint_of: null
+  is_cyclic: false
+  is_ts: false
+  label: CH3OH
+  levels:
+    composite: null
+    freq:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    irc: null
+    opt:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    sp:
+      basis: def2-tzvpd
+      method: wb97m-v
+      method_type: dft
+  multiplicity: 1
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: true
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -115.73724824513701
+  opt_final_settings:
+    optimization_stage: fine
+  opt_input: calcs/Species/CH3OH/opt_a4946/input.in
+  opt_input_xyz: 'C       0.65668324   -0.03944071    0.00239320
+
+    O      -0.74456071    0.13025265   -0.00214804
+
+    H       1.01336027   -0.56916322   -0.88831238
+
+    H       1.00754504   -0.57159471    0.89392848
+
+    H       1.09903672    0.95612772    0.00524898
+
+    H      -1.15949459   -0.73268233    0.00656897'
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/Species/CH3OH/opt_a4946/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  rotor_scans:
+  - ess_software: qchem
+    ess_version: Q-Chem 6.1
+    key: scan_rotor_0
+    result:
+      coordinate:
+        atom_indices:
+        - 3
+        - 1
+        - 2
+        - 6
+        coordinate_type: dihedral
+        index_base: 1
+        sample_count: 46
+        symmetry_number: 3
+        unit: degree
+      dimension: 1
+      relaxed: true
+      samples:
+      - angle_degrees: 60.00000034330703
+        electronic_energy_hartree: -115.7372421423
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66091892   -0.02952457    0.04138949
+
+          O      -0.73830821    0.03571243    0.21808341
+
+          H       0.95102126    0.07350690   -1.01048336
+
+          H       1.08506868   -0.96042579    0.43457937
+
+          H       1.09271853    0.80280092    0.59617916
+
+          H      -1.14506278   -0.67405859   -0.27952305'
+        relative_energy_kj_mol: 0.0
+        source_index: 0
+      - angle_degrees: 67.99999909414092
+        electronic_energy_hartree: -115.7371933021
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66024452   -0.02493024    0.03287253
+
+          O      -0.74133250    0.06009413    0.18071921
+
+          H       0.97331892    0.09076714   -1.01128965
+
+          H       1.06341876   -0.96617688    0.42236373
+
+          H       1.09270251    0.79339378    0.60793964
+
+          H      -1.14199580   -0.70513664   -0.23238042'
+        relative_energy_kj_mol: 0.12822993820533118
+        source_index: 1
+      - angle_degrees: 75.99999861616865
+        electronic_energy_hartree: -115.7370042472
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.65975766   -0.02084639    0.02405519
+
+          O      -0.74417316    0.07946923    0.13992027
+
+          H       0.99686441    0.10747416   -1.01115435
+
+          H       1.04355350   -0.97136411    0.40914687
+
+          H       1.09018348    0.78397590    0.61994477
+
+          H      -1.13982948   -0.73069750   -0.18168772'
+        relative_energy_kj_mol: 0.6245935513545123
+        source_index: 2
+      - angle_degrees: 83.9999981609624
+        electronic_energy_hartree: -115.7367056298
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.65948521   -0.01721257    0.01519284
+
+          O      -0.74671442    0.09353256    0.09602651
+
+          H       1.02092400    0.12335764   -1.01000927
+
+          H       1.02599981   -0.97608847    0.39478145
+
+          H       1.08513435    0.77464007    0.63234683
+
+          H      -1.13847256   -0.75021794   -0.12811333'
+        relative_energy_kj_mol: 1.4086134927741942
+        source_index: 3
+      - angle_degrees: 91.99999982732461
+        electronic_energy_hartree: -115.7363507103
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.65941891   -0.01408902    0.00655318
+
+          O      -0.74877147    0.10201285    0.04956259
+
+          H       1.04470321    0.13831269   -1.00785111
+
+          H       1.01124358   -0.98050961    0.37930417
+
+          H       1.07753628    0.76545401    0.64514777
+
+          H      -1.13777411   -0.76316962   -0.07249157'
+        relative_energy_kj_mol: 2.3404545897483255
+        source_index: 4
+      - angle_degrees: 99.99999953219236
+        electronic_energy_hartree: -115.7360011997
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.65952930   -0.01162559   -0.00164761
+
+          O      -0.75007790    0.10465508    0.00123947
+
+          H       1.06750466    0.15237236   -1.00474440
+
+          H       0.99976868   -0.98480351    0.36287092
+
+          H       1.06732738    0.75645192    0.65825235
+
+          H      -1.13769573   -0.76903896   -0.01574571'
+        relative_energy_kj_mol: 3.2580946205528307
+        source_index: 5
+      - angle_degrees: 107.99999896448173
+        electronic_energy_hartree: -115.7357179149
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.65976069   -0.01001102   -0.00927468
+
+          O      -0.75037374    0.10131468   -0.04803126
+
+          H       1.08875825    0.16569390   -1.00081739
+
+          H       0.99194366   -0.98913353    0.34573464
+
+          H       1.05447975    0.74760424    0.67148287
+
+          H      -1.13821221   -0.76745699    0.04113086'
+        relative_energy_kj_mol: 4.001858822843372
+        source_index: 6
+      - angle_degrees: 115.99999857068153
+        electronic_energy_hartree: -115.7355578919
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66005332   -0.00945792   -0.01628873
+
+          O      -0.74944269    0.09198339   -0.09717576
+
+          H       1.10806073    0.17852936   -0.99624163
+
+          H       0.98805632   -0.99361836    0.32821321
+
+          H       1.03900464    0.73880813    0.68460120
+
+          H      -1.13937591   -0.75823330    0.09711674'
+        relative_energy_kj_mol: 4.421999186657959
+        source_index: 7
+      - angle_degrees: 124.00000119063051
+        electronic_energy_hartree: -115.7355536464
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66037595   -0.01030076   -0.02272199
+
+          O      -0.74714351    0.07685806   -0.14492145
+
+          H       1.12510665    0.19133100   -0.99118015
+
+          H       0.98832940   -0.99836935    0.31080445
+
+          H       1.02105562    0.72991813    0.69717541
+
+          H      -1.14136771   -0.74142580    0.15106877'
+        relative_energy_kj_mol: 4.433145746291481
+        source_index: 8
+      - angle_degrees: 131.99999837677157
+        electronic_energy_hartree: -115.735702253
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66073291   -0.01281259   -0.02865608
+
+          O      -0.74352099    0.05634925   -0.19004658
+
+          H       1.13969094    0.20455000   -0.98578840
+
+          H       0.99280358   -1.00342902    0.29400327
+
+          H       1.00096888    0.72074182    0.70879453
+
+          H      -1.14431892   -0.71738817    0.20191829'
+        relative_energy_kj_mol: 4.042979139058795
+        source_index: 9
+      - angle_degrees: 139.9999990044109
+        electronic_energy_hartree: -115.7359707666
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66115730   -0.01708767   -0.03418053
+
+          O      -0.73875793    0.03101219   -0.23157077
+
+          H       1.15170852    0.21845053   -0.98021077
+
+          H       1.00135942   -1.00872687    0.27812947
+
+          H       0.97917217    0.71106326    0.71923486
+
+          H      -1.14828308   -0.68670014    0.24882277'
+        relative_energy_kj_mol: 3.337996720276212
+        source_index: 10
+      - angle_degrees: 148.0000038897456
+        electronic_energy_hartree: -115.7363120035
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66169981   -0.02308156   -0.03935937
+
+          O      -0.73315882    0.00146808   -0.26876581
+
+          H       1.16111494    0.23314338   -0.97455059
+
+          H       1.01371976   -1.01411598    0.26335932
+
+          H       0.95618346    0.70068737    0.72841060
+
+          H      -1.15320274   -0.65009001    0.29113088'
+        relative_energy_kj_mol: 2.4420792876609356
+        source_index: 11
+      - angle_degrees: 156.00000126011022
+        electronic_energy_hartree: -115.7366646384
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66241139   -0.03066866   -0.04422271
+
+          O      -0.72706236   -0.03164104   -0.30111179
+
+          H       1.16788778    0.24864308   -0.96886177
+
+          H       1.02947248   -1.01941944    0.24977629
+
+          H       0.93257834    0.68947475    0.73631408
+
+          H      -1.15893123   -0.60837740    0.32833093'
+        relative_energy_kj_mol: 1.51623640766515
+        source_index: 12
+      - angle_degrees: 163.9999976112635
+        electronic_energy_hartree: -115.7369673585
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66332805   -0.03955235   -0.04874607
+
+          O      -0.72078381   -0.06779009   -0.32832269
+
+          H       1.17205170    0.26473774   -0.96319706
+
+          H       1.04817214   -1.02437883    0.23724362
+
+          H       0.90889524    0.67733399    0.74315434
+
+          H      -1.16530692   -0.56233916    0.36009289'
+        relative_energy_kj_mol: 0.7214448280040864
+        source_index: 13
+      - angle_degrees: 171.9999999940322
+        electronic_energy_hartree: -115.7371710052
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66445927   -0.04940189   -0.05287246
+
+          O      -0.71459407   -0.10650106   -0.35021060
+
+          H       1.17364950    0.28118467   -0.95758978
+
+          H       1.06928865   -1.02875026    0.22558296
+
+          H       0.88568970    0.66424784    0.74917144
+
+          H      -1.17213666   -0.51276801    0.38614347'
+        relative_energy_kj_mol: 0.1867704459952146
+        source_index: 14
+      - angle_degrees: 179.99998432679925
+        electronic_energy_hartree: -115.7372256091
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67041709   -0.09814795   -0.05759304
+
+          O      -0.67960003   -0.37519695   -0.36218118
+
+          H       1.25139042   -0.31675018   -0.95295576
+
+          H       1.04872243   -0.72539304    0.75772528
+
+          H       0.82906736    0.95422010    0.20440871
+
+          H      -1.21364087   -0.19072070    0.41082103'
+        relative_energy_kj_mol: 0.04340791428671201
+        source_index: 15
+      - angle_degrees: 187.99999705327625
+        electronic_energy_hartree: -115.7371524338
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67195290   -0.10861689   -0.05378979
+
+          O      -0.67464716   -0.41606838   -0.34575385
+
+          H       1.24822353   -0.30042615   -0.95836092
+
+          H       1.07365394   -0.73307795    0.75236184
+
+          H       0.80794871    0.94487854    0.21570265
+
+          H      -1.22077553   -0.13867788    0.39006510'
+        relative_energy_kj_mol: 0.23552965404164472
+        source_index: 16
+      - angle_degrees: 195.99999916273075
+        electronic_energy_hartree: -115.736948898
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67338264   -0.11844956   -0.04945005
+
+          O      -0.67037303   -0.45481540   -0.32403698
+
+          H       1.24245410   -0.28487176   -0.96384188
+
+          H       1.09939802   -0.73979160    0.74645628
+
+          H       0.78863867    0.93515286    0.22779969
+
+          H      -1.22714399   -0.08921324    0.36329797'
+        relative_energy_kj_mol: 0.7699128681434348
+        source_index: 17
+      - angle_degrees: 204.00000028216428
+        electronic_energy_hartree: -115.7366493772
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67478583   -0.12725813   -0.04471367
+
+          O      -0.66686506   -0.49103567   -0.29700282
+
+          H       1.23434973   -0.27036605   -0.96933807
+
+          H       1.12538243   -0.74560257    0.73958272
+
+          H       0.77182538    0.92548330    0.24090363
+
+          H      -1.23312191   -0.04320958    0.33079324'
+        relative_energy_kj_mol: 1.556304686116876
+        source_index: 18
+      - angle_degrees: 212.00000086372202
+        electronic_energy_hartree: -115.736303614
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67604620   -0.13474936   -0.03964141
+
+          O      -0.66399759   -0.52421069   -0.26488122
+
+          H       1.22393417   -0.25710011   -0.97481791
+
+          H       1.15099889   -0.75067557    0.73155271
+
+          H       0.75792800    0.91623299    0.25514364
+
+          H      -1.23855327   -0.00148597    0.29286923'
+        relative_energy_kj_mol: 2.464105918749591
+        source_index: 19
+      - angle_degrees: 219.99999842551284
+        electronic_energy_hartree: -115.7359674198
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67708260   -0.14065406   -0.03425378
+
+          O      -0.66159122   -0.55372073   -0.22794731
+
+          H       1.21122206   -0.24523722   -0.98025580
+
+          H       1.17571433   -0.75523707    0.72221542
+
+          H       0.74739389    0.90777146    0.27060409
+
+          H      -1.24346526    0.03508890    0.24986241'
+        relative_energy_kj_mol: 3.3467837432016663
+        source_index: 20
+      - angle_degrees: 227.99999818937192
+        electronic_energy_hartree: -115.7357042696
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67779066   -0.14481447   -0.02855731
+
+          O      -0.65949506   -0.57894170   -0.18669489
+
+          H       1.19625638   -0.23482170   -0.98559584
+
+          H       1.19900394   -0.75954568    0.71152754
+
+          H       0.74048713    0.90039293    0.28726481
+
+          H      -1.24768666    0.06574192    0.20228072'
+        relative_energy_kj_mol: 4.037684556026088
+        source_index: 21
+      - angle_degrees: 235.99999925543332
+        electronic_energy_hartree: -115.7355670986
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67812373   -0.14726791   -0.02250096
+
+          O      -0.65760103   -0.59921299   -0.14190947
+
+          H       1.17904731   -0.22564725   -0.99077336
+
+          H       1.22039465   -0.76387855    0.69968674
+
+          H       0.73742718    0.89426667    0.30486810
+
+          H      -1.25103543    0.08975132    0.15085398'
+        relative_energy_kj_mol: 4.397826997112734
+        source_index: 22
+      - angle_degrees: 243.99999981804058
+        electronic_energy_hartree: -115.7355813911
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67807833   -0.14820170   -0.01600255
+
+          O      -0.65588276   -0.61396823   -0.09463217
+
+          H       1.15960235   -0.21733414   -0.99568165
+
+          H       1.23953044   -0.76850094    0.68704268
+
+          H       0.73830299    0.88944197    0.32299058
+
+          H      -1.25327495    0.10657433    0.09650813'
+        relative_energy_kj_mol: 4.360302040393022
+        source_index: 23
+      - angle_degrees: 252.0000000981677
+        electronic_energy_hartree: -115.7357430908
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67771341   -0.14781890   -0.00897140
+
+          O      -0.65440578   -0.62283293   -0.04601322
+
+          H       1.13797292   -0.20949258   -1.00016125
+
+          H       1.25624540   -0.77364234    0.67393236
+
+          H       0.74311135    0.88589614    0.34120973
+
+          H      -1.25428090    0.11590191    0.04022882'
+        relative_energy_kj_mol: 3.9357595009421398
+        source_index: 24
+      - angle_degrees: 260.0000007931916
+        electronic_energy_hartree: -115.7360247092
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67713021   -0.14635291   -0.00135949
+
+          O      -0.65330518   -0.62563498    0.00276099
+
+          H       1.11432006   -0.20170450   -1.00403361
+
+          H       1.27047815   -0.77946787    0.66069586
+
+          H       0.75175748    0.88351414    0.35908537
+
+          H      -1.25402432    0.11765740   -0.01692409'
+        relative_energy_kj_mol: 3.196370431641779
+        source_index: 25
+      - angle_degrees: 268.00000019948135
+        electronic_energy_hartree: -115.7363727181
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67645862   -0.14403695    0.00679143
+
+          O      -0.65276547   -0.62241467    0.05057527
+
+          H       1.08897695   -0.19356390   -1.00713626
+
+          H       1.28222254   -0.78606240    0.64764491
+
+          H       0.76406027    0.88209910    0.37620771
+
+          H      -1.25259650    0.11199011   -0.07385802'
+        relative_energy_kj_mol: 2.2826731139696674
+        source_index: 26
+      - angle_degrees: 276.00000059404374
+        electronic_energy_hartree: -115.736720338
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67578095   -0.14111186    0.01535006
+
+          O      -0.65303642   -0.61346161    0.09649174
+
+          H       1.06242208   -0.18474092   -1.00934276
+
+          H       1.29156371   -0.79340310    0.63499999
+
+          H       0.77957825    0.88136921    0.39225443
+
+          H      -1.24995217    0.09935957   -0.12952842'
+        relative_energy_kj_mol: 1.36999711576167
+        source_index: 27
+      - angle_degrees: 283.9999988593374
+        electronic_energy_hartree: -115.737004283
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67511897   -0.13762270    0.02413267
+
+          O      -0.65430680   -0.59910594    0.13990789
+
+          H       1.03527019   -0.17514444   -1.01055274
+
+          H       1.29858822   -0.80144395    0.62271085
+
+          H       0.79788818    0.88108963    0.40715769
+
+          H      -1.24620236    0.08023869   -0.18313133'
+        relative_energy_kj_mol: 0.6244995584611336
+        source_index: 28
+      - angle_degrees: 292.0000013030407
+        electronic_energy_hartree: -115.7371807164
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67449159   -0.13355342    0.03289872
+
+          O      -0.65666440   -0.57961803    0.18036158
+
+          H       1.00828969   -0.16473854   -1.01074539
+
+          H       1.30328890   -0.81013993    0.61068731
+
+          H       0.81861468    0.88102693    0.42092541
+
+          H      -1.24166406    0.05503429   -0.23390260'
+        relative_energy_kj_mol: 0.1612736917504624
+        source_index: 29
+      - angle_degrees: 299.9999961555114
+        electronic_energy_hartree: -115.7372234768
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67389132   -0.12896980    0.04138856
+
+          O      -0.66015215   -0.55534527    0.21745393
+
+          H       0.98225676   -0.15348879   -1.01000267
+
+          H       1.30567942   -0.81939530    0.59889592
+
+          H       0.84120193    0.88090441    0.43356440
+
+          H      -1.23652088    0.02430604   -0.28107512'
+        relative_energy_kj_mol: 0.04900626762686297
+        source_index: 30
+      - angle_degrees: 307.9999998161323
+        electronic_energy_hartree: -115.7371248337
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67331307   -0.12386876    0.04934013
+
+          O      -0.66470252   -0.52658604    0.25083887
+
+          H       0.95795796   -0.14143858   -1.00848979
+
+          H       1.30570447   -0.82912855    0.58727478
+
+          H       0.86512753    0.88049306    0.44519736
+
+          H      -1.23104412   -0.01145984   -0.32393632'
+        relative_energy_kj_mol: 0.30799371271312065
+        source_index: 31
+      - angle_degrees: 315.9999969004926
+        electronic_energy_hartree: -115.7369019781
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67271265   -0.11815501    0.05653452
+
+          O      -0.67017319   -0.49364218    0.28024970
+
+          H       0.93606544   -0.12877033   -1.00642376
+
+          H       1.30329528   -0.83924867    0.57566114
+
+          H       0.88987681    0.87963083    0.45611072
+
+          H      -1.22542058   -0.05180335   -0.36190729'
+        relative_energy_kj_mol: 0.8931010589500206
+        source_index: 32
+      - angle_degrees: 323.9999976812495
+        electronic_energy_hartree: -115.7365961275
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67206516   -0.11186318    0.06278826
+
+          O      -0.67637359   -0.45694350    0.30538009
+
+          H       0.91705994   -0.11560170   -1.00408607
+
+          H       1.29844617   -0.84963816    0.56403620
+
+          H       0.91483707    0.87815184    0.46652581
+
+          H      -1.21967835   -0.09609399   -0.39441925'
+        relative_energy_kj_mol: 1.6961117659308163
+        source_index: 33
+      - angle_degrees: 332.00000213190657
+        electronic_energy_hartree: -115.7362563992
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67137181   -0.10509888    0.06794088
+
+          O      -0.68304643   -0.41701637    0.32590918
+
+          H       0.90129020   -0.10199081   -1.00178237
+
+          H       1.29117138   -0.86018606    0.55247931
+
+          H       0.93940712    0.87592421    0.47662473
+
+          H      -1.21383767   -0.14362081   -0.42094669'
+        relative_energy_kj_mol: 2.588068369439858
+        source_index: 34
+      - angle_degrees: 340.00000095507335
+        electronic_energy_hartree: -115.7359378355
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67060683   -0.09789201    0.07188873
+
+          O      -0.68993048   -0.37441758    0.34159920
+
+          H       0.88891747   -0.08806629   -0.99978497
+
+          H       1.28147308   -0.87079455    0.54097543
+
+          H       0.96308793    0.87289859    0.48667020
+
+          H      -1.20779842   -0.19371687   -0.44112357'
+        relative_energy_kj_mol: 3.424457318684744
+        source_index: 35
+      - angle_degrees: 348.00000070055444
+        electronic_energy_hartree: -115.7356939515
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66975763   -0.09037203    0.07457268
+
+          O      -0.69678843   -0.32983343    0.35226322
+
+          H       0.87993223   -0.07385897   -0.99832319
+
+          H       1.26942269   -0.88136616    0.52959767
+
+          H       0.98542617    0.86904457    0.49681023
+
+          H      -1.20139390   -0.24560269   -0.45469558'
+        relative_energy_kj_mol: 4.064774726140797
+        source_index: 36
+      - angle_degrees: 355.9999980662274
+        electronic_energy_hartree: -115.7355632788
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66885917   -0.08269150    0.07591253
+
+          O      -0.70334121   -0.28400433    0.35769324
+
+          H       0.87441810   -0.05929242   -0.99758016
+
+          H       1.25506759   -0.89182056    0.51848045
+
+          H       1.00607464    0.86435447    0.50713287
+
+          H      -1.19472189   -0.29853438   -0.46141390'
+        relative_energy_kj_mol: 4.407855881471341
+        source_index: 37
+      - angle_degrees: 363.9999997339254
+        electronic_energy_hartree: -115.735566795
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66790605   -0.07497464    0.07589607
+
+          O      -0.70942571   -0.23771105    0.35780460
+
+          H       0.87233858   -0.04431560   -0.99763389
+
+          H       1.23850824   -0.90206797    0.50766412
+
+          H       1.02480512    0.85885776    0.51769516
+
+          H      -1.18777588   -0.35177722   -0.46120102'
+        relative_energy_kj_mol: 4.398624098879719
+        source_index: 38
+      - angle_degrees: 371.9999998455671
+        electronic_energy_hartree: -115.7357058101
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66688800   -0.06730212    0.07454202
+
+          O      -0.71496818   -0.19171989    0.35262131
+
+          H       0.87363843   -0.02890009   -0.99847425
+
+          H       1.21987251   -0.91201571    0.49710498
+
+          H       1.04149332    0.85260385    0.52853888
+
+          H      -1.18056768   -0.40465475   -0.45410790'
+        relative_energy_kj_mol: 4.033639973509416
+        source_index: 39
+      - angle_degrees: 380.00000196268434
+        electronic_energy_hartree: -115.735959751
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66582447   -0.05990148    0.07188649
+
+          O      -0.71994489   -0.14688130    0.34222820
+
+          H       0.87829158   -0.01290712   -1.00000349
+
+          H       1.19945531   -0.92157584    0.48685700
+
+          H       1.05597884    0.84563021    0.53952768
+
+          H      -1.17324891   -0.45635318   -0.44027086'
+        relative_energy_kj_mol: 3.3669181765397447
+        source_index: 40
+      - angle_degrees: 387.9999980438205
+        electronic_energy_hartree: -115.736285101
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66474942   -0.05287515    0.06795654
+
+          O      -0.72436601   -0.10395446    0.32672441
+
+          H       0.88639189    0.00367819   -1.00205864
+
+          H       1.17759005   -0.93064318    0.47681346
+
+          H       1.06816409    0.83800175    0.55064001
+
+          H      -1.16617304   -0.50619586   -0.41985076'
+        relative_energy_kj_mol: 2.5127117975916065
+        source_index: 41
+      - angle_degrees: 396.00000135830663
+        electronic_energy_hartree: -115.7366273451
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66370631   -0.04629722    0.06279764
+
+          O      -0.72827204   -0.06365783    0.30626563
+
+          H       0.89799644    0.02078546   -1.00441825
+
+          H       1.15472193   -0.93910936    0.46679760
+
+          H       1.07794241    0.82979928    0.56187644
+
+          H      -1.15973865   -0.55350904   -0.39309403'
+        relative_energy_kj_mol: 1.6141499615240515
+        source_index: 42
+      - angle_degrees: 403.9999987980248
+        electronic_energy_hartree: -115.7369323482
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66269281   -0.04019779    0.05654888
+
+          O      -0.73183038   -0.02659515    0.28114879
+
+          H       0.91285534    0.03825977   -1.00679731
+
+          H       1.13131130   -0.94691126    0.45657312
+
+          H       1.08531798    0.82112187    0.57320633
+
+          H      -1.15399065   -0.59766615   -0.36045479'
+        relative_energy_kj_mol: 0.8133643656847634
+        source_index: 43
+      - angle_degrees: 411.99999928521
+        electronic_energy_hartree: -115.7371495041
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66175101   -0.03462529    0.04935458
+
+          O      -0.73514590    0.00667373    0.25166618
+
+          H       0.93067277    0.05592923   -1.00890679
+
+          H       1.10791245   -0.95402024    0.44592855
+
+          H       1.09024436    0.81208351    0.58460829
+
+          H      -1.14907829   -0.63802966   -0.32242578'
+        relative_energy_kj_mol: 0.24322158098350735
+        source_index: 44
+      - angle_degrees: 420.000000343307
+        electronic_energy_hartree: -115.7372421423
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.66091892   -0.02952457    0.04138949
+
+          O      -0.73830821    0.03571243    0.21808341
+
+          H       0.95102126    0.07350690   -1.01048336
+
+          H       1.08506868   -0.96042579    0.43457937
+
+          H       1.09271853    0.80280092    0.59617916
+
+          H      -1.14506278   -0.67405859   -0.27952305'
+        relative_energy_kj_mol: 0.0
+        source_index: 45
+      zero_energy_reference_hartree: -115.7372421423
+    source_log: calcs/Species/CH3OH/scan_a4958/output.out
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: restricted
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: false
+    source: null
+    sp_reference: restricted
+    verdict: null
+    verdict_restricted: null
+  smiles: CO
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: -115.71590707449998
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: calcs/Species/CH3OH/sp_a4965/input.in
+  sp_log: calcs/Species/CH3OH/sp_a4965/output.out
+  sp_route: null
+  sp_spin_diagnostic: null
+  sp_t1_diagnostic: null
+  statmech:
+    arkane_rotors_applied: 1
+    arkane_treatment: rrho_1d
+    e0_atom_corrections_applied: true
+    e0_bond_corrections_applied: false
+    e0_kj_mol: -211.724
+    external_symmetry: 1
+    external_symmetry_source: derived
+    harmonic_frequencies_cm1:
+    - 309.16
+    - 1072.04
+    - 1108.34
+    - 1187.27
+    - 1378.41
+    - 1490.62
+    - 1506.16
+    - 1519.44
+    - 3017.56
+    - 3072.48
+    - 3143.88
+    - 3905.57
+    is_linear: false
+    optical_isomers: 1
+    optical_isomers_source: derived
+    point_group: C1
+    rejected_torsions: []
+    rigid_rotor_kind: asymmetric_top
+    rotor_scans_enabled: true
+    spin_multiplicity: 1
+    torsions:
+    - atom_indices:
+      - 3
+      - 1
+      - 2
+      - 6
+      barrier_kj_mol: 4.433145746291481
+      delocalised: false
+      dimension: 1
+      pivot_atoms:
+      - 1
+      - 2
+      source_scan_key: scan_rotor_0
+      symmetry_number: 3
+      treatment: hindered_rotor
+    unresolved_torsions: []
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'C       0.66020102   -0.02022127    0.00086755
+
+    O      -0.74406706    0.12191360    0.00401630
+
+    H       1.02344874   -0.53386029   -0.89659715
+
+    H       1.02530818   -0.55448173    0.88544245
+
+    H       1.08322178    0.98375468    0.01196400
+
+    H      -1.14175626   -0.74909370   -0.00546812'
+  xyz_isotopes: null
+  zpe_hartree: 0.051739453562453304
+- charge: 0
+  coarse_opt_final_energy_hartree: null
+  coarse_opt_final_settings: null
+  coarse_opt_input_xyz: null
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: null
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: null
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energy_input_options: null
+  conformer_energy_kind: null
+  conformer_energy_level: null
+  conformer_force_field: null
+  conformer_input_options: null
+  conformer_levels: null
+  converged: true
+  energy_corrections: []
+  ess_input_options:
+    composite: null
+    freq: null
+    opt: null
+    sp: '$rem
+
+      JOBTYPE       sp
+
+      METHOD        wb97m-v
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvpd
+
+      XC_GRID 3
+
+      $end'
+  ess_software:
+    opt: qchem
+    sp: qchem
+  ess_versions:
+    opt: Q-Chem 6.1
+    sp: Q-Chem 6.1
+  formula: H
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: null
+  freq_input: null
+  freq_log: null
+  freq_n_imag: null
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: InChI=1S/H
+  inchi_key: YZCKVEUIGOORGS-UHFFFAOYSA-N
+  internal_rotors:
+    delocalised: 0
+    failed: 0
+    identified: 0
+    not_run: 0
+    searched: true
+    succeeded: 0
+  irc_endpoint_direction: null
+  irc_endpoint_of: null
+  is_cyclic: false
+  is_ts: false
+  label: H
+  levels:
+    composite: null
+    freq: null
+    irc: null
+    opt: null
+    sp:
+      basis: def2-tzvpd
+      method: wb97m-v
+      method_type: dft
+  multiplicity: 2
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: false
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -0.4941110271
+  opt_final_settings: null
+  opt_input: calcs/Species/H/sp_a4931/input.in
+  opt_input_xyz: H       0.00000000    0.00000000    0.00000000
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/Species/H/sp_a4931/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  rotor_scans: []
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: null
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: null
+    source: null
+    sp_reference: unrestricted
+    verdict: null
+    verdict_restricted: null
+  smiles: '[H]'
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: -0.4941110271
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: calcs/Species/H/sp_a4931/input.in
+  sp_log: calcs/Species/H/sp_a4931/output.out
+  sp_route: null
+  sp_spin_diagnostic:
+    log: calcs/Species/H/sp_a4931/output.out
+    s_squared: 0.75
+    s_squared_expected: 0.75
+  sp_t1_diagnostic: null
+  statmech: null
+  thermo: null
+  wavefunction_stability: null
+  xyz: H       0.00000000    0.00000000    0.00000000
+  xyz_isotopes: null
+  zpe_hartree: null
+- charge: 0
+  coarse_opt_final_energy_hartree: -115.074116750317
+  coarse_opt_final_settings:
+    optimization_stage: coarse
+  coarse_opt_input_xyz: 'C       0.68316613   -0.02841465   -0.05567354
+
+    O      -0.66443094    0.12422309    0.02116657
+
+    H       1.23469478    0.88633683    0.10146801
+
+    H       1.11559400   -0.99355865    0.18016160
+
+    H      -1.09258385   -0.72836500   -0.07265642'
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: calcs/Species/CH2OH/opt_a5001/output.out
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: 'C       0.68316613   -0.02841465   -0.05567354
+
+    O      -0.66443094    0.12422309    0.02116657
+
+    H       1.23469478    0.88633683    0.10146801
+
+    H       1.11559400   -0.99355865    0.18016160
+
+    H      -1.09258385   -0.72836500   -0.07265642'
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energies:
+  - -301766.5645577441
+  - -301766.5645577441
+  conformer_energy_input_options:
+  - '$rem
+
+    JOBTYPE       opt
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-svp
+
+    XC_GRID 3
+
+    $end'
+  - '$rem
+
+    JOBTYPE       opt
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-svp
+
+    XC_GRID 3
+
+    $end'
+  conformer_energy_kind: electronic_kj_mol
+  conformer_energy_level:
+    basis: def2-svp
+    method: wb97x-d3
+    method_type: dft
+  conformer_ess_software:
+  - qchem
+  - qchem
+  conformer_ess_version:
+  - Q-Chem 6.1
+  - Q-Chem 6.1
+  conformer_force_field: null
+  conformer_input_options:
+  - '$rem
+
+    JOBTYPE       opt
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-svp
+
+    XC_GRID 3
+
+    $end'
+  - '$rem
+
+    JOBTYPE       opt
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-svp
+
+    XC_GRID 3
+
+    $end'
+  conformer_levels:
+  - basis: def2-svp
+    method: wb97x-d3
+    method_type: dft
+  - basis: def2-svp
+    method: wb97x-d3
+    method_type: dft
+  conformers:
+  - 'C       0.67762263   -0.03034117   -0.07284522
+
+    O      -0.66295802    0.12376568    0.04601472
+
+    H       1.24406761    0.88556330    0.10650818
+
+    H       1.12292144   -1.00327006    0.16528304
+
+    H      -1.09272643   -0.73048768   -0.05670692'
+  - 'C       0.67762263   -0.03034117    0.07284522
+
+    O      -0.66295802    0.12376568   -0.04601472
+
+    H       1.24406761    0.88556330   -0.10650818
+
+    H       1.12292144   -1.00327006   -0.16528304
+
+    H      -1.09272643   -0.73048768    0.05670692'
+  conformers_isotopes:
+  - null
+  - null
+  converged: true
+  energy_corrections: []
+  ess_input_options:
+    composite: null
+    freq: '$rem
+
+      JOBTYPE       freq
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvp
+
+      XC_GRID 3
+
+      VIBMAN_PRINT  4
+
+      $end'
+    opt: '$rem
+
+      JOBTYPE       opt
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvp
+
+      GEOM_OPT_TOL_GRADIENT 15
+
+      GEOM_OPT_TOL_DISPLACEMENT 60
+
+      GEOM_OPT_TOL_ENERGY 5
+
+      XC_GRID 3
+
+      $end'
+    sp: '$rem
+
+      JOBTYPE       sp
+
+      METHOD        wb97m-v
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvpd
+
+      XC_GRID 3
+
+      $end'
+  ess_software:
+    freq: qchem
+    opt: qchem
+    sp: qchem
+  ess_versions:
+    freq: Q-Chem 6.1
+    opt: Q-Chem 6.1
+    sp: Q-Chem 6.1
+  formula: CH3O
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: null
+  freq_input: calcs/Species/CH2OH/freq_a5007/input.in
+  freq_log: calcs/Species/CH2OH/freq_a5007/output.out
+  freq_n_imag: 0
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: InChI=1S/CH3O/c1-2/h2H,1H2
+  inchi_key: CBOIHMRHGLHBPB-UHFFFAOYSA-N
+  internal_rotors:
+    delocalised: 0
+    failed: 0
+    identified: 1
+    not_run: 0
+    searched: true
+    succeeded: 1
+  irc_endpoint_direction: null
+  irc_endpoint_of: null
+  is_cyclic: false
+  is_ts: false
+  label: CH2OH
+  levels:
+    composite: null
+    freq:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    irc: null
+    opt:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    sp:
+      basis: def2-tzvpd
+      method: wb97m-v
+      method_type: dft
+  multiplicity: 2
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: true
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -115.074119133269
+  opt_final_settings:
+    optimization_stage: fine
+  opt_input: calcs/Species/CH2OH/opt_a5002/input.in
+  opt_input_xyz: 'C       0.68316613   -0.02841465   -0.05567354
+
+    O      -0.66443094    0.12422309    0.02116657
+
+    H       1.23469478    0.88633683    0.10146801
+
+    H       1.11559400   -0.99355865    0.18016160
+
+    H      -1.09258385   -0.72836500   -0.07265642'
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/Species/CH2OH/opt_a5002/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  rotor_scans:
+  - ess_software: qchem
+    ess_version: Q-Chem 6.1
+    key: scan_rotor_0
+    result:
+      coordinate:
+        atom_indices:
+        - 3
+        - 1
+        - 2
+        - 5
+        coordinate_type: dihedral
+        index_base: 1
+        sample_count: 46
+        symmetry_number: 1
+        unit: degree
+      dimension: 1
+      relaxed: true
+      samples:
+      - angle_degrees: 187.99998249953342
+        electronic_energy_hartree: -115.0740944242
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68124505   -0.02591892   -0.07014783
+
+          O      -0.66666733    0.12752582   -0.00328258
+
+          H       1.23353215    0.88455435    0.10929142
+
+          H       1.10995347   -0.99367612    0.16206118
+
+          H      -1.09322407   -0.72981106   -0.04624731'
+        relative_energy_kj_mol: 0.07050596085500982
+        source_index: 0
+      - angle_degrees: 195.99997649195745
+        electronic_energy_hartree: -115.0738558891
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68378987   -0.02288549   -0.08338380
+
+          O      -0.66590368    0.12794327   -0.04986718
+
+          H       1.23115197    0.88199638    0.13779592
+
+          H       1.10477997   -0.99353682    0.15103413
+
+          H      -1.08897886   -0.73084328   -0.00390418'
+        relative_energy_kj_mol: 0.6967798321086625
+        source_index: 1
+      - angle_degrees: 203.9999731734453
+        electronic_energy_hartree: -115.0733774433
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68651810   -0.02053724   -0.09323289
+
+          O      -0.66448309    0.12358672   -0.09837603
+
+          H       1.22624540    0.87954972    0.16575434
+
+          H       1.10274593   -0.99395312    0.13819415
+
+          H      -1.08618706   -0.72597202    0.03933532'
+        relative_energy_kj_mol: 1.9529392122401306
+        source_index: 2
+      - angle_degrees: 211.9999719225528
+        electronic_energy_hartree: -115.0726861292
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68926934   -0.01918717   -0.10019869
+
+          O      -0.66211588    0.11400470   -0.14750677
+
+          H       1.21859510    0.87723957    0.19310007
+
+          H       1.10456974   -0.99481433    0.12366767
+
+          H      -1.08547902   -0.71456870    0.08261260'
+        relative_energy_kj_mol: 3.767984283900142
+        source_index: 3
+      - angle_degrees: 219.9999651614389
+        electronic_energy_hartree: -115.0718092455
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69191834   -0.01903003   -0.10520755
+
+          O      -0.65869561    0.09914751   -0.19556914
+
+          H       1.20814115    0.87486104    0.21978048
+
+          H       1.11059635   -0.99584663    0.10781505
+
+          H      -1.08712097   -0.69645782    0.12485605'
+        relative_energy_kj_mol: 6.070242314018746
+        source_index: 4
+      - angle_degrees: 227.99996510180173
+        electronic_energy_hartree: -115.0707745288
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69439351   -0.02023374   -0.10864234
+
+          O      -0.65426482    0.07916413   -0.24124956
+
+          H       1.19492609    0.87225115    0.24565850
+
+          H       1.12109755   -0.99684272    0.09071770
+
+          H      -1.09131307   -0.67166476    0.16519058'
+        relative_energy_kj_mol: 8.786890863327383
+        source_index: 5
+      - angle_degrees: 235.99996504404007
+        electronic_energy_hartree: -115.0696210756
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69659462   -0.02305944   -0.11004939
+
+          O      -0.64891247    0.05410985   -0.28374605
+
+          H       1.17904612    0.86938694    0.27049002
+
+          H       1.13653161   -0.99766750    0.07198400
+
+          H      -1.09842063   -0.64009578    0.20299631'
+        relative_energy_kj_mol: 11.815282076566625
+        source_index: 6
+      - angle_degrees: 243.99996181356892
+        electronic_energy_hartree: -115.0684108226
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69850530   -0.02803528   -0.10806134
+
+          O      -0.64258899    0.02372171   -0.32260700
+
+          H       1.16029602    0.86652701    0.29391912
+
+          H       1.15742954   -0.99835044    0.05059725
+
+          H      -1.10880260   -0.60118893    0.23782687'
+        relative_energy_kj_mol: 14.992801156640676
+        source_index: 7
+      - angle_degrees: 251.99996224514348
+        electronic_energy_hartree: -115.0672388254
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69926580   -0.03610727   -0.10019063
+
+          O      -0.63537277   -0.01318026   -0.35731956
+
+          H       1.13921384    0.86359946    0.31539757
+
+          H       1.18579015   -0.99810967    0.02487038
+
+          H      -1.12405775   -0.55352820    0.26891714'
+        relative_energy_kj_mol: 18.06987963925226
+        source_index: 8
+      - angle_degrees: 259.99996517401416
+        electronic_energy_hartree: -115.0662661556
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69740792   -0.05181472   -0.07434980
+
+          O      -0.62546227   -0.06325391   -0.38835028
+
+          H       1.11435737    0.86212860    0.33281369
+
+          H       1.22859989   -0.99571054   -0.01382768
+
+          H      -1.15006364   -0.48867536    0.29538896'
+        relative_energy_kj_mol: 20.62362406136609
+        source_index: 9
+      - angle_degrees: 267.9999788309229
+        electronic_energy_hartree: -115.0667864827
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67254189   -0.13819656    0.11708557
+
+          O      -0.58563332   -0.21880800   -0.40421031
+
+          H       1.07055306    0.85411016    0.31344216
+
+          H       1.35013036   -0.93714820   -0.16539113
+
+          H      -1.24275273   -0.29728333    0.29074860'
+        relative_energy_kj_mol: 19.257505334036264
+        source_index: 10
+      - angle_degrees: 275.99997162412467
+        electronic_energy_hartree: -115.0677449203
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67128776   -0.15839596    0.13539613
+
+          O      -0.57797731   -0.27422249   -0.39916694
+
+          H       1.04645775    0.84569869    0.32361136
+
+          H       1.37233805   -0.91722988   -0.19546022
+
+          H      -1.24726698   -0.23317628    0.28729456'
+        relative_energy_kj_mol: 16.741127550973594
+        source_index: 11
+      - angle_degrees: 283.99996577341307
+        electronic_energy_hartree: -115.0689895152
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67161957   -0.17500219    0.14532170
+
+          O      -0.57338488   -0.32347410   -0.38886121
+
+          H       1.02236890    0.83831007    0.33493189
+
+          H       1.38952070   -0.90089412   -0.22004605
+
+          H      -1.24528501   -0.17626558    0.28032856'
+        relative_energy_kj_mol: 13.473443817301499
+        source_index: 12
+      - angle_degrees: 291.99996653270864
+        electronic_energy_hartree: -115.0702999415
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67332286   -0.18881621    0.15011306
+
+          O      -0.57082073   -0.36795156   -0.37394992
+
+          H       0.99830406    0.83170010    0.34683674
+
+          H       1.40341428   -0.88735942   -0.24147192
+
+          H      -1.23938121   -0.12489883    0.27014693'
+        relative_energy_kj_mol: 10.032919752270635
+        source_index: 13
+      - angle_degrees: 299.99997039572713
+        electronic_energy_hartree: -115.0715144643
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67576929   -0.20037823    0.15173433
+
+          O      -0.57000661   -0.40874096   -0.35474394
+
+          H       0.97539481    0.82541868    0.35900911
+
+          H       1.41520961   -0.87543223   -0.26106116
+
+          H      -1.23152782   -0.07819320    0.25673654'
+        relative_energy_kj_mol: 6.8441903128972355
+        source_index: 14
+      - angle_degrees: 307.9999704995937
+        electronic_energy_hartree: -115.0725339746
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67879936   -0.20947143    0.15064246
+
+          O      -0.57059635   -0.44594314   -0.33182308
+
+          H       0.95430522    0.81948968    0.37152381
+
+          H       1.42501557   -0.86504442   -0.27914017
+
+          H      -1.22268453   -0.03635662    0.24047187'
+        relative_energy_kj_mol: 4.167466164617527
+        source_index: 15
+      - angle_degrees: 315.99997875135665
+        electronic_energy_hartree: -115.0733049894
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68212625   -0.21603999    0.14728433
+
+          O      -0.57223392   -0.47967239   -0.30558110
+
+          H       0.93583842    0.81387953    0.38442216
+
+          H       1.43297050   -0.85596474   -0.29601241
+
+          H      -1.21386198    0.00047166    0.22156192'
+        relative_energy_kj_mol: 2.1431669164364076
+        source_index: 16
+      - angle_degrees: 323.9999853024998
+        electronic_energy_hartree: -115.073810829
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68546878   -0.22002109    0.14178829
+
+          O      -0.57458593   -0.50986360   -0.27657829
+
+          H       0.92055944    0.80858835    0.39778181
+
+          H       1.43916985   -0.84813374   -0.31171765
+
+          H      -1.20577286    0.03210414    0.20040073'
+        relative_energy_kj_mol: 0.8150851182943956
+        source_index: 17
+      - angle_degrees: 331.9999858272906
+        electronic_energy_hartree: -115.0740665406
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68857482   -0.22139007    0.13418714
+
+          O      -0.57730958   -0.53641091   -0.24545424
+
+          H       0.90884406    0.80361469    0.41166736
+
+          H       1.44370092   -0.84155760   -0.32619111
+
+          H      -1.19897095    0.05841795    0.17746574'
+        relative_energy_kj_mol: 0.14371434869997743
+        source_index: 18
+      - angle_degrees: 339.999988983024
+        electronic_energy_hartree: -115.0741078791
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69125184   -0.21986866    0.12390708
+
+          O      -0.58006970   -0.55904447   -0.21324506
+
+          H       0.90082141    0.79898821    0.42621905
+
+          H       1.44669276   -0.83659476   -0.33891262
+
+          H      -1.19385705    0.07919376    0.15370644'
+        relative_energy_kj_mol: 0.03518012281206663
+        source_index: 19
+      - angle_degrees: 347.9999936034191
+        electronic_energy_hartree: -115.0739850044
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69330301   -0.21435589    0.10874337
+
+          O      -0.58250647   -0.57714900   -0.18199983
+
+          H       0.89645032    0.79469985    0.44176170
+
+          H       1.44842544   -0.83435838   -0.34814253
+
+          H      -1.19083303    0.09383749    0.13131218'
+        relative_energy_kj_mol: 0.3577876302507312
+        source_index: 20
+      - angle_degrees: 355.9999949926153
+        electronic_energy_hartree: -115.0737690128
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69321310   -0.20065921    0.07921421
+
+          O      -0.58533360   -0.58917407   -0.15831601
+
+          H       0.89710683    0.79032576    0.45921749
+
+          H       1.45099993   -0.83790759   -0.34637409
+
+          H      -1.19114699    0.10008918    0.11793330'
+        relative_energy_kj_mol: 0.9248735454611515
+        source_index: 21
+      - angle_degrees: 363.99999059198973
+        electronic_energy_hartree: -115.0737845144
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69352273   -0.14293925   -0.04129878
+
+          O      -0.58488041   -0.57427881   -0.18918823
+
+          H       0.89658371    0.77852753    0.48502307
+
+          H       1.45070524   -0.87343611   -0.27359499
+
+          H      -1.19109200    0.07480070    0.17073381'
+        relative_energy_kj_mol: 0.8841740968472179
+        source_index: 22
+      - angle_degrees: 371.9999985793378
+        electronic_energy_hartree: -115.0739963722
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69276755   -0.12908039   -0.07029379
+
+          O      -0.58263948   -0.58538345   -0.16493664
+
+          H       0.89682601    0.76769277    0.49941869
+
+          H       1.44882972   -0.87197958   -0.26972444
+
+          H      -1.19094453    0.08142471    0.15721107'
+        relative_energy_kj_mol: 0.32794147296317727
+        source_index: 23
+      - angle_degrees: 379.99998993956694
+        electronic_energy_hartree: -115.0741212785
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69069939   -0.12039558   -0.08495048
+
+          O      -0.57991087   -0.59778826   -0.13165977
+
+          H       0.90127496    0.75816322    0.51257906
+
+          H       1.44684658   -0.86646065   -0.27657171
+
+          H      -1.19407080    0.08915534    0.13227780'
+        relative_energy_kj_mol: 0.0
+        source_index: 24
+      - angle_degrees: 387.9999796624952
+        electronic_energy_hartree: -115.0740838873
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68802124   -0.11306317   -0.09330654
+
+          O      -0.57696458   -0.60829205   -0.09418337
+
+          H       0.90933349    0.74971034    0.52532288
+
+          H       1.44366851   -0.85994177   -0.28785174
+
+          H      -1.19921939    0.09426071    0.10169366'
+        relative_energy_kj_mol: 0.09817059029298339
+        source_index: 25
+      - angle_degrees: 395.99997422894114
+        electronic_energy_hartree: -115.0738313243
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68488160   -0.10615058   -0.09748099
+
+          O      -0.57409148   -0.61557925   -0.05413641
+
+          H       0.92113382    0.74203737    0.53777220
+
+          H       1.43902305   -0.85300316   -0.30166246
+
+          H      -1.20610772    0.09536970    0.06718256'
+        relative_energy_kj_mol: 0.7612747110302927
+        source_index: 26
+      - angle_degrees: 403.9999669959016
+        electronic_energy_hartree: -115.0733279433
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68134443   -0.09934610   -0.09852152
+
+          O      -0.57176555   -0.61893239   -0.01262424
+
+          H       0.93668522    0.73482646    0.54992449
+
+          H       1.43307465   -0.84575571   -0.31696080
+
+          H      -1.21449948    0.09188181    0.02985696'
+        relative_energy_kj_mol: 2.082901455236771
+        source_index: 27
+      - angle_degrees: 411.99995609314726
+        electronic_energy_hartree: -115.0725604054
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67817077   -0.09255973   -0.09560366
+
+          O      -0.56979326   -0.61796209    0.03040020
+
+          H       0.95497608    0.72864206    0.56201828
+
+          H       1.42469176   -0.83880985   -0.33461564
+
+          H      -1.22320608    0.08336367   -0.01052429'
+        relative_energy_kj_mol: 4.098072102983903
+        source_index: 28
+      - angle_degrees: 419.99995129783906
+        electronic_energy_hartree: -115.0715406559
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67509219   -0.08586407   -0.08991497
+
+          O      -0.56900545   -0.61216461    0.07374143
+
+          H       0.97617053    0.72272978    0.57389199
+
+          H       1.41481788   -0.83171794   -0.35340513
+
+          H      -1.23223589    0.06969090   -0.05263842'
+        relative_energy_kj_mol: 6.775424270807074
+        source_index: 29
+      - angle_degrees: 427.99994688612105
+        electronic_energy_hartree: -115.0703170199
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67257474   -0.07967954   -0.08068696
+
+          O      -0.56961022   -0.60118847    0.11755081
+
+          H       0.99933217    0.71736487    0.58564253
+
+          H       1.40297483   -0.82457585   -0.37419198
+
+          H      -1.24043224    0.05075307   -0.09663950'
+        relative_energy_kj_mol: 9.988080415473295
+        source_index: 30
+      - angle_degrees: 435.99997632484684
+        electronic_energy_hartree: -115.0689911437
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67097910   -0.07470870   -0.06715359
+
+          O      -0.57198484   -0.58442217    0.16196824
+
+          H       1.02367954    0.71274262    0.59732758
+
+          H       1.38877191   -0.81724248   -0.39783025
+
+          H      -1.24660645    0.02630481   -0.14263708'
+        relative_energy_kj_mol: 13.469168190778175
+        source_index: 31
+      - angle_degrees: 443.99995934342564
+        electronic_energy_hartree: -115.0677302784
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67069489   -0.07218535   -0.04781569
+
+          O      -0.57662426   -0.56091909    0.20749753
+
+          H       1.04840146    0.70928325    0.60895759
+
+          H       1.37126136   -0.80930755   -0.42578939
+
+          H      -1.24889418   -0.00419719   -0.19117515'
+        relative_energy_kj_mol: 16.77956985733577
+        source_index: 32
+      - angle_degrees: 451.9999917652377
+        electronic_energy_hartree: -115.0667612319
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67223106   -0.07400506   -0.02004686
+
+          O      -0.58413884   -0.52892549    0.25473038
+
+          H       1.07300967    0.70760346    0.62042261
+
+          H       1.34817480   -0.79980637   -0.46015342
+
+          H      -1.24443742   -0.04219247   -0.24327782'
+        relative_energy_kj_mol: 19.323801305841858
+        source_index: 33
+      - angle_degrees: 459.999947467694
+        electronic_energy_hartree: -115.0663437263
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67644309   -0.08542155    0.02473959
+
+          O      -0.59647181   -0.48363830    0.30570160
+
+          H       1.09894857    0.70905759    0.63058181
+
+          H       1.31310133   -0.78485408   -0.50619191
+
+          H      -1.22718191   -0.09246960   -0.30315620'
+        relative_energy_kj_mol: 20.41996219950231
+        source_index: 34
+      - angle_degrees: 467.99997259950294
+        electronic_energy_hartree: -115.0672359118
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.70038670   -0.17831476    0.19947872
+
+          O      -0.63460545   -0.35336020    0.38757221
+
+          H       1.14481513    0.71926168    0.61510519
+
+          H       1.17924455   -0.70125146   -0.62215190
+
+          H      -1.12500166   -0.22366118   -0.42832932'
+        relative_energy_kj_mol: 18.077529295638243
+        source_index: 35
+      - angle_degrees: 475.99998316302083
+        electronic_energy_hartree: -115.0684182451
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69961143   -0.17858548    0.20999664
+
+          O      -0.64171862   -0.30280782    0.39322065
+
+          H       1.16611078    0.70501732    0.63055568
+
+          H       1.15136557   -0.68317791   -0.63770469
+
+          H      -1.11052989   -0.27777204   -0.44439339'
+        relative_energy_kj_mol: 14.973313383929241
+        source_index: 36
+      - angle_degrees: 483.9999806044394
+        electronic_energy_hartree: -115.0696328775
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69780242   -0.17640458    0.21438191
+
+          O      -0.64767016   -0.25335945    0.39117492
+
+          H       1.18465756    0.68922819    0.64752827
+
+          H       1.13090884   -0.66780777   -0.65004993
+
+          H      -1.10085939   -0.32898231   -0.45136028'
+        relative_energy_kj_mol: 11.784296189784866
+        source_index: 37
+      - angle_degrees: 491.9999829770336
+        electronic_energy_hartree: -115.0707858557
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69553640   -0.17328874    0.21543355
+
+          O      -0.65288375   -0.20444630    0.38271716
+
+          H       1.20064616    0.67226491    0.66533015
+
+          H       1.11578880   -0.65380130   -0.66082737
+
+          H      -1.09424835   -0.37805449   -0.45097860'
+        relative_energy_kj_mol: 8.757152088997584
+        source_index: 38
+      - angle_degrees: 499.99997953888277
+        electronic_energy_hartree: -115.0718230918
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69299033   -0.16984676    0.21420896
+
+          O      -0.65726226   -0.15630679    0.36834203
+
+          H       1.21397788    0.65431887    0.68365076
+
+          H       1.10530022   -0.64062253   -0.67066481
+
+          H      -1.09016691   -0.42486872   -0.44386204'
+        relative_energy_kj_mol: 6.033888855348818
+        source_index: 39
+      - angle_degrees: 507.999982181374
+        electronic_energy_hartree: -115.072704156
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.69024582   -0.16596195    0.21082667
+
+          O      -0.66065017   -0.10987731    0.34857928
+
+          H       1.22453070    0.63561332    0.70246242
+
+          H       1.09924547   -0.62830856   -0.67979302
+
+          H      -1.08853255   -0.46879143   -0.43040047'
+        relative_energy_kj_mol: 3.7206549230363124
+        source_index: 40
+      - angle_degrees: 515.9999858482247
+        electronic_energy_hartree: -115.0733959649
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68741996   -0.16115276    0.20505095
+
+          O      -0.66296447   -0.06635032    0.32420438
+
+          H       1.23224212    0.61636176    0.72182669
+
+          H       1.09748583   -0.61712154   -0.68828781
+
+          H      -1.08934417   -0.50906307   -0.41111931'
+        relative_energy_kj_mol: 1.9043107540694824
+        source_index: 41
+      - angle_degrees: 523.9999861363476
+        electronic_energy_hartree: -115.0738722205
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68464178   -0.15502190    0.19686512
+
+          O      -0.66435712   -0.02657895    0.29617993
+
+          H       1.23723477    0.59667950    0.74166905
+
+          H       1.09948750   -0.60715858   -0.69621750
+
+          H      -1.09216766   -0.54524600   -0.38682171'
+        relative_energy_kj_mol: 0.6539017437465338
+        source_index: 42
+      - angle_degrees: 531.9999879536849
+        electronic_energy_hartree: -115.0741110057
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68240920   -0.14732104    0.18627538
+
+          O      -0.66482386    0.00890925    0.26554102
+
+          H       1.23923814    0.57675514    0.76203467
+
+          H       1.10422798   -0.59865026   -0.70377806
+
+          H      -1.09621220   -0.57701901   -0.35839812'
+        relative_energy_kj_mol: 0.026971234937965556
+        source_index: 43
+      - angle_degrees: 540.0000020913099
+        electronic_energy_hartree: -115.0740789962
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.67945865   -0.02933300   -0.05355791
+
+          O      -0.66687801    0.12298447    0.04063944
+
+          H       1.23330556    0.88730283    0.08033608
+
+          H       1.11698226   -0.99457691    0.17131768
+
+          H      -1.09802919   -0.72370331   -0.08706040'
+        relative_energy_kj_mol: 0.11101217266337939
+        source_index: 44
+      - angle_degrees: 547.9999824995334
+        electronic_energy_hartree: -115.0740944242
+        geometry_isotopes: null
+        geometry_xyz: 'C       0.68124505   -0.02591892   -0.07014783
+
+          O      -0.66666733    0.12752582   -0.00328258
+
+          H       1.23353215    0.88455435    0.10929142
+
+          H       1.10995347   -0.99367612    0.16206118
+
+          H      -1.09322407   -0.72981106   -0.04624731'
+        relative_energy_kj_mol: 0.07050596085500982
+        source_index: 45
+      zero_energy_reference_hartree: -115.0741212785
+    source_log: calcs/Species/CH2OH/scan_a5004/output.out
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: unrestricted
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: false
+    source: null
+    sp_reference: unrestricted
+    verdict: null
+    verdict_restricted: null
+  smiles: '[CH2]O'
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: -115.0587708704
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: calcs/Species/CH2OH/sp_a5006/input.in
+  sp_log: calcs/Species/CH2OH/sp_a5006/output.out
+  sp_route: null
+  sp_spin_diagnostic:
+    log: calcs/Species/CH2OH/sp_a5006/output.out
+    s_squared: 0.753074967
+    s_squared_expected: 0.75
+  sp_t1_diagnostic: null
+  statmech:
+    arkane_rotors_applied: 1
+    arkane_treatment: rrho_1d
+    e0_atom_corrections_applied: true
+    e0_bond_corrections_applied: false
+    e0_kj_mol: -30.3054
+    external_symmetry: 1
+    external_symmetry_source: derived
+    harmonic_frequencies_cm1:
+    - 420.52
+    - 555.83
+    - 1063.32
+    - 1239.04
+    - 1367.18
+    - 1494.23
+    - 3151.6
+    - 3293.54
+    - 3900.4
+    is_linear: false
+    optical_isomers: 2
+    optical_isomers_source: derived
+    point_group: C1
+    rejected_torsions: []
+    rigid_rotor_kind: asymmetric_top
+    rotor_scans_enabled: true
+    spin_multiplicity: 2
+    torsions:
+    - atom_indices:
+      - 3
+      - 1
+      - 2
+      - 5
+      barrier_kj_mol: 20.62362406136609
+      delocalised: false
+      dimension: 1
+      pivot_atoms:
+      - 1
+      - 2
+      source_scan_key: scan_rotor_0
+      symmetry_number: 1
+      treatment: hindered_rotor
+    unresolved_torsions: []
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'C       0.68044613   -0.02738360   -0.06332497
+
+    O      -0.66678747    0.12598081    0.01647002
+
+    H       1.23368128    0.88583140    0.09663070
+
+    H       1.11279825   -0.99403811    0.16621575
+
+    H      -1.09529892   -0.72771643   -0.06431661'
+  xyz_isotopes: null
+  zpe_hartree: 0.03755640194986716
+- charge: 0
+  coarse_opt_final_energy_hartree: -1.174560251252
+  coarse_opt_final_settings:
+    optimization_stage: coarse
+  coarse_opt_input_xyz: 'H       0.00000000    0.00000000    0.37230820
+
+    H       0.00000000    0.00000000   -0.37230820'
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: calcs/Species/H2/opt_a4938/output.out
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: 'H       0.00000000    0.00000000    0.37230820
+
+    H       0.00000000    0.00000000   -0.37230820'
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energies:
+  - 0
+  conformer_energy_input_options:
+  - null
+  conformer_energy_kind: null
+  conformer_energy_level: null
+  conformer_ess_software:
+  - null
+  conformer_ess_version:
+  - null
+  conformer_force_field: null
+  conformer_input_options:
+  - null
+  conformer_levels:
+  - null
+  conformers:
+  - 'H       0.00000000    0.00000000    0.37151700
+
+    H       0.00000000    0.00000000   -0.37151700'
+  conformers_isotopes:
+  - null
+  converged: true
+  energy_corrections: []
+  ess_input_options:
+    composite: null
+    freq: '$rem
+
+      JOBTYPE       freq
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  False
+
+      BASIS         def2-tzvp
+
+      XC_GRID 3
+
+      VIBMAN_PRINT  4
+
+      $end'
+    opt: '$rem
+
+      JOBTYPE       opt
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  False
+
+      BASIS         def2-tzvp
+
+      GEOM_OPT_TOL_GRADIENT 15
+
+      GEOM_OPT_TOL_DISPLACEMENT 60
+
+      GEOM_OPT_TOL_ENERGY 5
+
+      XC_GRID 3
+
+      $end'
+    sp: '$rem
+
+      JOBTYPE       sp
+
+      METHOD        wb97m-v
+
+      UNRESTRICTED  False
+
+      BASIS         def2-tzvpd
+
+      XC_GRID 3
+
+      $end'
+  ess_software:
+    freq: qchem
+    opt: qchem
+    sp: qchem
+  ess_versions:
+    freq: Q-Chem 6.1
+    opt: Q-Chem 6.1
+    sp: Q-Chem 6.1
+  formula: H2
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: null
+  freq_input: calcs/Species/H2/freq_a4944/input.in
+  freq_log: calcs/Species/H2/freq_a4944/output.out
+  freq_n_imag: 0
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: InChI=1S/H2/h1H
+  inchi_key: UFHFLCQGNIYNRP-UHFFFAOYSA-N
+  internal_rotors:
+    delocalised: 0
+    failed: 0
+    identified: 0
+    not_run: 0
+    searched: true
+    succeeded: 0
+  irc_endpoint_direction: null
+  irc_endpoint_of: null
+  is_cyclic: false
+  is_ts: false
+  label: H2
+  levels:
+    composite: null
+    freq:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    irc: null
+    opt:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    sp:
+      basis: def2-tzvpd
+      method: wb97m-v
+      method_type: dft
+  multiplicity: 1
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: true
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -1.174560251254
+  opt_final_settings:
+    optimization_stage: fine
+  opt_input: calcs/Species/H2/opt_a4940/input.in
+  opt_input_xyz: 'H       0.00000000    0.00000000    0.37230820
+
+    H       0.00000000    0.00000000   -0.37230820'
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/Species/H2/opt_a4940/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  rotor_scans: []
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: restricted
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: false
+    source: null
+    sp_reference: restricted
+    verdict: null
+    verdict_restricted: null
+  smiles: '[H][H]'
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: -1.1607212715
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: calcs/Species/H2/sp_a4943/input.in
+  sp_log: calcs/Species/H2/sp_a4943/output.out
+  sp_route: null
+  sp_spin_diagnostic: null
+  sp_t1_diagnostic: null
+  statmech:
+    arkane_rotors_applied: 0
+    arkane_treatment: rrho
+    e0_atom_corrections_applied: true
+    e0_bond_corrections_applied: false
+    e0_kj_mol: -6.9509
+    external_symmetry: 2
+    external_symmetry_source: derived
+    harmonic_frequencies_cm1:
+    - 4439.24
+    is_linear: true
+    optical_isomers: 1
+    optical_isomers_source: derived
+    point_group: Dinfh
+    rejected_torsions: []
+    rigid_rotor_kind: linear
+    rotor_scans_enabled: true
+    spin_multiplicity: 1
+    torsions: []
+    unresolved_torsions: []
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'H       0.00000000    0.00000000    0.37230893
+
+    H       0.00000000    0.00000000   -0.37230893'
+  xyz_isotopes: null
+  zpe_hartree: 0.010112993880165358
+- charge: 0
+  coarse_opt_final_energy_hartree: null
+  coarse_opt_final_settings: null
+  coarse_opt_input_xyz: null
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: null
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: null
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energies:
+  - null
+  conformer_energy_input_options:
+  - null
+  conformer_energy_kind: null
+  conformer_energy_level: null
+  conformer_ess_software:
+  - null
+  conformer_ess_version:
+  - null
+  conformer_force_field: null
+  conformer_input_options:
+  - null
+  conformer_levels:
+  - null
+  conformers:
+  - 'C       0.23203100    0.66826700   -0.06945600
+
+    O      -0.86322600   -0.10519900    0.13084000
+
+    H       0.65388000    1.11062300    0.81746800
+
+    H       0.60924200    0.84108800   -1.06664000
+
+    H       1.67169700   -1.04537600    0.10182300
+
+    H      -1.09908100   -0.55631800   -0.68123200
+
+    H       2.06546500   -1.68192600    0.12903100'
+  conformers_isotopes:
+  - null
+  converged: false
+  energy_corrections: []
+  ess_input_options:
+    composite: null
+    freq: null
+    opt: '$rem
+
+      JOBTYPE       opt
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvp
+
+      XC_GRID 3
+
+      $end'
+    sp: null
+  ess_software: null
+  ess_versions: null
+  formula: CH5O
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: null
+  freq_input: null
+  freq_log: null
+  freq_n_imag: null
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: InChI=1S/CH3O.H2/c1-2;/h2H,1H2;1H
+  inchi_key: LYMPBMURRRVRFL-UHFFFAOYSA-N
+  internal_rotors:
+    delocalised: 0
+    failed: null
+    identified: 1
+    not_run: null
+    searched: true
+    succeeded: null
+  irc_endpoint_direction: forward
+  irc_endpoint_of: TS0
+  is_cyclic: false
+  is_ts: false
+  label: IRC_TS0_1
+  levels:
+    composite: null
+    freq: null
+    irc: null
+    opt:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    sp: null
+  multiplicity: 2
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: null
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: null
+  opt_final_settings: null
+  opt_input: calcs/Species/IRC_TS0_1/opt_a5040/input.in
+  opt_input_xyz: null
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/Species/IRC_TS0_1/opt_a5040/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  rotor_scans: []
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: null
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: null
+    source: null
+    sp_reference: null
+    verdict: null
+    verdict_restricted: null
+  smiles: '[CH2]O.[H][H]'
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: null
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: null
+  sp_log: null
+  sp_route: null
+  sp_spin_diagnostic: null
+  sp_t1_diagnostic: null
+  statmech: null
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'C       0.06889070   -0.80102007   -0.02986219
+
+    O      -0.66501906    0.33599970   -0.14307602
+
+    H      -0.09446996   -1.50714733   -0.83017789
+
+    H       0.37862343   -1.13017422    0.95499830
+
+    H       2.20883796    1.10183883   -0.03207162
+
+    H      -0.52994136    0.88796253    0.62913074
+
+    H       2.71602682    1.62460673    0.13102017'
+  xyz_isotopes: null
+  zpe_hartree: null
+- charge: 0
+  coarse_opt_final_energy_hartree: null
+  coarse_opt_final_settings: null
+  coarse_opt_input_xyz: null
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: null
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: null
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energies:
+  - null
+  conformer_energy_input_options:
+  - null
+  conformer_energy_kind: null
+  conformer_energy_level: null
+  conformer_ess_software:
+  - null
+  conformer_ess_version:
+  - null
+  conformer_force_field: null
+  conformer_input_options:
+  - null
+  conformer_levels:
+  - null
+  conformers:
+  - 'C       0.46210100    0.37175400   -0.04904300
+
+    O      -0.87435800   -0.04910800    0.09231800
+
+    H       0.67427600    1.06868100    0.76158200
+
+    H       0.64485300    0.87972000   -1.00332200
+
+    H       1.16722900   -0.46310300    0.03591600
+
+    H      -1.09131100   -0.63158700   -0.63551100
+
+    H       2.28721700   -1.94519900    0.15989400'
+  conformers_isotopes:
+  - null
+  converged: false
+  energy_corrections: []
+  ess_input_options:
+    composite: null
+    freq: null
+    opt: '$rem
+
+      JOBTYPE       opt
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvp
+
+      XC_GRID 3
+
+      SCF_ALGORITHM DIIS_GDM
+
+      MAX_SCF_CYCLES 200
+
+      $end'
+    sp: null
+  ess_software: null
+  ess_versions: null
+  formula: CH5O
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: null
+  freq_input: null
+  freq_log: null
+  freq_n_imag: null
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: InChI=1S/CH4O.H/c1-2;/h2H,1H3;
+  inchi_key: OIDGHIWDBOZRPL-UHFFFAOYSA-N
+  internal_rotors:
+    delocalised: 0
+    failed: null
+    identified: 1
+    not_run: null
+    searched: true
+    succeeded: null
+  irc_endpoint_direction: reverse
+  irc_endpoint_of: TS0
+  is_cyclic: false
+  is_ts: false
+  label: IRC_TS0_2
+  levels:
+    composite: null
+    freq: null
+    irc: null
+    opt:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    sp: null
+  multiplicity: 2
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: null
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: null
+  opt_final_settings: null
+  opt_input: calcs/Species/IRC_TS0_2/opt_a5042/input.in
+  opt_input_xyz: null
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/Species/IRC_TS0_2/opt_a5042/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  rotor_scans: []
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: null
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: null
+    source: null
+    sp_reference: null
+    verdict: null
+    verdict_restricted: null
+  smiles: CO.[H]
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: null
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: null
+  sp_log: null
+  sp_route: null
+  sp_spin_diagnostic: null
+  sp_t1_diagnostic: null
+  statmech: null
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'C       0.14785209    0.80960033   -0.08115766
+
+    O      -0.51798343   -0.41172640    0.16237613
+
+    H       0.01889373    1.42652200    0.80762294
+
+    H      -0.27487129    1.34824767   -0.93733368
+
+    H       1.22214509    0.66921830   -0.24792752
+
+    H      -0.41552916   -0.97624941   -0.60456194
+
+    H       3.40883651   -3.27932547    0.29117404'
+  xyz_isotopes: null
+  zpe_hartree: null
+transition_states:
+- charge: 0
+  chosen_ts_method: heuristics
+  coarse_opt_final_energy_hartree: -116.225952249222
+  coarse_opt_final_settings:
+    optimization_stage: coarse
+  coarse_opt_input_xyz: 'C       0.48669767    0.32600514   -0.03928425
+
+    O      -0.80390386   -0.13449605    0.12069926
+
+    H       0.74379894    0.98772817    0.78477175
+
+    H       0.70008432    0.77109052   -1.01513349
+
+    H       1.32267685   -0.63660686    0.05342676
+
+    H      -1.06829237   -0.62547138   -0.65902124
+
+    H       1.94864273   -1.43362247    0.11791173'
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: calcs/TSs/TS0/opt_a5034/output.out
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: 'C       0.48669767    0.32600514   -0.03928425
+
+    O      -0.80390386   -0.13449605    0.12069926
+
+    H       0.74379894    0.98772817    0.78477175
+
+    H       0.70008432    0.77109052   -1.01513349
+
+    H       1.32267685   -0.63660686    0.05342676
+
+    H      -1.06829237   -0.62547138   -0.65902124
+
+    H       1.94864273   -1.43362247    0.11791173'
+  coarse_opt_output_xyz_isotopes: null
+  composite_blocks: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  composite_step_routes: null
+  conformer_energy_input_options: null
+  conformer_energy_kind: null
+  conformer_energy_level: null
+  conformer_force_field: null
+  conformer_input_options: null
+  conformer_levels: null
+  converged: true
+  energy_corrections:
+  - components:
+    - component_kind: atom
+      contribution_value: 38.11820255472985
+      key: C
+      multiplicity: 1
+      parameter_unit: hartree
+      parameter_value: -37.84772407774059
+    - component_kind: atom
+      contribution_value: 2.8702511136961917
+      key: H
+      multiplicity: 5
+      parameter_unit: hartree
+      parameter_value: -0.49338216995809725
+    - component_kind: atom
+      contribution_value: 75.16983705360562
+      key: O
+      multiplicity: 1
+      parameter_unit: hartree
+      parameter_value: -75.0774947462408
+    correction_type: atom_energy
+    level_of_theory:
+      basis: def2-tzvpd
+      method: wb97m-v
+      method_type: dft
+      software: qchem
+    matched_arkane_key: LevelOfTheory(method='wb97mv',basis='def2tzvpd',software='qchem')
+    model: arkane_atom_energy
+    reference_atom_energies:
+      applied_as: subtracted
+      unit: hartree
+      values:
+        Br: -2573.9713149056824
+        C: -37.84772407774059
+        Cl: -460.1117669506163
+        F: -99.74200231175924
+        H: -0.49338216995809725
+        N: -54.59351384873174
+        O: -75.0774947462408
+        S: -398.0820818202818
+    skipped_components: null
+    total:
+      unit: hartree
+      value: 116.15829072203167
+  ess_input_options:
+    composite: null
+    freq: '$rem
+
+      JOBTYPE       freq
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvp
+
+      XC_GRID 3
+
+      VIBMAN_PRINT  4
+
+      $end'
+    opt: '$rem
+
+      JOBTYPE       ts
+
+      METHOD        wb97x-d3
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvp
+
+      GEOM_OPT_TOL_GRADIENT 15
+
+      GEOM_OPT_TOL_DISPLACEMENT 60
+
+      GEOM_OPT_TOL_ENERGY 5
+
+      XC_GRID 3
+
+      $end'
+    sp: '$rem
+
+      JOBTYPE       sp
+
+      METHOD        wb97m-v
+
+      UNRESTRICTED  True
+
+      BASIS         def2-tzvpd
+
+      XC_GRID 3
+
+      $end'
+  ess_software:
+    freq: qchem
+    irc: qchem
+    opt: qchem
+    sp: qchem
+  ess_versions:
+    freq: Q-Chem 6.1
+    irc: Q-Chem 6.1
+    opt: Q-Chem 6.1
+    sp: Q-Chem 6.1
+  formula: CH5O
+  freq_blocks: null
+  freq_constraints: []
+  freq_final_settings: null
+  freq_frequencies_cm1_ess_order:
+  - -1347.98
+  - 294.76
+  - 361.35
+  - 540.22
+  - 1086.64
+  - 1144.79
+  - 1166.41
+  - 1308.37
+  - 1318.44
+  - 1389.72
+  - 1400.09
+  - 1494.67
+  - 3061.42
+  - 3178.05
+  - 3895.44
+  freq_hessian_method: null
+  freq_input: calcs/TSs/TS0/freq_a5037/input.in
+  freq_log: calcs/TSs/TS0/freq_a5037/output.out
+  freq_n_imag: 1
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  gsm_log: null
+  imag_freq_cm1: -1347.98
+  imaginary_frequencies_cm1:
+  - -1347.98
+  inchi: null
+  inchi_key: null
+  internal_rotors:
+    delocalised: null
+    failed: null
+    identified: null
+    not_run: null
+    searched: false
+    succeeded: null
+  irc_converged: true
+  irc_log_blocks:
+  - null
+  - null
+  irc_log_directions:
+  - forward
+  - reverse
+  irc_log_input_options:
+  - '$rem
+
+    JOBTYPE       freq
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-tzvp
+
+    XC_GRID 3
+
+    $end
+
+    @@@
+
+    $rem
+
+    JOBTYPE       rpath
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-tzvp
+
+    XC_GRID 3
+
+    SCF_GUESS     read
+
+    RPATH_DIRECTION -1
+
+    RPATH_MAX_CYCLES 100
+
+    $end'
+  - '$rem
+
+    JOBTYPE       freq
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-tzvp
+
+    XC_GRID 3
+
+    $end
+
+    @@@
+
+    $rem
+
+    JOBTYPE       rpath
+
+    METHOD        wb97x-d3
+
+    UNRESTRICTED  True
+
+    BASIS         def2-tzvp
+
+    XC_GRID 3
+
+    SCF_GUESS     read
+
+    RPATH_DIRECTION 1
+
+    RPATH_MAX_CYCLES 100
+
+    $end'
+  irc_log_levels:
+  - basis: def2-tzvp
+    method: wb97x-d3
+    method_type: dft
+  - basis: def2-tzvp
+    method: wb97x-d3
+    method_type: dft
+  irc_log_routes:
+  - null
+  - null
+  irc_logs:
+  - calcs/TSs/TS0/irc_a5038/output.out
+  - calcs/TSs/TS0/irc_a5039/output.out
+  irc_participant_mapping:
+    atom_order_matches_ts: null
+    products:
+      endpoint_label: IRC_TS0_1
+      participants:
+      - atom_indices:
+        - 0
+        - 1
+        - 2
+        - 3
+        - 5
+        label: CH2OH
+        occurrence: 1
+        position: 1
+      - atom_indices:
+        - 4
+        - 6
+        label: H2
+        occurrence: 1
+        position: 2
+    reactants:
+      endpoint_label: IRC_TS0_2
+      participants:
+      - atom_indices:
+        - 0
+        - 1
+        - 2
+        - 3
+        - 4
+        - 5
+        label: CH3OH
+        occurrence: 1
+        position: 1
+      - atom_indices:
+        - 6
+        label: H
+        occurrence: 1
+        position: 2
+    sides_distinguishable: true
+  is_ts: true
+  label: TS0
+  levels:
+    composite: null
+    freq:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    irc:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    opt:
+      basis: def2-tzvp
+      method: wb97x-d3
+      method_type: dft
+    sp:
+      basis: def2-tzvpd
+      method: wb97m-v
+      method_type: dft
+  multiplicity: 2
+  neb_log: null
+  neb_succeeded: null
+  nmd_forced: false
+  opt_blocks: null
+  opt_constraints: []
+  opt_converged: true
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -116.22595185269901
+  opt_final_settings:
+    optimization_stage: fine
+  opt_input: calcs/TSs/TS0/opt_a5035/input.in
+  opt_input_xyz: 'C       0.48669767    0.32600514   -0.03928425
+
+    O      -0.80390386   -0.13449605    0.12069926
+
+    H       0.74379894    0.98772817    0.78477175
+
+    H       0.70008432    0.77109052   -1.01513349
+
+    H       1.32267685   -0.63660686    0.05342676
+
+    H      -1.06829237   -0.62547138   -0.65902124
+
+    H       1.94864273   -1.43362247    0.11791173'
+  opt_input_xyz_isotopes: null
+  opt_log: calcs/TSs/TS0/opt_a5035/output.out
+  opt_n_steps: null
+  opt_route: null
+  original_label: null
+  reaction_coordinate_mode_index: 1
+  rotor_scans: []
+  rxn_label: CH3OH + H <=> CH2OH + H2
+  scf_reference:
+    declared_number_of_radicals: null
+    freq_reference: unrestricted
+    log: null
+    measured_on_ts_guess: null
+    reference_mismatch: false
+    source: null
+    sp_reference: unrestricted
+    verdict: null
+    verdict_restricted: null
+  smiles: null
+  sp_blocks: null
+  sp_constraints: []
+  sp_energy_hartree: -116.19664583629998
+  sp_energy_method_taken: null
+  sp_final_settings: null
+  sp_input: calcs/TSs/TS0/sp_a5036/input.in
+  sp_log: calcs/TSs/TS0/sp_a5036/output.out
+  sp_route: null
+  sp_spin_diagnostic:
+    log: calcs/TSs/TS0/sp_a5036/output.out
+    s_squared: 0.756468729
+    s_squared_expected: 0.75
+  sp_t1_diagnostic: null
+  statmech:
+    arkane_rotors_applied: 0
+    arkane_treatment: rrho
+    e0_atom_corrections_applied: true
+    e0_bond_corrections_applied: false
+    e0_kj_mol: 24.9054
+    external_symmetry: 1
+    external_symmetry_source: derived
+    harmonic_frequencies_cm1:
+    - 294.76
+    - 361.35
+    - 540.22
+    - 1086.64
+    - 1144.79
+    - 1166.41
+    - 1308.37
+    - 1318.44
+    - 1389.72
+    - 1400.09
+    - 1494.67
+    - 3061.42
+    - 3178.05
+    - 3895.44
+    is_linear: false
+    optical_isomers: 2
+    optical_isomers_source: derived
+    point_group: C1
+    rejected_torsions:
+    - atom_indices:
+      - 3
+      - 1
+      - 2
+      - 6
+      delocalised: null
+      dimension: 1
+      invalidation_reason: 'the scan is not implemented for the ESS: The qchem job adapter does not scan a transition state:
+        its pes_scan job minimizes the energy at every scan point under constraints.'
+      pivot_atoms:
+      - 1
+      - 2
+      rotor_index: 0
+    rigid_rotor_kind: asymmetric_top
+    rotor_scans_enabled: true
+    spin_multiplicity: 2
+    torsions: []
+    unresolved_torsions: []
+  successful_ts_methods:
+  - heuristics
+  thermo: null
+  ts_checks:
+    E0: true
+    IRC: true
+    NMD: true
+    e_elect: null
+    freq: true
+    warnings: ''
+  ts_guesses:
+  - chosen: true
+    index: 2
+    method: heuristics
+    method_sources:
+    - heuristics
+  wavefunction_stability: null
+  xyz: 'C       0.48408056    0.32260108   -0.03877588
+
+    O      -0.81288128   -0.12056469    0.11891514
+
+    H       0.74905271    0.97948542    0.78662881
+
+    H       0.70475444    0.76625073   -1.01363316
+
+    H       1.30668613   -0.65139330    0.05330955
+
+    H      -1.08284910   -0.60699693   -0.66173853
+
+    H       1.92133573   -1.45743639    0.11670178'
+  xyz_isotopes: null
+  zpe_hartree: 0.04929964996482753
+ts_guess_level:
+  basis: def2-svp
+  method: wb97x-d3
+  method_type: dft
+  software: qchem
+upgraded_from: null

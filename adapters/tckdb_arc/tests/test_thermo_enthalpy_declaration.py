@@ -372,7 +372,8 @@ def test_refused_reaction_thermo_is_omitted_and_never_sent(tmp_path, refused_dec
     no_ts_statmech = [w for w in producer if w["code"] == "ts_statmech_not_sent"]
     assert [w["field"] for w in no_ts_statmech] == ["transition_state.statmech"]
     producer_thermo = [w for w in producer if w["code"] not in (
-        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated", "ts_statmech_not_sent")]
+        "kinetics_declarations_interpreted", "kinetics_reversible_not_stated", "ts_statmech_not_sent",
+        "spin_treatment_from_arc_rule")]
     assert [w["field"] for w in producer_thermo] == [f"species[{key}].thermo" for key in species_keys]
     assert {w["code"] for w in producer_thermo} == {"enthalpy_reference_kind_unrecognized"}
     # Producer findings precede the server's, and both reach the sidecar.

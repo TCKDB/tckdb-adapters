@@ -46,6 +46,7 @@ from tckdb_schemas.utils import normalize_tunneling_model
 
 from tckdb_arc import arc13
 from tckdb_arc import level_qualifiers as _level_qualifiers
+from tckdb_arc.spin_treatment import decide_spin_treatment, multiplicity_of
 from tckdb_arc._logging import LOGGER_NAME as _LOGGER_NAME
 from tckdb_arc._logging import get_logger
 from tckdb_arc.adaptive import (
@@ -794,6 +795,15 @@ class TCKDBAdapter(TCKDBUploaderBase):
             ArcWarning.LEVEL_QUALIFIERS_NOT_APPLICABLE.value: (
                 "A typed level qualifier was read from the recorded deck of the {kind} calculation of "
                 "{label!r}{where} and is not stated on its level of theory: {detail}."),
+            ArcWarning.SPIN_TREATMENT_FROM_ARC_RULE.value: (
+                "The level of theory of the {kind} calculation of {label!r}{where} declares spin_treatment "
+                "unrestricted by ARC's rule, not from a statement about that job ({detail})."),
+            ArcWarning.SPIN_TREATMENT_CONFLICTING.value: (
+                "The level of theory of the {kind} calculation of {label!r}{where} states no spin_treatment: "
+                "{detail}."),
+            ArcWarning.SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL.value: (
+                "The level of theory of the {kind} calculation of {label!r}{where} states no spin_treatment: "
+                "{detail}; restricted is never sent for an open shell."),
         }
         for label, kind, code, detail, ref in (qualifier_notes if isinstance(qualifier_notes, list) else ()):
             if code not in qualifier_messages:
@@ -805,6 +815,11 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 context = {
                     "action": ("method_declared_as_taken" if code == _W_MOLPRO_METHOD_DECLARED_AS_TAKEN
                                else "method_not_confirmed" if code == _W_MOLPRO_METHOD_NOT_CONFIRMED
+                               else "spin_treatment_declared_by_rule"
+                               if code == ArcWarning.SPIN_TREATMENT_FROM_ARC_RULE.value
+                               else "spin_treatment_not_sent"
+                               if code in (ArcWarning.SPIN_TREATMENT_CONFLICTING.value,
+                                           ArcWarning.SPIN_TREATMENT_RESTRICTED_ON_OPEN_SHELL.value)
                                else "level_qualifier_not_sent"),
                     "label": label, "detail": detail}
                 if ref:
@@ -1640,15 +1655,19 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     block["label"] = str(label)[:64]
                 blocks.append(block)
                 # What reading the decks could not state is reported for the calculations that are kept.
-                for calc, calc_type, job_key, decks in (
-                        (opt_calc, "opt", "conf_opt", opt_decks),
-                        *(((alt_additional[0], "sp", "conf_sp", sp_decks),) if alt_additional else ())):
+                for calc, calc_type, job_key, decks, arc_level in (
+                        (opt_calc, "opt", "conf_opt", opt_decks, level),
+                        *(((alt_additional[0], "sp", "conf_sp", sp_decks, sp_level),) if alt_additional else ())):
                     _note_level_qualifiers(
                         output_doc, species_record, calc_type,
-                        _level_qualifiers.read_job_qualifiers(
+                        (*_level_qualifiers.read_job_qualifiers(
                             species_record, program=calc["software_release"]["name"], calc_type=calc_type,
                             ess_job_key=job_key, job_input_options=decks,
                             method=calc["level_of_theory"].get("method")).notes,
+                         *decide_spin_treatment(
+                            species_record, program=calc["software_release"]["name"], calc_type=calc_type,
+                            ess_job_key=job_key, level=arc_level, method=calc["level_of_theory"].get("method"),
+                            multiplicity=multiplicity_of(species_record), job_input_options=decks).notes),
                         f"screened conformer {conformer_index}")
                 # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it, from the
                 # method the calculation actually carries (the rule is run on the method the calculation was
@@ -1716,11 +1735,15 @@ class TCKDBAdapter(TCKDBUploaderBase):
         observed_version: str | None = None,
         warnings: list[dict[str, Any]] | None = None,
         job_input_options: Any = _level_qualifiers.AUTO_JOB_OPTIONS,
+        multiplicity: int | None = None,
+        qualifier_note_ref: str | None = "",
     ) -> dict[str, Any]:
         """Build one CalculationInBundle dict.
 
         ``job_input_options`` is passed to :meth:`_calculation_payload`: the deck text the level's typed
-        qualifiers are read from (the default is the recorded deck of the calculation's own job).
+        qualifiers and spin treatment are read from (the default is the recorded deck of the calculation's
+        own job). ``multiplicity`` and ``qualifier_note_ref`` are passed to it too (a transition-state record may
+        carry no multiplicity; the reference names a calculation whose record has several of one type).
 
         ``warnings``, when given, receives the sidecar findings of the optional pieces left out
         while building (an isotope-unlabellable Hessian).
@@ -1782,6 +1805,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
             observed_software=observed_software,
             observed_version=observed_version,
             job_input_options=job_input_options,
+            multiplicity=multiplicity,
+            qualifier_note_ref=qualifier_note_ref,
         )
         calc["key"] = calc_key
         if depends_on:
@@ -2005,6 +2030,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 conformer_xyz_text=None,  # opt_coarse's input is its own xyz, not the conformer
                 # ``ess_input_options.opt`` is the fine opt's deck, not the coarse stage's.
                 job_input_options=(),
+                # The findings of this calculation are told apart from the fine opt's.
+                qualifier_note_ref="coarse optimisation",
                 warnings=warnings,
             )
             # ``opt_route`` is the keyword line of the fine opt, not of the coarse stage.
@@ -3160,6 +3187,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         does NOT infer reactant/product side from them.
         """
         conformer_xyz_text = _require_xyz_text(ts_record)
+        # The multiplicity of the calculations' spin treatment: the TS record's own, else the reaction's.
+        ts_spin_multiplicity = multiplicity_of(ts_record, None) or multiplicity_of({}, reaction_multiplicity)
         if arc13.primary_opt_placeholder(ts_record) is not None:
             _warn_primary_opt_placeholder(
                 ts_record, warnings, field="transition_state.calculation")
@@ -3257,6 +3286,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             else:
                 try:
                     ts_guess_calc = self._build_calc_in_bundle(
+                        multiplicity=ts_spin_multiplicity,
                         output_doc=output_doc,
                         species_record=ts_record,
                         calc_key=ts_guess_key,
@@ -3312,6 +3342,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # geometries) on the ts_guess calc, accepted by the schema.
         try:
             primary_calc = self._build_calc_in_bundle(
+                multiplicity=ts_spin_multiplicity,
                 output_doc=output_doc,
                 species_record=ts_record,
                 calc_key=ts_opt_key,
@@ -3347,6 +3378,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if freq_result is not None:
             try:
                 additional.append(self._build_calc_in_bundle(
+                    multiplicity=ts_spin_multiplicity,
                     output_doc=output_doc,
                     species_record=ts_record,
                     calc_key=ts_freq_key,
@@ -3370,6 +3402,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if sp_result is not None:
             try:
                 additional.append(self._build_calc_in_bundle(
+                    multiplicity=ts_spin_multiplicity,
                     output_doc=output_doc,
                     species_record=ts_record,
                     calc_key=ts_sp_key,
@@ -3444,6 +3477,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if ts_record.get("irc_logs") and not irc_level_unattributable:
             try:
                 irc_calc = self._build_calc_in_bundle(
+                    multiplicity=ts_spin_multiplicity,
                     output_doc=output_doc,
                     species_record=ts_record,
                     calc_key=ts_irc_key,
@@ -3531,6 +3565,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 continue
             try:
                 scan_calc = self._build_calc_in_bundle(
+                    multiplicity=ts_spin_multiplicity,
                     output_doc=output_doc,
                     species_record=ts_record,
                     calc_key=f"ts_{scan_key}",
@@ -4265,6 +4300,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         observed_version: str | None = None,
         job_input_options: Any = _level_qualifiers.AUTO_JOB_OPTIONS,
         qualifier_note_ref: str | None = "",
+        multiplicity: int | None = None,
     ) -> dict[str, Any]:
         """One ``CalculationInBundle`` dict for the job behind ``calc_type`` and ``ess_job_key``.
 
@@ -4274,6 +4310,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
         decks of the job(s) a caller names (a screened conformer's). The findings of reading them are
         recorded under ``qualifier_note_ref`` (``None`` records none, for a caller that records them
         itself once it keeps the calculation).
+
+        ``multiplicity`` is the species' or the transition state's (a transition-state record may
+        carry none of its own); it defaults to the record's. It decides the level's ``spin_treatment``
+        (:mod:`tckdb_arc.spin_treatment`).
         """
         if not isinstance(level, Mapping):
             adaptive = (
@@ -4400,12 +4440,18 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # ARC's stability verdict describes the opt job's wavefunction, so it
         # goes on the primary opt only (``scf_stability_target``), never on
         # freq/sp (their own SCF may land on another solution), scans or IRC.
-        scf_reference = record.get("scf_reference")
         scf_stability: dict[str, Any] | None = None
-        if calc_type in {_CALC_KEY_FREQ, _CALC_KEY_SP} and isinstance(scf_reference, Mapping):
-            reference = scf_reference.get(f"{calc_type}_reference")
-            if reference in {"restricted", "unrestricted", "restricted_open"}:
-                level_of_theory["spin_treatment"] = reference
+        # The spin treatment of every calculation: the job's own deck, else ARC's scf_reference for the
+        # record's own freq / sp, else ARC's rule for a multiplicity above 1 (a job ARC ran, so not the
+        # stand-in for one it did not).
+        spin = decide_spin_treatment(
+            record, program=str(software_name), calc_type=calc_type, ess_job_key=ess_job_key, level=level,
+            method=level_of_theory.get("method"), multiplicity=multiplicity_of(record, multiplicity),
+            job_input_options=job_input_options, job_was_run=placeholder is None)
+        if spin.value is not None:
+            level_of_theory["spin_treatment"] = spin.value
+        if spin.notes and qualifier_note_ref is not None:
+            _note_level_qualifiers(output_doc, record, calc_type, spin.notes, qualifier_note_ref)
         if scf_stability_target:
             scf_stability = _scf_stability_payload(record)
 

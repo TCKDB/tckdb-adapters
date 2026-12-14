@@ -51,7 +51,7 @@ ARC or RMG conventions are not.
   `adapters/tckdb_arc/tckdb_arc/kinetics.py`: `claim_origin: depositor_interpretation`, a closing
   sentence in the kinetics `note`, and the `kinetics_declarations_interpreted` warning.
   Sending a new interpretation is the repository owner's decision. Ask before adding one.
-- The ARC adapter has four documented exceptions to the two rules above: `formation_298k`
+- The ARC adapter has five documented exceptions to the two rules above: `formation_298k`
   for pre-1.2 output under the heuristic checks, the opt level on an IRC calculation
   (`irc_level_assumed_opt_level`), the `thermodynamic_target` where ARC states no rotor counts that decide it
   (TCKDB's own function decides from the SMILES; `thermo_target_declared` records its `source`) or only a
@@ -63,7 +63,13 @@ ARC or RMG conventions are not.
   keeps the recorded method with `molpro_method_not_confirmed`. A method `output.yml` does state is declared as stated
   and is not an exception (reason `stated_by_output_yml`); a stated value that does not fit the recorded method, or
   is unknown, is not sent and is reported as `molpro_method_not_confirmed`, as is a `ccsd(t)-f12` single point in a 1.4 or
-  later document with nothing stated for its energy (no F12b is inferred). `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
+  later document with nothing stated for its energy (no F12b is inferred), and the `spin_treatment` of a calculation
+  whose deck and `scf_reference` state none, for a species or transition state of multiplicity above 1: `unrestricted`,
+  ARC's own rule (`is_species_restricted` runs every such job unrestricted, except at a force-field, composite or
+  semi-empirical level, which gets none), reported as `spin_treatment_from_arc_rule`
+  (`adapters/tckdb_arc/tckdb_arc/spin_treatment.py`). A singlet with no statement states none, and `restricted` is never
+  sent for an open shell. A reference a job's own deck states (read by `tckdb_core/deck_spin.py`) or `scf_reference` states is
+  stated, not an exception. `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not
   copied into an adapter.

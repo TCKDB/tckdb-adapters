@@ -151,7 +151,7 @@ it. Two rules cover most of it:
 - When the adapter sends its own reading of ARC's documented behaviour, the payload and
   the sidecar both say that it is an interpretation.
 
-Four documented exceptions exist: the formation-enthalpy declaration for output before
+Five documented exceptions exist: the formation-enthalpy declaration for output before
 1.2, the opt level on an IRC calculation whose level is not stated, the `thermodynamic_target`
 of a thermo block where ARC states no rotor counts that decide it (TCKDB's own function decides it
 from the SMILES), and the method of a
@@ -160,7 +160,9 @@ from its knowledge of ARC's parser (`ccsd(t)-f12b`) or from the recorded single-
 (`mrci+q`) and reports as `molpro_method_declared_as_taken`; an `mrci` the log cannot confirm keeps the recorded method
 with `molpro_method_not_confirmed`. A method `output.yml` states is declared as stated (`ccsd(t)-f12a`,
 `ccsd(t)-f12b`, `mrci+q`, `mrci`) and is not an exception; a `ccsd(t)-f12` single point in a 1.4 or later document with nothing stated for its energy keeps the
-recorded method with `molpro_method_not_confirmed`. The mapping page lists
+recorded method with `molpro_method_not_confirmed`. The fifth is the `spin_treatment` of a calculation of a species
+or transition state above multiplicity 1 whose deck and `scf_reference` state none: `unrestricted`, ARC's own rule,
+reported as `spin_treatment_from_arc_rule`. The mapping page lists
 them under "Exceptions to rules 1 and 3".
 
 ## Module layout

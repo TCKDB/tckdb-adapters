@@ -14,7 +14,7 @@ import pytest
 from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUploadRequest
 
 from _contract import contract_validate
-from test_arc_1_3_reactions import _fixture, _reaction_payload
+from test_arc_1_3_reactions import _adapter, _fixture, _reaction_payload
 
 LEVEL = {"method": "ccsd(t)-f12", "basis": "cc-pvtz-f12"}
 CODE = "kinetics_energy_level_spin_mixed"
@@ -69,16 +69,47 @@ def test_the_linked_energies_really_are_at_two_spin_treatments():
     assert set(spins.values()) == {"restricted", "unrestricted"}
 
 
-def test_radicals_computed_restricted_throughout_declare_restricted():
+def _reaction_payload_with_findings(doc):
+    """``(payload, warnings)`` with the findings recorded while building the calculations reported as well."""
+    adapter = _adapter()
+    marked = adapter._with_adaptive_levels(doc, [])
+    warnings = []
+    payload = adapter._build_computed_reaction_payload(
+        output_doc=marked, reaction_record=marked["reactions"][0], warnings=warnings)
+    adapter._report_adaptive_omissions(marked, warnings)
+    return payload, warnings
+
+
+def test_a_restricted_reference_stated_for_a_radical_is_not_sent_and_the_level_names_no_spin():
+    """``restricted`` is never sent for an open shell, so the radicals' links state no spin and the singlets'
+    restricted reference does not name one for the level (an open-shell link with an unknown spin)."""
     doc = _doc({label: "restricted" for label in ("OH", "CH3", "TS0", "CH4", "H2O")})
-    payload, _ = _reaction_payload(doc)
-    # Radicals computed restricted (an open-shell restricted run): the shared reference is still named.
-    assert _kinetics(payload)["energy_level_of_theory"] == {**LEVEL, "spin_treatment": "restricted"}
-
-
-def test_no_stated_references_declare_the_level_without_spin():
-    payload, _ = _reaction_payload(_doc({}))
+    payload, warnings = _reaction_payload_with_findings(doc)
     assert _kinetics(payload)["energy_level_of_theory"] == LEVEL
+    for key in ("r1_sp", "p0_sp"):                                  # OH, CH3
+        assert "spin_treatment" not in _sp_calc(payload, key)["level_of_theory"]
+    for key in ("r0_sp", "p1_sp"):                                  # CH4, H2O: a singlet's stated reference
+        assert _sp_calc(payload, key)["level_of_theory"]["spin_treatment"] == "restricted"
+    refused = [w for w in warnings if w["code"] == "spin_treatment_restricted_on_open_shell"]
+    assert {w["context"]["label"] for w in refused} >= {"OH", "CH3", "TS0"}
+    assert not [w for w in warnings if w["code"] == "spin_treatment_from_arc_rule" and w["field"] == "sp.level_of_theory"]
+    contract_validate(ComputedReactionUploadRequest, payload)
+
+
+def test_no_stated_references_declare_the_open_shell_reference_ARC_runs_its_jobs_with():
+    """No deck and no scf_reference: every radical (and the doublet TS) is declared unrestricted by ARC's rule, so
+    the open-shell links share one reference and the level names it; the singlets (nothing stated, none declared)
+    never constrain it."""
+    payload, warnings = _reaction_payload_with_findings(_doc({}))
+    assert _kinetics(payload)["energy_level_of_theory"] == {**LEVEL, "spin_treatment": "unrestricted"}
+    assert CODE not in [w["code"] for w in warnings]
+    ruled = {w["context"]["label"] for w in warnings if w["code"] == "spin_treatment_from_arc_rule"}
+    assert ruled >= {"OH", "CH3", "TS0"} and not ruled & set(SINGLETS)
+    for key in ("r1_sp", "p0_sp"):                                  # OH, CH3
+        assert _sp_calc(payload, key)["level_of_theory"]["spin_treatment"] == "unrestricted"
+    for key in ("r0_sp", "p1_sp"):                                  # CH4, H2O
+        assert "spin_treatment" not in _sp_calc(payload, key)["level_of_theory"]
+    contract_validate(ComputedReactionUploadRequest, payload)
 
 
 def test_open_shell_references_that_differ_declare_nothing_and_say_so():

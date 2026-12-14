@@ -22,7 +22,7 @@ This page records only how ARC's output is fitted to it.
 
 ### Exceptions to rules 1 and 3
 
-Four values are sent although the output being read does not state them. Each was a
+Five values are sent although the output being read does not state them. Each was a
 deliberate decision, and each is described in full in its own section.
 
 | Value | When | How it is marked |
@@ -31,6 +31,7 @@ deliberate decision, and each is described in full in its own section.
 | The opt level on an IRC calculation | The output states no IRC level. | `irc_level_assumed_opt_level` in the sidecar; nothing in the payload. |
 | The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it, or only a pre-1.3 torsion label | When the `source` is `structure`, or (output before 1.3) the target is decided by a torsion `treatment` label ARC wrote on every successful rotor and that is read as Arkane's use (only when a freq Hessian was found): TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure` and another when a pre-1.3 label is read as use (`rotor_facts_note` says so in the sidecar). |
 | The method of a Molpro single point in a document of schema below 1.4 (which has no `sp_energy_method_taken` key): `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` (the `+q` one in a 1.4 or later document too, where nothing is stated for the energy) | A Molpro single point in a document of schema below 1.4: every `ccsd(t)-f12` one (the ARC parser that wrote such output ends on the F12b energy, which `output.yml` then does not say: the adapter knows it from ARC's source; this is right only for ARC writers from before ARC PR #1181, see below); an `mrci` / `mrci-f12` one, in any document where nothing is stated for the energy, whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. A method `output.yml` states is declared as stated and is not one of these values. A `ccsd(t)-f12` one in a 1.4 or later document with a null key, no key in its record, or an energy the key does not describe (a screened conformer's single point, a monoatomic's `opt_final_energy_hartree`) is not inferred: the recorded method is kept. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm, and a `ccsd(t)-f12` one in a 1.4 or later document with nothing stated, keep the recorded method and are reported as `molpro_method_not_confirmed`. |
+| The `spin_treatment` of a calculation's level, for a species or transition state of multiplicity above 1 | The job's deck and `scf_reference` state no reference (ARC records no deck for a rotor scan, the coarse stage of an opt or a path search; a document before 1.3 records none at all). The value is `unrestricted`, ARC's own rule: `is_species_restricted` runs every job above multiplicity 1 unrestricted, except at a force-field, composite or semi-empirical level, for which nothing is sent (as for a level whose method type is unknown). A singlet with no statement states none. | `spin_treatment_from_arc_rule` in the sidecar, naming the calculation; nothing in the payload. |
 
 The F12b inference, applied to documents of schema below 1.4, describes the ARC parser that wrote such output: before
 ARC PR #1181 it ended on the F12b energy for every basis. PR #1181 makes the parser take the F12a energy for a vdz or
@@ -49,7 +50,7 @@ nothing in the code accounts for it.
 | `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |
 | `calcs/statmech/kinetics/output.py` (the project's Arkane kinetics output) | Only for a kinetics record's `reversible`: whether Arkane reports a reverse rate for the reaction (see "Kinetics"). `output.yml` does not name the file, so it is looked for under the project directory. |
 | Calculation logs and input decks | Uploaded as artifacts when artifact upload is on. Parsed only as a fallback when no evidence file exists and ARC is importable. The energy lines of the `sp_log` of a Molpro `mrci` / `mrci-f12` single point whose record states no `sp_energy_method_taken` are read to decide its method (see "Levels of theory"). |
-| The deck text in `output.yml` 1.3 | `ess_input_options` (per job), `irc_log_input_options`, `conformer_input_options` and `conformer_energy_input_options` are read for the typed level qualifiers (see "Levels of theory"). The log echo of a job (`*_route`, `*_blocks`, `irc_log_routes`, `irc_log_blocks`) is read only to check that a qualifier the deck states is not contradicted. |
+| The deck text in `output.yml` 1.3 | `ess_input_options` (per job), `irc_log_input_options`, `conformer_input_options` and `conformer_energy_input_options` are read for the typed level qualifiers and the `spin_treatment` (see "Levels of theory"). The log echo of a job (`*_route`, `*_blocks`, `irc_log_routes`, `irc_log_blocks`) is read only to check that a qualifier the deck states is not contradicted. |
 
 The adapter does not read keys that ARC's `output.yml` writer never writes. A key added to
 a record by hand is ignored.
@@ -161,8 +162,26 @@ contract defines the climbing-image flag for NEB.
   upload, and thermo enthalpy is stripped (`enthalpy_adaptive_levels_unverifiable`).
 - A level is ARC's `method`, `basis`, `auxiliary_basis` (TCKDB `aux_basis`), `cabs`
   (`cabs_basis`), `dispersion`, `solvent` and `solvation_method` (`solvent_model`), with
-  `spin_treatment` from the job's `scf_reference`. The program belongs to the calculation's
+  `spin_treatment` (below). The program belongs to the calculation's
   `software_release` and is not part of the level.
+- **`spin_treatment` is stated on every calculation** (opt, coarse opt, freq, sp, rotor scan, IRC, path search, screened
+  conformer opt and energy, the transition state's own), because TCKDB stores it as declared and a missing value is
+  another level row (`unknown`): a freq at `unrestricted` and an opt with none would land on two rows. The source, in
+  order: (1) the job's own deck, where output 1.3 or later records one, chosen exactly as for the typed qualifiers
+  and never copied from another job (an IRC reads every log's deck, which must agree); (2) `scf_reference`
+  (`freq_reference` / `sp_reference`) for the record's own freq and sp; where a deck states a value too and the two
+  differ, nothing is sent (`spin_treatment_conflicting`); (3) ARC's rule, the fifth exception above
+  (`spin_treatment_from_arc_rule`). A restricted reference stated for multiplicity above 1 is not sent
+  (`spin_treatment_restricted_on_open_shell`); a deck that shows a restricted open-shell reference states
+  `restricted_open`. A job ARC did not run (the placeholder opt) states none. What a deck states, per program
+  (`tckdb_core/deck_spin.py`; the multiplicity is the species'): Q-Chem `$rem` `UNRESTRICTED` true is `unrestricted`,
+  false is `restricted` for a singlet and `restricted_open` above it, and no keyword is the manual's default
+  (restricted for a singlet, unrestricted above); Gaussian the route method's prefix (`u`; `ro`; `r` or none for a
+  singlet; an `r` or no prefix on an open shell is not stated); ORCA `RHF`/`RKS`, `UHF`/`UKS`, `ROHF`/`ROKS` and
+  `%scf HFTyp`, with the manual's default when none; Molpro `uhf`/`uks` is `unrestricted` and `hf`/`rhf`/`ks`/`rohf` is
+  `restricted` for a singlet and `restricted_open` above it. Two different statements in one deck state nothing. The
+  kinetics `energy_level_of_theory` names the open-shell links' shared reference (`kinetics_energy_level_spin_mixed`
+  where they differ), as before; it now sees a spin on the opt, scan and IRC links too.
 - A Molpro single point is declared at the method ARC's parser took its energy for, because TCKDB checks the
   energy against the line the declared method names (the F12a or F12b line for `ccsd(t)-f12a` or `ccsd(t)-f12b`, the
   Davidson line for `mrci+q`). Where the record states it, that is the method: `sp_energy_method_taken`
