@@ -67,7 +67,7 @@ class ArcWarning(CodedEnum):
     )
     SPIN_TREATMENT_NOT_STATED = (
         "spin_treatment_not_stated",
-        "A calculation's level states no spin_treatment, and says why: either the job's deck is built on a multireference (CASSCF) reference (a Molpro mrci, mrci-f12, rs2 or casscf), which is neither restricted, restricted open-shell nor unrestricted, or the species has multiplicity above 1, the job's deck states no SCF reference (or ARC records none: a pre-1.3 document) and the program is one ARC's multiplicity rule does not describe (Molpro, whose scf_reference only says that ARC chose the open-shell command; CFOUR; any program the adapter does not know). A singlet with no statement is not reported.",
+        "A calculation's level states no spin_treatment, and says why: either the job's deck is built on a multireference (CASSCF) reference (a Molpro mrci, mrci-f12, rs2, casscf, caspt2 or nevpt2, density-fitted or not), which is neither restricted, restricted open-shell nor unrestricted, or a Molpro ump2 after a restricted SCF card on an open shell, which the manual leaves ambiguous, or the species has multiplicity above 1, the job's deck states no SCF reference (or ARC records none: a pre-1.3 document) and the program is one ARC's multiplicity rule does not describe (Molpro, whose scf_reference only says that ARC chose the open-shell command; CFOUR; any program the adapter does not know). A singlet with no statement is not reported.",
     )
     MOLPRO_METHOD_DECLARED_AS_TAKEN = (
         "molpro_method_declared_as_taken",

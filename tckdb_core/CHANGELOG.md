@@ -202,9 +202,11 @@ keywords and `HFTyp`, the Molpro SCF command, the CFOUR `REF` keyword) as TCKDB'
 own semantics and the multiplicity applied; `restricted` is never returned for an open shell, and two different
 statements state nothing. A Q-Chem block of a multi-job deck with no keyword takes the manual's default and must agree
 with the others. A Molpro deck is read as the reference the method is built on: `hf`/`rhf`/`ks`/`rohf` give `restricted`
-(singlet) or `restricted_open`, `uhf`/`uks`/`ump2` give `unrestricted`, and a multireference command (`casscf`, `mrci`,
-`mrci-f12`, `rs2`) states nothing (`DeckSpin.multireference`); the mapping is the constants `MOLPRO_SCF_COMMANDS`,
-`MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS` and `MOLPRO_MULTIREFERENCE_COMMANDS`. It reads program syntax and no producer's
+(singlet) or `restricted_open`, `uhf`/`uks` give `unrestricted` (and decide over an earlier `hf`), a `df-` or `ldf-` prefix is
+dropped from every command, and a multireference command (`casscf`, `mrci`, `mrci-f12`, `rs2`, `caspt2`, `nevpt2`) or
+`ump2` after a restricted card on an open shell (the manual is ambiguous) states nothing (`DeckSpin.not_stated`); the
+mapping is the constants `MOLPRO_SCF_COMMANDS`, `MOLPRO_UNRESTRICTED_SCF_COMMANDS`, `MOLPRO_MP2_COMMANDS` and
+`MOLPRO_MULTIREFERENCE_COMMANDS`. It reads program syntax and no producer's
 key. Nothing in the core's own requests changes; the ARC adapter's payloads do (see its changelog).
 
 ## 0.5.23

@@ -97,6 +97,39 @@ def program_key(program: Any) -> str:
     return "".join(ch for ch in str(program or "").lower() if ch not in "-_ ")
 
 
+#: The header level (``output.yml``'s ``<job>_level``) that names the program of each ARC job key.
+_HEADER_LEVEL_KEYS = {
+    "opt": "opt_level", "freq": "freq_level", "sp": "sp_level", "irc": "irc_level", "scan": "scan_level",
+    "conf_opt": "conformer_opt_level", "conf_sp": "conformer_sp_level", "neb": "neb_level", "gsm": "gsm_level",
+}
+
+
+def header_software(output_doc: Mapping[str, Any] | None, ess_job_key: str) -> str | None:
+    """The ``software`` of the header level of the job (a null ``freq_level`` / ``sp_level`` is the ``opt_level``)."""
+    if not isinstance(output_doc, Mapping):
+        return None
+    keys = [_HEADER_LEVEL_KEYS.get(ess_job_key)]
+    if ess_job_key in ("freq", "sp"):
+        keys.append("opt_level")
+    for key in keys:
+        level = output_doc.get(key) if key else None
+        if isinstance(level, Mapping) and level.get("software"):
+            return str(level["software"])
+    return None
+
+
+def spin_program(program: Any, level: Mapping[str, Any] | None, level_software: str | None = None) -> str:
+    """The program the spin decision is about. ARC records ``yaml`` as the program of a PySCF job (its output file is an
+    ``output.yml``), so ``yaml`` with a level whose own ``software`` (``level_software``: the header level's, since a
+    1.3 record's level names none) is ``pyscf`` is PySCF."""
+    name = program_key(program)
+    if name == "yaml":
+        named = (level.get("software") if isinstance(level, Mapping) else None) or level_software
+        if program_key(named) == "pyscf":
+            return "pyscf"
+    return name
+
+
 def method_type_of(level: Mapping[str, Any] | None, method: str | None) -> str | None:
     """The method type ARC states for the level (``method_type``), else the one TCKDB's method table gives, else ``None``."""
     stated = level.get("method_type") if isinstance(level, Mapping) else None
@@ -128,8 +161,8 @@ def _read_decks(
         if read.not_read is not None:
             return DeckSpin(not_read=read.not_read)
     for read in reads:
-        if read.multireference is not None:
-            return DeckSpin(multireference=read.multireference)
+        if read.not_stated is not None:
+            return DeckSpin(not_stated=read.not_stated)
     for read in reads:
         if read.conflicting is not None:
             return DeckSpin(conflicting=read.conflicting)
@@ -164,30 +197,32 @@ def decide_spin_treatment(
     multiplicity: int | None,
     job_input_options: Any = AUTO_JOB_OPTIONS,
     job_was_run: bool = True,
+    level_software: str | None = None,
 ) -> SpinTreatment:
     """The ``spin_treatment`` of the calculation ``calc_type`` and what could not be stated (see the module docstring).
 
     ``level`` is the ARC level the calculation was built from (its ``method_type`` decides ARC's rule),
     ``method`` the method of the level sent, ``multiplicity`` the species' or the transition state's, and
     ``job_was_run`` is ``False`` for a calculation that stands in for a job ARC did not run (no deck, no rule).
+    ``level_software`` is the header level's ``software`` (:func:`header_software`), which names PySCF where the
+    recorded program is ``yaml``.
     """
     method_type = method_type_of(level, method)
     agnostic = method_type in REFERENCE_AGNOSTIC_METHOD_TYPES
-    program_name = program_key(program)
+    program_name = spin_program(program, level, level_software)
     scf_reference = (None if program_name in SCF_REFERENCE_NOT_READ_PROGRAMS
                      else _scf_reference(record, calc_type, ess_job_key))
     deck = DeckSpin()
     if job_was_run and not agnostic and program:
         deck = _read_decks(
-            record, program=str(program), calc_type=calc_type, ess_job_key=ess_job_key,
+            record, program=program_name, calc_type=calc_type, ess_job_key=ess_job_key,
             job_input_options=job_input_options, method=method, multiplicity=multiplicity)
     if deck.conflicting is not None:
         return SpinTreatment(None, notes=(QualifierNote(_CODE_CONFLICTING, deck.conflicting),))
     if deck.restricted_on_open_shell is not None:
         return SpinTreatment(None, notes=(QualifierNote(_CODE_RESTRICTED_OPEN_SHELL, deck.restricted_on_open_shell),))
-    if deck.multireference is not None:
-        return SpinTreatment(None, notes=(QualifierNote(
-            _CODE_NOT_STATED, f"the deck states a multireference reference: ({deck.multireference})"),))
+    if deck.not_stated is not None:
+        return SpinTreatment(None, notes=(QualifierNote(_CODE_NOT_STATED, deck.not_stated),))
     if deck.value is not None:
         if scf_reference is not None and scf_reference != deck.value:
             return SpinTreatment(None, notes=(QualifierNote(
@@ -216,5 +251,5 @@ def decide_spin_treatment(
 
 __all__ = [
     "REFERENCE_AGNOSTIC_METHOD_TYPES", "RULE_PROGRAMS", "SCF_REFERENCE_NOT_READ_PROGRAMS", "SpinTreatment",
-    "decide_spin_treatment", "method_type_of", "multiplicity_of", "program_key",
+    "decide_spin_treatment", "header_software", "method_type_of", "multiplicity_of", "program_key", "spin_program",
 ]

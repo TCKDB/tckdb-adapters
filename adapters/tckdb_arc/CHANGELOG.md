@@ -97,12 +97,14 @@ Payload changes:
   singlet with no statement or for an unknown method type. A restricted reference stated for an open shell is not sent
   (`spin_treatment_restricted_on_open_shell`). A calculation that states nothing for a reason worth knowing is reported
   as `spin_treatment_not_stated` (a Molpro or CFOUR open-shell job whose deck states no reference or whose output has
-  no deck; a Molpro `casscf`, `mrci`, `mrci-f12` or `rs2` deck, built on a CASSCF reference).
+  no deck; a Molpro `casscf`, `mrci`, `mrci-f12`, `rs2`, `caspt2` or `nevpt2` deck, density-fitted or not, built on a CASSCF
+  reference). PySCF jobs, which ARC records as program `yaml`, get the rule through the header level's `software`.
   **Molpro open-shell single points move from `unrestricted` to `restricted_open`** (or to nothing): the earlier
   reading took ARC's `scf_reference` `unrestricted` as the reference, but it only says ARC chose the open-shell
   command (`{hf; wf,spin=2S}`, then `uccsd(t)`, `rccsd(t)` or `rmp2` on that ROHF reference). A Molpro deck's `hf`, `rhf`,
-  `rohf` or `ks` is `restricted_open` above multiplicity 1 and `restricted` for a singlet, `uhf`, `uks` and `ump2` are
-  `unrestricted`, and a Molpro record with no deck (output before 1.3) states none. `scf_reference` is read for the
+  `rohf` or `ks` is `restricted_open` above multiplicity 1 and `restricted` for a singlet (a `df-` or `ldf-` prefix is
+  dropped first), `uhf` and `uks` are `unrestricted` (also after an `hf` card), `ump2` after `hf` on an open shell is not
+  stated (the manual is ambiguous), and a Molpro single point with no deck (output before 1.3) states none. `scf_reference` is read for the
   record's own freq and sp only (a screened conformer's single point no longer inherits it). The kinetics
   `energy_level_of_theory` logic is unchanged; it sees a spin on more links, so a reaction whose open-shell links now
   state one reference declares it on the block, and a link whose spin is not stated (a Molpro single point) adds none.

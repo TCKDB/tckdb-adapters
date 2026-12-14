@@ -23,7 +23,7 @@ from _input_options import (
 from test_arc_schema_1_3_levels import (
     LVL, _adapter, _calcs, _doc13, _project, _record, _species_payload, _standalone, _ts_calcs)
 from test_level_qualifiers import _build_reaction, _build_species, _finding, _irc_doc
-from tckdb_arc.spin_treatment import decide_spin_treatment, method_type_of, multiplicity_of, program_key
+from tckdb_arc.spin_treatment import decide_spin_treatment, method_type_of, multiplicity_of, program_key, spin_program, header_software
 
 RULE = "spin_treatment_from_arc_rule"
 CONFLICTING = "spin_treatment_conflicting"
@@ -523,10 +523,53 @@ def test_a_molpro_singlet_with_hf_and_a_plain_method_is_restricted(tmp_path):
     assert _spins(calcs, "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), "restricted")
 
 
-def test_molpro_ump2_after_hf_is_unrestricted(tmp_path):
+def _molpro_sp_spin(tmp_path, deck, *, method, index=DOUBLET):
+    doc, label = _molpro_doc(index, method=method, sp_deck=deck)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    return _spin(_calcs(payload)["sp"]), warnings
+
+
+def test_molpro_open_shell_hf_then_uhf_is_unrestricted_and_not_a_clash(tmp_path):
+    """ARC writes {hf} and then ``uhf;`` (``get_open_shell_method``) for an open-shell Hartree-Fock level."""
+    deck = "basis=cc-pvtz-f12\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n\nuhf;\n"
+    spin, warnings = _molpro_sp_spin(tmp_path, deck, method="hf")
+    assert spin == "unrestricted" and not _spin_findings(warnings)
+    spin, warnings = _molpro_sp_spin(tmp_path / "ks", deck.replace("{hf;", "{ks;").replace("uhf;", "uks;"), method="ks")
+    assert spin == "unrestricted" and not _spin_findings(warnings)
+
+
+def test_molpro_ARC_written_open_shell_mp2_mp3_and_mp4_are_restricted_open(tmp_path):
+    """ARC writes ``rmp2`` for an open-shell mp2 and ``ump3`` / ``ump4`` for mp3 / mp4, all after {hf}: the manual runs
+    the restricted open-shell variant after an RHF SCF."""
+    for command, method in (("rmp2", "mp2"), ("ump3", "mp3"), ("ump4", "mp4"), ("uccsd(t)-f12a", "ccsd(t)-f12a")):
+        deck = f"basis=cc-pvtz-f12\nint;\n{{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}}\n\n{command};\n"
+        spin, warnings = _molpro_sp_spin(tmp_path / command, deck, method=method)
+        assert spin == "restricted_open" and not _spin_findings(warnings), command
+
+
+def test_molpro_ump2_after_hf_is_not_stated_because_the_manual_is_ambiguous_and_ARC_never_writes_it(tmp_path):
     deck = "basis=cc-pvtz-f12\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n{ump2}"
-    doc, label = _molpro_doc(method="mp2", sp_deck=deck)
-    assert _spin(_calcs(_build_species(tmp_path, doc, label)[0])["sp"]) == "unrestricted"
+    spin, warnings = _molpro_sp_spin(tmp_path, deck, method="mp2")
+    assert spin is None
+    (finding,) = [w for w in _spin_findings(warnings, NOT_STATED) if w["field"] == "sp.level_of_theory"]
+    assert "manual does not say" in finding["message"] and finding["message"].isascii()
+    deck = "basis=cc-pvtz-f12\nint;\n{uhf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n{ump2}"
+    assert _molpro_sp_spin(tmp_path / "uhf", deck, method="mp2")[0] == "unrestricted"
+
+
+def test_molpro_ci_follows_the_scf_card(tmp_path):
+    deck = "basis=cc-pvtz-f12\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n{ci}"
+    assert _molpro_sp_spin(tmp_path, deck, method="cisd")[0] == "restricted_open"
+
+
+def test_a_density_fitted_multireference_open_shell_deck_states_nothing(tmp_path):
+    """``df-casscf_df-rs2``: ARC splits the method on ``_`` into one card each, after the {hf} card."""
+    deck = ("gprint,orbitals;\nbasis=cc-pvtz-f12\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n\n"
+            "{df-casscf;\n maxit,999;\n wf,spin=1,charge=0;\n occ,6,2;\n state,1;\n}\n"
+            "{df-rs2;\n maxit,999;\n wf,spin=1,charge=0;\n}")
+    spin, warnings = _molpro_sp_spin(tmp_path, deck, method="df-casscf_df-rs2")
+    assert spin is None
+    assert [w for w in _spin_findings(warnings, NOT_STATED) if w["field"] == "sp.level_of_theory"]
 
 
 @pytest.mark.parametrize("index", [DOUBLET, SINGLET])
@@ -583,8 +626,8 @@ def test_a_molpro_sp_with_no_deck_gives_the_kinetics_level_no_spin(tmp_path):
 #: The programs whose ARC writer composes an unrestricted reference above multiplicity 1 (checked against
 #: ``arc/job/adapters/{gaussian,qchem,orca,terachem,pyscf_adapter}.py`` and ``ts/orca_neb.py``): the rule applies.
 RULE_PROGRAMS = ("gaussian", "qchem", "orca", "terachem", "pyscf")
-#: The programs it does not describe: CFOUR (no reference keyword written, default RHF), Molpro, any other.
-NO_RULE_PROGRAMS = ("cfour", "molpro", "psi4", "xtb", "somethingelse")
+#: The programs it does not describe: CFOUR (no reference keyword written, default RHF), Molpro, Psi4, any other.
+NO_RULE_PROGRAMS = ("cfour", "molpro", "psi4", "somethingelse")
 
 
 def _no_deck_doc(program, index):
@@ -592,7 +635,9 @@ def _no_deck_doc(program, index):
     record = _record(doc, label)
     level = {"method": "b3lyp", "basis": "def2-svp"}
     record["levels"] = {"opt": level, "freq": level, "sp": level, "composite": None, "irc": None}
-    record["ess_software"] = {"opt": program, "freq": program, "sp": program}
+    # ARC records ``yaml`` as the program of a PySCF job (its output file is an output.yml); the level names pyscf.
+    observed = "yaml" if program == "pyscf" else program
+    record["ess_software"] = {"opt": observed, "freq": observed, "sp": observed}
     record.pop("ess_input_options", None)
     record["scf_reference"] = None
     for header in ("opt_level", "freq_level", "sp_level"):
@@ -643,3 +688,15 @@ def test_the_program_name_is_compared_without_case_hyphens_or_underscores():
     assert _decide(program="Q-Chem").source == "arc_rule"
     assert _decide(program="molpro").value is None and _decide(program="cfour").value is None
     assert _decide(program=None).value is None
+
+
+def test_a_pyscf_job_recorded_as_yaml_is_pyscf_for_the_spin_decision():
+    assert spin_program("yaml", {"software": "PySCF"}) == "pyscf"
+    assert spin_program("yaml", {"software": "orca"}) == "yaml" and spin_program("yaml", None) == "yaml"
+    assert _decide(program="yaml", level={"method": "b3lyp", "method_type": "dft", "software": "pyscf"}).source == "arc_rule"
+    assert _decide(program="yaml", level={"method": "b3lyp", "method_type": "dft"}).value is None
+    # a 1.3 record's level names no software: the header level does
+    assert _decide(program="yaml", level_software="pyscf").source == "arc_rule"
+    doc = {"opt_level": {"software": "pyscf"}, "freq_level": None, "sp_level": {"software": "molpro"}}
+    assert [header_software(doc, key) for key in ("opt", "freq", "sp", "scan", "irc")] == [
+        "pyscf", "pyscf", "molpro", None, None]

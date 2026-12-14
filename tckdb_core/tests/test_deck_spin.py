@@ -172,33 +172,63 @@ def _molpro(scf, method="{ccsd(t)}", spin=1):
     ("rhf", "{ccsd(t)}", 1, RESTRICTED), ("rhf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
     ("ks", "{ccsd(t)}", 1, RESTRICTED), ("rohf", "{uccsd(t)}", 3, RESTRICTED_OPEN),
     ("uhf", "{uccsd(t)}", 2, UNRESTRICTED), ("uks", "{ccsd(t)}", 2, UNRESTRICTED), ("uhf", "{ccsd(t)}", 1, UNRESTRICTED),
-    # UHF-based MP2 decides over the restricted card before it
-    ("hf", "{ump2}", 2, UNRESTRICTED), ("hf", "{ump2}", 1, UNRESTRICTED), ("uhf", "{ump2}", 2, UNRESTRICTED),
+    # ump3 / ump4 / ucisd / ci run the restricted open-shell variant after an RHF SCF (the manual's CC section)
+    ("hf", "{ump3}", 2, RESTRICTED_OPEN), ("hf", "{ump4}", 2, RESTRICTED_OPEN), ("hf", "{ucisd}", 2, RESTRICTED_OPEN),
+    ("hf", "{ci}", 2, RESTRICTED_OPEN), ("hf", "{ci}", 1, RESTRICTED), ("uhf", "{ump3}", 2, UNRESTRICTED),
+    # a singlet's ump2 follows its card; an unrestricted card decides ump2 on an open shell
+    ("hf", "{ump2}", 1, RESTRICTED), ("uhf", "{ump2}", 2, UNRESTRICTED),
+    # the density-fitted forms read as the plain commands
+    ("df-hf", "{df-ccsd(t)}", 1, RESTRICTED), ("df-hf", "{uccsd(t)}", 2, RESTRICTED_OPEN),
+    ("df-uhf", "{uccsd(t)}", 2, UNRESTRICTED), ("ldf-hf", "{ccsd(t)}", 1, RESTRICTED), ("df-ks", "{ccsd(t)}", 1, RESTRICTED),
 ])
 def test_molpro_is_read_as_the_scf_reference_the_method_is_built_on(scf, method, multiplicity, expected):
     assert _value("molpro", _molpro(scf, method, multiplicity - 1), multiplicity) == expected
 
 
-def test_molpro_ump2_does_not_clash_with_a_restricted_card_but_a_restricted_and_an_unrestricted_card_do():
-    assert _value("molpro", _molpro("hf", "{ump2}"), 2) == UNRESTRICTED
+def test_a_later_unrestricted_card_decides_over_an_earlier_restricted_one():
+    """ARC writes {hf} and then ``uhf;`` / ``uks;`` for an open-shell Hartree-Fock or density-functional level."""
+    deck = "basis=cc-pvtz\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n\nuhf;\n"
+    assert _value("molpro", deck, 2) == UNRESTRICTED
+    assert _value("molpro", deck.replace("{hf;", "{ks;").replace("uhf;", "uks;"), 2) == UNRESTRICTED
+    assert _value("molpro", deck.replace("uhf;", "df-uhf;"), 2) == UNRESTRICTED
+
+
+def test_an_unrestricted_card_before_a_restricted_one_is_a_clash():
     clash = spin_from_deck("molpro", "{uhf}\n{rhf}", multiplicity=2)
     assert clash.value is None and clash.conflicting
 
 
-@pytest.mark.parametrize("method", ["{casscf}", "{mrci}", "{mrci-f12}", "{rs2}", "{casscf;\nocc,4;}\n{mrci}", "{casscf}\n{rs2c}"])
+def test_molpro_ump2_after_a_restricted_card_on_an_open_shell_is_not_stated_because_the_manual_is_ambiguous():
+    for multiplicity in (2, None):
+        result = spin_from_deck("molpro", _molpro("hf", "{ump2}"), multiplicity=multiplicity)
+        assert result.value is None and "ump2" in result.not_stated and "manual does not say" in result.not_stated
+    assert result.not_stated.isascii()
+
+
+MULTIREFERENCE = ["{casscf}", "{mrci}", "{mrci-f12}", "{rs2}", "{rs2c}", "{rs3}", "{caspt2}", "{nevpt2}",
+                  "{casscf;\nocc,4;}\n{mrci}", "{casscf}\n{rs2c}", "{df-casscf}\n{df-rs2}", "{ldf-casscf}\n{ldf-mrci}"]
+
+
+@pytest.mark.parametrize("method", MULTIREFERENCE)
 @pytest.mark.parametrize("multiplicity", [1, 2])
 def test_a_molpro_multireference_deck_states_nothing_and_says_why(method, multiplicity):
     """The reference of a CASSCF-based method is CASSCF, not a restricted, restricted-open or unrestricted one."""
     result = spin_from_deck("molpro", _molpro("hf", method, multiplicity - 1), multiplicity=multiplicity)
-    assert result.value is None and result.multireference and "CASSCF" in result.multireference
-    assert result.conflicting is None and result.restricted_on_open_shell is None
+    assert result.value is None and result.not_stated and "CASSCF" in result.not_stated
+    assert result.conflicting is None and result.restricted_on_open_shell is None and result.not_stated.isascii()
+
+
+def test_the_realistic_density_fitted_multireference_deck_of_a_split_method_states_nothing():
+    """ARC splits ``df-casscf_df-rs2`` on ``_`` into one card each, after ``gprint,orbitals;`` and the {hf} card."""
+    deck = ("gprint,orbitals;\nbasis=cc-pvtz\nint;\n{hf;\nmaxit,999;\nwf,spin=1,charge=0;\n}\n\n"
+            "{df-casscf;\n maxit,999;\n wf,spin=1,charge=0;\n occ,6,2;\n closed,3,1;\n state,1;\n}\n"
+            "{df-rs2;\n maxit,999;\n wf,spin=1,charge=0;\n}\n\nE_rs2=energy;\n---;")
+    result = spin_from_deck("molpro", deck, multiplicity=2)
+    assert result.value is None and "casscf" in result.not_stated and "rs2" in result.not_stated
 
 
 def test_molpro_with_no_scf_command_states_nothing():
     assert spin_from_deck("molpro", "basis=cc-pvtz\nint;\n{ccsd(t)}", multiplicity=1) == NOT_STATED
-    # density-fitted SCF commands are not read
-    assert spin_from_deck("molpro", "{df-hf}\n{ccsd(t)}", multiplicity=1) == NOT_STATED
-    assert spin_from_deck("molpro", "{df-uhf}\n{ccsd(t)}", multiplicity=2) == NOT_STATED
 
 
 @pytest.mark.parametrize("deck", ["$rem\nUNRESTRICTED true\n$end", "!uks b3lyp def2-svp", "#P ub3lyp/6-31g",
@@ -240,8 +270,9 @@ def test_an_unknown_program_an_empty_deck_and_no_multiplicity():
     assert _value("orca", "!rks b3lyp", None) is None
 
 
-def test_the_program_name_is_normalised():
+def test_the_program_name_is_normalised_like_the_adapters_program_key():
     assert _value("Q-Chem", _qchem("True"), 2) == UNRESTRICTED
+    assert _value("q_chem", _qchem("True"), 2) == UNRESTRICTED and _value(" QCHEM ", _qchem("True"), 2) == UNRESTRICTED
     assert isinstance(spin_from_deck("Q-Chem", _qchem("True"), multiplicity=2), DeckSpin)
 
 

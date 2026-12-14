@@ -46,7 +46,7 @@ from tckdb_schemas.utils import normalize_tunneling_model
 
 from tckdb_arc import arc13
 from tckdb_arc import level_qualifiers as _level_qualifiers
-from tckdb_arc.spin_treatment import decide_spin_treatment, multiplicity_of
+from tckdb_arc.spin_treatment import decide_spin_treatment, header_software, multiplicity_of
 from tckdb_arc._logging import LOGGER_NAME as _LOGGER_NAME
 from tckdb_arc._logging import get_logger
 from tckdb_arc.adaptive import (
@@ -1671,7 +1671,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                          *decide_spin_treatment(
                             species_record, program=calc["software_release"]["name"], calc_type=calc_type,
                             ess_job_key=job_key, level=arc_level, method=calc["level_of_theory"].get("method"),
-                            multiplicity=multiplicity_of(species_record), job_input_options=decks).notes),
+                            multiplicity=multiplicity_of(species_record), job_input_options=decks,
+                            level_software=header_software(output_doc, job_key)).notes),
                         f"screened conformer {conformer_index}")
                 # The kept conformer sp is renamed like any Molpro sp; the rename is reported with it, from the
                 # method the calculation actually carries (the rule is run on the method the calculation was
@@ -4451,7 +4452,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         spin = decide_spin_treatment(
             record, program=str(software_name), calc_type=calc_type, ess_job_key=ess_job_key, level=level,
             method=level_of_theory.get("method"), multiplicity=multiplicity_of(record, multiplicity),
-            job_input_options=job_input_options, job_was_run=placeholder is None)
+            job_input_options=job_input_options, job_was_run=placeholder is None,
+            level_software=header_software(output_doc, ess_job_key))
         if spin.value is not None:
             level_of_theory["spin_treatment"] = spin.value
         if spin.notes and qualifier_note_ref is not None:

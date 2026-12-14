@@ -28,15 +28,19 @@ The program semantics read (``multiplicity`` is the species', never the deck's o
   synonyms of RHF, UHF and ROHF, and that with nothing given for ``HFTyp`` the program assumes RHF/RKS for
   multiplicity 1 and UHF/UKS above it, which is the default read when no keyword is present.
 * Molpro 2024 and later: the reference the correlated method is built on, which for the decks a producer writes (an
-  ``{hf; wf,spin=2S}`` card, then the method) is the SCF command. ``hf`` / ``rhf`` (the manual: "closed and open-shell
-  spin restricted Hartree-Fock", the two directives being identical), ``ks`` / ``rks`` and ``rohf`` -> ``restricted``
-  for a singlet and ``restricted_open`` above it, whatever correlated command follows (``uccsd(t)``, ``rccsd(t)``,
-  ``rmp2``: the amplitude variant belongs to the method name, not to the reference); ``uhf`` / ``uks`` and the
-  UHF-based ``ump2`` -> ``unrestricted`` (``ump2`` after ``{hf}`` is read as unrestricted). A deck with a
-  multireference command (``casscf``, ``mrci``, ``mrci-f12``, ``rs2``, ...) is built on a CASSCF reference, which is
-  none of the three, and states nothing (``multireference``). ``df-hf`` and the other density-fitted SCF commands are
-  not read (nothing is stated for them). The whole mapping is ``MOLPRO_SCF_COMMANDS``,
-  ``MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS`` and ``MOLPRO_MULTIREFERENCE_COMMANDS``.
+  ``{hf; wf,spin=2S}`` card, then the method) is the SCF command. A leading ``df-`` or ``ldf-`` is dropped from every
+  command before it is matched (``df-hf`` reads as ``hf``, ``df-casscf`` as ``casscf``). ``hf`` / ``rhf`` (the manual:
+  "closed and open-shell spin restricted Hartree-Fock", the two directives being identical), ``ks`` / ``rks`` and
+  ``rohf`` -> ``restricted`` for a singlet and ``restricted_open`` above it, whatever correlated command follows
+  (``uccsd(t)``, ``rccsd(t)``, ``rmp2``, ``ump3``, ``ump4``, ``ucisd``: the manual runs the restricted open-shell
+  variant after an RHF SCF; the amplitude variant belongs to the method name, not to the reference); ``uhf`` / ``uks``
+  -> ``unrestricted``, and a ``uhf`` / ``uks`` card after an ``hf`` / ``ks`` card decides over it (``{hf}`` then
+  ``uhf;`` is what a producer writes for an open-shell Hartree-Fock level). ``ump2`` after a restricted SCF card on an
+  open shell is not stated: the manual does not say whether it then runs on UHF or on restricted open-shell orbitals.
+  A deck with a multireference command (``casscf``, ``mcscf``, ``multi``, ``mrci``, ``mrci-f12``, ``rs2``, ``rs2c``,
+  ``rs3``, ``caspt2``, ``nevpt2``) is built on a CASSCF reference, which is none of the three, and states nothing.
+  The whole mapping is ``MOLPRO_SCF_COMMANDS``, ``MOLPRO_UNRESTRICTED_SCF_COMMANDS``, ``MOLPRO_MP2_COMMANDS`` and
+  ``MOLPRO_MULTIREFERENCE_COMMANDS``.
 * CFOUR 2.1: the ``REF`` / ``REFERENCE`` keyword of the ``*CFOUR(...)`` line: ``RHF`` (0) -> ``restricted``, ``ROHF`` (2) ->
   ``restricted_open``, ``UHF`` (1) -> ``unrestricted``; the manual's default is RHF, but a deck that does not state
   the keyword states nothing here (an open shell has to state it explicitly in CFOUR). ``TCSCF`` and ``CASSCF`` state nothing.
@@ -87,15 +91,16 @@ class DeckSpin:
     a deck that states two references. ``restricted_on_open_shell`` is the detail of a deck that states a
     restricted reference for a multiplicity above 1 (nothing is sent for it). ``not_read`` is why a deck was not
     read (the ``DECK_SHAPE_MISMATCH`` / ``COMPOUND_DECK`` / ``ROUTE_COMMENT`` values of
-    :mod:`tckdb_core.deck_qualifiers`). ``multireference`` is the detail (one ASCII line) of a deck built on a
-    multireference (CASSCF) reference, which is not a restricted, restricted-open or unrestricted one: nothing is stated.
+    :mod:`tckdb_core.deck_qualifiers`). ``not_stated`` is the reason (one ASCII sentence) a deck that is read states
+    nothing although it holds the commands of its program: a multireference (CASSCF) reference, which is neither
+    restricted, restricted-open nor unrestricted, or a command the manual leaves ambiguous.
     """
 
     value: str | None = None
     conflicting: str | None = None
     restricted_on_open_shell: str | None = None
     not_read: str | None = None
-    multireference: str | None = None
+    not_stated: str | None = None
 
 
 NOT_STATED = DeckSpin()
@@ -275,32 +280,37 @@ def _read_gaussian(lines: list[str], multiplicity: int | None, method: str | Non
 
 # ------------------------------------------------------------------------------------------------ Molpro
 
-#: The Molpro mapping, in one place. The SCF commands a deck states, as the kind of reference: ``hf``, ``rhf``, ``ks``,
-#: ``rks`` and ``rohf`` are the closed- and open-shell restricted programs (``_RO``: restricted for a singlet,
-#: restricted open-shell above it); ``uhf`` and ``uks`` are unrestricted. The correlated command that follows
-#: (``uccsd(t)``, ``rccsd(t)``, ``rmp2``) names an amplitude variant on the same reference and is not read.
+#: The Molpro mapping, in one place. Every command is matched without a leading ``df-`` or ``ldf-``.
+#: The SCF commands a deck states, as the kind of reference: ``hf``, ``rhf``, ``ks``, ``rks`` and ``rohf`` are the
+#: closed- and open-shell restricted programs (``_RO``: restricted for a singlet, restricted open-shell above it);
+#: ``uhf`` and ``uks`` are unrestricted. The correlated command that follows (``uccsd(t)``, ``rccsd(t)``, ``rmp2``,
+#: ``ump3``, ``ucisd``) names a variant on the same reference and is not read.
 MOLPRO_SCF_COMMANDS = {
     "hf": _RO, "rhf": _RO, "hf-scf": _RO, "rhf-scf": _RO, "ks": _RO, "rks": _RO, "rohf": _RO,
     "uhf": _U, "uhf-scf": _U, "uks": _U,
 }
-#: Correlated commands that run on a UHF reference whatever SCF card precedes them: they state ``unrestricted`` and
-#: supersede a restricted SCF card (``{hf}`` then ``ump2``).
-MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS = frozenset({"ump2"})
+#: The unrestricted SCF commands: one after a restricted SCF card decides over it.
+MOLPRO_UNRESTRICTED_SCF_COMMANDS = frozenset(c for c, kind in MOLPRO_SCF_COMMANDS.items() if kind == _U)
+#: ``ump2`` after a restricted SCF card on an open shell: the manual says both that it is UHF-based and that the
+#: ``u`` codes run the restricted open-shell variant after an RHF SCF, so nothing is stated for it.
+MOLPRO_MP2_COMMANDS = frozenset({"ump2"})
 #: Commands built on a CASSCF (multireference) reference: it is neither restricted, restricted open-shell nor
-#: unrestricted, so a deck holding one states nothing.
+#: unrestricted, so a deck holding one states nothing. (``ci`` is single-reference CISD and follows the SCF card.)
 MOLPRO_MULTIREFERENCE_COMMANDS = frozenset({
-    "casscf", "mcscf", "multi", "mrci", "mrci-f12", "ci", "rs2", "rs2c", "rs3",
+    "casscf", "mcscf", "multi", "mrci", "mrci-f12", "rs2", "rs2c", "rs3", "caspt2", "nevpt2",
 })
+_MOLPRO_DENSITY_FITTED = re.compile(r"^(?:ldf|df)-")
 
 
 def _molpro_commands(lines: list[str]) -> list[str]:
-    """The command of each statement of the deck (the text before its first comma), in order, lower case."""
+    """The command of each statement of the deck (the text before its first comma), in order, lower case, without a
+    ``df-`` or ``ldf-`` prefix."""
     commands: list[str] = []
     for line in lines:
         for statement in re.split(r"[;{}]", line):
             command = statement.split(",", 1)[0].strip().lower()
             if command:
-                commands.append(command)
+                commands.append(_MOLPRO_DENSITY_FITTED.sub("", command))
     return commands
 
 
@@ -312,13 +322,22 @@ def _read_molpro(lines: list[str], multiplicity: int | None) -> DeckSpin:
     commands = _molpro_commands(lines)
     multireference = sorted({c for c in commands if c in MOLPRO_MULTIREFERENCE_COMMANDS})
     if multireference:
-        return DeckSpin(multireference=(
-            f"the deck holds {', '.join(multireference)}, a multireference method built on a CASSCF reference"))
-    stated = [(kind, c) for c in commands if (kind := MOLPRO_SCF_COMMANDS.get(c)) is not None]
-    unrestricted = [c for c in commands if c in MOLPRO_UNRESTRICTED_CORRELATED_COMMANDS]
-    if unrestricted:
-        # The correlated command runs on UHF orbitals, so it decides over the restricted SCF card before it.
-        stated = [(kind, c) for kind, c in stated if kind == _U] + [(_U, c) for c in unrestricted]
+        return DeckSpin(not_stated=(
+            f"the deck holds {', '.join(multireference)}, and a multireference method is built on a CASSCF reference, "
+            "which is not a restricted, restricted open-shell or unrestricted one"))
+    stated: list[tuple[str, str]] = []
+    for command in commands:
+        kind = MOLPRO_SCF_COMMANDS.get(command)
+        if kind is None:
+            continue
+        if kind == _U:
+            stated = [(k, c) for k, c in stated if k == _U]       # a later uhf / uks card decides over an hf / ks one
+        stated.append((kind, command))
+    has_ump2 = any(c in MOLPRO_MP2_COMMANDS for c in commands)
+    if has_ump2 and not any(k == _U for k, _ in stated) and multiplicity != 1:
+        return DeckSpin(not_stated=(
+            "the deck holds ump2 after a restricted SCF card, and the Molpro manual does not say whether it then runs "
+            "on UHF or on restricted open-shell orbitals"))
     return _settle(stated, multiplicity)
 
 
@@ -352,7 +371,7 @@ def spin_from_deck(
     stated). ``method`` is the level's method, needed to find a Gaussian route's method prefix. A program with
     no reader here, and an empty text, state nothing and are not reported.
     """
-    name = str(program or "").strip().lower().replace("-", "")
+    name = "".join(ch for ch in str(program or "").lower() if ch not in "-_ ")
     if not isinstance(text, str) or not text.strip():
         return NOT_STATED
     lines = [line.strip() for line in text.splitlines()]
