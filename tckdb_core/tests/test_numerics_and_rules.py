@@ -197,6 +197,9 @@ def test_route_vs_level():
     ("orca", "ORCA 5.0.4", {"version": "5.0.4"}),
     ("molpro", "2022.3", {"version": "2022.3"}),
     ("gaussian", "ORCA 6.0.0", {"version": "ORCA 6.0.0"}),
+    ("qchem", "Q-Chem 6.1", {"version": "6.1"}),
+    ("QChem", "Q-Chem 6.1", {"version": "6.1"}),
+    ("orca", "Q-Chem 6.1", {"version": "Q-Chem 6.1"}),
     ("xtb", "xtb version 6.7.1 (edcfbbe) compiled by x", {"version": "6.7.1", "build": "edcfbbe"}),
 ])
 def test_split_version_banner(name, banner, expected):

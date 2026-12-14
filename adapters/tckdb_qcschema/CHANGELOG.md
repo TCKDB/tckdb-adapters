@@ -5,10 +5,11 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB e9ebf7e (tckdb-schemas 0.208.0, tckdb-client 0.265.0). Requires
-`tckdb-client>=0.265,<0.266` and `tckdb-schemas>=0.208,<0.209` (were `>=0.211,<0.212` and
+Tracks TCKDB 5d962ce (tckdb-schemas 0.210.5, tckdb-client 0.273.0). Requires
+`tckdb-client>=0.273,<0.274` and `tckdb-schemas>=0.210,<0.211` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). It sends no thermo record, so the optional
-`thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here.
+`thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here, and neither does anything the 0.209
+and 0.210 contracts add (the Arrhenius A rule, `EnergyTransferIn` fields): it sends no kinetics or transport record.
 
 The raw document travels as a zstd frame. TCKDB 0.208 reads an artifact with `content_encoding: "zstd"` as one complete
 zstd frame of the file in `content_base64`, with the raw file's `sha256` and `bytes` beside it, and stores and serves the
@@ -19,7 +20,9 @@ in a scan bundle (`/uploads/computed-species`). There is no switch; the conforme
 duplicate pre-check searches by the raw file's digest, which is what TCKDB still stores, so it is unchanged, and the
 `--allow-duplicate` keys are unchanged. A scan bundle is validated by the published model, which decodes a frame, and is
 then dumped with the model's wire-form context so the request carries the frame, not the file. The idempotency keys derive from the
-document's canonical digest and not from the body, so they do not depend on the encoding. `precheck_duplicate` searches
+document's canonical digest and not from the body, so they do not depend on the encoding, and TCKDB from df7b28e4 hashes each
+file as its raw content, so a resend that changes only the transport form replays the stored response of a key that TCKDB
+stored (a key stored before that deploy keeps answering 409 to every retry until it expires after 30 days). `precheck_duplicate` searches
 by the raw file's digest first and refuses a document TCKDB already holds (`already_imported`) before any request is
 made; `--allow-duplicate` skips that refusal and mints fresh keys.
 

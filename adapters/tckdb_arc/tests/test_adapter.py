@@ -3049,9 +3049,9 @@ class TestComputedSpeciesBundle(unittest.TestCase):
         self.assertEqual(sorted(posted), ["calc_freq", "calc_opt", "calc_sp"])
         for calc, name in ((primary, "opt.out"), (freq, "freq.out"), (sp, "sp.out")):
             # The program sent is the one the level states, with the banner ARC recorded for the job. "Q-Chem 6.1"
-            # names the program as "Q-Chem" where the release is "qchem", so the shared splitter leaves it whole,
-            # as TCKDB does (software_release_name_looks_wrong); the adapter does not guess.
-            self.assertEqual(calc["software_release"], {"name": "qchem", "version": "Q-Chem 6.1"})
+            # is the same program as "qchem" (TCKDB 0.210.5 folds the spelling), so the shared splitter strips it to
+            # the version, as TCKDB does without a software_release_name_looks_wrong warning.
+            self.assertEqual(calc["software_release"], {"name": "qchem", "version": "6.1"})
             (artifact,) = posted[f"calc_{calc['key']}"]
             self.assertEqual(artifact["kind"], "output_log")
             self.assertEqual(artifact["filename"], name)

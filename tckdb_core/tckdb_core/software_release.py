@@ -33,10 +33,14 @@ def split_version_banner(name: str, banner: str) -> dict[str, str]:
       trailing ``', Revision <label>'`` split into ``revision``
       (``'Gaussian 16, Revision C.02'`` -> ``16`` / ``C.02``, ``'ORCA 5.0.4'``
       -> ``5.0.4``, ``'Molpro 2022.3'`` -> ``2022.3``);
+    * a leading token that is the same program as ``name`` once case, whitespace,
+      dots, hyphens and underscores are ignored (TCKDB 0.210.5,
+      ``tckdb_schemas.software.program_key``): ``name='qchem'``, ``'Q-Chem 6.1'``
+      -> ``6.1``;
     * leading token naming another program (``name='gaussian'``,
-      ``'ORCA 6.0.0'``; ``name='qchem'``, ``'Q-Chem 5.4'``): unchanged, as
-      the server leaves it (it warns ``software_release_name_looks_wrong``);
-      the producer never guesses which of the two is right.
+      ``'ORCA 6.0.0'``): unchanged, as the server leaves it (it warns
+      ``software_release_name_looks_wrong``); the producer never guesses which
+      of the two is right.
 
     The server's ``[auto] ...`` provenance note is not sent: the split is
     a deterministic reformat, and the banner is reconstructible from

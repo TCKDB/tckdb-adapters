@@ -2678,6 +2678,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     "long_kinetic_description"
                 ),
                 schema_1_3=_is_output_schema_1_3_or_later(output_doc),
+                warnings=warnings,
+                field=f"kinetics[{len(kinetics_blocks)}]",
             )
             if kinetics_block is not None:
                 # tckdb-schemas 0.99: the level the fit's energies came from, declared only when

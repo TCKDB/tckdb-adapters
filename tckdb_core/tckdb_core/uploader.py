@@ -344,16 +344,21 @@ def _server_error_code(raised: BaseException) -> str | None:
 
 
 #: What a 409 ``idempotency_conflict`` says, by what the request carried. TCKDB holds a request under the key
-#: with another body; which request it was is not something the 409 tells, so the text names the causes that
+#: that does not match this one (another body, or the hash an older server stored for the same body); which
+#: request it was is not something the 409 tells, so the text names the causes that
 #: can apply to this kind of request and no single one.
 _CONFLICT_HEAD = (
-    "TCKDB answered 409 idempotency_conflict{subject}: it already holds {a_request} under this key with another "
-    "body; it kept that one and stored nothing from this request. ")
+    "TCKDB answered 409 idempotency_conflict{subject}: it already holds {a_request} under this key that does not "
+    "match this one; it kept that one and stored nothing from this request. ")
 _CONFLICT_FILES = (
     "The key covers the files' raw sha256 and size, not how they travelled, so either an earlier run sent the same "
     "files in another artifacts.content_encoding or as another zstd frame (a server that hashes the body as sent), "
-    "or a client timeout let this request race its own replay and the other attempt was stored. Run the upload "
-    "again (with the earlier artifacts.content_encoding if you changed it): it replays the stored response")
+    "or a client timeout let this request race its own replay and the other attempt was stored, or the key was "
+    "stored by a TCKDB older than df7b28e4, which hashed the files as sent (any request carrying a file stored "
+    "before that deploy answers every retry under its key with this 409, even a byte-identical one, until the key "
+    "expires after 30 days). Run the upload again (with the earlier artifacts.content_encoding if you changed it): "
+    "it replays the stored response, except for a key of that last kind, which needs a new key (a new deposit) or "
+    "the 30 days to pass")
 _CONFLICT_NO_FILES = (
     "The key covers the whole request, so the other body is this request's own other attempt after a client "
     "timeout, which was stored. Run the upload again: it replays the stored response")

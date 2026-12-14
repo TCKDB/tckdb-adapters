@@ -557,6 +557,17 @@ and any kinetics built on it are withheld
 - ARC's `A`, `n` and `Ea` become the modified Arrhenius fields, with `t0_k` equal to ARC's
   `T0_k` (omitted when it is 1 K, the contract default). `A` is sent as ARC states it. A
   `T0_k` that is null, invalid or outside 0 to 10000 K omits `a` and `a_units`.
+- The A ARC states must be a finite number above zero: TCKDB refuses a lone Arrhenius expression
+  whose A is zero, negative or not finite (422 `kinetics_arrhenius_a_not_positive`, context `field`, `a`,
+  `expression`, `reason`). The adapter asks tckdb-schemas' own `arrhenius_a_refusal` (`alone=True`) about the
+  stated value, whether or not `a` would be sent (a missing unit or an unusable `T0_k` omits `a`, and the stated
+  A is judged all the same; A is never converted), and a refusal withholds the whole kinetics record
+  (a fit with such an A is a failed fit or a unit or sign slip, so its `n` and `Ea` are not a rate either). The
+  sidecar finding is `kinetics_not_sent_a_not_positive`, field `kinetics[0].a`, with the server's code
+  (`server_code`) and its `field`, `a` (`nan` or `inf` as text), `expression` and `reason` (`not_positive`,
+  `not_finite`) in the context. The reaction's species, transition state, atom map and other records are sent as
+  before. A positive stated A whose `a` is omitted for a unit or `T0_k` keeps the rest of the record, as above. ARC records one fit
+  per reaction, so no term of a sum arises here.
 - A value is never sent without a mapped unit. An unresolvable unit drops that one field
   and keeps the reaction.
 - `dA` becomes a multiplicative uncertainty. `Tmin_k` and `Tmax_k` become the bounds.
@@ -697,19 +708,26 @@ adapter compresses nothing itself. The limits are on raw sizes: `max_size_mb`, T
 the client's inline budget and counts the frame bytes, so more of a calculation's files fit one request than the same
 files sent as they are.
 
-TCKDB hashes a request body as it is sent, and the adapter keys on the raw content, not on the transport form. A bundle's
+TCKDB from df7b28e4 hashes each attached file as its raw content (raw SHA-256 and size; identity decoded, a zstd frame by
+its declared values), and the adapter keys on the raw content, not on the transport form. A bundle's
 idempotency key hashes its payload with every inline file reduced to its kind, name, raw SHA-256 and raw size, and the key
 of a posted batch (`<namespace>:<project>:<species>:artifact:<calc_ref>-<plan digest>:artifact-batch`) is over the same raw
 facts. So the same files give the same key under `zstd` and `identity`, at any level and from any `zstandard` release, and a
-changed file gives another key. A server that hashes the body as sent answers a rerun that changes only the transport form
-with 409 `idempotency_conflict`: it holds a request under the key with another body, keeps it and stores nothing from the rerun.
+changed file gives another key. A current server therefore replays a rerun that changes only the transport form (identity
+against zstd, another zstd level) when the key was stored by it. An older server, which hashes the body as sent, answers that
+rerun with 409 `idempotency_conflict`: it holds a request under the key that does not match this one, keeps it and stores nothing from
+the rerun. A current server compares the stored hash with the new raw-content hash and has no fallback, so it answers 409 to
+every retry under a key stored before df7b28e4 by any request that carries a file (a bundle with an inline log as much as a
+post to a calculation's artifacts), even a byte-identical one, until the key expires after 30 days; the rerun cannot replay
+it, and only a new key (which TCKDB records as a new deposit) avoids the wait.
 The same 409 arises when a client timeout lets a request race its own replay ("Retry notes" in the ARC README); the other
 attempt is then stored. The adapter records either as the sidecar finding `upload_idempotency_conflict` (with
 `server_error_code: idempotency_conflict`; for a posted log it replaces `artifact_not_attached`) and names no single cause.
-For a request that carries a file the text gives both: an earlier run sent the same files in another `artifacts.content_encoding`
-or as another zstd frame, or the request raced its own replay. For a request with no file (the key covers the whole
-body) only the race. Either way: run the upload again (with the earlier `artifacts.content_encoding` if you changed it); it
-replays the stored response and, for a bundle, then posts the logs this run did not. A bundle that was refused with the 409
+For a request that carries a file the text gives all three: an earlier run sent the same files in another `artifacts.content_encoding`
+or as another zstd frame (older server), the request raced its own replay, or the key was stored before df7b28e4 (above). For a
+request with no file (the key covers the whole body) only the race. Run the upload again (with the earlier
+`artifacts.content_encoding` if you changed it); it replays the stored response and, for a bundle, then posts the logs this
+run did not, except for a key stored before df7b28e4, which keeps answering 409 until it expires. A bundle that was refused with the 409
 posted none of its logs in that run, so the record it stored stays reference tier until the rerun posts them.
 
 A bundle's payload file in `tckdb_payloads/` is the request body that was posted, frames included, and the client's replays

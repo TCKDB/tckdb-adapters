@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB e9ebf7e (schemas 0.208.0, client 0.265.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 5d962ce (schemas 0.210.5, client 0.273.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,7 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 43d582f (tckdb-schemas 0.207.12, tckdb-client 0.264.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 5d962ce (tckdb-schemas 0.210.5, tckdb-client 0.273.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 The 0.207 contract changes no payload this adapter builds. The adapter reads nothing from TCKDB, so the reference-tier
 wall (a record that no calculation with an output log backs is left out of TCKDB's default reads and cannot be approved)
 touches it only through the logs it attaches: a log is attached by the path ARC records and the extension TCKDB
@@ -57,7 +57,19 @@ a thermo or kinetics record back with `include_reference=true`. A SMILES in `out
 has no dative bond, so `species_smiles_dative_acceptor_hydrogens` and `species_smiles_hydrogen_dative_donor` cannot arise;
 the adapter sends no network record, so none of the `network_table_*` refusals can; and no rights matching of its
 own existed for the `CC-BY-4.0` attestation to change.
-A payload changes where one of the items below applies to it: it carries a kinetics block whose one-electron
+The 0.209 contract (`EnergyTransferIn` fields) and the server-side work of 0.210 (Q-Chem log binding and Hessian
+reading) change no payload (the `program_key` fold of a software banner changes one: see the Q-Chem item below); TCKDB's kinetics source-geometry rubric credits a
+species-owned energy source only when it is an opt or reaches one through `freq_on` or `single_point_on`, which every
+reactant and product single point this adapter sends does (a monatomic's own single point is a single-atom source, which
+the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). TCKDB #1145, which comes after this pin,
+judges the sources of a thermo, statmech or transport record the same way; the payload already meets it: every freq and sp this adapter links from a species' thermo or statmech block
+has its `freq_on` or `single_point_on` edge to the species' own opt in the two bundle routes, and the conformer route
+(which has no `depends_on`) sends the opt as its primary calculation, from which TCKDB infers the edges
+(`tests/test_species_record_source_edges.py`); no payload changes for it. The 0.210 contract's new refusal is the
+kinetics item below. TCKDB from df7b28e4 replays a resend that changes only an artifact's transport form, for a key it
+stored itself (see the zstd item).
+A payload changes where one of the items below applies to it: it carries no kinetics block for a fit whose A is not a
+finite number above zero, a calculation's `software_release.version` is the Q-Chem banner ARC recorded, it carries a kinetics block whose one-electron
 Hartree-Fock link leaves out an RI approximation the others state (the block declares its `energy_level_of_theory`),
 a reaction block (no `reversible`, the
 family fields), a kinetics block (`reversible`), a thermo block (`thermodynamic_target`, and none for a species
@@ -69,6 +81,18 @@ unchanged, and so is a computed-species payload with neither a thermo block nor 
 
 Payload changes:
 
+- A Q-Chem calculation's `software_release.version` is the bare version. ARC records Q-Chem's banner (`Q-Chem 6.1`) and
+  the adapter splits it with the shared `SoftwareReleaseRef` rule, which from tckdb-schemas 0.210.5 reads `Q-Chem`,
+  `QChem`, `Q_Chem` and `qchem` as one program: a Q-Chem banner is sent as `{name: qchem, version: "6.1"}` and raises no
+  `software_release_name_looks_wrong`. A banner that names another program is sent whole. A Q-Chem payload therefore has a
+  different hash, and so a different idempotency key, from one built from a tckdb-schemas before 0.210.5, and TCKDB records
+  a re-upload of an earlier run as a new deposit.
+- A kinetics fit whose A is zero, negative or not finite is not sent (TCKDB 0.210 refuses a lone Arrhenius expression
+  with 422 `kinetics_arrhenius_a_not_positive`). The adapter asks tckdb-schemas' `arrhenius_a_refusal` about the A ARC
+  states (also when `a` is omitted for a missing unit or an unusable `T0_k`), withholds the whole kinetics record and reports the new code
+  `kinetics_not_sent_a_not_positive`, with the server's code and its `field`, `a`, `expression` and `reason` in the
+  context. The reaction's other records are sent as before; a fit with a finite positive A is unchanged. Details:
+  `docs/contract/ARC_MAPPING.md`, "Kinetics".
 - Logs travel as zstd frames (TCKDB 0.208). Each log sent, inline in a bundle (a `freq` calculation's) or posted to its
   calculation afterwards, is one zstd frame of the file: `content_encoding: "zstd"`, `content_base64` the frame, and
   `sha256` and `bytes` the raw file's (TCKDB stores and serves the raw file, and finds it by the raw digest).
@@ -78,12 +102,16 @@ Payload changes:
   bundle's key hashes its payload with every inline file reduced to its kind, name, raw sha256 and raw size, and a posted
   batch's key (`<namespace>:<project>:<species>:artifact:<calc ref>-<plan digest>:artifact-batch`) is over the same raw
   facts, so neither depends on the encoding, the level or the `zstandard` release. A rerun that changes only the encoding
-  meets the stored key with another body on a server that hashes the body as sent, and TCKDB answers 409 `idempotency_conflict`,
-  keeps the earlier upload and stores nothing from the rerun. A 409 is the core's `upload_idempotency_conflict` finding in the
+  is a replay on TCKDB from df7b28e4, which hashes each attached file as its raw content; a server that hashes the body as
+  sent (an older one) answers 409 `idempotency_conflict`, keeps the earlier upload and stores nothing from the rerun. A
+  current server has no fallback for a key an older one stored: any keyed request that carries a file (a bundle with an
+  inline log as much as a post to a calculation's artifacts) stored before df7b28e4 answers 409 to every retry under that
+  key, even a byte-identical one, until the key expires after 30 days, so a rerun does not replay it and only a new key
+  (a new deposit) avoids the wait. A 409 is the core's `upload_idempotency_conflict` finding in the
   sidecar (with `server_error_code`; for a posted log it replaces `artifact_not_attached`). It states no single cause: with
-  a file in the request the other body is an earlier run's other encoding or frame, or this request's own other attempt after a
-  client timeout; with no file only the second. Run the upload again (with the earlier `artifacts.content_encoding` if you
-  changed it): it replays the stored response and, for a bundle, posts the logs this run did not. Bundle
+  a file in the request the other body is an earlier run's other encoding or frame (older server), this request's own other
+  attempt after a client timeout, or the key was stored before df7b28e4; with no file only the second. Run the upload again (with the earlier `artifacts.content_encoding` if you
+  changed it): it replays the stored response (not for a key stored before df7b28e4) and, for a bundle, posts the logs this run did not. Bundle
   keys change with this release (a bundle with an inline freq log hashed the file's base64 text before). The payload file
   in `tckdb_payloads/` holds the frames that were posted, and a retry within a run resends them byte for byte; the batches
   posted after a bundle are built and compressed again on every run (the frame is the client's own, so the same file
