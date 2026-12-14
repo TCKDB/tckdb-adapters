@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 5d962ce (schemas 0.210.5, client 0.273.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 15c1db9 (schemas 0.211.1, client 0.274.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,7 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 5d962ce (tckdb-schemas 0.210.5, tckdb-client 0.273.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 The 0.207 contract changes no payload this adapter builds. The adapter reads nothing from TCKDB, so the reference-tier
 wall (a record that no calculation with an output log backs is left out of TCKDB's default reads and cannot be approved)
 touches it only through the logs it attaches: a log is attached by the path ARC records and the extension TCKDB
@@ -61,12 +61,12 @@ The 0.209 contract (`EnergyTransferIn` fields) and the server-side work of 0.210
 reading) change no payload (the `program_key` fold of a software banner changes one: see the Q-Chem item below); TCKDB's kinetics source-geometry rubric credits a
 species-owned energy source only when it is an opt or reaches one through `freq_on` or `single_point_on`, which every
 reactant and product single point this adapter sends does (a monatomic's own single point is a single-atom source, which
-the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). TCKDB #1145, which comes after this pin,
+the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). TCKDB #1145 (in this pin)
 judges the sources of a thermo, statmech or transport record the same way; the payload already meets it: every freq and sp this adapter links from a species' thermo or statmech block
 has its `freq_on` or `single_point_on` edge to the species' own opt in the two bundle routes, and the conformer route
 (which has no `depends_on`) sends the opt as its primary calculation, from which TCKDB infers the edges
 (`tests/test_species_record_source_edges.py`); no payload changes for it. The 0.210 contract's new refusal is the
-kinetics item below. TCKDB from df7b28e4 replays a resend that changes only an artifact's transport form, for a key it
+kinetics item below. The 0.211 sum checks (`kinetics_arrhenius_sum_not_positive`, `kinetics_arrhenius_sum_units_differ` and two stored warnings) judge a DUPLICATE set or the PLOG entries at one pressure; this adapter sends one modified-Arrhenius expression per kinetics record, so they cannot arise. TCKDB 0.211 stores a Hessian whose frame is a rigid rotation of its geometry's, rotated into that frame, with the warning `hessian_frame_aligned_to_input_geometry` (it used to leave it unstored with `hessian_not_stored_geometry_mismatch`): a server-side outcome that changes no request. TCKDB from df7b28e4 replays a resend that changes only an artifact's transport form, for a key it
 stored itself (see the zstd item).
 A payload changes where one of the items below applies to it: it carries no kinetics block for a fit whose A is not a
 finite number above zero, a calculation's `software_release.version` is the Q-Chem banner ARC recorded, it carries a kinetics block whose one-electron

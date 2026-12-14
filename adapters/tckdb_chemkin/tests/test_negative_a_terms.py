@@ -7,7 +7,8 @@ Arrhenius rates that agree on the third body (one ``multi_arrhenius`` record), a
 pressure. A negative term there is accepted. Every other DUPLICATE group (PLOG, fall-off and Chebyshev
 duplicates, members that disagree on the third-body efficiencies) is not sent at all: TCKDB never sums separate
 kinetics records, so a negative member sent alone would be a lone expression that TCKDB refuses, and a positive
-one would read as the whole rate. The adapter runs no sign check of its own.
+one would read as the whole rate. A lone expression with an A not above zero is withheld by the pre-check
+(``tests/test_sum_check.py``).
 """
 
 import pytest

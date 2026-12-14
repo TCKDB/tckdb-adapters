@@ -94,6 +94,43 @@ class ChemkinWarning(CodedEnum):
         "(duplicate_group_not_sent), which the message names.",
     )
 
+    KINETICS_NOT_SENT_A_NOT_POSITIVE = (
+        "kinetics_not_sent_a_not_positive",
+        "A kinetics record is not sent because TCKDB would refuse it: a lone Arrhenius expression (a plain, third-body "
+        "or modified rate, a fall-off limit, a PLOG pressure with one entry) needs a finite A above zero (422 "
+        "kinetics_arrhenius_a_not_positive, judged here with tckdb-schemas' own arrhenius_a_refusal). A zero or "
+        "negative A is a failed fit or a unit or sign slip, never a rate constant. The rest of the mechanism is sent. "
+        "The message carries the server's code and context.",
+    )
+    KINETICS_NOT_SENT_SUM_NOT_POSITIVE = (
+        "kinetics_not_sent_sum_not_positive",
+        "A kinetics record is not sent because TCKDB would refuse its sum of Arrhenius terms (a multi-Arrhenius set, or "
+        "the entries of one PLOG pressure): the sum is not finite and above zero at a temperature it is judged at (422 "
+        "kinetics_arrhenius_sum_not_positive, judged here with tckdb-schemas' judge_arrhenius_sums). A CHEMKIN rate "
+        "states no temperature range, so the sum is judged on 300 to 3000 K; a sum that is not above zero anywhere in "
+        "that window is refused, and one that fails only part of it is sent with a warning. The rest of the mechanism is "
+        "sent. The message carries the server's code and context.",
+    )
+    KINETICS_NOT_SENT_SUM_UNITS_DIFFER = (
+        "kinetics_not_sent_sum_units_differ",
+        "A kinetics record is not sent because the terms of one sum state different units of A (422 "
+        "kinetics_arrhenius_sum_units_differ, judged here with tckdb-schemas' judge_arrhenius_sums); a term with no "
+        "unit takes the record's, and a number of a known unit cannot be summed with one of an unknown unit. The rest of "
+        "the mechanism is sent. The message carries the server's code and context.",
+    )
+    KINETICS_SUM_NOT_POSITIVE_IN_WINDOW = (
+        "kinetics_sum_not_positive_in_window",
+        "A kinetics record is sent, and TCKDB will store it with the warning kinetics_arrhenius_sum_not_positive_in_window: "
+        "its sum of Arrhenius terms, judged on 300 to 3000 K because a CHEMKIN rate states no temperature range, is not "
+        "above zero over part of that window. The message carries the window and the temperature intervals.",
+    )
+    KINETICS_SUM_NEAR_CANCELLATION = (
+        "kinetics_sum_near_cancellation",
+        "A kinetics record is sent, and TCKDB will store it with the warning kinetics_arrhenius_sum_near_cancellation: "
+        "its sum of Arrhenius terms falls below a thousandth of its positive terms at a temperature it is judged at, so "
+        "the rate is a small difference of large terms. The message carries the temperature and the ratio.",
+    )
+
     # --- species --------------------------------------------------------------------------
     SPECIES_STORED_AS_ONE = (
         "species_stored_as_one",

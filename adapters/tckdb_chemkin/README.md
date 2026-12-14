@@ -345,11 +345,21 @@ beside a line with the same species but another direction, and two markers that 
 repeated without DUPLICATE is sent line by line as written, with `undeclared_repeat`, except the lines left out with a
 skipped group; the message says which lines are sent.
 
-The sign of an A factor is not checked by this adapter. TCKDB refuses a lone Arrhenius expression whose A is not a finite
-number above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
-`kinetics_arrhenius_a_not_positive`), and the upload report carries that refusal for the record. A term of a sum may
-have either sign, so a DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, in
-which one term is negative is sent as written and TCKDB accepts it (`tests/test_negative_a_terms.py`).
+Before a kinetics record is sent, the adapter asks TCKDB's own rules about it (`tckdb_chemkin/sum_check.py`, calling
+`tckdb_schemas.fragments.kinetics_arrhenius`). TCKDB refuses a lone Arrhenius expression whose A is not a finite number
+above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
+`kinetics_arrhenius_a_not_positive`), and it judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure) as a
+sum: the terms are in one unit (`kinetics_arrhenius_sum_units_differ`), and the sum is finite and above zero over the
+record's stated temperature range (`kinetics_arrhenius_sum_not_positive`). A CHEMKIN rate states no range, so none is sent
+and none is invented: the sum is judged on 300 to 3000 K, refused when it is not above zero anywhere in that window, and
+stored with a warning when it fails only part of it or nearly cancels. A term of a sum may have either sign, so a DUPLICATE
+group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, in which one term is negative is sent
+as written when the sum is above zero (`tests/test_negative_a_terms.py`). A record TCKDB would refuse is not sent: one
+coded warning (`kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_positive` or
+`kinetics_not_sent_sum_units_differ`) carries the server's code and context, the rest of the mechanism is sent, and the CLI
+lists the record under "Kinetics records not sent" (the JSON summary under `kinetics_withheld`). A record TCKDB would store
+with a warning is sent, and `kinetics_sum_not_positive_in_window` or `kinetics_sum_near_cancellation` reports the warning
+before the upload (`tests/test_sum_check.py`).
 
 Every kinetics record states `direction: forward`: a CHEMKIN line gives the rate of the reaction as
 written, left to right. It also states the kinetics-level `reversible`: `true` for `<=>` and `=`, `false`

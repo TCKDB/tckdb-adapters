@@ -26,6 +26,7 @@ from .forms import MODEL_CHEBYSHEV
 from .identity import IdentityResolver, ResolvedSpecies
 from .identity_key import one_species_warnings
 from .warning_codes import ChemkinWarning, coded
+from .sum_check import judge_kinetics_payload, stored_warning_message, withheld_message
 from .normalizer import (
     NormalizedMechanism,
     NormalizedReaction,
@@ -376,6 +377,9 @@ class BuiltPayloads:
     #: Where each ``kinetics`` payload came from, in the same order, for an error message: the source line and the
     #: equation as CHEMKIN names the species (for example ``line 5: H + C3H4 <=> CH3 + C2H2``).
     kinetics_where: list[str] = field(default_factory=list)
+    #: The kinetics records that are not sent because TCKDB would refuse them, as ``(where, the server's code)``, in
+    #: file order. Each is also a coded warning (``kinetics_not_sent_*``).
+    kinetics_withheld: list[tuple[str, str]] = field(default_factory=list)
     #: The DUPLICATE groups left out whole (no member is a ``kinetics`` payload), in file order. Each is also a
     #: ``duplicate_group_not_sent`` warning. Not in :meth:`counts`, which counts payloads.
     duplicate_groups_skipped: list[SkippedDuplicateGroup] = field(default_factory=list)
@@ -458,18 +462,31 @@ def build_all_payloads(
 
     kinetics_payloads: list[dict] = []
     kinetics_where: list[str] = []
+    kinetics_withheld: list[tuple[str, str]] = []
     for rxn in normalized.reactions:
         warnings.extend(rxn.warnings)
         arrow = "<=>" if rxn.reversible else "=>"
         equation = (
             f"{' + '.join(rxn.reactant_occurrences)} {arrow} {' + '.join(rxn.product_occurrences)}"
         ).encode("ascii", "backslashreplace").decode("ascii")
-        kinetics_where.append(f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation)
+        where = f"line {rxn.line_no}: {equation}" if rxn.line_no is not None else equation
         # ``normalized.reactions`` has already collapsed each CHEMKIN
         # ``DUPLICATE`` group of summable (modified-)Arrhenius rates into one
         # ``multi_arrhenius`` reaction (spec §6) and left out every other
         # DUPLICATE group, so this is one payload per logical reaction.
-        kinetics_payloads.append(build_kinetics_payload(rxn, resolved, config))
+        payload = build_kinetics_payload(rxn, resolved, config)
+        # TCKDB's own rules on the payload, before the request: a record it would refuse is not sent (the rest of the
+        # mechanism is), and a warning it would store is reported now.
+        verdict = judge_kinetics_payload(payload)
+        if verdict.refusal is not None:
+            code, context = verdict.refusal
+            warnings.append(withheld_message(where, code, context))
+            kinetics_withheld.append((where, code))
+            continue
+        for code, context in verdict.warnings:
+            warnings.append(stored_warning_message(where, code, context))
+        kinetics_where.append(where)
+        kinetics_payloads.append(payload)
 
     return BuiltPayloads(
         thermo=thermo_payloads,
@@ -480,5 +497,6 @@ def build_all_payloads(
         thermo_names=thermo_names,
         transport_names=transport_names,
         kinetics_where=kinetics_where,
+        kinetics_withheld=kinetics_withheld,
         duplicate_groups_skipped=list(normalized.skipped_duplicate_groups),
     )

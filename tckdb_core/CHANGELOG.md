@@ -5,9 +5,9 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 5d962ce (tckdb-schemas 0.210.5, tckdb-client 0.273.0). Requires
-`tckdb-client>=0.273,<0.274` and `tckdb-schemas>=0.210,<0.211` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.210. The 0.207 contract changes nothing the core
+Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires
+`tckdb-client>=0.274,<0.275` and `tckdb-schemas>=0.211,<0.212` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.211. The 0.207 contract changes nothing the core
 sends: a `rights.license` of `CC-BY-4.0` also covers `CC-BY-NC-4.0` (the core passes `config.rights` as stated, with
 no matching of its own); the seven `network_table_*` refusals and the `tabulated` model kind belong to
 `/uploads/networks/pdep`, which the core validates against the shipped schema and builds nothing for; and
@@ -20,7 +20,7 @@ either, with the warning `thermo_target_not_stated` or `thermo_enthalpy_referenc
 it until the field is stated) and drops `require_thermo_target`, `W_THERMO_TARGET_REQUIRED` and
 `W_ENTHALPY_DECLARATION_ABSENT`; the core uses none of them and the 0.202 to 0.207 contracts change nothing else it sends
 (see the ARC adapter's changelog for the rules that moved). The 0.208 contract (zstd artifacts) is the next paragraph.
-The 0.209 and 0.210 contracts change nothing the core sends. 0.210 adds the 422 `kinetics_arrhenius_a_not_positive` (a
+The 0.209, 0.210 and 0.211 contracts change nothing the core sends. 0.210 adds the 422 `kinetics_arrhenius_a_not_positive` (a
 lone Arrhenius expression needs a finite A above zero; a term of a sum may have either finite sign), which a producer
 checks with `tckdb_schemas.fragments.kinetics_arrhenius.arrhenius_a_refusal`: the core builds no kinetics, and
 validates a standalone kinetics request against the shipped schema as before. 0.209 gives `EnergyTransferIn` an optional
@@ -31,6 +31,7 @@ through the shared `SoftwareReleaseRef` rule, so `qchem` with the banner `Q-Chem
 raises no `software_release_name_looks_wrong`; a banner that names another program is kept whole. A payload that carries
 a Q-Chem banner therefore differs from one built from a tckdb-schemas before 0.210.5 (the splitter's output is in the
 payload hash, and so in the idempotency key).
+0.211 adds the sum checks of a rate (422 `kinetics_arrhenius_sum_not_positive` and `kinetics_arrhenius_sum_units_differ`, and the stored warnings `kinetics_arrhenius_sum_not_positive_in_window` and `kinetics_arrhenius_sum_near_cancellation`, judged by `tckdb_schemas.fragments.kinetics_arrhenius.judge_arrhenius_sums`) and a warning for a Hessian stored rotated into its geometry's frame (`hessian_frame_aligned_to_input_geometry`); the core builds no kinetics and sends no Hessian, and TCKDB's source-geometry rubric for a thermo, statmech or transport record (#1145) is server-side, so none of it changes a request.
 TCKDB from df7b28e4 hashes each attached file as its raw content, so a resend that changes only the transport form
 (identity against zstd, another zstd level) replays the stored response when that TCKDB stored the key.
 `upload_idempotency_conflict` stays for older servers, and for any keyed request that carries a file (a bundle with an

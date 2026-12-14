@@ -29,6 +29,11 @@ EXPECTED_CODES = [
     "duplicate_group_not_sent",
     "duplicate_marker_without_partner",
     "undeclared_repeat",
+    "kinetics_not_sent_a_not_positive",
+    "kinetics_not_sent_sum_not_positive",
+    "kinetics_not_sent_sum_units_differ",
+    "kinetics_sum_not_positive_in_window",
+    "kinetics_sum_near_cancellation",
     "species_stored_as_one",
 ]
 
@@ -107,7 +112,7 @@ WARNING_LISTS = {"warnings", "parse_warnings"}
 NOTES_ARE_WARNINGS_IN = {"parser.py"}
 
 #: Functions that return coded warning text (a string) or a list of it; each is checked below.
-CODED_TEXT_HELPERS = {"_orphan_message", "_ruled_note", "_skipped_note"}
+CODED_TEXT_HELPERS = {"_orphan_message", "_ruled_note", "_skipped_note", "withheld_message", "stored_warning_message"}
 CODED_LIST_HELPERS = {"duplicate_flag_warnings", "one_species_warnings"}
 
 

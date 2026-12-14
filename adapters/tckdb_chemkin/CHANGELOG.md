@@ -5,18 +5,33 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 5d962ce (tckdb-schemas 0.210.5, tckdb-client 0.273.0). Requires
-`tckdb-client>=0.273,<0.274` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.210,<0.211` (now a direct
+Tracks TCKDB 15c1db9 (tckdb-schemas 0.211.1, tckdb-client 0.274.0). Requires
+`tckdb-client>=0.274,<0.275` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.211,<0.212` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
 be sent as a zstd frame) changes nothing here: this adapter attaches no artifact. The 0.210 contract refuses a lone
 Arrhenius expression whose A is not a finite number above zero (422 `kinetics_arrhenius_a_not_positive`: a plain,
 third-body or modified rate, a fall-off limit, a PLOG pressure with one entry) and accepts either finite sign on a term of
-a sum. This adapter runs no sign check of its own, so a lone expression with such an A reaches TCKDB's refusal and the
-upload report carries it. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure,
-with a negative term is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
-rule and the shipped schema.
+a sum. The 0.211 contract judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure) as a sum: the terms
+are in one unit (422 `kinetics_arrhenius_sum_units_differ`) and the sum is finite and above zero at both ends of the
+record's stated temperature range and at about 200 points between them (422 `kinetics_arrhenius_sum_not_positive`); with
+no stated range, which is every CHEMKIN record, it is judged on 300 to 3000 K, refused when it is not above zero anywhere
+in that window and stored with the warning `kinetics_arrhenius_sum_not_positive_in_window` when it fails only part of it,
+and a sum that falls below a thousandth of its positive terms earns `kinetics_arrhenius_sum_near_cancellation`.
+Pre-check. The adapter now asks `tckdb_schemas.fragments.kinetics_arrhenius` (`arrhenius_a_refusal`,
+`summed_arrhenius_a_refusal` and `judge_arrhenius_sums`) about each kinetics payload it built, with the groups TCKDB builds
+from the same record (`tckdb_chemkin/sum_check.py`; a term's own unit or the record's, the energy in kJ/mol, no range
+because the payload states none and none is invented). A record TCKDB would refuse is not sent: one coded warning
+(`kinetics_not_sent_a_not_positive` for a lone expression, a fall-off limit or a PLOG pressure with one entry whose A is not
+above zero; `kinetics_not_sent_sum_not_positive`; `kinetics_not_sent_sum_units_differ`) carries the server's code and
+context, the rest of the mechanism is sent, and the CLI lists the record under "Kinetics records not sent", its JSON summary
+under `kinetics_withheld`, and the upload report carries their number. A record TCKDB would store with a warning is sent, and
+`kinetics_sum_not_positive_in_window` or `kinetics_sum_near_cancellation` reports the warning before the upload. This changes
+which payloads are sent: a record with an A not above zero, or a sum not above zero in the window, reaches TCKDB's 422 no
+longer. A DUPLICATE group sent as one multi-Arrhenius record, or several PLOG lines at one pressure, with a negative term
+whose sum is above zero is sent as written and accepted. `tests/test_negative_a_terms.py` pins that against the published
+rule and the shipped schema, and `tests/test_sum_check.py` the pre-check.
 
 DUPLICATE groups are sent as one record or not at all. TCKDB never sums separate kinetics records: several records on
 one reaction are alternative determinations and one of them is picked, so a DUPLICATE group sent as separate records is
@@ -110,9 +125,11 @@ every record; a thermo payload of a gas card does not.
   each warning text starts with its code, `[<code>] <message>`: `thermo_not_sent_not_gas_phase`,
   `thermo_blank_phase_read_as_gas`, `thermo_comment_continuation_skipped`, `thermo_rule_lines_skipped`,
   `explicit_reverse_rate_dropped` (the `REV/` warning), `unsupported_aux_skipped`,
-  `duplicate_group_not_sent`, `duplicate_marker_without_partner`, `undeclared_repeat` and
+  `duplicate_group_not_sent`, `duplicate_marker_without_partner`, `undeclared_repeat`,
+  `kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_positive`, `kinetics_not_sent_sum_units_differ`,
+  `kinetics_sum_not_positive_in_window`, `kinetics_sum_near_cancellation` and
   `species_stored_as_one`. The message after the code is the text 0.7.22 printed, except for
-  `thermo_not_sent_not_gas_phase`, `thermo_blank_phase_read_as_gas` and `duplicate_group_not_sent`, which are new in this release. A reader that matched a warning by its first words matches
+  `thermo_not_sent_not_gas_phase`, `thermo_blank_phase_read_as_gas`, `duplicate_group_not_sent` and the five `kinetics_*` codes, which are new in this release. A reader that matched a warning by its first words matches
   the code now. `docs/contract/CHEMKIN_WARNING_CODES.md` lists them and a
   test fails when it is stale. The registry is inside this package: it does not depend on
   `tckdb-adapters-core`.

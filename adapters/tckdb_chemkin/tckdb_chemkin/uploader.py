@@ -103,6 +103,8 @@ class UploadReport:
     warnings: list[str] = field(default_factory=list)
     #: How many DUPLICATE groups were left out whole (none of their members is a record).
     duplicate_groups_skipped: int = 0
+    #: How many kinetics records were not sent because TCKDB would refuse them.
+    kinetics_withheld: int = 0
 
     def add(self, result: RecordResult) -> None:
         self.results.append(result)
@@ -124,6 +126,7 @@ class UploadReport:
             "errored_total": sum(1 for r in self.results if not r.ok),
             "warnings": len(self.warnings),
             "duplicate_groups_skipped": self.duplicate_groups_skipped,
+            "kinetics_withheld": self.kinetics_withheld,
         }
 
 
@@ -157,6 +160,7 @@ def upload_payloads(
     report = UploadReport(
         warnings=list(payloads.warnings),
         duplicate_groups_skipped=len(getattr(payloads, "duplicate_groups_skipped", [])),
+        kinetics_withheld=len(getattr(payloads, "kinetics_withheld", [])),
     )
 
     # Phase 1: plan every record and its key.
