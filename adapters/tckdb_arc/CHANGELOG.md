@@ -83,7 +83,7 @@ unchanged, and so is a computed-species payload with neither a thermo block nor 
 Payload changes:
 
 - Transition-state statmech. The reaction bundle's transition state carries a `statmech` block
-  (`BundleTransitionStateIn.statmech`, TCKDB 0.211; TCKDB stores it as the saddle point's own statmech and answers
+  (`BundleTransitionStateIn.statmech`, tckdb-schemas 0.64, in the 0.211 pin; TCKDB stores it as the saddle point's own statmech and answers
   `transition_state_statmech_id`, which was null before). It is built by the species statmech builder from the TS
   record's `statmech`, so the species rules apply: the treatment is `arkane_treatment` (output 1.3), the rigid-rotor
   kind, symmetries, point group and linearity are sent as ARC states them, torsions are ARC's (with its rejected
@@ -95,8 +95,9 @@ Payload changes:
   block, with the new code `ts_statmech_not_sent` (field `transition_state.statmech`); the TS and the rest of
   the reaction are sent as before. The standalone transition-state request has no statmech field and is unchanged.
   This changes the payload of every reaction bundle whose TS records a statmech (new hash, new idempotency key; TCKDB
-  records a re-upload as a new deposit). A non-mapping `statmech` on a record no longer raises while the frequency
-  calculation is built; it is read as absent. Details: `docs/contract/ARC_MAPPING.md`, "Transition-state statmech".
+  records a re-upload as a new deposit). A species whose recorded `statmech` is not a mapping no longer
+  raises while its frequency calculation is built: it is read as absent and reported with the new code
+  `statmech_record_not_read` (so it is built without its symmetry, treatment, torsions and frequency list). Details: `docs/contract/ARC_MAPPING.md`, "Transition-state statmech".
 - A Q-Chem calculation's `software_release.version` is the bare version. ARC records Q-Chem's banner (`Q-Chem 6.1`) and
   the adapter splits it with the shared `SoftwareReleaseRef` rule, which from tckdb-schemas 0.210.5 reads `Q-Chem`,
   `QChem`, `Q_Chem` and `qchem` as one program: a Q-Chem banner is sent as `{name: qchem, version: "6.1"}` and raises no

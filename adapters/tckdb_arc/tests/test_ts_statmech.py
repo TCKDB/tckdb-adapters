@@ -231,3 +231,18 @@ def test_the_standalone_transition_state_request_has_no_statmech_slot_and_gets_n
         output_doc=doc, ts_record=_ts(doc), reaction_record=doc["reactions"][0], warnings=[])
     assert "statmech" not in payload
     contract_validate(TransitionStateUploadRequest, payload)
+
+
+@pytest.mark.parametrize("record", ["x", ["a"]])
+def test_a_species_statmech_that_is_not_a_mapping_is_reported_not_silently_dropped(record):
+    doc = _fixture()
+    doc["species"][0]["statmech"] = record
+    label = doc["species"][0]["label"]
+    payload, warnings = _reaction_payload(doc)
+    found = [w for w in warnings if w["code"] == "statmech_record_not_read"]
+    assert len(found) == 1 and found[0]["field"].startswith("species[") and found[0]["field"].endswith(".statmech")
+    assert label in found[0]["field"] and found[0]["context"]["action"] == "statmech_record_ignored"
+    assert found[0]["message"].isascii()
+    block = next(b for b in payload["species"] if b["key"].endswith(f"_{label}"))
+    assert "external_symmetry" not in block.get("statmech", {})
+    contract_validate(ComputedReactionUploadRequest, payload)

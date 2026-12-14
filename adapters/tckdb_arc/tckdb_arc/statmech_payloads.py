@@ -469,6 +469,19 @@ def _build_statmech_block_for_species(
     statmech_input = (
         species_record.get("statmech") if isinstance(species_record, Mapping) else None
     )
+    if statmech_input is not None and not isinstance(statmech_input, Mapping):
+        # A recorded statmech that is not a mapping (hand-written or third-party output.yml) says nothing the
+        # adapter can read; the species keeps whatever else it has, and the omission is reported.
+        message = (
+            f"ARC's statmech record is not a mapping ({type(statmech_input).__name__}), so none of it is read: "
+            f"the statmech block is built without its symmetry, treatment and torsions, and the frequency "
+            f"calculation without its frequency list."
+        )
+        logger.warning("TCKDB %s: %s: %s", warning_field, _W_STATMECH_RECORD_NOT_READ, message)
+        if warnings is not None:
+            warnings.append(_self_check(
+                _W_STATMECH_RECORD_NOT_READ, message, warning_field,
+                {"action": "statmech_record_ignored", "found": type(statmech_input).__name__}))
     if isinstance(statmech_input, Mapping):
         external_symmetry = statmech_input.get("external_symmetry")
         if isinstance(external_symmetry, int) and external_symmetry >= 1:
@@ -674,6 +687,7 @@ def _build_statmech_block_for_species(
 
 
 _W_TS_STATMECH_NOT_SENT = ArcWarning.TS_STATMECH_NOT_SENT.value
+_W_STATMECH_RECORD_NOT_READ = ArcWarning.STATMECH_RECORD_NOT_READ.value
 
 # What the builder adds from the run, not from the record's own ``statmech``: the run-wide scale factor and the
 # links that name calculations. A block with only these says nothing ARC recorded about the saddle point.

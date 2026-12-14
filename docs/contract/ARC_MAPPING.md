@@ -526,11 +526,13 @@ and any kinetics built on it are withheld
   sent as torsions with `invalidated_reason`.
 - The rigid-rotor kind is sent as stated.
 - Statmech `electronic_levels` are not sent; ARC exports no electronic level data.
+- A species' recorded `statmech` that is not a mapping is read as absent and reported as `statmech_record_not_read`
+  (field `species[...].statmech`, or `statmech`): no symmetry, treatment, torsions or frequency list come from it.
 
 ### Transition-state statmech
 
 A reaction bundle's transition state carries a `statmech` block (`BundleTransitionStateIn.statmech`, tckdb-schemas
-0.211; the standalone `/uploads/transition-states` request has no such field and gets none). It is the block a
+0.64; the standalone `/uploads/transition-states` request has no such field and gets none). It is the block a
 species carries on the computed-species route, written through the same code with the same rules, and the adapter
 builds it with the same builder from the TS record's `statmech` (`output.yml` gives each `transition_states[]` entry the
 keys a species' has). What follows from that, and where a saddle point differs:
@@ -554,7 +556,8 @@ keys a species' has). What follows from that, and where a saddle point differs:
 - **Torsions and the treatment** are ARC's own for the saddle point: `statmech_treatment` is `arkane_treatment`
   (output 1.3 on; before it a rotor-aware treatment needs a freq Hessian, `statmech_treatment_not_stated`), torsions
   come from `statmech.torsions` and ARC's `rejected_torsions` are sent with `invalidated_reason`. A saddle point's
-  scan is often rejected (a program that cannot scan a TS), so a TS block usually states `rrho` and no torsion.
+  scan is often rejected (a program that cannot scan a TS); such a rotor is sent as a torsion with
+  `invalidated_reason` and no scan link, and it does not count toward the treatment, which then states `rrho`.
 - **Nothing species-only.** A saddle point has no thermo, so no `thermodynamic_target` and no rotor facts; no
   `electronic_levels` (ARC exports none). The frequency scale factor, `software_release` and
   `workflow_tool_release` follow the species rule (TCKDB fills the Arkane release from the bundle's).
