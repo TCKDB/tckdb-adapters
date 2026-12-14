@@ -16,10 +16,13 @@ from tckdb_schemas.fragments.kinetics_arrhenius import (
     W_KINETICS_ARRHENIUS_A_NOT_POSITIVE,
     W_KINETICS_ARRHENIUS_SUM_NOT_POSITIVE,
     W_KINETICS_ARRHENIUS_SUM_UNITS_DIFFER,
+    ea_to_kj_mol,
+    kinetics_sum_groups,
 )
 
 from tckdb_chemkin import cli
-from tckdb_chemkin.sum_check import judge_kinetics_payload, sum_groups, withheld_message
+from tckdb_chemkin.forms import EA_TOKEN_TO_KJ_MOL, EA_TOKEN_TO_TCKDB_UNIT
+from tckdb_chemkin.sum_check import judge_kinetics_payload, withheld_message
 
 from test_payloads import _kinetics
 
@@ -114,9 +117,17 @@ def test_a_term_with_no_unit_takes_the_records_unit():
 
 def test_the_energy_of_a_term_reaches_the_judgement_in_kj_per_mol():
     (p,) = _kinetics("OH+OH<=>H2O2  1.0E+10 0.0 0.0\nDUP\n2OH<=>H2O2  -1.0E+13 0.0 20000.0\nDUP\n").kinetics
-    (group,) = sum_groups(p)
+    (group,) = kinetics_sum_groups(p)
     assert [t.ea_kj_mol for t in group.terms] == [0.0, pytest.approx(83.68)]
     assert group.units == ("cm3_mol_s", "cm3_mol_s") and group.pressure_bar is None
+
+
+def test_the_chemkin_energy_tokens_that_pass_through_convert_as_tckdbs_own_function_does():
+    """A token with a TCKDB unit of its own is sent in that unit (``reported_ea``) and judged by the server through
+    ``ea_to_kj_mol``; the adapter's table, which also builds ``ea_kj_mol`` of a PLOG entry, must give its factor."""
+    assert EA_TOKEN_TO_TCKDB_UNIT
+    for token, unit in EA_TOKEN_TO_TCKDB_UNIT.items():
+        assert EA_TOKEN_TO_KJ_MOL[token] == ea_to_kj_mol(1.0, unit), token
 
 
 def test_a_plog_pressure_with_a_negative_sum_is_withheld():

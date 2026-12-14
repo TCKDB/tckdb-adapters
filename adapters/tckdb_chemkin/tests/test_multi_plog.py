@@ -9,7 +9,8 @@ written without DUPLICATE still skip the whole group.
 
 The pre-check (``sum_check``) judges the record as TCKDB's ``KineticsUploadRequest`` does: a lone entry at one pressure
 of one term needs an A above zero, the entries at one pressure of one term are a sum, and every entry of every term is
-in one unit of A. The total of the terms (``validate_multi_plog_total``) is left to the server.
+in one unit of A. The total of the terms is finite at each fitted pressure (``multi_plog_total_refusal``, shipped by
+tckdb-schemas 0.213 and run by ``kinetics_sum_refusal``): a record whose total is not is withheld before the request.
 """
 
 from __future__ import annotations
@@ -18,8 +19,10 @@ import json
 
 import pytest
 
+from tckdb_schemas.fragments.kinetics_arrhenius import kinetics_sum_groups
+
 from tckdb_chemkin import cli
-from tckdb_chemkin.sum_check import judge_kinetics_payload, member_line_for_field, sum_groups, withheld_message
+from tckdb_chemkin.sum_check import judge_kinetics_payload, member_line_for_field, withheld_message
 
 from test_payloads import _kinetics
 
@@ -172,14 +175,14 @@ def _multi(*tables):
 
 def test_the_sum_groups_are_per_term_and_per_pressure_with_the_term_in_the_field():
     payload = _multi([(1.0, 3.0), (1.0, -1.0), (2.0, 5.0)], [(1.0, 7.0)])
-    groups = sum_groups(payload)
+    groups = kinetics_sum_groups(payload)
     assert [(g.field, g.pressure_bar) for g in groups] == [
         ("plog_terms[0]", 1.0), ("plog_terms[0]", 2.0), ("plog_terms[1]", 1.0)]
     assert [len(g.terms) for g in groups] == [2, 1, 1]
 
 
 def test_two_terms_at_one_pressure_are_two_groups_not_one_sum():
-    groups = sum_groups(_multi([(1.0, 3.0)], [(1.0, 4.0)]))
+    groups = kinetics_sum_groups(_multi([(1.0, 3.0)], [(1.0, 4.0)]))
     assert len(groups) == 2 and all(len(g.terms) == 1 for g in groups)
 
 
@@ -282,29 +285,30 @@ def test_a_withheld_multi_plog_record_is_not_sent_and_the_rest_of_the_mechanism_
     assert "plog_terms[1][1].a" in warning and warning.isascii()
 
 
-def test_the_total_of_the_terms_is_left_to_the_server_and_its_422_is_an_errored_record_of_the_upload():
-    """``validate_multi_plog_total`` needs the backend-only ``evaluate_multi_plog``: no replica here. A record whose
-    total overflows passes the pre-check and is sent; the server's 422 is a failed record of the upload report (it is
-    not a withheld record, so no ``kinetics_not_sent_*`` warning and no entry of ``kinetics_withheld``)."""
-    from types import SimpleNamespace
+def test_a_total_that_is_not_finite_is_refused_before_the_request_with_the_server_code_and_context():
+    """Two terms that are each finite and sum to infinity: the server refuses the total with the sum code, field
+    ``plog_terms``, reason ``not_finite``, and so does the pre-check (``kinetics_sum_refusal``)."""
+    code, context = judge_kinetics_payload(_multi([(1.0, 1.0e308)], [(1.0, 1.0e308)])).refusal
+    assert code == "kinetics_arrhenius_sum_not_positive"
+    assert context["field"] == "plog_terms" and context["reason"] == "not_finite"
+    assert context["pressure_bar"] == 1.0 and context["range"] == "window"
+    assert (context["tmin_k"], context["tmax_k"]) == (300.0, 3000.0)
+    # a total that is large but finite is accepted
+    assert judge_kinetics_payload(_multi([(1.0, 1.0e300)], [(1.0, 1.0e300)])).refusal is None
 
-    from tckdb_chemkin.uploader import upload_payloads
 
-    huge = _multi([(1.0, 1.0e300)], [(1.0, 1.0e300)])
-    assert judge_kinetics_payload(huge).refusal is None
-    payloads = SimpleNamespace(
-        thermo=[], transport=[], kinetics=[{**huge, "reaction": _kinetics(_dup(_T1, _T2)).kinetics[0]["reaction"]}],
-        warnings=[], thermo_names=[], transport_names=[], kinetics_where=["line 8: 2OH => H2O2"],
+def test_a_total_that_is_not_finite_is_a_withheld_record_not_an_errored_upload():
+    body = "H+O2=>OH+O  1.0E+10 0.0 0.0\n" + _dup(
+        "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+308 0.0 0.0 /\n    PLOG / 10.0 2.0E+12 0.0 0.0 /\n",
+        "2OH=>H2O2  1.0E+12 0.0 0.0\n    PLOG / 1.0 1.0E+308 0.0 0.0 /\n    PLOG / 10.0 3.0E+12 0.0 0.0 /\n",
     )
-
-    class _Refuses:
-        def request_json(self, method, path, json=None, idempotency_key=None):
-            raise RuntimeError("422 kinetics_arrhenius_sum_not_positive (field plog_terms, reason not_finite)")
-
-    report = upload_payloads(payloads, client=_Refuses(), mechanism_id="mech-1")
-    assert report.summary()["errored_total"] == 1 and report.summary()["kinetics_withheld"] == 0
-    (result,) = report.results
-    assert result.kind == "kinetics" and not result.ok and "not_finite" in result.error
+    built = _kinetics(body)
+    assert [p["model_kind"] for p in built.kinetics] == ["arrhenius"]
+    ((where, code),) = built.kinetics_withheld
+    assert code == "kinetics_arrhenius_sum_not_positive" and where == "line 9: OH + OH => H2O2"
+    (warning,) = [w for w in built.warnings if w.startswith("[kinetics_not_sent_sum_not_positive]")]
+    assert "not_finite" in warning and "plog_terms" in warning and warning.isascii()
+    assert "written on line" not in warning  # the total belongs to no one term
 
 
 def test_the_run_report_lists_a_withheld_multi_plog_record(tmp_path, capsys):

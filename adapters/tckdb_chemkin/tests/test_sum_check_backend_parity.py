@@ -1,19 +1,20 @@
 """``sum_check`` against TCKDB's own validators, run on every payload the adapter builds from a generated set.
 
-``sum_check.sum_groups``, ``_a_refusal``, the unit rule of ``judge_kinetics_payload`` and ``_EA_UNIT_TO_KJ_MOL`` are
-REPLICAS of rules that exist only in TCKDB's backend: ``KineticsUploadRequest._arrhenius_sum_groups``,
-``validate_arrhenius_a`` and ``validate_multi_plog_units`` (``backend/app/schemas/workflows/kinetics_upload.py``;
-a ``multi_plog`` record's groups are per term and its field is ``plog_terms[t]``), and ``convert_ea_to_kj_mol`` with its ``_EA_TO_KJ_MOL`` table (``backend/app/chemistry/units.py``).
-tckdb-schemas ships the arithmetic (``judge_arrhenius_sums``) but not the builder of its groups or the energy
-conversion. Drop the replicas, and this test, once tckdb-schemas ships them.
+``sum_check`` holds no rule since tckdb-schemas 0.213, but two things in it still need a comparison with the server:
+the group-by-group loop that reads the stored warnings (a replica of ``KineticsUploadRequest.arrhenius_sum_warnings``,
+``backend/app/schemas/workflows/kinetics_upload.py``, which the shipped functions do not include), and the fact that
+``kinetics_sum_refusal`` (tckdb-schemas' copy of the server's validator chain: the server inlines its
+``validate_arrhenius_a`` and ``validate_multi_plog_units``) gives, on the dicts this adapter builds, the verdict of the
+server's parsed ``KineticsUploadRequest``. The shipped ``ea_to_kj_mol`` is compared with the backend's
+``convert_ea_to_kj_mol`` for the same reason.
 
 The test needs ``TCKDB_BACKEND_PATH`` (a TCKDB ``backend/`` directory at the pinned commit) and the backend's own
 dependencies (sqlalchemy and others, which the minimal fetch of ``tools/fetch_tckdb_backend.sh`` does not hold): a
 backend that is not importable skips it, as ``tests/test_units.py`` does (also under ``TCKDB_REQUIRE_BACKEND=1``: CI's
-minimal fetch holds no sqlalchemy, so CI skips it; run it against a full backend checkout when ``sum_check.py``, the
-pin or the energy table moves). ``validate_multi_plog_total`` (the total of the terms is finite) is NOT replicated, so
-no case of the set overflows a total. Each payload is validated by the server's ``KineticsUploadRequest.model_validate`` and
-``arrhenius_sum_warnings()``; the refusal code and context, and the warnings, must equal ``judge_kinetics_payload``'s.
+minimal fetch holds no sqlalchemy, so CI skips it; run it against a full backend checkout when ``sum_check.py`` or the
+pin moves). The set includes a ``multi_plog`` payload whose total overflows. Each payload is validated by the server's
+``KineticsUploadRequest.model_validate`` and ``arrhenius_sum_warnings()``; the refusal code and context, and the
+warnings, must equal ``judge_kinetics_payload``'s.
 """
 
 from __future__ import annotations
@@ -29,7 +30,9 @@ from tckdb_chemkin.identity import IdentityResolver, parse_species_dictionary, p
 from tckdb_chemkin.normalizer import normalize_mechanism
 from tckdb_chemkin.parser import parse_mechanism
 from tckdb_chemkin.payloads import ImportConfig, build_kinetics_payload
-from tckdb_chemkin.sum_check import _EA_UNIT_TO_KJ_MOL, judge_kinetics_payload
+from tckdb_schemas.fragments.kinetics_arrhenius import EA_TO_KJ_MOL, ea_to_kj_mol
+
+from tckdb_chemkin.sum_check import judge_kinetics_payload
 
 from test_payloads import _STRUCTURES
 
@@ -141,6 +144,9 @@ def _cases(ea_scale: float) -> list[str]:
         _plog_dup("    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 -9.995E+11 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
         _plog_dup("    PLOG / 1.0 1.0E+12 0.0 0.0 /\n    PLOG / 1.0 -2.0E+12 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
         _plog_dup("    PLOG / 1.0 0.0 0.0 0.0 /\n", "    PLOG / 1.0 5.0E+11 0.0 0.0 /\n"),
+        # each term is finite, the total at 1 atm is not (kinetics_arrhenius_sum_not_positive, field plog_terms)
+        _plog_dup("    PLOG / 1.0 1.0E+308 0.0 0.0 /\n    PLOG / 10.0 2.0E+12 0.0 0.0 /\n",
+                  "    PLOG / 1.0 1.0E+308 0.0 0.0 /\n    PLOG / 10.0 3.0E+12 0.0 0.0 /\n"),
     ]
     return cases
 
@@ -180,12 +186,13 @@ def _compare(request_model, payload) -> tuple[str | None, list[str]]:
     return server_code, []
 
 
-def test_the_activation_energy_table_equals_the_backends_for_every_unit_the_adapter_sends():
+def test_the_shipped_activation_energy_conversion_equals_the_backends_for_every_unit():
     _, units = _backend()
 
-    assert _EA_UNIT_TO_KJ_MOL, "the adapter sends no activation-energy unit"
-    for unit, factor in _EA_UNIT_TO_KJ_MOL.items():
-        assert units.convert_ea_to_kj_mol(1.0, units.ActivationEnergyUnits(unit)) == pytest.approx(factor, rel=1e-15), unit
+    assert EA_TO_KJ_MOL, "tckdb-schemas ships no activation-energy unit"
+    for unit in EA_TO_KJ_MOL:
+        assert ea_to_kj_mol(1.0, unit) == pytest.approx(
+            units.convert_ea_to_kj_mol(1.0, units.ActivationEnergyUnits(unit)), rel=1e-15), unit
 
 
 def test_sum_check_gives_the_servers_verdict_on_every_payload_of_a_generated_set():

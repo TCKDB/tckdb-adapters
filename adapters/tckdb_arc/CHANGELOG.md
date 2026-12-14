@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 0db678d (schemas 0.212.0, client 0.276.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB faab247 (schemas 0.213.0, client 0.277.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,11 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 0db678d (tckdb-schemas 0.212.0, tckdb-client 0.276.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB faab247 (tckdb-schemas 0.213.0, tckdb-client 0.277.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+The 0.213 contract ships the sum checks of a kinetics record (`kinetics_sum_groups`, `ea_to_kj_mol`, `kinetics_sum_refusal`);
+this adapter sends one rate per record and never a sum of terms, so it uses none of them and holds no replica of them (its
+A check is `arrhenius_a_refusal`, as before). The 0.212.1 contract stores a program under its one canonical spelling (`Q-Chem`
+for `qchem`, `QChem` or `q-chem`), a server-side rewrite that changes no payload built here. No payload changes.
 The 0.207 contract changes no payload this adapter builds. The adapter reads nothing from TCKDB, so the reference-tier
 wall (a record that no calculation with an output log backs is left out of TCKDB's default reads and cannot be approved)
 touches it only through the logs it attaches: a log is attached by the path ARC records and the extension TCKDB

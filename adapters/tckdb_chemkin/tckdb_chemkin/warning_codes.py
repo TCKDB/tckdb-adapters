@@ -101,15 +101,18 @@ class ChemkinWarning(CodedEnum):
         "A kinetics record is not sent because TCKDB would refuse it: a lone Arrhenius expression (a plain, third-body "
         "or modified rate, a fall-off limit, a PLOG pressure with one entry, in a multi_plog record the one entry of a "
         "term at a pressure) needs a finite A above zero (422 "
-        "kinetics_arrhenius_a_not_positive, judged here with tckdb-schemas' own arrhenius_a_refusal). A zero or "
+        "kinetics_arrhenius_a_not_positive, judged here through tckdb-schemas' kinetics_sum_refusal, which calls its "
+        "arrhenius_a_refusal). A zero or "
         "negative A is a failed fit or a unit or sign slip, never a rate constant. The rest of the mechanism is sent. "
         "The message carries the server's code and context.",
     )
     KINETICS_NOT_SENT_SUM_NOT_POSITIVE = (
         "kinetics_not_sent_sum_not_positive",
         "A kinetics record is not sent because TCKDB would refuse its sum of Arrhenius terms (a multi-Arrhenius set, the "
-        "entries of one PLOG pressure, or those of one pressure of one term of a multi_plog record): the sum is not finite and above zero at a temperature it is judged at (422 "
-        "kinetics_arrhenius_sum_not_positive, judged here with tckdb-schemas' judge_arrhenius_sums). A CHEMKIN rate "
+        "entries of one PLOG pressure, or those of one pressure of one term of a multi_plog record), or the total of the "
+        "terms of a multi_plog record: the sum is not finite and above zero at a temperature it is judged at, or the "
+        "total is not finite at a fitted pressure (422 "
+        "kinetics_arrhenius_sum_not_positive, judged here with tckdb-schemas' kinetics_sum_refusal). A CHEMKIN rate "
         "states no temperature range, so the sum is judged on 300 to 3000 K; a sum that is not above zero anywhere in "
         "that window is refused, and one that fails only part of it is sent with a warning. The rest of the mechanism is "
         "sent. The message carries the server's code and context.",
@@ -118,7 +121,7 @@ class ChemkinWarning(CodedEnum):
         "kinetics_not_sent_sum_units_differ",
         "A kinetics record is not sent because the terms of one sum state different units of A, or, in a multi_plog "
         "record, the entries of its terms do (422 kinetics_arrhenius_sum_units_differ, judged here with tckdb-schemas' "
-        "judge_arrhenius_sums); a term with no "
+        "kinetics_sum_refusal); a term with no "
         "unit takes the record's, and a number of a known unit cannot be summed with one of an unknown unit. The rest of "
         "the mechanism is sent. The message carries the server's code and context.",
     )

@@ -354,8 +354,14 @@ beside a line with the same species but another direction, and two markers that 
 repeated without DUPLICATE is sent line by line as written, with `undeclared_repeat`, except the lines left out with a
 skipped group; the message says which lines are sent.
 
-Before a kinetics record is sent, the adapter asks TCKDB's own rules about it (`tckdb_chemkin/sum_check.py`, calling
-`tckdb_schemas.fragments.kinetics_arrhenius`). TCKDB refuses a lone Arrhenius expression whose A is not a finite number
+Before a kinetics record is sent, the adapter asks TCKDB's own rules about it (`tckdb_chemkin/sum_check.py`, which holds
+no rule of its own: it calls `tckdb_schemas.fragments.kinetics_plog.kinetics_sum_refusal` for the refusal and
+`tckdb_schemas.fragments.kinetics_arrhenius.kinetics_sum_groups` for the sums whose warnings TCKDB stores). The server
+calls `kinetics_sum_groups`, `judge_arrhenius_sums` and `multi_plog_total_refusal` itself and inlines the rest of its
+validator chain (`validate_arrhenius_a`, `validate_multi_plog_units`); `kinetics_sum_refusal` is tckdb-schemas' copy of that
+chain, checked upstream against the server on a few cases, and `tests/test_sum_check_backend_parity.py` compares this
+module's verdicts and stored warnings with the server's own validators over a generated set of payloads when
+`TCKDB_BACKEND_PATH` names a backend that imports. TCKDB refuses a lone Arrhenius expression whose A is not a finite number
 above zero (a plain, third-body or modified rate, a fall-off limit, a PLOG pressure with one entry: 422
 `kinetics_arrhenius_a_not_positive`), and it judges each sum (a multi-Arrhenius set, the entries of one PLOG pressure, and
 for a `multi_plog` record those of one pressure of one term) as a
@@ -369,8 +375,8 @@ the sums are per term: a negative entry is a term of a sum only when another ent
 of two terms at one pressure are two tables, not one sum), a refused entry is named `plog_terms[t][i].a` (0-based), and all
 entries of all terms are in one unit of A (`kinetics_arrhenius_sum_units_differ`, field `plog_terms`;
 `tests/test_multi_plog.py`). TCKDB also refuses a `multi_plog` record whose total is not finite at a fitted pressure
-(`validate_multi_plog_total`); the adapter does not replicate that check (it needs TCKDB's own evaluation of the PLOG tables),
-so such a record is refused by the server and reported as a server refusal. A record TCKDB would refuse is not sent: one
+(422 `kinetics_arrhenius_sum_not_positive`, reason `not_finite`, field `plog_terms`); that is judged here too, with the other
+rules, so such a record is withheld before the request. A record TCKDB would refuse is not sent: one
 coded warning (`kinetics_not_sent_a_not_positive`, `kinetics_not_sent_sum_not_positive` or
 `kinetics_not_sent_sum_units_differ`) carries the server's code and context, the rest of the mechanism is sent, and the CLI
 lists the record under "Kinetics records not sent" (the JSON summary under `kinetics_withheld`). A record TCKDB would store
