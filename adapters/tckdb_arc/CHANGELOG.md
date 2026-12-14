@@ -61,8 +61,8 @@ The 0.209 contract (`EnergyTransferIn` fields) and the server-side work of 0.210
 reading) change no payload (the `program_key` fold of a software banner changes one: see the Q-Chem item below); TCKDB's kinetics source-geometry rubric credits a
 species-owned energy source only when it is an opt or reaches one through `freq_on` or `single_point_on`, which every
 reactant and product single point this adapter sends does (a monatomic's own single point is a single-atom source, which
-the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). TCKDB judges the sources of a thermo,
-statmech or transport record the same way: every freq and sp this adapter links from a species' thermo or statmech block
+the rubric leaves out; `tests/test_reaction_bundle_source_links.py` pins it). TCKDB #1145, which comes after this pin,
+judges the sources of a thermo, statmech or transport record the same way; the payload already meets it: every freq and sp this adapter links from a species' thermo or statmech block
 has its `freq_on` or `single_point_on` edge to the species' own opt in the two bundle routes, and the conformer route
 (which has no `depends_on`) sends the opt as its primary calculation, from which TCKDB infers the edges
 (`tests/test_species_record_source_edges.py`); no payload changes for it. The 0.210 contract's new refusal is the

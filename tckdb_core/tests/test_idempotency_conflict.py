@@ -102,7 +102,7 @@ def test_the_code_is_registered_and_its_description_names_both_causes():
     codes = {code: description for code, description, _ in registry(CoreWarning)}
     description = codes[CODE]
     description.encode("ascii")
-    for needle in ("another body", "raw `sha256` and size", "another `artifacts.content_encoding`", "client timeout", "run the upload again"):
+    for needle in ("does not match this one", "raw `sha256` and size", "another `artifacts.content_encoding`", "client timeout", "run the upload again"):
         assert needle.lower() in description.lower()
     assert "upload_transport_conflict" not in codes
 
@@ -111,7 +111,7 @@ WITH_FILES = ("it already holds a request under this key", "The key covers the f
               "client timeout let this request race its own replay", "with the earlier artifacts.content_encoding",
               "posts the logs this run did not")
 WITHOUT_FILES = ("it already holds a request under this key", "The key covers the whole request", "this request's own other attempt after a client timeout", "Run the upload again")
-COMMON = ("TCKDB answered 409 idempotency_conflict", "under this key with another body", "stored nothing from this request")
+COMMON = ("TCKDB answered 409 idempotency_conflict", "under this key that does not match this one", "stored nothing from this request")
 
 
 def _finding(outcome):

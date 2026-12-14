@@ -715,7 +715,7 @@ of a posted batch (`<namespace>:<project>:<species>:artifact:<calc_ref>-<plan di
 facts. So the same files give the same key under `zstd` and `identity`, at any level and from any `zstandard` release, and a
 changed file gives another key. A current server therefore replays a rerun that changes only the transport form (identity
 against zstd, another zstd level) when the key was stored by it. An older server, which hashes the body as sent, answers that
-rerun with 409 `idempotency_conflict`: it holds a request under the key with another body, keeps it and stores nothing from
+rerun with 409 `idempotency_conflict`: it holds a request under the key that does not match this one, keeps it and stores nothing from
 the rerun. A current server compares the stored hash with the new raw-content hash and has no fallback, so it answers 409 to
 every retry under a key stored before df7b28e4 by any request that carries a file (a bundle with an inline log as much as a
 post to a calculation's artifacts), even a byte-identical one, until the key expires after 30 days; the rerun cannot replay

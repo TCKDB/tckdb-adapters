@@ -68,7 +68,7 @@ class CoreWarning(CodedEnum):
     )
     UPLOAD_IDEMPOTENCY_CONFLICT = (
         "upload_idempotency_conflict",
-        "TCKDB answered 409 `idempotency_conflict`: it already holds a request under this key with another body, "
+        "TCKDB answered 409 `idempotency_conflict`: it already holds a request under this key that does not match this one, "
         "kept that one and stored nothing from this request. For a request that carries a file the key covers the "
         "files' raw `sha256` and size, not how they travelled, so either an earlier run sent the same files in "
         "another `artifacts.content_encoding` or as another zstd frame (TCKDB from df7b28e4 replays such a resend; "

@@ -344,11 +344,12 @@ def _server_error_code(raised: BaseException) -> str | None:
 
 
 #: What a 409 ``idempotency_conflict`` says, by what the request carried. TCKDB holds a request under the key
-#: with another body; which request it was is not something the 409 tells, so the text names the causes that
+#: that does not match this one (another body, or the hash an older server stored for the same body); which
+#: request it was is not something the 409 tells, so the text names the causes that
 #: can apply to this kind of request and no single one.
 _CONFLICT_HEAD = (
-    "TCKDB answered 409 idempotency_conflict{subject}: it already holds {a_request} under this key with another "
-    "body; it kept that one and stored nothing from this request. ")
+    "TCKDB answered 409 idempotency_conflict{subject}: it already holds {a_request} under this key that does not "
+    "match this one; it kept that one and stored nothing from this request. ")
 _CONFLICT_FILES = (
     "The key covers the files' raw sha256 and size, not how they travelled, so either an earlier run sent the same "
     "files in another artifacts.content_encoding or as another zstd frame (a server that hashes the body as sent), "
