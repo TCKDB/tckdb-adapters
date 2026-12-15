@@ -17,7 +17,7 @@ from tckdb_chemkin.identity import IdentityResolver, StructureValueError, parse_
 from tckdb_chemkin.parser import parse_mechanism
 
 #: The pairs of TCKDB's own identity fixtures (``backend/tests/fixtures/identity/{resonance,tautomers,spin,charge}.json``
-#: at that commit): (id, expected, [(smiles, charge, multiplicity), ...]). "same" means one species entry, "distinct"
+#: at TCKDB commit bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be): (id, expected, [(smiles, charge, multiplicity), ...]). "same" means one species entry, "distinct"
 #: more than one; the rejected charge cases are not identity questions and are left out.
 TCKDB_FIXTURE_CASES = [
     ("resonance/acetonyl_vs_enoxy", "same", [("C=C(C)[O]", 0, 2), ("[CH2]C(C)=O", 0, 2)]),

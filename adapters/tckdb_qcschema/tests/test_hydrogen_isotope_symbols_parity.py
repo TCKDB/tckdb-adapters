@@ -2,7 +2,9 @@
 
 tckdb-schemas 0.215 ships that module (``tckdb_schemas.chemistry.isotopes``), but the package needs RDKit and this
 adapter does not depend on it, so the two-entry table stays here and is compared with the shipped one wherever RDKit
-is installed.
+is installed. The qcschema job of the pull-request CI has no RDKit, so the test always skips there; it runs in the
+drift workflow, which installs all four packages into one environment (RDKit comes with tckdb-arc), and locally where
+RDKit is installed.
 """
 
 from __future__ import annotations

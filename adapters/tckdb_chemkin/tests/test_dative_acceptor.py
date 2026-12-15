@@ -27,7 +27,11 @@ from __future__ import annotations
 
 import pytest
 from rdkit import Chem
-from tckdb_schemas.chemistry.smiles_reading import acceptor_hydrogen_loss, refuse_dative_acceptor_hydrogen_change
+from tckdb_schemas.chemistry.smiles_reading import (
+    acceptor_hydrogen_loss,
+    mol_from_smiles,
+    refuse_dative_acceptor_hydrogen_change,
+)
 from tckdb_schemas.chemistry.species_identity import identity_constitution, identity_key_of_smiles
 from tckdb_schemas.coded_error import CodedValidationError
 
@@ -207,8 +211,18 @@ DONOR_MULTIPLICITY = {"[2H]->[Fe]": 2, "C[H]->[Fe]": 1, "[H][H]->[Fe]": 2, "[H-]
 
 
 @pytest.mark.parametrize("smiles", sorted(DONORS))
-def test_rdkit_writes_a_hydrogen_donor_as_the_text_the_adapter_checks(smiles):
-    assert _written(smiles) == DONORS[smiles][0]
+def test_the_donor_column_is_what_tckdb_says_about_the_text_rdkit_writes(smiles):
+    """The premise of the donor handling: RDKit writes the source as ``written``, and TCKDB's reading of that text
+    refuses it for the donors named (``species_smiles_hydrogen_dative_donor``) or accepts it when none is."""
+    written, donors = DONORS[smiles]
+    assert _written(smiles) == written
+    if donors:
+        with pytest.raises(CodedValidationError) as exc:
+            mol_from_smiles(written)
+        assert exc.value.code == "species_smiles_hydrogen_dative_donor"
+        assert exc.value.context["hydrogen_donor_charges"] == donors
+    else:
+        mol_from_smiles(written)
 
 
 @pytest.mark.parametrize("smiles", [s for s, (_, donors) in sorted(DONORS.items()) if donors])
