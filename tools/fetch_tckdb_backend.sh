@@ -3,10 +3,7 @@
 # the identity rules (backend/app/chemistry), the ORCA and Gaussian deck parsers
 # (backend/app/services/{orca,gaussian}_parameter_parser.py with what they import at module level:
 # parameter_closed_values.py, app/parser_registry.py, app/versioning.py and the empty package
-# __init__.py files) and what the species identity key (app/chemistry/species.py) imports at module
-# level: app/api/{__init__,error_contract,code_catalogue}.py, app/db/__init__.py,
-# app/db/models/common.py, app/scientific_checks/__init__.py and app/schemas/{__init__,
-# fragments/{__init__,identity,geometry}}.py. None of them needs sqlalchemy or fastapi; the heavier
+# __init__.py files). None of them needs sqlalchemy or fastapi; the heavier
 # services modules (calculation_resolution, ...) are not fetched, and the tests that need them skip
 # or are told so. The one exception is app/services/calculation_levels.py, which is fetched to be
 # read as text, never imported (it imports sqlalchemy): the tests take the constants of the one-electron
@@ -15,9 +12,8 @@
 # expects an output log for (REQUIRED_LOG_ROLES) with the two SQL statements that decide
 # calculations_with_outputs.
 #
-# app/db/models/__init__.py is never fetched, and the script fails if it turns up. It registers every
-# ORM model and imports sqlalchemy; without it app.db.models is a namespace package, so common.py's
-# enums load without that registration.
+# The species identity key and the SMILES reading are not fetched: tckdb-schemas ships them
+# (tckdb_schemas.chemistry, 0.215 on), and no suite compares them with the backend.
 #
 #   fetch_tckdb_backend.sh <tckdb-schemas pip spec> <destination directory>
 #
@@ -53,12 +49,7 @@ git -C "$dest" sparse-checkout set --no-cone \
   /backend/app/__init__.py /backend/app/parser_registry.py /backend/app/versioning.py \
   /backend/app/services/__init__.py /backend/app/services/parameter_closed_values.py \
   /backend/app/services/orca_parameter_parser.py /backend/app/services/gaussian_parameter_parser.py \
-  /backend/app/services/calculation_levels.py /backend/app/services/evidence_basis.py \
-  /backend/app/api/__init__.py /backend/app/api/error_contract.py /backend/app/api/code_catalogue.py \
-  /backend/app/db/__init__.py /backend/app/db/models/common.py \
-  /backend/app/scientific_checks/__init__.py \
-  /backend/app/schemas/__init__.py /backend/app/schemas/fragments/__init__.py \
-  /backend/app/schemas/fragments/identity.py /backend/app/schemas/fragments/geometry.py >&2
+  /backend/app/services/calculation_levels.py /backend/app/services/evidence_basis.py >&2
 git -C "$dest" checkout --quiet "$sha" >&2
 if [ ! -d "$dest/backend/app/chemistry" ]; then
   echo "fetch_tckdb_backend.sh: $repo at $sha has no backend/app/chemistry" >&2
@@ -73,17 +64,5 @@ for file in app/__init__.py app/parser_registry.py app/versioning.py app/service
     exit 1
   fi
 done
-for file in app/api/__init__.py app/api/error_contract.py app/api/code_catalogue.py app/db/__init__.py \
-    app/db/models/common.py app/scientific_checks/__init__.py app/schemas/__init__.py \
-    app/schemas/fragments/__init__.py app/schemas/fragments/identity.py app/schemas/fragments/geometry.py; do
-  if [ ! -f "$dest/backend/$file" ]; then
-    echo "fetch_tckdb_backend.sh: $repo at $sha has no backend/$file (what the species identity key imports)" >&2
-    exit 1
-  fi
-done
-if [ -e "$dest/backend/app/db/models/__init__.py" ]; then
-  echo "fetch_tckdb_backend.sh: backend/app/db/models/__init__.py was checked out; it imports sqlalchemy and must stay out" >&2
-  exit 1
-fi
 echo "TCKDB_BACKEND_PATH=$dest/backend"
 echo "TCKDB_REQUIRE_BACKEND=1"

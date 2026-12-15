@@ -63,11 +63,7 @@ branch of the TCKDB repository named in `tckdb-pin.toml`. On a newer line it:
    (`backend/app/services/orca_parameter_parser.py`, `gaussian_parameter_parser.py` and the few modules
    they import) and the source of `backend/app/services/calculation_levels.py` (read as text for the
    constants of the one-electron Hartree-Fock rule, never imported) at that new commit (`tools/fetch_tckdb_backend.sh`,
-   the script `ci.yml` uses at the old one), together with what the species identity key imports
-   (`backend/app/api/{__init__,error_contract,code_catalogue}.py`, `backend/app/db/__init__.py`,
-   `backend/app/db/models/common.py`, `backend/app/scientific_checks/__init__.py` and
-   `backend/app/schemas/{__init__,fragments/__init__,fragments/identity,fragments/geometry}.py`;
-   never `backend/app/db/models/__init__.py`, which imports sqlalchemy), and exports `TCKDB_BACKEND_PATH` and
+   the script `ci.yml` uses at the old one), and exports `TCKDB_BACKEND_PATH` and
    `TCKDB_REQUIRE_BACKEND=1` to the suites, so the comparisons with TCKDB's own code (the
    level-of-theory hash, the energy-level declaration, the method families) run, and fail rather
    than skip when the backend cannot be imported. One comparison still skips, in the drift job
@@ -76,8 +72,7 @@ branch of the TCKDB repository named in `tckdb-pin.toml`. On a newer line it:
    that neither job installs; the section below says how to run it. `tckdb-chemkin` holds no comparison of the species
    identity key or the SMILES reading with the backend any more: since `tckdb-schemas` 0.215 it imports both
    (`tckdb_schemas.chemistry.species_identity`, `tckdb_schemas.chemistry.smiles_reading`), so there is no copy to
-   compare. The modules the script still fetches for the species identity key (the list above) are no longer imported by
-   any suite of this repository;
+   compare, and the script fetches nothing for them;
 4. runs each package's suite from its own directory.
 
 The suites are `ci.yml`'s, with these real differences: one Python version (3.12; `ci.yml` runs
@@ -105,7 +100,7 @@ look at every one: the cause may be in this repository's pins, in the job, or in
   move up (`--bump --allow-downgrade` moves every package to the target). Any other failure of
   the bump is reported with the tool's error text alone.
 - `--list-packages` failed or printed nothing.
-- TCKDB's `backend/app/chemistry`, its deck parser modules, `calculation_levels.py` or the modules its species identity key imports
+- TCKDB's `backend/app/chemistry`, its deck parser modules, `calculation_levels.py` or `evidence_basis.py`
   (`tools/fetch_tckdb_backend.sh` names them)
   could not be fetched at the new commit. If TCKDB moved or removed them, the adapter's comparisons with
   TCKDB's identity rules and deck parsers have to follow.

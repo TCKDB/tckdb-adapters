@@ -158,14 +158,7 @@ PARSER_FILES = (
     "app/services/calculation_levels.py",
     # Read as text for the roles the evidence basis checks for an output log, never imported.
     "app/services/evidence_basis.py",
-    # What the species identity key (app/chemistry/species.py) imports at module level.
-    "app/api/__init__.py", "app/api/error_contract.py", "app/api/code_catalogue.py", "app/db/__init__.py",
-    "app/db/models/common.py", "app/scientific_checks/__init__.py", "app/schemas/__init__.py",
-    "app/schemas/fragments/__init__.py", "app/schemas/fragments/identity.py", "app/schemas/fragments/geometry.py",
 )
-
-#: A backend file the fetch script must never check out: it registers every ORM model and imports sqlalchemy.
-NEVER_FETCHED = "app/db/models/__init__.py"
 
 
 def make_tckdb(tmp: Path) -> tuple[str, str, str]:
@@ -180,7 +173,7 @@ def make_tckdb(tmp: Path) -> tuple[str, str, str]:
     (src / "backend" / "app" / "chemistry").mkdir(parents=True)
     (src / "backend" / "app" / "services").mkdir()
     (src / "schemas").mkdir()
-    for name in (*PARSER_FILES, NEVER_FETCHED):
+    for name in PARSER_FILES:
         (src / "backend" / name).parent.mkdir(parents=True, exist_ok=True)
         (src / "backend" / name).write_text("")
     (src / "backend" / "app" / "services" / "other_service.py").write_text("# not fetched\n")
