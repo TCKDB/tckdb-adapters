@@ -22,7 +22,7 @@ This page records only how ARC's output is fitted to it.
 
 ### Exceptions to rules 1 and 3
 
-Five values are sent although the output being read does not state them. Each was a
+Six values are sent although the output being read does not state them. Each was a
 deliberate decision, and each is described in full in its own section.
 
 | Value | When | How it is marked |
@@ -32,6 +32,7 @@ deliberate decision, and each is described in full in its own section.
 | The `thermodynamic_target` of a thermo block, where ARC states no rotor counts that decide it, or only a pre-1.3 torsion label | When the `source` is `structure`, or (output before 1.3) the target is decided by a torsion `treatment` label ARC wrote on every successful rotor and that is read as Arkane's use (only when a freq Hessian was found): TCKDB's function `thermo_target_from_structure` decides from the SMILES, with the rotor facts when ARC states them (see "Thermodynamic target"). | `thermo_target_declared` in the sidecar, with the `source` and the facts passed; one sentence in the thermo `note` when the `source` is `structure` and another when a pre-1.3 label is read as use (`rotor_facts_note` says so in the sidecar). |
 | The method of a Molpro single point in a document of schema below 1.4 (which has no `sp_energy_method_taken` key): `ccsd(t)-f12b` for a recorded `ccsd(t)-f12`, `mrci+q` / `mrci-f12+q` for a recorded `mrci` / `mrci-f12` (the `+q` one in a 1.4 or later document too, where nothing is stated for the energy) | A Molpro single point in a document of schema below 1.4: every `ccsd(t)-f12` one (the ARC parser that wrote such output ends on the F12b energy, which `output.yml` then does not say: the adapter knows it from ARC's source; this is right only for ARC writers from before ARC PR #1181, see below); an `mrci` / `mrci-f12` one, in any document where nothing is stated for the energy, whose recorded single-point energy equals the Davidson (relaxed reference) line of the log ARC exports for it and not its plain MRCI line. A method `output.yml` states is declared as stated and is not one of these values. A `ccsd(t)-f12` one in a 1.4 or later document with a null key, no key in its record, or an energy the key does not describe (a screened conformer's single point, a monoatomic's `opt_final_energy_hartree`) is not inferred: the recorded method is kept. See "Levels of theory". | `molpro_method_declared_as_taken` in the sidecar, with the recorded and declared method; the payload carries the declared method only. An `mrci` / `mrci-f12` the log cannot confirm, and a `ccsd(t)-f12` one in a 1.4 or later document with nothing stated, keep the recorded method and are reported as `molpro_method_not_confirmed`. |
 | The `spin_treatment` of a calculation's level, for a species or transition state of multiplicity above 1 | The job's deck and `scf_reference` state no reference (ARC records no deck for a rotor scan, the coarse stage of an opt or a path search; a document before 1.3 records none at all), and the program is one of Gaussian, Q-Chem, ORCA (its NEB path search included), TeraChem or PySCF (ARC records `yaml` as the program of a PySCF job; it is PySCF where the header level's `software` is `pyscf`), whose ARC writers compose an open-shell job unrestricted (`is_species_restricted` through `is_restricted`; UKS in PySCF). The value is `unrestricted`, ARC's own rule. Nothing is sent at a force-field, composite or semi-empirical level or one of unknown method type, for a singlet with no statement, or for CFOUR, Molpro or any other program, which get no rule. | `spin_treatment_from_arc_rule` in the sidecar, naming the calculation; nothing in the payload. Where a program with no rule states nothing above multiplicity 1: `spin_treatment_not_stated`. |
+| The program name `pyscf` of a calculation whose job ARC records as `yaml` | Output before 1.4 (ARC records `yaml`, the parser of the `output.yml` an in-core job hands its results over in, as the program of a PySCF job), where the level the job ran at names PySCF (the level's own `software`, else the header level's; the same reading the `spin_treatment` rule uses). A 1.4 document states `pyscf`, which is sent as stated; a `yaml` in it (ASE, TorchANI: a hand-over file that names no program) and a `yaml` whose level names no PySCF stay `yaml`. No version is sent: output before 1.4 states none, and none is taken from anywhere else. See "Software" and "Artifacts". | Nothing in the payload. With artifact upload on, the sidecar finding `native_program_log_not_recorded` of each such calculation says that the document is older than 1.4. |
 
 The F12b inference, applied to documents of schema below 1.4, describes the ARC parser that wrote such output: before
 ARC PR #1181 it ended on the F12b energy for every basis. PR #1181 makes the parser take the F12a energy for a vdz or
@@ -94,6 +95,15 @@ Other per-calculation values:
   `ess_versions` (for example `Gaussian 16, Revision C.02`) is split into `version` and
   `revision` by TCKDB's own `SoftwareReleaseRef` normaliser. A banner of any other shape is
   sent unchanged. No job borrows another program's version.
+  **PySCF.** ARC runs a PySCF job in its own process and writes an `output.yml` for it beside PySCF's own `pyscf.log`;
+  ARC's `<job>_log` fields point at the `output.yml`. Output 1.4 states `ess_software.<job>` as `pyscf` (a hand-over file
+  that names no program, ASE's and TorchANI's, stays `yaml`) and the banner `PySCF 2.13.1` in `ess_versions`, which
+  becomes `software_release` `{name: pyscf, version: 2.13.1}`. Only the PySCF version is stated (gpu4pyscf is recorded
+  nowhere), so no GPU information is sent. Output before 1.4 records `yaml` and no version: the program is `pyscf` where
+  the job's level names PySCF (an exception, see "Exceptions to rules 1 and 3"), with no version. Any other program is
+  sent as before: ARC records no `ess_native_logs` entry for a program's own log (`arc/output.py`
+  `_get_ess_native_logs`: "A program's own log names none and contributes no key"; ARC's 1.4 schema describes the key as
+  absent where "the log is the program's own log"), so a Gaussian, ORCA, Q-Chem or Molpro calculation changes in no way.
 - **SCF stability.** `wavefunction_stability` becomes `scf_stability` on the primary opt,
   the job ARC's analysis tests. It is never set on freq or sp.
 - **Deck and log echo.** Where the record also states what the job's log echoed
@@ -760,7 +770,9 @@ Atom maps:
 ## Artifacts
 
 With `artifacts.upload` on, which is the default (no `artifacts` block, or a block that omits `upload`), a
-calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. `artifacts: {upload: false}`
+calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. A PySCF calculation's
+files are sorted differently (below); the extra file is an `ancillary` artifact, which `output_log` in `kinds` asks for
+(it has no entry of its own to add). `artifacts: {upload: false}`
 sends none. The top-level `upload: false` (offline) sends nothing: the offline payload file holds only the logs that travel
 in the bundle (the `freq` calculations', below) and no request is made. How the files go depends on the upload mode:
 
@@ -769,6 +781,21 @@ in the bundle (the `freq` calculations', below) and no request is made. How the 
 | `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on each inline log's raw SHA-256 and size (not on its encoding) and on no posted log. The posted logs of a calculation go under `<namespace>:<project>:<species>:artifact:<calc_ref>-<plan digest>:artifact-batch` (`...:artifact-batch-2`, `-3` for the later requests of a calculation), the plan digest being over the files' calculation, kind, name, raw SHA-256 and raw size. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
 | `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
+
+**PySCF calculations.** The file a PySCF job's `<job>_log` names is ARC's hand-over `output.yml`, not a log PySCF
+wrote. The adapter sends the `pyscf.log` ARC records for the job (output 1.4 `ess_native_logs.<job>`, or for a screened
+conformer `conformer_ess_native_log`) as the calculation's `output_log`, and the `output.yml` as an `ancillary` artifact,
+never as the `output_log`: TCKDB parses nothing ancillary, and the energies in that file are kJ/mol. A freq calculation's
+`pyscf.log` travels in the bundle like any freq log; the `ancillary` file is posted after it. A conformer has no
+`output.yml` recorded, so it gets its `pyscf.log` alone. Where ARC states no native log (a null entry, a document before
+1.4, a rotor scan, for which ARC records no native log in any version), the calculation is deposited with no `output_log`
+and the sidecar says so (`native_program_log_not_recorded`, which also covers the "log not recorded" report of a record
+that cites it for a required role); nothing in the payload says that no log was produced, because TCKDB has no such
+statement yet. A native log that is named but not on disk is `artifact_file_missing`, as for any log. The conformer sweep
+(`conformer` mode) sorts the files the same way. An ASE or TorchANI `output.yml` (program `yaml`) is registered as before,
+as the `output_log`; TCKDB's `output_log` kind accepts `.log`, `.out` and `.orca` names only, so the adapter's posted
+`output.yml` of such a calculation is refused when the request is built (`artifact_not_attached`), which this change
+leaves as it was.
 
 An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
 Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one

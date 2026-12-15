@@ -359,6 +359,28 @@ Code tidy-ups, no payload change. The xyz text normaliser, the kcal/mol to kJ/mo
 check come from `tckdb_core` (`xyz.normalize_xyz_text`, `physical_constants.KCAL_MOL_TO_KJ_MOL`,
 `xyz.packed_lower_triangle_length`); the values and results are the same.
 
+PySCF provenance (output 1.4, ARC PR #1059; `tckdb_arc/native_logs.py`). ARC runs a PySCF job in its own process and
+writes an `output.yml` for it beside PySCF's `pyscf.log`; its `<job>_log` fields name the `output.yml`. Output 1.4 states
+`ess_software.<job>` as `pyscf`, the banner `PySCF 2.13.1` in `ess_versions`, the `pyscf.log` in `ess_native_logs` and, per
+screened conformer, in `conformer_ess_native_log`. This changes the payload and the artifacts of every PySCF calculation,
+so its payload hash and idempotency key change and TCKDB records a re-upload as a new deposit:
+- `software_release` is `{name: pyscf, version: 2.13.1}` (was `{name: yaml}`). A document before 1.4 records `yaml`; the
+  program is read as `pyscf` where the level the job ran at names PySCF (the reading the `spin_treatment` rule already
+  used), with no version (a sixth documented exception, see `ARC_MAPPING.md`). A 1.4 document's `yaml` (ASE, TorchANI)
+  stays `yaml`.
+- The `pyscf.log` is the calculation's `output_log` artifact; the per-job `output.yml` goes up as an `ancillary`
+  artifact, never as the `output_log` (it was the `output_log`, which TCKDB's `output_log` kind refuses a `.yml` name for
+  and which parses nothing ancillary; its energies are kJ/mol). A screened conformer's `pyscf.log` is its `output_log`
+  (ARC records no `output.yml` for a conformer). The `ancillary` file is asked for by `output_log` in `artifacts.kinds`.
+- A PySCF calculation with no native log (a null entry, a rotor scan, or any document before 1.4) gets no `output_log`,
+  and the new sidecar finding `native_program_log_not_recorded` says so; nothing in the payload does (TCKDB has no such
+  statement). The record that cites it for an energy or frequency role is reference tier, as for any calculation without
+  a log; the finding takes the place of `required_role_log_not_recorded` for it.
+- No other program changes: ARC records no `ess_native_logs` entry for a program's own log (`arc/output.py`
+  `_get_ess_native_logs`), so a Gaussian, ORCA, Q-Chem or Molpro calculation, and an ASE or TorchANI `yaml` one, is sent as before.
+- The conformer sweep (`conformer` mode) sorts the files of a PySCF calculation the same way.
+Requires the core's `ancillary` artifact kind (`tckdb-adapters-core` 0.5.24).
+
 ## 0.15.25
 
 Payload change: a calculation no longer carries `quality: "raw"`. TCKDB removes the calculation
