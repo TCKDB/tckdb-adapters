@@ -8,6 +8,7 @@ workflow is `.github/workflows/publish-python.yml`.
 | `tckdb-adapters-core` | `tckdb_core/` | `tckdb_core` | `tckdb-client`, `tckdb-schemas` |
 | `tckdb-arc` | `adapters/tckdb_arc/` | `tckdb_arc` | `tckdb-adapters-core`, `tckdb-client`, `tckdb-schemas[chem]` (RDKit) |
 | `tckdb-chemkin` | `adapters/tckdb_chemkin/` | `tckdb_chemkin` | `tckdb-client`, `tckdb-schemas`, RDKit |
+| `tckdb-mess` | `adapters/tckdb_mess/` | `tckdb_mess` | `tckdb-adapters-core`, `tckdb-client`, `tckdb-schemas` |
 | `tckdb-qcschema` | `adapters/tckdb_qcschema/` | `tckdb_qcschema` | `tckdb-client`, `tckdb-schemas`, `qcelemental` |
 
 The list is `PACKAGES` in `tools/python_release.py`.
@@ -32,7 +33,7 @@ both with two-factor authentication.
 
 | Field | Value |
 |---|---|
-| PyPI Project Name | `tckdb-adapters-core`, `tckdb-arc`, `tckdb-chemkin`, `tckdb-qcschema` (one entry each) |
+| PyPI Project Name | `tckdb-adapters-core`, `tckdb-arc`, `tckdb-chemkin`, `tckdb-mess`, `tckdb-qcschema` (one entry each) |
 | Owner | the GitHub owner of this repository when the first upload runs (`TCKDB` once the repository is in the TCKDB organisation) |
 | Repository name | `tckdb-adapters` |
 | Workflow name | `publish-python.yml` |
@@ -85,7 +86,7 @@ Each package must be on PyPI before anything that depends on it is uploaded:
 
 1. `tckdb-schemas`, then `tckdb-client` (from TCKDB).
 2. `tckdb-adapters-core`, `tckdb-chemkin` and `tckdb-qcschema`, in any order.
-3. `tckdb-arc`.
+3. `tckdb-arc` and `tckdb-mess` (both depend on `tckdb-adapters-core`).
 
 Wait until a release is visible on `https://pypi.org/project/<name>/` before
 pushing the next tag.

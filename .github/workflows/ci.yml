@@ -120,10 +120,10 @@ jobs:
 
       - name: Check the generated warning-code pages
         # tools/gen_warning_codes.py imports every adapter it lists, so this job (the only one that
-        # installs the ARC adapter, the core and the CHEMKIN adapter together) runs it. The ARC and
-        # CHEMKIN registry tests read the generator's source; this step is what runs it.
+        # installs the ARC, CHEMKIN and MESS adapters and the core together) runs it. The ARC and
+        # CHEMKIN and MESS registry tests read the generator's source; this step is what runs it.
         run: |
-          pip install -e ../../tckdb_core -e ../tckdb_arc
+          pip install -e ../../tckdb_core -e ../tckdb_arc -e ../tckdb_mess
           python ../../tools/gen_warning_codes.py --check
 
   tckdb-qcschema:
@@ -159,6 +159,45 @@ jobs:
       - name: Run the tckdb-qcschema test suite
         run: pytest -q
 
+  # tckdb-mess builds on tckdb-adapters-core (the warning registry and the sidecar shape); part 1 only reads
+  # files, so it needs no backend modules and no RDKit. It also runs in the root pytest run (its test modules
+  # have names of their own), but this job is the one that installs it the way a user does.
+  tckdb-mess:
+    name: tckdb-mess
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12"]
+    defaults:
+      run:
+        working-directory: adapters/tckdb_mess
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Read the TCKDB pin
+        run: python ../../tools/tckdb_drift.py --install-specs >> "$GITHUB_ENV"
+
+      - name: Install the TCKDB packages (tested source revision)
+        run: |
+          python -m pip install --upgrade pip
+          pip install "$TCKDB_CLIENT_SPEC" "$TCKDB_SCHEMAS_SPEC"
+
+      - name: Install tckdb-adapters-core (editable, before tckdb-mess)
+        run: pip install -e "../../tckdb_core"
+
+      - name: Install tckdb-mess (test extra)
+        run: pip install -e ".[test]"
+
+      - name: Run the tckdb-mess test suite
+        run: pytest -q
+
   package-metadata:
     # Metadata rot fails a pull request, not the release: every distribution
     # tools/python_release.py publishes is built and checked here.
@@ -178,7 +217,7 @@ jobs:
 
       - name: Build every distribution
         run: |
-          for dir in tckdb_core adapters/tckdb_arc adapters/tckdb_chemkin adapters/tckdb_qcschema; do
+          for dir in tckdb_core adapters/tckdb_arc adapters/tckdb_chemkin adapters/tckdb_mess adapters/tckdb_qcschema; do
             python -m build --outdir "dist/$(basename "$dir")" "$dir"
           done
 
@@ -189,7 +228,7 @@ jobs:
         run: python -m pytest -q -p no:cacheprovider tools/tests
 
       - name: Non-ASCII in runtime strings
-        # Raised, logged and accumulated-warning strings in the four packages stay ASCII;
+        # Raised, logged and accumulated-warning strings in the five packages stay ASCII;
         # --audit fails on a source file that is neither scanned nor declared out of scope.
         run: |
           python tools/check_runtime_ascii.py

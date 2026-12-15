@@ -82,6 +82,19 @@ def test_no_source_names_a_producer_output_format():
     assert not offenders, "\n".join(offenders)
 
 
+def test_no_source_names_the_mess_adapter():
+    """The MESS adapter (``adapters/tckdb_mess``) builds on this package, never the other way round."""
+    offenders = []
+    for path in SOURCES:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if "tckdb_mess" in line:
+                offenders.append(f"{path.name}:{number}: {line.strip()}")
+        bad = sorted(m for m in _imported_modules(path) if m == "tckdb_mess" or m.startswith("tckdb_mess."))
+        if bad:
+            offenders.append(f"{path.name}: imports {bad}")
+    assert not offenders, "\n".join(offenders)
+
+
 def test_no_source_mentions_tckdb_arc():
     offenders = []
     for path in SOURCES:

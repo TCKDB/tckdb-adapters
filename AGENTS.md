@@ -5,7 +5,9 @@ Producer adapters that turn a tool's output into TCKDB upload payloads. `tckdb_c
 adapter is a package under `adapters/`. `adapters/tckdb_arc/` is the ARC adapter.
 `adapters/tckdb_chemkin/` (`tckdb-chemkin`) and `adapters/tckdb_qcschema/` (`tckdb-qcschema`) are
 file-format adapters for CHEMKIN mechanisms and MolSSI QCSchema documents; they import
-`tckdb-client` and `tckdb-schemas` directly and do not use the core. A new producer adapter is a
+`tckdb-client` and `tckdb-schemas` directly and do not use the core. `adapters/tckdb_mess/`
+(`tckdb-mess`) reads MESS and VaReCoF files (part 1: readers, no upload step yet) and uses the core's warning
+registry and sidecar shape. A new producer adapter is a
 sibling package `adapters/tckdb_<producer>/`. (`adapters/` is the directory of adapter source
 packages; `docs/adapters/` is the documentation site's section about them and holds no code.)
 
@@ -158,7 +160,8 @@ is `ArcWarning`; `tckdb_core/tckdb_core/warning_codes.py` is `CoreWarning`) and 
 After adding or changing a code, run `python tools/gen_warning_codes.py` and commit the
 generated pages with it (a change to a core code regenerates every adapter's page).
 `adapters/tckdb_arc/tests/test_warning_registry.py` fails on a stale page, an unregistered code or a
-registered code nothing emits.
+registered code nothing emits. The MESS adapter's equivalent is `adapters/tckdb_mess/tests/test_mess_warning_registry.py`
+(`docs/contract/MESS_WARNING_CODES.md`, listing its read errors and findings and then the core's).
 
 Each adapter has its own registry, its own page and its own registry test. `tckdb-chemkin` does not use
 the core, so its registry (`adapters/tckdb_chemkin/tckdb_chemkin/warning_codes.py`, `ChemkinWarning`, with its own
@@ -215,12 +218,13 @@ backend, and an agent starts one only when the user asks.
   the end, from the repository root.
 - In a git worktree whose editable installs point at another checkout, prefix
   `PYTHONPATH=$PWD/tckdb_core:$PWD/adapters/tckdb_arc`.
-- Install order from a checkout: `pip install -e tckdb_core -e adapters/tckdb_arc` (then each further
-  adapter).
+- Install order from a checkout: `pip install -e tckdb_core -e adapters/tckdb_arc -e adapters/tckdb_mess`
+  (then each further adapter).
 - `adapters/tckdb_chemkin` and `adapters/tckdb_qcschema` run from their own directories
   (`cd adapters/tckdb_chemkin && python -m pytest`). They are not in the root run: their
   `tests/conftest.py` and `test_uploader.py` share module names with the core's and the ARC
-  adapter's, and collection fails.
+  adapter's, and collection fails. `adapters/tckdb_mess` is in the root run (its test modules have names of
+  their own: keep it so) and also runs from its own directory.
 - A new package with its own `pyproject.toml` also goes into `PACKAGES` in
   `tools/python_release.py` and the publish workflow's choices; `tools/tests` fails until it is.
 
@@ -230,7 +234,8 @@ A change to package code bumps that package's patch version and adds an entry to
 `CHANGELOG.md`. When `tckdb_arc` needs the new core, raise its `tckdb-adapters-core`
 bound. Say in the entry when a release changes a payload: the payload hash is part of the
 idempotency key, so TCKDB records a re-upload as a new deposit.
-`tckdb_core/tckdb_core/__init__.py`, `adapters/tckdb_chemkin/tckdb_chemkin/__init__.py` and
+`tckdb_core/tckdb_core/__init__.py`, `adapters/tckdb_chemkin/tckdb_chemkin/__init__.py`,
+`adapters/tckdb_mess/tckdb_mess/__init__.py` and
 `adapters/tckdb_qcschema/tckdb_qcschema/__init__.py` hold `__version__`; keep each equal
 to its `pyproject.toml` version. A `tckdb-qcschema` payload records the adapter version, so any
 version bump changes its request body (not its idempotency keys).
