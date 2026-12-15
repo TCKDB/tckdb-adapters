@@ -14,7 +14,7 @@ from tckdb_core.isotopes import MOST_ABUNDANT_ISOTOPE, smiles_isotope_multiset
 
 @pytest.fixture(scope="module")
 def shipped():
-    return pytest.importorskip("tckdb_schemas.chemistry.isotopes", reason="needs tckdb-schemas[chem] (RDKit)")
+    return pytest.importorskip("tckdb_schemas.chemistry.isotopes", reason="needs tckdb-schemas[chem] (RDKit)", exc_type=ImportError)
 
 
 def test_every_element_of_the_table_has_the_most_common_isotope_tckdb_gives(shipped):
