@@ -500,7 +500,7 @@ def test_check_reports_drift_from_the_oldest_package_and_names_the_lines_that_di
     summary = json.loads(captured.out)
     assert summary["schemas"]["pinned_line"] == "0.54"
     assert summary["lines_differ"] == (
-        "The packages are on different tckdb-schemas lines: 0.54 in tckdb_core, adapters/tckdb_arc, adapters/tckdb_chemkin; "
+        "The packages are on different tckdb-schemas lines: 0.54 in tckdb_core, adapters/tckdb_arc, adapters/tckdb_chemkin, adapters/tckdb_mess; "
         "0.60 in adapters/tckdb_qcschema."
     )
     assert "different lines" in captured.err

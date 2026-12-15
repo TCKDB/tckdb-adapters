@@ -4,7 +4,8 @@
 Each adapter has one document, listed in ``DOCUMENTS``. The ARC adapter's is
 ``docs/contract/WARNING_CODES.md``, from ``tckdb_arc.warning_codes.ArcWarning`` and
 ``tckdb_core.warning_codes.CoreWarning``. The CHEMKIN adapter's is
-``docs/contract/CHEMKIN_WARNING_CODES.md``, from ``tckdb_chemkin.warning_codes.ChemkinWarning``. Each
+``docs/contract/CHEMKIN_WARNING_CODES.md``, from ``tckdb_chemkin.warning_codes.ChemkinWarning``. The MESS
+adapter's is ``docs/contract/MESS_WARNING_CODES.md``, from ``tckdb_mess.warning_codes``. Each
 adapter's ``tests/test_warning_registry.py`` fails when its committed document differs from what this
 writes; every adapter listed here must be installed to run this tool::
 
@@ -18,6 +19,7 @@ from pathlib import Path
 
 from tckdb_arc import warning_codes as arc_warning_codes
 from tckdb_chemkin import warning_codes as chemkin_warning_codes
+from tckdb_mess import warning_codes as mess_warning_codes
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -25,6 +27,7 @@ REPO = Path(__file__).resolve().parents[1]
 DOCUMENTS = (
     (arc_warning_codes.DOC_RELATIVE_PATH, arc_warning_codes.render_markdown),
     (chemkin_warning_codes.DOC_RELATIVE_PATH, chemkin_warning_codes.render_markdown),
+    (mess_warning_codes.DOC_RELATIVE_PATH, mess_warning_codes.render_markdown),
 )
 
 

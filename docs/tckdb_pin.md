@@ -8,8 +8,8 @@ how the scheduled workflow moves it, and what a person must still do when it mov
 | Place | Holds |
 |---|---|
 | `tckdb-pin.toml` | The TCKDB repository URL, the commit `sha`, and the subdirectories of the two packages. CI reads it at run time, so no workflow file contains a commit. |
-| `pyproject.toml` of `tckdb_core`, `tckdb_arc`, `tckdb_chemkin` and `tckdb_qcschema` | The `tckdb-schemas` and `tckdb-client` bounds, each one minor release line (`>=X.Y,<X.(Y+1)`). A package states only the ones it depends on; every package states both. |
-| `tckdb_core/tckdb_core/testing/contract.py` | `TARGET_SCHEMAS_LINE`, the `tckdb-schemas` line the test suites target. It exists once. The core's and the ARC adapter's `test_contract_pin.py` fail when the installed `tckdb-schemas` or their own `pyproject.toml` bound disagrees with it. `tckdb-chemkin` and `tckdb-qcschema` do not depend on the core, so their `tests/test_contract_pin.py` check the bounds each one states (`tckdb-client` and `tckdb-schemas`) against the installed packages. `tools/tests/test_pin_lines.py` checks that every package states the core's lines, `tckdb-client` bounds included. |
+| `pyproject.toml` of `tckdb_core`, `tckdb_arc`, `tckdb_chemkin`, `tckdb_mess` and `tckdb_qcschema` | The `tckdb-schemas` and `tckdb-client` bounds, each one minor release line (`>=X.Y,<X.(Y+1)`). A package states only the ones it depends on; every package states both. |
+| `tckdb_core/tckdb_core/testing/contract.py` | `TARGET_SCHEMAS_LINE`, the `tckdb-schemas` line the test suites target. It exists once. The core's, the ARC adapter's and the MESS adapter's `test_contract_pin.py` fail when the installed `tckdb-schemas` or their own `pyproject.toml` bound disagrees with it. `tckdb-chemkin` and `tckdb-qcschema` do not depend on the core, so their `tests/test_contract_pin.py` check the bounds each one states (`tckdb-client` and `tckdb-schemas`) against the installed packages. `tools/tests/test_pin_lines.py` checks that every package states the core's lines, `tckdb-client` bounds included. |
 | `README.md`, `adapters/tckdb_arc/README.md` | The install lines and the sentences that name the tested versions. |
 
 The packages `--bump` moves are the rows of the `PACKAGES` table in `tools/tckdb_drift.py`.
@@ -200,7 +200,7 @@ for `tckdb_arc` its README sentence, for the core also `TARGET_SCHEMAS_LINE`. Fo
 released the tool:
 
 - bumps the patch version in `pyproject.toml` and, where the package has one (`tckdb_core`,
-  `tckdb_chemkin`, `tckdb_qcschema`), in `__version__`, so the two stay equal;
+  `tckdb_chemkin`, `tckdb_mess`, `tckdb_qcschema`), in `__version__`, so the two stay equal;
 - adds a changelog entry in the package's style (`changelog_style`): `sections`, a `## X.Y.Z` section
   above the newest version heading (a heading that already starts with that version, such as
   `## X.Y.Z (unreleased)`, stops the bump instead of adding a second one); or `marker`, one line
@@ -217,7 +217,7 @@ Running it twice changes nothing.
 
 What the generated entries say is limited to what the tool knows, and differs by style:
 
-- A `sections` entry (`tckdb_core`, `tckdb-chemkin`, `tckdb-qcschema`) names the TCKDB commit, the
+- A `sections` entry (`tckdb_core`, `tckdb-chemkin`, `tckdb-mess`, `tckdb-qcschema`) names the TCKDB commit, the
   bounds that moved (and the core floor, when it was raised) and says the package's code is
   unchanged. The `tckdb-qcschema` entry also says its request body differs from the previous
   release's, because the payload records the adapter version, and its idempotency keys do not.

@@ -1,0 +1,33 @@
+# CH3 + CH3 dividing surfaces.
+# Each fragment frame: origin on atom 1 (C); x along C->H2; z = x cross (H3 - C),
+# i.e. the CH3 C3 axis.  Two pivot points per fragment on that axis at +/- d.
+# All lengths in bohr.
+
+PivotPoints     2
+Frame 1 2 3 1
+
+x1 = 0.000  y1 = 0.000  z1 = d1
+x2 = 0.000  y2 = 0.000  z2 = -d1
+
+PivotPoints     2
+Frame 1 2 3 1
+
+x3 = 0.000  y3 = 0.000  z3 = d2
+x4 = 0.000  y4 = 0.000  z4 = -d2
+
+Distances
+
+r11 = r1
+r12 = r1
+r21 = r1
+r22 = r1
+
+Conditions 0
+
+Cycles 3
+
+r1 = (8.504, 7.559, 6.803)
+d1 = (1.000)
+d2 = (1.000)
+
+EndSurface

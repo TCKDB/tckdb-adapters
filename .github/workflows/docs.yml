@@ -25,6 +25,8 @@ on:
       - "adapters/tckdb_arc/CHANGELOG.md"
       - "adapters/tckdb_chemkin/README.md"
       - "adapters/tckdb_chemkin/CHANGELOG.md"
+      - "adapters/tckdb_mess/README.md"
+      - "adapters/tckdb_mess/CHANGELOG.md"
       - "adapters/tckdb_qcschema/README.md"
       - "adapters/tckdb_qcschema/CHANGELOG.md"
       - ".github/workflows/docs.yml"

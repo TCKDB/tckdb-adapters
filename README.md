@@ -11,8 +11,9 @@ Producer adapters for [TCKDB](https://github.com/TCKDB/TCKDB), a database of com
 thermochemistry and kinetics. An adapter reads the output of one tool and turns it into
 TCKDB upload payloads. There is one for
 [ARC](https://github.com/ReactionMechanismGenerator/ARC) with a shared core that the next
-producer adapter builds on, and two file-format adapters: CHEMKIN mechanisms and MolSSI
-QCSchema documents.
+producer adapter builds on, readers for MESS and VaReCoF files (the upload step follows TCKDB's
+barrierless contract), and two file-format adapters: CHEMKIN mechanisms and MolSSI QCSchema
+documents.
 
 TCKDB publishes its upload contract in two packages, and this repository depends on both:
 
@@ -35,9 +36,10 @@ The shared core is `tckdb_core/` at the repository root; the adapters are the pa
 | `tckdb-adapters-core` | [`tckdb_core/`](tckdb_core/README.md) | Everything an adapter needs after it has built a payload, and every helper two adapters would write the same way: the payload writer, the upload pipeline with its sidecar files, idempotency keys, configuration, shared numerics, pre-checks of TCKDB's rules, the warning-code registry and a test kit. It reads no tool's output format. |
 | `tckdb-arc` | [`adapters/tckdb_arc/`](adapters/tckdb_arc/README.md) | The ARC adapter. It reads an ARC project's `output.yml` and builds species, reaction and transition-state uploads. Its command is `tckdb-arc-upload`. Needs RDKit (through `tckdb-schemas[chem]`). |
 | `tckdb-chemkin` | [`adapters/tckdb_chemkin/`](adapters/tckdb_chemkin/README.md) | Reads a CHEMKIN mechanism (`chem.inp`, with `therm.dat` and `tran.dat`) and builds thermo, transport and kinetics uploads. Its command is `tckdb-chemkin-import`. Needs RDKit. |
+| `tckdb-mess` | [`adapters/tckdb_mess/`](adapters/tckdb_mess/README.md) | Readers for MESS inputs and outputs, the VaReCoF `tst.inp` and `divsur.inp`, and the flux file a MESS `Core Rotd` names. Part 1: there is no upload step yet. Does not need RDKit. |
 | `tckdb-qcschema` | [`adapters/tckdb_qcschema/`](adapters/tckdb_qcschema/README.md) | Imports MolSSI QCSchema documents (QCEngine, Psi4, QCArchive) as conformer deposits and exports TCKDB calculations as QCSchema. Its command is `tckdb-qcschema`. |
 
-Dependencies point one way: `tckdb_arc` imports `tckdb_core`, and `tckdb_core` imports
+Dependencies point one way: `tckdb_arc` and `tckdb_mess` import `tckdb_core`, and `tckdb_core` imports
 `tckdb-client` and `tckdb-schemas`. The core never imports an adapter or the tool behind
 it, and a test in `tckdb_core/tests` fails if it does. `tckdb_chemkin` and `tckdb_qcschema`
 read a file format rather than a tool's run; they import `tckdb-client` (and `tckdb-schemas`)
@@ -52,7 +54,7 @@ TCKDB packages come from the TCKDB commit this repository is tested against:
 pip install \
   "tckdb-client @ git+https://github.com/TCKDB/TCKDB.git@968e9f006336a4b59de36589404de6874a8365af#subdirectory=clients/python" \
   "tckdb-schemas @ git+https://github.com/TCKDB/TCKDB.git@968e9f006336a4b59de36589404de6874a8365af#subdirectory=schemas/python/tckdb-schemas"
-pip install -e tckdb_core -e adapters/tckdb_arc
+pip install -e tckdb_core -e adapters/tckdb_arc -e adapters/tckdb_mess
 pip install -e adapters/tckdb_chemkin -e adapters/tckdb_qcschema   # the file-format adapters, as needed
 ```
 

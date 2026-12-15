@@ -9,7 +9,7 @@ and [`AGENTS.md`](AGENTS.md) states the repository's rules in short form.
 ```bash
 python tools/tckdb_drift.py --install-specs      # prints the two pinned TCKDB requirements
 pip install "<TCKDB_CLIENT_SPEC value>" "<TCKDB_SCHEMAS_SPEC value>"
-pip install -e "tckdb_core[test]" -e "adapters/tckdb_arc[test]"   # and each further adapter
+pip install -e "tckdb_core[test]" -e "adapters/tckdb_arc[test]" -e "adapters/tckdb_mess[test]"   # and each further adapter
 python -m pytest
 pip install -e "adapters/tckdb_chemkin[test]" -e "adapters/tckdb_qcschema[test]"   # when changing either
 (cd adapters/tckdb_chemkin && python -m pytest)
@@ -49,7 +49,7 @@ mkdocs build --strict    # the check CI runs; writes site/
 - A patch version bump and a `CHANGELOG.md` entry for each package whose code changed.
   Say so when the release changes a payload, because that changes idempotency keys.
 - The regenerated warning-code pages (`docs/contract/WARNING_CODES.md` for ARC and
-  `docs/contract/CHEMKIN_WARNING_CODES.md` for CHEMKIN) when a warning code is added or changed
+  `docs/contract/CHEMKIN_WARNING_CODES.md` for CHEMKIN, `docs/contract/MESS_WARNING_CODES.md` for MESS) when a warning code is added or changed
   (`python tools/gen_warning_codes.py`; a change to a core code regenerates the ARC page).
 - An updated `docs/contract/ARC_MAPPING.md` when the ARC mapping changes.
 - ASCII in every string the code raises, logs or records as a warning

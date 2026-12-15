@@ -1,0 +1,360 @@
+Wells (G - ground energy, D - dissociation limit, kcal/mol):
+       W         G         D
+      W1     -86.8         0
+
+Bimolecular Products (G - ground energy, kcal/mol):
+       P         G
+      P1         0
+
+Well-to-Bimolecular Barriers (H/G - barrier height/well depth, kcal/mol)
+       B         H  W         G  P
+      B1         0 W1     -86.8 P1
+
+Bound Groups: dissociation barrier (name/ground energy, kcal/mol): wells (name/ground energy, kcal/mol):
+     B1/0:  W1/-86.8
+
+________________________________________________________________________________________
+
+Unimolecular Rate Units: 1/sec;  Bimolecular Rate Units: cm^3/sec
+
+______________________________________________________________________________________
+
+Species-Species Rate Tables:
+
+Temperature = 300 K
+
+High Pressure Rate Coefficients:
+
+From\To         W1        P1
+W1             ***  8.99e-48
+P1        8.67e-11       ***
+
+Temperature = 300 K    Pressure = 0.01 atm
+
+From\To         W1        P1
+W1        6.09e-48  6.09e-48
+P1        5.88e-11  5.88e-11
+
+Temperature = 300 K    Pressure = 1 atm
+
+From\To         W1        P1
+W1        8.85e-48  8.85e-48
+P1        8.54e-11  8.54e-11
+
+Temperature = 300 K    Pressure = 100 atm
+
+From\To         W1        P1
+W1        8.98e-48  8.98e-48
+P1        8.67e-11  8.67e-11
+
+Temperature = 500 K
+
+High Pressure Rate Coefficients:
+
+From\To         W1        P1
+W1             ***  9.27e-22
+P1        1.15e-10       ***
+
+Temperature = 500 K    Pressure = 0.01 atm
+
+From\To         W1        P1
+W1        2.16e-22  2.16e-22
+P1        2.69e-11  2.69e-11
+
+Temperature = 500 K    Pressure = 1 atm
+
+From\To         W1        P1
+W1        7.59e-22  7.59e-22
+P1        9.43e-11  9.43e-11
+
+Temperature = 500 K    Pressure = 100 atm
+
+From\To         W1        P1
+W1        9.21e-22  9.21e-22
+P1        1.14e-10  1.14e-10
+
+Temperature = 1e+03 K
+
+High Pressure Rate Coefficients:
+
+From\To         W1        P1
+W1             ***    0.0417
+P1         1.7e-10       ***
+
+Temperature = 1e+03 K    Pressure = 0.01 atm
+
+From\To         W1        P1
+W1        0.000442  0.000442
+P1        1.81e-12  1.81e-12
+
+Temperature = 1e+03 K    Pressure = 1 atm
+
+From\To         W1        P1
+W1         0.00727   0.00727
+P1        2.97e-11  2.97e-11
+
+Temperature = 1e+03 K    Pressure = 100 atm
+
+From\To         W1        P1
+W1          0.0309    0.0309
+P1        1.26e-10  1.26e-10
+
+Temperature = 1.5e+03 K
+
+High Pressure Rate Coefficients:
+
+From\To         W1        P1
+W1             ***  1.27e+05
+P1        2.13e-10       ***
+
+Temperature = 1.5e+03 K    Pressure = 0.01 atm
+
+From\To         W1        P1
+W1            77.4      77.4
+P1        1.29e-13  1.29e-13
+
+Temperature = 1.5e+03 K    Pressure = 1 atm
+
+From\To         W1        P1
+W1        2.67e+03  2.67e+03
+P1        4.46e-12  4.46e-12
+
+Temperature = 1.5e+03 K    Pressure = 100 atm
+
+From\To         W1        P1
+W1        3.47e+04  3.47e+04
+P1        5.79e-11  5.79e-11
+
+Temperature = 2e+03 K
+
+High Pressure Rate Coefficients:
+
+From\To         W1        P1
+W1             ***   1.9e+08
+P1        2.49e-10       ***
+
+Temperature = 2e+03 K    Pressure = 0.01 atm
+
+From\To         W1        P1
+W1        8.98e+03  8.98e+03
+P1        1.15e-14  1.15e-14
+
+Temperature = 2e+03 K    Pressure = 1 atm
+
+From\To         W1        P1
+W1        4.65e+05  4.65e+05
+P1        6.02e-13  6.02e-13
+
+Temperature = 2e+03 K    Pressure = 100 atm
+
+From\To         W1        P1
+W1        1.25e+07  1.25e+07
+P1        1.63e-11  1.63e-11
+
+______________________________________________________________________________________
+
+High Pressure Rate Coefficients (Temperature-Species Rate Tables):
+
+Reactant = W1
+   T(K)        W1        P1
+    300       ***  8.99e-48
+    500       ***  9.27e-22
+  1e+03       ***    0.0417
+1.5e+03       ***  1.27e+05
+  2e+03       ***   1.9e+08
+
+Reactant = P1
+   T(K)        W1        P1
+    300  8.67e-11       ***
+    500  1.15e-10       ***
+  1e+03   1.7e-10       ***
+1.5e+03  2.13e-10       ***
+  2e+03  2.49e-10       ***
+
+Capture/Escape Rate Coefficients:
+
+   T(K)        W1        P1
+    300  8.99e-48  8.67e-11
+    500  9.27e-22  1.15e-10
+  1e+03    0.0417   1.7e-10
+1.5e+03  1.27e+05  2.13e-10
+  2e+03   1.9e+08  2.49e-10
+
+______________________________________________________________________________________
+
+Pressure-Species Rate Tables:
+
+Reactant = W1   Temperature = 300 K
+
+   P(atm)        P1      Loss
+     0.01  6.09e-48  6.09e-48
+        1  8.85e-48  8.85e-48
+      100  8.98e-48  8.98e-48
+      O-O  8.99e-48  8.99e-48
+
+Reactant = W1   Temperature = 500 K
+
+   P(atm)        P1      Loss
+     0.01  2.16e-22  2.16e-22
+        1  7.59e-22  7.59e-22
+      100  9.21e-22  9.21e-22
+      O-O  9.27e-22  9.27e-22
+
+Reactant = W1   Temperature = 1e+03 K
+
+   P(atm)        P1      Loss
+     0.01  0.000442  0.000442
+        1   0.00727   0.00727
+      100    0.0309    0.0309
+      O-O    0.0417    0.0417
+
+Reactant = W1   Temperature = 1.5e+03 K
+
+   P(atm)        P1      Loss
+     0.01      77.4      77.4
+        1  2.67e+03  2.67e+03
+      100  3.47e+04  3.47e+04
+      O-O  1.27e+05  1.27e+05
+
+Reactant = W1   Temperature = 2e+03 K
+
+   P(atm)        P1      Loss
+     0.01  8.98e+03  8.98e+03
+        1  4.65e+05  4.65e+05
+      100  1.25e+07  1.25e+07
+      O-O   1.9e+08   1.9e+08
+
+Reactant = P1   Temperature = 300 K
+
+   P(atm)        W1      Loss
+     0.01  5.88e-11  5.88e-11
+        1  8.54e-11  8.54e-11
+      100  8.67e-11  8.67e-11
+      O-O  8.67e-11  8.67e-11
+
+Reactant = P1   Temperature = 500 K
+
+   P(atm)        W1      Loss
+     0.01  2.69e-11  2.69e-11
+        1  9.43e-11  9.43e-11
+      100  1.14e-10  1.14e-10
+      O-O  1.15e-10  1.15e-10
+
+Reactant = P1   Temperature = 1e+03 K
+
+   P(atm)        W1      Loss
+     0.01  1.81e-12  1.81e-12
+        1  2.97e-11  2.97e-11
+      100  1.26e-10  1.26e-10
+      O-O   1.7e-10   1.7e-10
+
+Reactant = P1   Temperature = 1.5e+03 K
+
+   P(atm)        W1      Loss
+     0.01  1.29e-13  1.29e-13
+        1  4.46e-12  4.46e-12
+      100  5.79e-11  5.79e-11
+      O-O  2.13e-10  2.13e-10
+
+Reactant = P1   Temperature = 2e+03 K
+
+   P(atm)        W1      Loss
+     0.01  1.15e-14  1.15e-14
+        1  6.02e-13  6.02e-13
+      100  1.63e-11  1.63e-11
+      O-O  2.49e-10  2.49e-10
+
+______________________________________________________________________________________
+
+Temperature-Species Rate Tables:
+
+Reactant = W1   Pressure = 0.01 atm
+
+   T(K)        P1      Loss   Capture
+    300  6.09e-48  6.09e-48  8.99e-48
+    500  2.16e-22  2.16e-22  9.27e-22
+  1e+03  0.000442  0.000442    0.0417
+1.5e+03      77.4      77.4  1.27e+05
+  2e+03  8.98e+03  8.98e+03   1.9e+08
+
+Reactant = W1   Pressure = 1 atm
+
+   T(K)        P1      Loss   Capture
+    300  8.85e-48  8.85e-48  8.99e-48
+    500  7.59e-22  7.59e-22  9.27e-22
+  1e+03   0.00727   0.00727    0.0417
+1.5e+03  2.67e+03  2.67e+03  1.27e+05
+  2e+03  4.65e+05  4.65e+05   1.9e+08
+
+Reactant = W1   Pressure = 100 atm
+
+   T(K)        P1      Loss   Capture
+    300  8.98e-48  8.98e-48  8.99e-48
+    500  9.21e-22  9.21e-22  9.27e-22
+  1e+03    0.0309    0.0309    0.0417
+1.5e+03  3.47e+04  3.47e+04  1.27e+05
+  2e+03  1.25e+07  1.25e+07   1.9e+08
+
+Reactant = P1   Pressure = 0.01 atm
+
+   T(K)        W1      Loss   Capture
+    300  5.88e-11  5.88e-11  8.67e-11
+    500  2.69e-11  2.69e-11  1.15e-10
+  1e+03  1.81e-12  1.81e-12   1.7e-10
+1.5e+03  1.29e-13  1.29e-13  2.13e-10
+  2e+03  1.15e-14  1.15e-14  2.49e-10
+
+Reactant = P1   Pressure = 1 atm
+
+   T(K)        W1      Loss   Capture
+    300  8.54e-11  8.54e-11  8.67e-11
+    500  9.43e-11  9.43e-11  1.15e-10
+  1e+03  2.97e-11  2.97e-11   1.7e-10
+1.5e+03  4.46e-12  4.46e-12  2.13e-10
+  2e+03  6.02e-13  6.02e-13  2.49e-10
+
+Reactant = P1   Pressure = 100 atm
+
+   T(K)        W1      Loss   Capture
+    300  8.67e-11  8.67e-11  8.67e-11
+    500  1.14e-10  1.14e-10  1.15e-10
+  1e+03  1.26e-10  1.26e-10   1.7e-10
+1.5e+03  5.79e-11  5.79e-11  2.13e-10
+  2e+03  1.63e-11  1.63e-11  2.49e-10
+
+______________________________________________________________________________________
+
+Temperature-Pressure Rate Tables:
+
+W1->P1
+
+P\T           300       500     1e+03   1.5e+03     2e+03
+0.01     6.09e-48  2.16e-22  0.000442      77.4  8.98e+03
+1        8.85e-48  7.59e-22   0.00727  2.67e+03  4.65e+05
+100      8.98e-48  9.21e-22    0.0309  3.47e+04  1.25e+07
+O-O      8.99e-48  9.27e-22    0.0417  1.27e+05   1.9e+08
+
+P1->W1
+
+P\T           300       500     1e+03   1.5e+03     2e+03
+0.01     5.88e-11  2.69e-11  1.81e-12  1.29e-13  1.15e-14
+1        8.54e-11  9.43e-11  2.97e-11  4.46e-12  6.02e-13
+100      8.67e-11  1.14e-10  1.26e-10  5.79e-11  1.63e-11
+O-O      8.67e-11  1.15e-10   1.7e-10  2.13e-10  2.49e-10
+
+W1-> 
+
+P\T           300       500     1e+03   1.5e+03     2e+03
+0.01     6.09e-48  2.16e-22  0.000442      77.4  8.98e+03
+1        8.85e-48  7.59e-22   0.00727  2.67e+03  4.65e+05
+100      8.98e-48  9.21e-22    0.0309  3.47e+04  1.25e+07
+O-O      8.99e-48  9.27e-22    0.0417  1.27e+05   1.9e+08
+
+P1-> 
+
+P\T           300       500     1e+03   1.5e+03     2e+03
+0.01     5.88e-11  2.69e-11  1.81e-12  1.29e-13  1.15e-14
+1        8.54e-11  9.43e-11  2.97e-11  4.46e-12  6.02e-13
+100      8.67e-11  1.14e-10  1.26e-10  5.79e-11  1.63e-11
+O-O      8.67e-11  1.15e-10   1.7e-10  2.13e-10  2.49e-10
+

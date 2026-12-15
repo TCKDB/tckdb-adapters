@@ -54,6 +54,7 @@ DEFAULT_TARGETS = (
     "tckdb_core/tckdb_core",
     "adapters/tckdb_arc/tckdb_arc",
     "adapters/tckdb_chemkin/tckdb_chemkin",
+    "adapters/tckdb_mess/tckdb_mess",
     "adapters/tckdb_qcschema/tckdb_qcschema",
 )
 
