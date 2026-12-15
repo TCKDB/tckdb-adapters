@@ -8,6 +8,7 @@ freqs:
 - 4435.400919348559
 grids_level: 3
 hessian_device: cpu
+log_file: pyscf.log
 modes:
 - - - 0.0
     - 0.0
@@ -16,6 +17,7 @@ modes:
     - 0.0
     - 0.9980211412734125
 nlcgrids_level: null
+pyscf_version: 2.13.1
 scf_converged: true
 scf_cycles: 7
 schema_version: 2

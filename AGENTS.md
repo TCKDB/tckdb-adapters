@@ -76,10 +76,6 @@ ARC or RMG conventions are not.
   `spin_treatment_from_arc_rule` (`adapters/tckdb_arc/tckdb_arc/spin_treatment.py`). A singlet with no statement states
   none, and `restricted` is never sent for an open shell. A reference a job's own deck states (read by
   `tckdb_core/deck_spin.py`) or `scf_reference` states is stated, not an exception.
-  The sixth exception is the program name `pyscf` of a calculation a document before 1.4 records as `yaml` (ARC's name
-  for the `output.yml` an in-core job hands its results over in), read as PySCF only where the level the job ran at names
-  PySCF (`tckdb_arc/native_logs.py`, `sent_program`); no version is sent. A 1.4 document states `pyscf`, and a `yaml` in it
-  (ASE, TorchANI) stays `yaml`.
   `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not

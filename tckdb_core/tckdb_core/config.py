@@ -89,6 +89,9 @@ VALID_ARTIFACT_KINDS = frozenset(kind.value for kind in ArtifactKind)
 IMPLEMENTED_ARTIFACT_KINDS = frozenset({"output_log", "input", "ancillary"})
 
 DEFAULT_ARTIFACT_KINDS: tuple[str, ...] = ("output_log",)
+DEFAULT_ARTIFACT_MAX_SIZE_MB = 50
+#: How a file travels: ``zstd`` is one zstd frame of it (TCKDB 0.208 on); ``identity`` is the file as it is.
+DEFAULT_ARTIFACT_CONTENT_ENCODING = "zstd"
 
 
 def artifact_kind_enabled(kinds: Iterable[str], kind: str) -> bool:
@@ -99,9 +102,6 @@ def artifact_kind_enabled(kinds: Iterable[str], kind: str) -> bool:
     """
     kinds = tuple(kinds)
     return kind in kinds or (kind == "ancillary" and "output_log" in kinds)
-DEFAULT_ARTIFACT_MAX_SIZE_MB = 50
-#: How a file travels: ``zstd`` is one zstd frame of it (TCKDB 0.208 on); ``identity`` is the file as it is.
-DEFAULT_ARTIFACT_CONTENT_ENCODING = "zstd"
 
 
 @dataclass(frozen=True)

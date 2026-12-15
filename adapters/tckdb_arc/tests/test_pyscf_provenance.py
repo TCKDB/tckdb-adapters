@@ -3,18 +3,23 @@
 ARC runs a PySCF job in-core and writes an ``output.yml`` for it beside PySCF's own ``pyscf.log``; the project
 document's ``<job>_log`` fields point at that ``output.yml``. Output 1.4 (ARC PR #1059) states ``ess_software.<job>``
 as ``pyscf``, the version in ``ess_versions``, and the ``pyscf.log`` in ``ess_native_logs`` (``conformer_ess_native_log``
-for the screened conformers). What the adapter sends for such a calculation:
+for the screened conformers). What the adapter sends:
 
-* ``software_release`` ``{name: pyscf, version: 2.13.1}`` (the banner ``PySCF 2.13.1``; no GPU information);
-* the ``pyscf.log`` as its ``output_log`` artifact and the ``output.yml`` as an ``ancillary`` artifact, never the
-  ``output.yml`` as the ``output_log`` (TCKDB parses nothing ancillary; its energies are kJ/mol);
-* with no native log (a null entry, or any document before 1.4): no ``output_log`` and the finding
-  ``native_program_log_not_recorded``; nothing in the payload says that no log was produced;
-* before 1.4 ARC wrote ``yaml`` for the program: it is read as PySCF where the level names PySCF (no version is
-  stated); an ASE or TorchANI ``yaml`` stays ``yaml`` and its ``output.yml`` stays its ``output_log``.
+* ``software_release`` ``{name: pyscf, version: 2.13.1}`` (the banner ``PySCF 2.13.1``; no GPU information). A document
+  before 1.4 states ``yaml`` for such a job and nothing else, and is sent as it states it (upgrade it with ARC's 1.3 to
+  1.4 upgrader to deposit the program); no program is inferred from a level;
+* a ``<job>_log`` that is a hand-over ``output.yml`` (PySCF, ASE, TorchANI, whatever the program) as an ``ancillary``
+  artifact, never as the ``output_log`` (TCKDB takes ``.log``, ``.out`` and ``.orca`` names for it, parses nothing
+  ancillary, and the energies are kJ/mol), inline or posted;
+* the ``pyscf.log`` ARC records beside it as the ``output_log``, posted after the bundle (also a freq calculation's:
+  TCKDB at the pin does not recognise a PySCF log, and a refusal inside the bundle would refuse the whole deposit);
+* with no native log beside the file (a null or missing entry, a document before 1.4, the coarse stage of an
+  optimization): no ``output_log`` and the finding ``native_program_log_not_recorded``; nothing in the payload says that
+  no log was produced.
 
-For any other program ``ess_native_logs`` has no entry (``arc/output.py`` ``_get_ess_native_logs``: "A program's own
-log names none and contributes no key"), so a Gaussian, ORCA, Q-Chem or Molpro calculation is sent as before.
+For any program whose own log is the ``<job>_log``, ``ess_native_logs`` has no entry (``arc/output.py``
+``_get_ess_native_logs``: "A program's own log names none and contributes no key"), so a Gaussian, ORCA, Q-Chem or
+Molpro calculation is sent as before.
 
 Fixtures: ``fixtures/arc_1_4_pyscf`` and ``fixtures/arc_1_3_pyscf`` (see their README).
 """
@@ -25,6 +30,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
+import jsonschema
 import pytest
 import yaml
 
@@ -83,8 +89,13 @@ def _every_calc(payload):
 
 
 def _findings(outcome, code=NO_NATIVE_LOG):
-    """The findings of the selected conformer's own jobs (the screened conformers' are ``_conformer_findings``)."""
-    return [w for w in outcome.warnings if w["code"] == code and ".conf_opt." not in w["field"]]
+    """The findings of the selected conformer's own jobs (the screened conformers' and the coarse stage's are apart)."""
+    return [w for w in outcome.warnings
+            if w["code"] == code and ".conf_opt." not in w["field"] and ".opt_coarse." not in w["field"]]
+
+
+def _coarse_findings(outcome):
+    return [w for w in outcome.warnings if w["code"] == NO_NATIVE_LOG and ".opt_coarse." in w["field"]]
 
 
 def _conformer_findings(outcome):
@@ -118,21 +129,14 @@ def test_a_pyscf_job_with_no_stated_version_is_sent_with_none(tmp_path):
     assert calcs["opt"]["software_release"] == {"name": "pyscf"}
 
 
-def test_a_document_before_1_4_names_a_pyscf_job_yaml_and_is_read_as_pyscf_where_the_level_names_it(tmp_path):
+def test_a_document_before_1_4_is_sent_as_it_states_the_program(tmp_path):
+    """Before 1.4 ARC records ``yaml`` for a PySCF job (and for ASE and TorchANI): no program is inferred from a level."""
     doc = _project(tmp_path, "arc_1_3_pyscf")
     assert _record(doc, "H2O")["ess_software"] == {"opt": "yaml", "freq": "yaml", "sp": "yaml"}
+    assert doc["opt_level"]["software"] == "pyscf"
     calcs = _calcs(_species_payload(TCKDBAdapter(_config(tmp_path), project_directory=str(tmp_path)), doc, "H2O"))
     assert {key: calcs[key]["software_release"] for key in ("opt", "freq", "sp")} == {
-        key: {"name": "pyscf"} for key in ("opt", "freq", "sp")}
-
-
-def test_a_yaml_job_whose_level_does_not_name_pyscf_stays_yaml(tmp_path):
-    """ASE and TorchANI write an ``output.yml`` that names no program: ``yaml`` it was, and ``yaml`` it stays."""
-    doc = _project(tmp_path, "arc_1_3_pyscf")
-    for header in ("opt_level", "freq_level", "sp_level", "conformer_opt_level"):
-        doc[header] = {**doc[header], "software": "ase"}
-    calcs = _calcs(_species_payload(TCKDBAdapter(_config(tmp_path), project_directory=str(tmp_path)), doc, "H2O"))
-    assert {calcs[key]["software_release"]["name"] for key in ("opt", "freq", "sp")} == {"yaml"}
+        key: {"name": "yaml"} for key in ("opt", "freq", "sp")}
 
 
 def test_a_1_4_document_keeps_a_recorded_yaml(tmp_path):
@@ -144,31 +148,19 @@ def test_a_1_4_document_keeps_a_recorded_yaml(tmp_path):
     assert {calcs[key]["software_release"]["name"] for key in ("opt", "freq", "sp")} == {"yaml"}
 
 
-def test_the_sent_program_helper():
-    doc14, doc13 = {"schema_version": "1.4", "opt_level": {"software": "pyscf"}}, {"schema_version": "1.3",
-                                                                               "opt_level": {"software": "pyscf"}}
-    assert native_logs.sent_program(doc13, "yaml", None, "opt") == "pyscf"
-    assert native_logs.sent_program(doc13, "yaml", {"software": "pyscf"}, "opt") == "pyscf"
-    assert native_logs.sent_program(doc14, "yaml", None, "opt") == "yaml"
-    assert native_logs.sent_program(doc13, "yaml", None, "freq") == "pyscf"     # a null freq_level is the opt_level
-    assert native_logs.sent_program(doc13, "yaml", None, "scan") == "yaml"      # no scan_level names a program
-    assert native_logs.sent_program(doc13, "gaussian", None, "opt") == "gaussian"
-    assert native_logs.sent_program(doc13, "yaml", {"software": "ase"}, "opt") == "yaml"
-
-
 # ---------------------------------------------------------------- the artifacts of a 1.4 document
 
 def test_the_native_log_is_the_output_log_and_the_output_yml_is_ancillary(tmp_path):
     doc = _project(tmp_path, "arc_1_4_pyscf")
     payload, server, outcome = _submit(tmp_path, doc, "H2O")
     record = _record(doc, "H2O")
-    # the freq calculation's log travels in the bundle (TCKDB checks its Hessian method against it) ...
-    assert _inline(payload)["freq"] == [("output_log", "pyscf.log")]
-    # ... and every other file is posted after it, the native log first
+    # nothing travels in the bundle, a freq calculation's native log included: TCKDB at the pin does not recognise a
+    # PySCF log (output_log_signature_unrecognized), and only a posted artifact can fail alone
+    assert _inline(payload) == {}
     wire = _wire(server)
     assert wire["opt"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
     assert wire["sp"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
-    assert wire["freq"] == [("ancillary", "output.yml")]
+    assert wire["freq"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
     # never the output.yml as an output_log, in any calculation
     sent = [(kind, name) for files in (*wire.values(), *_inline(payload).values()) for kind, name in files]
     assert ("output_log", "output.yml") not in sent and ("output_log", "output.yml.log") not in sent
@@ -192,8 +184,8 @@ def test_the_artifact_bytes_are_the_native_log_and_the_hand_over_file(tmp_path):
     folder = tmp_path / "calcs/Species/H2O"
     assert by_calc["opt"] == [("output_log", folder / "opt_a101/pyscf.log"), ("ancillary", folder / "opt_a101/output.yml")]
     assert by_calc["sp"] == [("output_log", folder / "sp_a103/pyscf.log"), ("ancillary", folder / "sp_a103/output.yml")]
-    assert by_calc["freq"] == [("ancillary", folder / "freq_a102/output.yml")]
-    assert collector.inline_logged >= {"freq"}
+    assert by_calc["freq"] == [("output_log", folder / "freq_a102/pyscf.log"), ("ancillary", folder / "freq_a102/output.yml")]
+    assert collector.inline_logged == set()
     assert record["ess_native_logs"]["opt"] == "calcs/Species/H2O/opt_a101/pyscf.log"
 
 
@@ -238,17 +230,47 @@ def test_a_job_missing_from_the_native_log_mapping_gets_the_finding_for_that_job
     assert found["field"] == "calculation.sp.artifacts" and "no ess_native_logs entry for the sp job" in found["message"]
 
 
+def test_the_coarse_stage_does_not_take_the_fine_stages_native_log(tmp_path):
+    """ARC records one native log per job type, the fine optimization's, in another folder than the coarse stage's."""
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    record = _record(doc, "H2O")
+    assert record["coarse_opt_log"] == "calcs/Species/H2O/opt_a104/output.yml"
+    assert record["ess_native_logs"]["opt"] == "calcs/Species/H2O/opt_a101/pyscf.log"
+    assert (tmp_path / "calcs/Species/H2O/opt_a104/pyscf.log").is_file()    # a log is there; ARC states none for the stage
+    payload, server, outcome = _submit(tmp_path, doc, "H2O")
+    assert "opt_coarse" in _every_calc(payload)
+    wire = _wire(server)
+    assert wire["opt_coarse"] == [("ancillary", "output.yml")]
+    assert wire["opt"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
+    (found,) = _coarse_findings(outcome)
+    assert "coarse-stage opt" in found["message"] and "not beside this stage's output.yml" in found["message"]
+    assert "calcs/Species/H2O/opt_a101/pyscf.log" in found["message"]
+    assert found["context"]["program"] == "pyscf" and found["field"] == "calculation.opt_coarse.artifacts"
+
+
+def test_a_native_log_is_taken_only_from_beside_its_hand_over_file():
+    assert native_logs.beside("c/opt_a1/pyscf.log", "c/opt_a1/output.yml")
+    assert not native_logs.beside("c/opt_a1/pyscf.log", "c/opt_a0/output.yml")
+    routed = native_logs.route_files([("output_log", "c/opt_a0/output.yml")], "c/opt_a1/pyscf.log")
+    assert routed.sources == [("ancillary", "c/opt_a0/output.yml")]
+    assert routed.native_log_missing and routed.elsewhere == "c/opt_a1/pyscf.log"
+    routed = native_logs.route_files([("output_log", "c/opt_a1/output.yml")], "c/opt_a1/pyscf.log")
+    assert routed.sources == [("output_log", "c/opt_a1/pyscf.log"), ("ancillary", "c/opt_a1/output.yml")]
+    assert not routed.native_log_missing and routed.elsewhere is None
+
+
 def test_every_pyscf_job_of_a_document_before_1_4_has_no_native_log(tmp_path):
     doc = _project(tmp_path, "arc_1_3_pyscf")
     payload, server, outcome = _submit(tmp_path, doc, "H2O")
-    assert _wire(server) == {"opt": [("ancillary", "output.yml")], "freq": [("ancillary", "output.yml")],
-                             "sp": [("ancillary", "output.yml")]}
+    assert _wire(server) == {key: [("ancillary", "output.yml")] for key in ("opt", "opt_coarse", "freq", "sp")}
     assert _inline(payload) == {}
     found = _findings(outcome)
     assert sorted(w["field"] for w in found) == [
         "calculation.freq.artifacts", "calculation.opt.artifacts", "calculation.sp.artifacts"]
+    assert len(_coarse_findings(outcome)) == 1
     assert all("older than 1.4" in w["message"] for w in found)
-    assert all(c["software_release"] == {"name": "pyscf"} for c in _every_calc(payload).values())
+    assert all(c["software_release"] == {"name": "yaml"} for c in _every_calc(payload).values())
+    assert {w["context"]["program"] for w in found} == {"yaml"}
 
 
 def test_a_native_log_that_is_not_on_disk_has_its_own_finding(tmp_path):
@@ -277,6 +299,8 @@ def test_a_pyscf_conformer_is_sent_its_native_log_and_a_null_entry_is_reported(t
     (found,) = _conformer_findings(outcome)
     assert found["field"] == "calculation.conf_opt.artifacts" and "screened conformer" in found["message"]
     assert "null conformer_ess_native_log entry" in found["message"]
+    # a screened conformer is never cited for an energy or frequency role: the sentence about it does not apply
+    assert "reference tier" not in found["message"]
 
 
 def test_conformer_native_log_helpers_read_aligned_lists_only():
@@ -310,7 +334,8 @@ def _gaussian(doc):
     record["ess_native_logs"] = None
     record["conformers"] = record["conformers"][:0] or None
     for key in ("conformer_levels", "conformer_energies", "conformers_isotopes", "conformer_ess_software",
-                "conformer_ess_version", "conformer_ess_native_log"):
+                "conformer_ess_version", "conformer_ess_native_log", "coarse_opt_log", "coarse_opt_input_xyz",
+                "coarse_opt_output_xyz"):
         record[key] = None
     for job in ("opt", "freq", "sp"):
         record[f"{job}_log"] = f"calcs/Species/H2O/{job}/output.log"
@@ -332,8 +357,12 @@ def test_a_gaussian_calculation_is_sent_as_before_with_its_own_log_as_the_output
     assert {c["software_release"]["name"] for c in _every_calc(payload).values()} == {"gaussian"}
 
 
-def test_an_ase_or_torchani_hand_over_file_is_registered_as_before(tmp_path):
-    """A hand-over file that names no program stays ``yaml``; it is not PySCF's, so its files are not re-kinded."""
+def test_an_ase_or_torchani_hand_over_file_is_ancillary_and_never_an_output_log(tmp_path):
+    """A hand-over file that names no program stays ``yaml``; its ``output.yml`` is no more an ``output_log`` than a PySCF job's.
+
+    TCKDB's ``output_log`` kind takes ``.log``, ``.out`` and ``.orca`` names; an inline freq log named ``output.yml`` made the
+    whole bundle invalid, and a posted one was refused.
+    """
     doc = _project(tmp_path, "arc_1_3_pyscf")
     for header in ("opt_level", "freq_level", "sp_level", "conformer_opt_level"):
         doc[header] = {**doc[header], "software": "ase"}
@@ -347,17 +376,28 @@ def test_an_ase_or_torchani_hand_over_file_is_registered_as_before(tmp_path):
         payload = _species_payload(adapter, doc, "H2O", warnings)
     assert {c["software_release"]["name"] for c in _every_calc(payload).values()} == {"yaml"}
     assert {(item.calculation_key, item.kind, item.path.name) for item in collector.items} == {
-        ("opt", "output_log", "output.yml"), ("sp", "output_log", "output.yml")}
-    assert collector.inline_logged == {"freq"}
-    assert NO_NATIVE_LOG not in [w["code"] for w in warnings]
+        (key, "ancillary", "output.yml") for key in ("opt", "freq", "sp", "opt_coarse")}
+    assert collector.inline_logged == set()
+    assert not any(calc.get("artifacts") for calc in _every_calc(payload).values())
+    found = [w for w in warnings if w["code"] == NO_NATIVE_LOG]
+    assert sorted(w["field"] for w in found) == [f"calculation.{key}.artifacts" for key in ("freq", "opt", "opt_coarse", "sp")]
+    assert {w["context"]["program"] for w in found} == {"yaml"}
+
+
+def test_a_freq_calculation_that_ran_in_pyscf_posts_its_native_log_as_it_does_any_other(tmp_path):
+    """TCKDB at the pin refuses a PySCF log (``output_log_signature_unrecognized``): it must not sit inside the bundle."""
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    payload, server, _ = _submit(tmp_path, doc, "H2O")
+    assert not _every_calc(payload)["freq"].get("artifacts")
+    assert ("output_log", "pyscf.log") in _wire(server)["freq"]
 
 
 def test_route_files_keeps_a_log_that_is_not_a_hand_over_file():
     routed = native_logs.route_files([("output_log", "c/opt.log"), ("input", "c/in.in")], "c/pyscf.log")
     assert routed.sources == [("output_log", "c/opt.log"), ("input", "c/in.in")]
     assert not routed.handover and not routed.native_log_missing
-    routed = native_logs.route_files([("output_log", "c/output.yml"), ("input", "c/in.in")], None)
-    assert routed.sources == [("ancillary", "c/output.yml"), ("input", "c/in.in")]
+    routed = native_logs.route_files([("output_log", "c/output.yaml"), ("input", "c/in.in")], None)
+    assert routed.sources == [("ancillary", "c/output.yaml"), ("input", "c/in.in")]
     assert routed.native_log_missing
 
 
@@ -431,7 +471,48 @@ def test_no_fixture_file_names_a_person_a_host_or_a_cluster():
     """The fixtures are public: they hold the placeholders ARC's examples were sanitised to, and nothing else."""
     import re
     root = Path(__file__).parent / "fixtures"
-    pattern = re.compile(r"/home/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.edu|\.ac\.il|\.local\b", re.I)
+    pattern = re.compile(r"/home/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b", re.I)
     hits = [str(path.relative_to(root)) for name in ("arc_1_4_pyscf", "arc_1_3_pyscf")
             for path in (root / name).rglob("*") if path.is_file() and pattern.search(path.read_text())]
     assert hits == []
+
+
+ARC_SCHEMA_14 = Path(__file__).parent / "fixtures" / "arc_output_yml_schema_60d5df5b7.json"
+
+
+def test_the_provenance_keys_of_the_1_4_fixture_validate_against_arcs_1_4_schema():
+    """The keys ARC 1.4 adds for these jobs are checked against ARC's own schema (vendored verbatim).
+
+    The rest of the fixture is hand-composed from the key set of an older writer snapshot and does not validate as a
+    whole (it lacks the 1.4 deck and block keys and carries keys the schema has since dropped); inventing those values
+    would add nothing to what these tests read.
+    """
+    schema = json.loads(ARC_SCHEMA_14.read_text())
+    common = schema["$defs"]["common_species_fields"]
+    keys = ("ess_software", "ess_versions", "ess_native_logs", "conformers", "conformer_energies",
+            "conformers_isotopes", "conformer_ess_software", "conformer_ess_version", "conformer_ess_native_log")
+    subschema = {
+        "$schema": schema["$schema"], "$defs": schema["$defs"], "type": "object", "required": ["ess_native_logs"],
+        "properties": {key: common["properties"][key] for key in keys},
+        "dependentRequired": common["dependentRequired"],
+    }
+    validator = jsonschema.Draft202012Validator(subschema)
+    doc = yaml.safe_load((Path(__file__).parent / "fixtures" / "arc_1_4_pyscf" / "output.yml").read_text())
+    for record in doc["species"]:
+        # the fixture writes null for the conformer keys ARC leaves out of a record with no conformers
+        provenance = {key: record[key] for key in keys
+                      if key in record and not (record[key] is None and key.startswith("conformer"))}
+        assert list(validator.iter_errors(provenance)) == [], record["label"]
+    # the schema does constrain them: a native log of a job type ARC has no such job for is refused
+    bad = {"ess_native_logs": {"scan": "calcs/x/pyscf.log"}}
+    assert list(validator.iter_errors(bad))
+
+
+def test_kinds_naming_ancillary_without_output_log_is_warned_about(caplog):
+    with caplog.at_level("WARNING", logger="tckdb_arc"):
+        TCKDBArtifactConfig.from_dict({"kinds": ["ancillary"]})
+    assert any("'ancillary' without 'output_log'" in record.getMessage() for record in caplog.records)
+    caplog.clear()
+    with caplog.at_level("WARNING", logger="tckdb_arc"):
+        TCKDBArtifactConfig.from_dict({"kinds": ["output_log", "ancillary"]})
+    assert not caplog.records

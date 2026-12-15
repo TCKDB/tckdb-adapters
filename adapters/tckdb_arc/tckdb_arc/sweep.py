@@ -39,7 +39,6 @@ from tckdb_arc.config import (
     UPLOAD_MODE_COMPUTED_TS,
 )
 from tckdb_arc.evidence import validate_output_schema
-from tckdb_arc.spin_treatment import header_software
 from tckdb_core.uploader import RERUN_NOTE
 
 
@@ -684,24 +683,17 @@ def _sweep_artifacts_for_species(
                     f'no {kind} file is recorded for the {calc_type} calculation')
                 continue
             artifact_items.append((kind, file_path))
+        # A log field that names the output.yml ARC handed a job's results over in (PySCF, ASE, TorchANI) is an
+        # ancillary artifact, never the output_log; the output_log is the native log ARC records beside it, if it does.
         software_key = arc13.software_job_key(species_record, str(calc_type).lower())
-        ess_software = species_record.get('ess_software')
-        program = _native_logs.sent_program(
-            output_doc,
-            (ess_software.get(software_key) if isinstance(ess_software, dict) else None)
-            or header_software(output_doc, str(calc_type).lower()),
-            None, str(calc_type).lower())
-        if _native_logs.is_pyscf(program):
-            # A PySCF job's log field names the output.yml ARC handed its results over in: that file is an
-            # ancillary artifact and the output_log is the pyscf.log ARC records for the job, if it does.
-            routed = _native_logs.route_files(
-                artifact_items, _native_logs.native_log_of_job(species_record, software_key))
-            artifact_items = routed.sources
-            if routed.native_log_missing:
-                counts['skipped'] = counts.get('skipped', 0) + 1
-                print(
-                    f'  artifact skipped: {label} output_log: native_program_log_not_recorded: ARC records no '
-                    f'native program log for the PySCF {calc_type} calculation')
+        routed = _native_logs.route_files(
+            artifact_items, _native_logs.native_log_of_job(species_record, software_key))
+        artifact_items = routed.sources
+        if routed.native_log_missing:
+            counts['skipped'] = counts.get('skipped', 0) + 1
+            print(
+                f'  artifact skipped: {label} output_log: native_program_log_not_recorded: ARC records no '
+                f'native program log beside the output.yml of the {calc_type} calculation')
         if not artifact_items:
             continue
         try:
