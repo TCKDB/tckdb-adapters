@@ -359,7 +359,8 @@ def test_an_output_file_upload_goes_through_the_signature_screen(tmp_path):
     doc = _doc()
     clean_root = tmp_path / "clean"
     clean_root.mkdir()
-    project, document = _project(clean_root, doc)
+    project, document = _project(clean_root, doc, output_name="output_completed.yml")
+    assert not (project / "output" / "output.yml").exists()
     clean, _, _ = _upload(clean_root, project, output_path=str(document))
     clean_inline = [a for a in _inline_entries_all(clean) if a["kind"] == "output_log"]
     clean_posted = [a for call in clean.artifact_calls() for a in call["json"]["artifacts"]]
@@ -367,7 +368,8 @@ def test_an_output_file_upload_goes_through_the_signature_screen(tmp_path):
 
     root = tmp_path / "diverted"
     root.mkdir()
-    project, document = _project(root, doc)
+    project, document = _project(root, doc, output_name="output_completed.yml")
+    assert not (project / "output" / "output.yml").exists()
     victim = next(path for path in sorted(_log_paths(doc)) if Path(path).name == "freq.out")
     (project / victim).write_bytes(b"Traceback (most recent call last):\nValueError: not a program log\n")
     server, _, sidecars = _upload(root, project, output_path=str(document))
