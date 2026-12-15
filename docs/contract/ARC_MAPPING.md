@@ -780,7 +780,7 @@ in the bundle (the `freq` calculations', below) and no request is made. How the 
 
 | Mode | Artifacts |
 |---|---|
-| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on each inline log's raw SHA-256 and size (not on its encoding) and on no posted log. The posted logs of a calculation go under `<namespace>:<project>:<species>:artifact:<calc_ref>-<plan digest>:artifact-batch` (`...:artifact-batch-2`, `-3` for the later requests of a calculation), the plan digest being over the files' calculation, kind, name, raw SHA-256 and raw size. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
+| `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on each inline log's raw SHA-256 and size (not on its encoding) and on no posted log. The posted logs of a calculation go under `<namespace>:<project>:<species>:artifact:<calc_ref>-<plan digest>:artifact-batch` (`...:artifact-batch-2`, `-3` for the later requests of a calculation), the plan digest being over the files' calculation, kind, name, raw SHA-256 and raw size. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. An output log TCKDB would refuse (no recognised program banner) is neither: it is sent as an `ancillary` artifact after the bundle, never inline (below). |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
 | `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
 
@@ -804,11 +804,31 @@ With `input` in `kinds`, a `.yml` or `.yaml` input deck of any calculation is se
 bundle with the hand-over file and never as an `input` and never inline; a Gaussian, ORCA or other deck (`.gjf`, `.in`) is sent
 as before. This changes the artifacts of every PySCF and ASE calculation when `input` is enabled.
 
-A native log never travels inline, a freq calculation's included. TCKDB at the pin checks an output log against its
-`OUTPUT_LOG_SIGNATURES`, which has no PySCF entry: `pyscf.log` is refused (`output_log_signature_unrecognized`) until
-TCKDB recognises PySCF logs, and the calculation is reported `artifact_not_attached`. An inline refusal would refuse the
-whole deposit, so the log is posted after the bundle like every other log, where only that artifact fails. No other
-artifact kind stands in for it.
+A native log is sent like any other program's log: a freq calculation's travels inline in the bundle (TCKDB checks the
+recorded Hessian method against it at deposit) and every other calculation's is posted to `/calculations/{ref}/artifacts`
+after the bundle. TCKDB 0.216 recognises PySCF: its `OUTPUT_LOG_SIGNATURES` has the entry `pyscf` (the banner
+`PySCF version`, which a log written at PySCF verbose 4 or above carries in its system-information block), and `pyscf`
+is a canonical program name. TCKDB has no PySCF reader, so a stored PySCF log earns the server's
+`output_log_not_fully_read` (program `pyscf`) and nothing is read from it. No other artifact kind stands in for it.
+
+An `output_log` is checked against TCKDB's signature before it is sent, whatever the program. The adapter imports
+`tckdb_schemas.output_log_signature.output_log_program` and runs it over the first `OUTPUT_LOG_SIGNATURE_WINDOW` (4096) bytes
+of the file (`tckdb_core.artifact_signature`; the table is never copied, so a program TCKDB learns is recognised at the
+next pin). The rule, exactly: if `output_log_program(first 4096 bytes)` is `None`, the file is not sent as an `output_log`.
+It is sent as an `ancillary` artifact instead, under its own name with `.txt` appended (`pyscf.log` becomes
+`pyscf.log.txt`: the `ancillary` kind takes `.txt`, `.csv`, `.yml`, `.yaml`, `.json` and `.dat` and not `.log`; a name that
+already ends in one of those is kept), its content unchanged, posted after the bundle and never inline (a log TCKDB
+refuses inside a bundle would refuse the whole deposit). The calculation then has no `output_log` from that file, and
+the sidecar says so with the finding `output_log_signature_unrecognized`, one per file, naming the `program` the
+calculation is sent as, the `filename`, the name it is `sent_as` and `action: sent_as_ancillary`. A record that cites the
+calculation for an energy or frequency role is reference tier at TCKDB, as for any calculation without an output log; the
+finding takes the place of `required_role_log_not_recorded` for it. The check applies to the logs of every calculation (a
+freq calculation's, the screened conformers' native logs, IRC and rotor-scan logs, the conformer sweep's) and to every
+program. A file that is not a program log at all, a Python traceback written before PySCF printed its banner (the case
+TCKDB names in its change note), or a PySCF log that opens with a dumped input script longer than the window, is sent this
+way. No fixture log of any program in this repository is diverted (`tests/test_arc_output_log_signature.py`); a program that
+TCKDB's table has no entry for (ARC runs TeraChem jobs; TeraChem is not in it) has all its logs sent this way, which
+is what TCKDB would otherwise refuse (TeraChem has no fixture here).
 
 Where the hand-over file has no native log beside it (a null or missing entry, a document before 1.4, the coarse stage,
 a rotor scan, for which ARC records no native log in any version), the calculation is deposited with no `output_log`

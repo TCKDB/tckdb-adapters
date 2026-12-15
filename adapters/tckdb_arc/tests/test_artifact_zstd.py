@@ -113,7 +113,7 @@ def test_the_inline_log_of_a_reaction_bundle_is_a_zstd_frame_too(tmp_path):
         record["freq_log"] = f"calcs/{record['label']}/freq.log"
         path = tmp_path / record["freq_log"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(b" Gaussian 16\n" + record["label"].encode() * 300)
+        path.write_bytes(b" Entering Gaussian System, Link 0=g16\n Gaussian 16\n" + record["label"].encode() * 300)
     config = _config(tmp_path, upload_mode="computed_reaction")
     server = BundleServer()
     adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)

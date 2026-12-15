@@ -107,3 +107,9 @@ OUTPUT_LOG_ALLOWED_EXTS: frozenset[str] = frozenset(
     KIND_ALLOWED_EXTENSIONS[ArtifactKind.output_log]
 )
 _OUTPUT_LOG_ALLOWED_EXTS = OUTPUT_LOG_ALLOWED_EXTS  # earlier name, kept so existing imports resolve
+
+# The extensions TCKDB accepts for an ``ancillary`` artifact (``.txt``, ``.csv``, ``.yml``, ...), from the same table.
+# A file sent as ancillary under a name outside it takes a ``.txt`` suffix (``coerce_artifact_filename``).
+ANCILLARY_ALLOWED_EXTS: frozenset[str] = frozenset(
+    KIND_ALLOWED_EXTENSIONS[ArtifactKind.ancillary]
+)

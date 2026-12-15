@@ -653,6 +653,7 @@ class TestAdapterApiKey(unittest.TestCase):
 
 
 _GAUSSIAN_LOG_HEADER = (
+    b" Entering Gaussian System, Link 0=g16\n"
     b" Gaussian, Inc.,  Pittsburgh PA, All Rights Reserved.\n"
     b" Cite this work as:\n Gaussian 16, Revision A.03\n"
 )
@@ -6948,7 +6949,7 @@ class TestComputedReactionBundle(unittest.TestCase):
         proj = tempfile.mkdtemp(prefix="arc-tckdb-rxn-art-")
         self.addCleanup(shutil.rmtree, proj, ignore_errors=True)
         opt_log = pathlib.Path(proj) / "r0_opt.log"
-        opt_log.write_text("dummy log content")
+        opt_log.write_text(" Entering Gaussian System, Link 0=g16\n dummy log content")
         cfg = TCKDBConfig(
             enabled=True,
             base_url="http://localhost:8000/api/v1",

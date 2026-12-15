@@ -67,7 +67,7 @@ def _handler(seen, *, warnings, replayed=False):
 def project(tmp_path):
     log = tmp_path / "project" / "calcs" / "output.log"
     log.parent.mkdir(parents=True)
-    log.write_bytes(b" Gaussian 16, Revision A.03\n")
+    log.write_bytes(b" Entering Gaussian System, Link 0=g16\n Gaussian 16, Revision A.03\n")
     deck = log.parent / "input.gjf"
     deck.write_bytes(b"# opt\n")
     return tmp_path / "project", log, deck

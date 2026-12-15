@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 968e9f0 (schemas 0.215.0, client 0.279.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 9e9406a (schemas 0.216.0, client 0.280.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,23 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+The 0.216 contract ships `tckdb_schemas.output_log_signature`: TCKDB refuses an `output_log` whose first 4096 bytes carry no
+program banner it knows (`output_log_signature_unrecognized`), and recognises PySCF (`PySCF version`); a stored PySCF log earns
+the server's `output_log_not_fully_read` (no reader reads it). Every `output_log` the adapter would send is now checked with
+that function (imported, never copied; `TCKDBUploaderBase._screen_output_log`) before it is planned or inlined, whatever the
+program. A file TCKDB would refuse (a log cut before its banner, a traceback written before PySCF printed one, a PySCF log
+that opens with a dumped script longer than the window, a text file named `.log`) is sent as an `ancillary` artifact under
+its name with `.txt` appended (`pyscf.log` -> `pyscf.log.txt`; the `ancillary` kind does not take `.log`), content unchanged,
+posted after the bundle and never inline, and the calculation gets no `output_log` from it; the new sidecar finding
+`output_log_signature_unrecognized` names the `program` the calculation is sent as, the file and the action. It is a core code
+(the gate lives in `tckdb_core`). This changes the artifacts (kind and filename, so the artifact idempotency key) of a
+calculation whose log TCKDB does not recognise, and only of those: every recognised log, of every program, is sent as before.
+A traceback-only `pyscf.log` is the case the server's own change note names. The `pyscf.log` of a recognised PySCF job is
+`output_log` again, sent like any other program's: a freq calculation's travels inline in the bundle (TCKDB checks it at
+deposit), the others are posted after it. This reverses the rule below that a native log is always posted (TCKDB did not
+recognise a PySCF log before 0.216), and changes the bundle, and so its payload hash and idempotency key, of every PySCF
+freq calculation.
 The 0.214 contract adds `kinetics_sum_warnings` (the sum warnings the server stores with a kinetics record); this adapter
 sends no sum and uses none of it. The 0.214.1 contract makes TCKDB compare a declared `spin_treatment` with the SCF
 reference of a Molpro coupled-cluster deck whose SCF step is `hf`/`rhf` or absent (`restricted` for a singlet,
@@ -378,9 +394,8 @@ TCKDB records a re-upload as a new deposit:
 - The `output_log` of such a calculation is the native log ARC records beside the hand-over file (`ess_native_logs.<job>`,
   a screened conformer's `conformer_ess_native_log`), taken only from the folder of that file (ARC's `parse_native_log`
   rule): the coarse stage of an optimization, which has no entry of its own, no longer takes the fine stage's log.
-  A native log is always posted after the bundle, a freq calculation's included. TCKDB at the pin does not recognise a
-  PySCF log (`output_log_signature_unrecognized`), so `pyscf.log` is refused until TCKDB does, and the calculation is
-  reported `artifact_not_attached`; the refusal fails that artifact alone, not the bundle.
+  A native log is sent like any other program's log: a freq calculation's inline in the bundle, the others posted after
+  it (TCKDB 0.216 recognises the banner `PySCF version`; see the 0.216 paragraph above for a log it does not recognise).
 - A calculation with a hand-over file and no native log (a null or missing entry, a coarse stage, a document before 1.4,
   an ASE or TorchANI job) gets no `output_log`, and the new sidecar finding `native_program_log_not_recorded` says so,
   with the `program` the calculation is sent as; nothing in the payload does (TCKDB has no such statement). The record

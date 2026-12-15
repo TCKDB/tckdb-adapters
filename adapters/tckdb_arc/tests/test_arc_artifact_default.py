@@ -401,7 +401,7 @@ def test_the_reaction_bundle_sweep_prints_the_artifact_tally_and_the_logs_not_at
         record["converged"] = True
         record["opt_log"] = f"calcs/{record['label']}/opt.out"
         (tmp_path / record["opt_log"]).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / record["opt_log"]).write_bytes(b" Gaussian 16\n")
+        (tmp_path / record["opt_log"]).write_bytes(b" Entering Gaussian System, Link 0=g16\n Gaussian 16\n")
     config = _config(tmp_path, upload_mode="computed_reaction")
     server = BundleServer(refuse={"ts_opt": RuntimeError("HTTP 403: not the owner")})
     adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)

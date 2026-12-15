@@ -205,6 +205,13 @@ reports a file that was not attached as the sidecar finding `artifact_not_attach
 `UploadOutcome.artifact_outcomes`. The plan is not part of the payload, so the payload and its key
 do not depend on the files it lists (they depend on what the producer put inline). Nothing is posted for a partial bundle or an offline config.
 
+Check each output log before it is planned or inlined: `self._screen_output_log(resolved_path, calc_role=..., label=..., program=..., warnings=...)`
+runs TCKDB's own banner function (`tckdb_schemas.output_log_signature.output_log_program`, the first 4096 bytes) and
+returns `False`, with the finding `output_log_signature_unrecognized` in `warnings`, for a file TCKDB would refuse as an
+`output_log`. Such a file is registered as an `ancillary` plan item, never inline (the base class names it `<name>.txt`,
+since `ancillary` does not take `.log`); a refusal inside a bundle would refuse the whole deposit. `_prepare_artifact_upload`
+applies the same diversion to any `output_log` that reaches it unscreened, so a direct caller is not refused either.
+
 #### Artifacts as zstd frames
 
 An artifact may travel as one zstd frame of the file (`content_encoding: "zstd"`, `content_base64` the frame, `sha256`

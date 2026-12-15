@@ -66,6 +66,20 @@ class CoreWarning(CodedEnum):
         "30-day idempotency window and only when the failure was not a refusal (a 409 on an approved calculation "
         "and a 403 are permanent); the finding carries the `calculation_ref`, so the log can be attached by it.",
     )
+    OUTPUT_LOG_SIGNATURE_UNRECOGNIZED = (
+        "output_log_signature_unrecognized",
+        "A file that would be sent as a calculation's `output_log` does not open with a program banner TCKDB "
+        "recognises (`tckdb_schemas.output_log_signature.output_log_program` finds none in the first 4096 bytes), "
+        "so TCKDB would refuse it as an `output_log` (422 `output_log_signature_unrecognized`; inside a bundle that "
+        "refuses the whole deposit). It is sent as an `ancillary` artifact instead, its content unchanged, under its "
+        "name with `.txt` appended (the `ancillary` kind does not take `.log`), posted after the bundle and never "
+        "inline, so the calculation gets no `output_log` from it. TCKDB reads nothing from an ancillary "
+        "file. A record that cites the calculation for an energy or frequency role has no output log for it and is "
+        "reference tier (left out of default reads, not approvable). Typical causes: a log cut before the banner, a "
+        "Python traceback written before PySCF printed its banner, a PySCF log that opens with a dumped input script "
+        "longer than the 4096-byte window, or a program TCKDB has no signature for. The context names the "
+        "`program` the calculation is sent as, the `filename` and the name it is `sent_as`.",
+    )
     UPLOAD_IDEMPOTENCY_CONFLICT = (
         "upload_idempotency_conflict",
         "TCKDB answered 409 `idempotency_conflict`: it already holds a request under this key that does not match this one, "

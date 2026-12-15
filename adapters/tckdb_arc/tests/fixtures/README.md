@@ -31,3 +31,8 @@ stays a 1.3 document.
 `arc_1_4_pyscf` and `arc_1_3_pyscf` are hand-composed documents of two PySCF species (a 1.4 one and the same species as a 1.3
 document records them), for the PySCF provenance tests. Their job folders hold ARC's PySCF writer files (`output.yml`, `pyscf.log`),
 already sanitised, some standing in for jobs the examples do not cover. Each fixture's own README says which.
+
+`arc_1_4_pyscf_failed_exception/pyscf.log` is the `pyscf.log` of an ARC PySCF job that raised before PySCF printed its banner: a
+Python traceback only (an unknown basis name), no `PySCF version` line. Sanitised like the rest (`<pyscf_env>` for the
+environment path, `<arc>` for the ARC checkout). TCKDB refuses such a file as an `output_log` (`output_log_signature_unrecognized`),
+so the adapter sends it as an `ancillary` artifact; `test_pyscf_provenance.py` puts it in place of a job's `pyscf.log`.

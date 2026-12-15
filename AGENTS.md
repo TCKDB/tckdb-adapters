@@ -103,6 +103,7 @@ almost fits:
 | Posting a finished thermo, kinetics, statmech, transport, reaction or network request | `TCKDBUploaderBase.submit_standalone` (`standalone`); validates against the shipped schema, builds nothing |
 | Payload and sidecar files | `payload_writer.PayloadWriter` (`self._writer`) |
 | Artifacts on the wire (zstd frame or as is), cutting a plan into requests | `artifact_wire`, `uploader._artifact_batch_bodies`; the frame is the client's `zstd_wire_fields` at `DEFAULT_ZSTD_LEVEL`, never a producer's own |
+| Whether TCKDB takes a file as an `output_log` (its banner check), before it is planned or inlined | `artifact_signature`; `TCKDBUploaderBase._screen_output_log` reports a refused file and the producer sends it as `ancillary` (`coerce_artifact_filename` adds `.txt`); the table is TCKDB's `tckdb_schemas.output_log_signature`, never a copy |
 | Idempotency keys | `idempotency` (pass the producer's namespace) |
 | Checking a request against the shipped contract before the POST; the endpoint-to-schema table | `validation` (`ROUTE_SCHEMAS`; `TCKDBUploaderBase._upload` runs it; `config.validate_before_upload`) |
 | Config fields, API-key resolution | `config` |
