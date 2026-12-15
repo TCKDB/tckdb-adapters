@@ -69,16 +69,15 @@ branch of the TCKDB repository named in `tckdb-pin.toml`. On a newer line it:
    `backend/app/schemas/{__init__,fragments/__init__,fragments/identity,fragments/geometry}.py`;
    never `backend/app/db/models/__init__.py`, which imports sqlalchemy), and exports `TCKDB_BACKEND_PATH` and
    `TCKDB_REQUIRE_BACKEND=1` to the suites, so the comparisons with TCKDB's own code (the
-   level-of-theory hash, the energy-level declaration, the method families, the dative-bond rules of the
-   `tckdb-chemkin` SMILES check in `tests/test_dative_acceptor.py`) run, and fail rather
+   level-of-theory hash, the energy-level declaration, the method families) run, and fail rather
    than skip when the backend cannot be imported. One comparison still skips, in the drift job
    and in `ci.yml` alike: `test_hash_matches_the_real_backend_function` imports TCKDB's own
    `_level_of_theory_hash`, which needs the backend's web dependencies (fastapi, sqlalchemy)
-   that neither job installs; the section below says how to run it. The comparisons of the
-   `tckdb-chemkin` species identity key with TCKDB's own (`test_identity_key_matches_the_tckdb_backend`)
-   and of its dative-bond rules (`test_the_check_matches_the_tckdb_backend`, `test_the_donor_check_matches_the_tckdb_backend`,
-   `test_the_backend_accepts_exactly_what_the_adapter_sends`) run in both: the `tckdb-chemkin` job of `ci.yml` fetches the
-   backend with the same script, so `TCKDB_REQUIRE_BACKEND=1` makes them fail, not skip, there too;
+   that neither job installs; the section below says how to run it. `tckdb-chemkin` holds no comparison of the species
+   identity key or the SMILES reading with the backend any more: since `tckdb-schemas` 0.215 it imports both
+   (`tckdb_schemas.chemistry.species_identity`, `tckdb_schemas.chemistry.smiles_reading`), so there is no copy to
+   compare. The modules the script still fetches for the species identity key (the list above) are no longer imported by
+   any suite of this repository;
 4. runs each package's suite from its own directory.
 
 The suites are `ci.yml`'s, with these real differences: one Python version (3.12; `ci.yml` runs

@@ -17,31 +17,25 @@ A dative bond donated by a hydrogen with charge 0 or above has no lone pair to d
 (``species_smiles_hydrogen_dative_donor``) when RDKit keeps the hydrogen as an atom (an isotope, a second bond).
 RDKit folds any other hydrogen into a count, which the adapter already refuses as a lost bond.
 
-Parity with the backend has two parts:
-
-* ``GOLDEN`` always runs. Every verdict was produced by running the backend's own function
-  ``app.chemistry.smiles_reading.refuse_dative_acceptor_hydrogen_change`` at TCKDB commit
-  ``43d582ffe60e021c2bbbd885546daf33d0bdaf67`` on the source, on the text RDKit writes and on the
-  all-hydrogens-explicit text, and the identity key the backend computes for the last two was equal, not by the replica.
-* ``test_the_check_matches_the_tckdb_backend`` and its neighbours compare the replica with that function directly. They
-  run only when ``TCKDB_BACKEND_PATH`` names a TCKDB ``backend/`` directory that imports
-  ``app.chemistry.smiles_reading``, and fail instead of skipping when ``TCKDB_REQUIRE_BACKEND=1``.
+The rules themselves are TCKDB's: ``tckdb_schemas.chemistry.smiles_reading`` ships them (the server calls the same
+functions), so this module does not test them. ``GOLDEN`` records what they said about each source, about the text
+RDKit writes for it and about the text this adapter sends, and the tests check that the adapter acts on those
+verdicts: refuses, sends the written text, or sends the all-hydrogens-explicit spelling.
 """
 
 from __future__ import annotations
 
-import os
-import sys
-
 import pytest
 from rdkit import Chem
+from tckdb_schemas.chemistry.smiles_reading import acceptor_hydrogen_loss, refuse_dative_acceptor_hydrogen_change
+from tckdb_schemas.chemistry.species_identity import identity_constitution, identity_key_of_smiles
+from tckdb_schemas.coded_error import CodedValidationError
 
 from tckdb_chemkin import identity
 from tckdb_chemkin.identity import StructureValueError, species_from_smiles
-from tckdb_chemkin.identity_key import key_basis, species_identity_key
-from tckdb_chemkin.smiles_reading import acceptor_hydrogen_loss, hydrogen_donor_charges
+from tckdb_chemkin.identity_key import key_basis
 
-#: source SMILES -> (what the backend's check said about the source text, the text RDKit writes, what the backend
+#: source SMILES -> (what TCKDB's check said about the source text, the text RDKit writes, what TCKDB's check
 #: said about that text, the text the adapter sends or None when it refuses the source). A check says
 #: ``(acceptor element, hydrogens it reads with, hydrogens without the bond)``, or None for accepted.
 GOLDEN = {
@@ -81,12 +75,25 @@ def _written(smiles: str) -> str:
     return Chem.MolToSmiles(Chem.MolFromSmiles(smiles))
 
 
+def _refusal_context(text: str):
+    """What TCKDB's refusal of a depositor's text names, as ``(element, hydrogens, hydrogens without)``; None if accepted."""
+    try:
+        refuse_dative_acceptor_hydrogen_change(text)
+    except CodedValidationError as exc:
+        assert exc.code == "species_smiles_dative_acceptor_hydrogens"
+        context = exc.context
+        return context["acceptor_element"], context["acceptor_hydrogens"], context["acceptor_hydrogens_without_dative"]
+    return None
+
+
 @pytest.mark.parametrize("smiles", sorted(GOLDEN))
-def test_the_replica_agrees_with_the_backends_answer_on_the_source_and_on_the_text_rdkit_writes(smiles):
+def test_the_golden_verdicts_are_what_tckdbs_functions_say_about_the_source_and_the_text_rdkit_writes(smiles):
+    """The premise of the adapter's handling: TCKDB's rule on the source, and on the text RDKit writes for it."""
     source_says, written, written_says, _sent = GOLDEN[smiles]
     assert _written(smiles) == written
     assert acceptor_hydrogen_loss(Chem.MolFromSmiles(smiles)) == source_says
     assert acceptor_hydrogen_loss(Chem.MolFromSmiles(written)) == written_says
+    assert _refusal_context(smiles) == source_says
 
 
 @pytest.mark.parametrize("smiles", REFUSED)
@@ -124,9 +131,9 @@ def test_every_other_species_keeps_the_text_rdkit_writes(smiles):
 @pytest.mark.parametrize("smiles", SENT_EXPLICIT)
 def test_the_spelling_does_not_change_the_identity_key_or_the_idempotency_key_basis(smiles):
     _source, written, _written_says, sent = GOLDEN[smiles]
-    assert species_identity_key(sent) == species_identity_key(written) is not None
+    assert identity_key_of_smiles(sent) == identity_key_of_smiles(written) is not None
     entry = lambda text: {"molecule_kind": "molecule", "smiles": text}  # noqa: E731
-    assert key_basis(entry(sent)) == key_basis(entry(written))
+    assert key_basis(entry(sent)) == key_basis(entry(written)) == identity_key_of_smiles(sent)
 
 
 def test_a_species_map_row_sends_the_explicit_spelling():
@@ -169,80 +176,26 @@ def test_a_species_whose_explicit_spelling_cannot_be_sent_is_refused(monkeypatch
     )
 
 
-# --- the comparison with the real backend function ---------------------------------------
-
-#: Every text above: sources, the text RDKit writes and the text sent.
-CORPUS = sorted({text for source, row in GOLDEN.items() for text in (source, row[1], row[3]) if text})
-
-
-def _unavailable(reason):
-    if os.environ.get("TCKDB_REQUIRE_BACKEND") == "1":
-        pytest.fail(f"TCKDB_REQUIRE_BACKEND=1 but {reason}")
-    pytest.skip(reason)
-
-
-def _backend_module(name):
-    backend = os.environ.get("TCKDB_BACKEND_PATH")
-    if not backend:
-        _unavailable("set TCKDB_BACKEND_PATH to a TCKDB backend/ directory to compare with the real function")
-    sys.path.insert(0, backend)
-    try:
-        import importlib
-
-        return importlib.import_module(name)
-    except ImportError as exc:
-        _unavailable(f"the backend's {name} is not importable from {backend}: {exc}")
-    finally:
-        sys.path.remove(backend)
-
-
-def _backend_says(refuse, text):
-    try:
-        refuse(text)
-    except Exception as exc:  # noqa: BLE001 - a CodedValueError; the context is what is compared
-        context = getattr(exc, "context", None) or {}
-        assert context, f"{text!r}: {exc!r} carries no context"
-        return context["acceptor_element"], context["acceptor_hydrogens"], context["acceptor_hydrogens_without_dative"]
-    return None
-
-
-def test_the_check_matches_the_tckdb_backend():
-    refuse = _backend_module("app.chemistry.smiles_reading").refuse_dative_acceptor_hydrogen_change
-    wrong = {}
-    for text in CORPUS:
-        mol = Chem.MolFromSmiles(text)
-        assert mol is not None, text
-        theirs = _backend_says(refuse, text)
-        if acceptor_hydrogen_loss(mol) != theirs:
-            wrong[text] = (acceptor_hydrogen_loss(mol), theirs)
-    assert wrong == {}
+# --- what is sent is what TCKDB reads ---------------------------------------------------
 
 
 @pytest.mark.parametrize("smiles", sorted(GOLDEN))
-def test_the_backend_accepts_exactly_what_the_adapter_sends(smiles):
-    """Whatever a source states, TCKDB takes the text sent: what a species upload runs the rule on."""
-    refuse = _backend_module("app.chemistry.smiles_reading").refuse_dative_acceptor_hydrogen_change
+def test_tckdb_accepts_exactly_what_the_adapter_sends(smiles):
+    """Whatever a source states, TCKDB's own functions take the text sent: what a species upload runs them on."""
     source_says, _written, _written_says, sent = GOLDEN[smiles]
-    assert _backend_says(refuse, smiles) == source_says
+    assert _refusal_context(smiles) == source_says
     if sent is None:
         with pytest.raises(StructureValueError):
             species_from_smiles("X", smiles, multiplicity=MULTIPLICITY[smiles])
     else:
         resolved = species_from_smiles("X", smiles, multiplicity=MULTIPLICITY[smiles])
-        assert _backend_says(refuse, resolved.smiles) is None
-
-
-@pytest.mark.parametrize("smiles", SENT_EXPLICIT)
-def test_the_backend_gives_the_two_spellings_one_identity_key(smiles):
-    key = _backend_module("app.chemistry.identity_key").identity_key_of_smiles
-    _source, written, _written_says, sent = GOLDEN[smiles]
-    assert key(sent) == key(written)
-    assert key(sent) == species_identity_key(sent)
+        assert _refusal_context(resolved.smiles) is None
+        identity_constitution(resolved.smiles)  # raises when TCKDB's reading refuses the text
 
 
 # --- a hydrogen that donates a dative bond ---------------------------------------------------
 
-#: source SMILES -> (the text RDKit writes, the formal charges of the hydrogen donors the backend named, or None).
+#: source SMILES -> (the text RDKit writes, the formal charges of the hydrogen donors TCKDB's check names, or None).
 DONORS = {
     "[2H]->[Fe]": ("[2H]->[Fe]", [0]),
     "C[H]->[Fe]": ("C[H]->[Fe]", [0]),
@@ -254,10 +207,8 @@ DONOR_MULTIPLICITY = {"[2H]->[Fe]": 2, "C[H]->[Fe]": 1, "[H][H]->[Fe]": 2, "[H-]
 
 
 @pytest.mark.parametrize("smiles", sorted(DONORS))
-def test_the_replica_names_the_hydrogen_donors_the_backend_names(smiles):
-    written, backend_says = DONORS[smiles]
-    assert _written(smiles) == written
-    assert (hydrogen_donor_charges(Chem.MolFromSmiles(written)) or None) == backend_says
+def test_rdkit_writes_a_hydrogen_donor_as_the_text_the_adapter_checks(smiles):
+    assert _written(smiles) == DONORS[smiles][0]
 
 
 @pytest.mark.parametrize("smiles", [s for s, (_, donors) in sorted(DONORS.items()) if donors])
@@ -277,28 +228,3 @@ def test_a_species_whose_sent_text_has_a_hydrogen_donating_a_dative_bond_is_refu
 @pytest.mark.parametrize("smiles", [s for s, (_, donors) in sorted(DONORS.items()) if not donors])
 def test_a_hydride_donor_and_an_ordinary_donor_are_sent(smiles):
     assert species_from_smiles("X", smiles, multiplicity=DONOR_MULTIPLICITY[smiles]).smiles == DONORS[smiles][0]
-
-
-def test_the_donor_check_matches_the_tckdb_backend():
-    backend = os.environ.get("TCKDB_BACKEND_PATH")
-    if not backend:
-        _unavailable("set TCKDB_BACKEND_PATH to a TCKDB backend/ directory to compare with the real function")
-    sys.path.insert(0, backend)
-    try:
-        from app.chemistry.smiles_reading import mol_from_smiles
-    except ImportError as exc:
-        _unavailable(f"the backend's SMILES reading is not importable from {backend}: {exc}")
-    finally:
-        sys.path.remove(backend)
-    wrong = {}
-    for text in sorted({t for source, (written, _) in DONORS.items() for t in (source, written)} | set(CORPUS)):
-        try:
-            mol_from_smiles(text)
-            theirs = None
-        except Exception as exc:  # noqa: BLE001 - a CodedValueError
-            context = getattr(exc, "context", None) or {}
-            theirs = context.get("hydrogen_donor_charges")
-        ours = hydrogen_donor_charges(Chem.MolFromSmiles(text)) or None
-        if ours != theirs:
-            wrong[text] = (ours, theirs)
-    assert wrong == {}

@@ -1,158 +1,20 @@
-"""The species identity key TCKDB computes, and the adapter's replica of it.
+"""What chemkin does with TCKDB's species identity key.
 
-TCKDB keys a species on the FixedH InChI of a bond-free skeleton of its drawing, plus charge and
-multiplicity, so two drawings of one delocalised molecule are one species. ``tckdb_chemkin.identity_key``
-computes that key for the report and for idempotency keys; the payload still carries each drawing as written.
-
-Parity with the backend has two parts:
-
-* ``GOLDEN_KEYS`` below always runs. Every value was produced by running the backend function
-  ``app.chemistry.identity_key.identity_key_of_smiles`` at TCKDB commit
-  ``bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be``, not by the replica.
-* ``test_identity_key_matches_the_tckdb_backend`` compares the replica with that function directly over every
-  SMILES in this module. It runs only when ``TCKDB_BACKEND_PATH`` names a TCKDB ``backend/`` directory that
-  imports ``app.chemistry.identity_key``, and fails instead of skipping when ``TCKDB_REQUIRE_BACKEND=1``.
+The key is TCKDB's: ``tckdb_schemas.chemistry.species_identity.identity_key_of_smiles`` is the function the server
+calls, and TCKDB tests it against a corpus of its own (``tests/data/species_identity_golden.json`` in the TCKDB
+repository), so this module does not test the key. It tests what ``tckdb_chemkin.identity_key`` does with it: the
+(key, charge, multiplicity) a species is filed under, the basis of an idempotency key, which species have no key and
+why, and that a SMILES TCKDB refuses is not sent.
 """
 
 from __future__ import annotations
 
-import os
-import sys
-
 import pytest
 from rdkit import Chem
+from tckdb_schemas.chemistry.species_identity import identity_key_of_smiles
 
-from tckdb_chemkin.identity import IdentityResolver, parse_species_map_csv
+from tckdb_chemkin.identity import IdentityResolver, StructureValueError, parse_species_map_csv, species_from_smiles
 from tckdb_chemkin.parser import parse_mechanism
-
-#: SMILES -> the key TCKDB's ``identity_key_of_smiles`` returned at the commit named in the module docstring.
-#: A value that is empty (the backend refuses the SMILES, e.g. an impossible isotope) or starts with ``smiles:`` (a structure
-#: InChI cannot encode) is recorded as "no key": the replica has none there.
-GOLDEN_KEYS = {
-    '[CH2]C=C': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
-    'C=C[CH2]': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
-    '[CH2]C#C': 'InChI=1/C3H3/c1-3-2/h1H,2H2',
-    '[CH]=C=C': 'InChI=1/C3H3/c1-3-2/h1H,2H2',
-    '[CH2]C(C)=O': 'InChI=1/C3H5O/c1-3(2)4/h1H2,2H3',
-    'C=C(C)[O]': 'InChI=1/C3H5O/c1-3(2)4/h1H2,2H3',
-    '[CH2]C=O': 'InChI=1/C2H3O/c1-2-3/h2H,1H2',
-    'C=C[O]': 'InChI=1/C2H3O/c1-2-3/h2H,1H2',
-    '[CH]=C=O': 'InChI=1/C2HO/c1-2-3/h1H',
-    'C#C[O]': 'InChI=1/C2HO/c1-2-3/h1H',
-    '[O]c1ccccc1': 'InChI=1/C6H5O/c7-6-4-2-1-3-5-6/h1-5H',
-    'O=C1C=CC=C[CH]1': 'InChI=1/C6H5O/c7-6-4-2-1-3-5-6/h1-5H',
-    '[CH2]c1ccccc1': 'InChI=1/C7H7/c1-7-5-3-2-4-6-7/h2-6H,1H2',
-    'C=C1C=CC=C[CH]1': 'InChI=1/C7H7/c1-7-5-3-2-4-6-7/h2-6H,1H2',
-    '[O]N=O': 'InChI=1/NO2/c2-1-3',
-    'O=[N+][O-]': 'InChI=1/NO2/c2-1-3',
-    'C[N+](=O)[O-]': 'InChI=1/CH3NO2/c1-2(3)4/h1H3',
-    'CN(->O)=O': 'InChI=1/CH3NO2/c1-2(3)4/h1H3',
-    '[CH2-]C=O': 'InChI=1/C2H3O/c1-2-3/h2H,1H2',
-    'C=C[O-]': 'InChI=1/C2H3O/c1-2-3/h2H,1H2',
-    '[CH2+]C=C': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
-    'C=C[CH2+]': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
-    '[CH2+]O': 'InChI=1/CH3O/c1-2/h2H,1H2',
-    'C=[OH+]': 'InChI=1/CH3O/c1-2/h2H,1H2',
-    'C[C+](C)O': 'InChI=1/C3H7O/c1-3(2)4/h4H,1-2H3',
-    'CC(C)=[OH+]': 'InChI=1/C3H7O/c1-3(2)4/h4H,1-2H3',
-    '[C-]#[O+]': 'InChI=1/CO/c1-2',
-    '[C]=O': 'InChI=1/CO/c1-2',
-    'C=C[C]=C': 'InChI=1/C4H5/c1-3-4-2/h3H,1-2H2',
-    '[CH2]C=C=C': 'InChI=1/C4H5/c1-3-4-2/h3H,1-2H2',
-    'CC=O': 'InChI=1/C2H4O/c1-2-3/h2H,1H3',
-    'C=CO': 'InChI=1/C2H4O/c1-2-3/h2-3H,1H2',
-    'O=c1cccc[nH]1': 'InChI=1/C5H5NO/c7-5-3-1-2-4-6-5/h1-4,6H',
-    'Oc1ccccn1': 'InChI=1/C5H5NO/c7-5-3-1-2-4-6-5/h1-4,7H',
-    'CON=O': 'InChI=1/CH3NO2/c1-4-2-3/h1H3',
-    'C1CC1': 'InChI=1/C3H6/c1-2-3-1/h1-3H2',
-    'C=CC': 'InChI=1/C3H6/c1-3-2/h3H,1H2,2H3',
-    'C=C': 'InChI=1/C2H4/c1-2/h1-2H2',
-    '[CH2][CH2]': 'InChI=1/C2H4/c1-2/h1-2H2',
-    '[O][O]': 'InChI=1/O2/c1-2',
-    'O=O': 'InChI=1/O2/c1-2',
-    '[CH2]': 'InChI=1/CH2/h1H2',
-    'O': 'InChI=1/H2O/h1H2',
-    '[2H]O[2H]': 'InChI=1/H2O/h1H2',
-    'C': 'InChI=1/CH4/h1H4',
-    '[13CH4]': 'InChI=1/CH4/h1H4',
-    'C/C=C/C': 'InChI=1/C4H8/c1-3-4-2/h3-4H,1-2H3',
-    'C/C=C\\C': 'InChI=1/C4H8/c1-3-4-2/h3-4H,1-2H3',
-    'CC=CC': 'InChI=1/C4H8/c1-3-4-2/h3-4H,1-2H3',
-    'F[C@H](Cl)Br': 'InChI=1/CHBrClF/c2-1(3)4/h1H',
-    'F[C@@H](Cl)Br': 'InChI=1/CHBrClF/c2-1(3)4/h1H',
-    'FC(Cl)Br': 'InChI=1/CHBrClF/c2-1(3)4/h1H',
-    '[Li]C#N': 'InChI=1/CN.Li/c1-2;/rCLiN/c2-1-3',
-    '[Li][N+]#[C-]': 'InChI=1/CN.Li/c1-2;/rCLiN/c1-3-2',
-    '[Li]N#C': 'InChI=1/CHN.Li/c1-2;/h1H;/rCHLiN/c1-3-2/h1H',
-    'C[NH3+]': 'InChI=1/CH5N/c1-2/h2H2,1H3/p+1/fCH6N/h2H/q+1',
-    'C[N+](C)(C)C': 'InChI=1/C4H12N/c1-5(2,3)4/h1-4H3/q+1',
-    '[Ar]': 'InChI=1/Ar',
-    'N#N': 'InChI=1/N2/c1-2',
-    '[H]': 'InChI=1/H',
-    '[O]O': 'InChI=1/HO2/c1-2/h1H',
-    '[H][H]': 'InChI=1/H2/h1H',
-    '[OH]': 'InChI=1/HO/h1H',
-    '[OH-]': 'InChI=1/HO/h1H',
-    '[CH3]': 'InChI=1/CH3/h1H3',
-    '[CH3+]': 'InChI=1/CH3/h1H3',
-    '[NH]': 'InChI=1/HN/h1H',
-    '[NH4+]': 'InChI=1/H3N/h1H3/p+1/fH4N/h1H/q+1',
-    '[H][N+]([H])([H])[H]': 'InChI=1/H3N/h1H3/p+1/fH4N/h1H/q+1',
-    'C[N+](C)(C)[O-]': 'InChI=1/C3H9NO/c1-4(2,3)5/h1-3H3/q+1',
-    'CN(C)(C)->O': 'InChI=1/C3H9NO/c1-4(2,3)5/h1-3H3/q+1',
-    'CCO': 'InChI=1/C2H6O/c1-2-3/h3H,2H2,1H3',
-    'OCC': 'InChI=1/C2H6O/c1-2-3/h3H,2H2,1H3',
-    'C(O)C': 'InChI=1/C2H6O/c1-2-3/h3H,2H2,1H3',
-    'CC(C)=O': 'InChI=1/C3H6O/c1-3(2)4/h1-2H3',
-    'C=C(C)O': 'InChI=1/C3H6O/c1-3(2)4/h4H,1H2,2H3',
-    'NC=O': 'InChI=1/CH3NO/c2-1-3/h1H,2H2',
-    'N=CO': 'InChI=1/CH3NO/c2-1-3/h1-3H',
-    'CN=O': 'InChI=1/CH3NO/c1-2-3/h1H3',
-    'C=NO': 'InChI=1/CH3NO/c1-2-3/h3H,1H2',
-    '[N-]=[N+]=O': 'InChI=1/N2O/c1-2-3',
-    'N#[N+][O-]': 'InChI=1/N2O/c1-2-3',
-    'C=[N+]=[N-]': 'InChI=1/CH2N2/c1-3-2/h1H2',
-    '[CH2-][N+]#N': 'InChI=1/CH2N2/c1-3-2/h1H2',
-    'C[C](C)C=O': 'InChI=1/C4H7O/c1-4(2)3-5/h3H,1-2H3',
-    'CC(C)=C[O]': 'InChI=1/C4H7O/c1-4(2)3-5/h3H,1-2H3',
-    'C=[C]C=C': 'InChI=1/C4H5/c1-3-4-2/h3H,1-2H2',
-    '[CH]=CC=C': 'InChI=1/C4H5/c1-3-4-2/h1,3-4H,2H2',
-    'CC=[OH+]': 'InChI=1/C2H5O/c1-2-3/h2-3H,1H3',
-    '[CH2+]CO': 'InChI=1/C2H5O/c1-2-3/h3H,1-2H2',
-    '[CH2-]C=C': 'InChI=1/C3H5/c1-3-2/h3H,1-2H2',
-    'c1ccccc1': 'InChI=1/C6H6/c1-2-4-6-5-3-1/h1-6H',
-    '[Na+]': 'InChI=1/Na',
-    '[Cl-]': 'InChI=1/Cl',
-    '*C': '',
-    'CC O': '',
-    'C C': '',
-    'CC\tO': '',
-    'CC\u00e9': '',
-    'C~C': '',
-    '[C+200]': '',
-    '[CH100]': '',
-    '[1000C]': '',
-    '[#0]': '',
-    '[#6]': 'InChI=1/C',
-    'C.C': 'InChI=1/2CH4/h2*1H4',
-    '[5C]': '',
-    '[100C]': '',
-    '[1C]': '',
-    '[5C]C': '',
-    '[13C]': 'InChI=1/C',
-    '[13C]C': 'InChI=1/C2H3/c1-2/h1H3',
-    '[3H]C': 'InChI=1/CH4/h1H4',
-    '[2H][2H]': 'InChI=1/H2/h1H',
-    '[35Cl]': 'InChI=1/Cl',
-    '[37ClH]': 'InChI=1/ClH/h1H',
-    '[200Hg]': 'InChI=1/Hg',
-    '[2H]C([2H])([2H])[2H]': 'InChI=1/CH4/h1H4',
-    'O=C=O': 'InChI=1/CO2/c2-1-3',
-    '[H]C([H])([H])[H]': 'InChI=1/CH4/h1H4',
-    '[2H]C': 'InChI=1/CH4/h1H4',
-    'C[18OH]': 'InChI=1/CH4O/c1-2/h2H,1H3',
-    '[1H]C': 'InChI=1/CH4/h1H4',
-}
 
 #: The pairs of TCKDB's own identity fixtures (``backend/tests/fixtures/identity/{resonance,tautomers,spin,charge}.json``
 #: at that commit): (id, expected, [(smiles, charge, multiplicity), ...]). "same" means one species entry, "distinct"
@@ -187,39 +49,10 @@ TCKDB_FIXTURE_CASES = [
     ("charge/n_oxide_two_encodings", "same", [("C[N+](C)(C)[O-]", 0, 1), ("CN(C)(C)->O", 0, 1)]),
 ]
 
-#: Drawings of one molecule that the key must put together.
-RESONANCE_PAIRS = [
-    ("[CH2]C=C", "C=C[CH2]"),
-    ("[CH2]C#C", "[CH]=C=C"),
-    ("[CH2]C(C)=O", "C=C(C)[O]"),
-    ("[CH2]C=O", "C=C[O]"),
-    ("[CH]=C=O", "C#C[O]"),
-    ("[O]c1ccccc1", "O=C1C=CC=C[CH]1"),
-    ("[CH2]c1ccccc1", "C=C1C=CC=C[CH]1"),
-    ("[O]N=O", "O=[N+][O-]"),
-    ("C[N+](=O)[O-]", "CN(->O)=O"),
-    ("[CH2-]C=O", "C=C[O-]"),
-    ("[CH2+]C=C", "C=C[CH2+]"),
-    ("[CH2+]O", "C=[OH+]"),
-    ("C[C+](C)O", "CC(C)=[OH+]"),
-    ("[C-]#[O+]", "[C]=O"),
-    ("C=C[C]=C", "[CH2]C=C=C"),
-    ("C=C", "[CH2][CH2]"),
-    ("[O][O]", "O=O"),
-]
-
-#: Constitutions that are different molecules and keep different keys.
-DISTINCT_PAIRS = [
-    ("CC=O", "C=CO"),
-    ("O=c1cccc[nH]1", "Oc1ccccn1"),
-    ("CON=O", "C[N+](=O)[O-]"),
-    ("[Li]C#N", "[Li][N+]#[C-]"),
-    ("C1CC1", "C=CC"),
-]
-
-ALL_SMILES = sorted(
-    set(GOLDEN_KEYS)
-    | {s for pair in RESONANCE_PAIRS + DISTINCT_PAIRS for s in pair}
+#: Texts for the comparison of the wrapper with the shipped text check.
+TEXTS = sorted(
+    {"CCO", "C=C[CH2]", "[O]O", "C.C", "[#6]", "[13C]", "[2H]O[2H]", "C[N+](=O)[O-]", "CN(->O)=O", "*C", "CC O", "C\tC",
+     "CC\u00e9", "C~C", "[C+200]", "[CH100]", "[1000C]", "[#0]", "C[CH100]", "[C+119]"}
     | {s for _, _, members in TCKDB_FIXTURE_CASES for s, _, _ in members}
 )
 
@@ -236,44 +69,7 @@ def _entry(smiles, charge=0, multiplicity=1, kind="molecule"):
     return {"molecule_kind": kind, "smiles": smiles, "charge": charge, "multiplicity": multiplicity}
 
 
-# --- the key ----------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(("a", "b"), RESONANCE_PAIRS)
-def test_resonance_drawings_share_one_key(ik, a, b):
-    key = ik.species_identity_key(a)
-    assert key is not None and key.startswith("InChI=1/")
-    assert ik.species_identity_key(b) == key
-
-
-@pytest.mark.parametrize(("a", "b"), DISTINCT_PAIRS)
-def test_tautomers_isomers_and_linkage_isomers_keep_two_keys(ik, a, b):
-    ka, kb = ik.species_identity_key(a), ik.species_identity_key(b)
-    assert ka is not None and kb is not None
-    assert ka != kb
-
-
-def test_isotopes_and_stereo_do_not_enter_the_key(ik):
-    assert ik.species_identity_key("O") == ik.species_identity_key("[2H]O[2H]")
-    assert ik.species_identity_key("C") == ik.species_identity_key("[13CH4]")
-    assert ik.species_identity_key("C/C=C/C") == ik.species_identity_key("C/C=C\\C") == ik.species_identity_key("CC=CC")
-    assert ik.species_identity_key("F[C@H](Cl)Br") == ik.species_identity_key("F[C@@H](Cl)Br")
-
-
-def test_keys_match_tckdb_at_the_recorded_commit(ik):
-    """The checked-in table: what the backend's own function returned for each SMILES."""
-    assert len(GOLDEN_KEYS) >= 90
-    wrong = {}
-    for smiles, golden in GOLDEN_KEYS.items():
-        expected = None if golden == "" or golden.startswith("smiles:") else golden
-        got = ik.species_identity_key(smiles)
-        if got != expected:
-            wrong[smiles] = (got, expected)
-    assert wrong == {}
-    # Spot checks that a reader can check by eye.
-    assert ik.species_identity_key("[CH2]C=C") == "InChI=1/C3H5/c1-3-2/h3H,1-2H2"
-    assert ik.species_identity_key("C[NH3+]") == "InChI=1/CH5N/c1-2/h2H2,1H3/p+1/fCH6N/h2H/q+1"
-    assert ik.species_identity_key("[Ar]") == "InChI=1/Ar"
+# --- what a species is filed under ------------------------------------------------------
 
 
 @pytest.mark.parametrize(("case", "expected", "members"), TCKDB_FIXTURE_CASES, ids=[c[0] for c in TCKDB_FIXTURE_CASES])
@@ -284,9 +80,17 @@ def test_tckdb_identity_fixtures_are_read_the_same_way(ik, case, expected, membe
     assert (len(triples) == 1) == (expected == "same")
 
 
+def test_the_key_is_the_one_tckdb_computes(ik):
+    for smiles in ("[CH2]C=C", "C[NH3+]", "[Ar]", "[O]c1ccccc1", "CN(->O)=O", "[2H]O[2H]"):
+        key = identity_key_of_smiles(smiles)
+        assert key is not None and key.startswith("InChI=1/")
+        assert ik.key_basis(_entry(smiles)) == key
+        assert ik.tckdb_identity(_entry(smiles, 0, 2))[0] == key
+    assert ik.key_basis(_entry("[CH2]C=C", 0, 2)) == "InChI=1/C3H5/c1-3-2/h3H,1-2H2"
+
+
 def test_spin_and_charge_stay_in_the_identity(ik):
     singlet, triplet = _entry("[CH2]", 0, 1), _entry("[CH2]", 0, 3)
-    assert ik.species_identity_key("[CH2]") == "InChI=1/CH2/h1H2"
     assert ik.tckdb_identity(singlet) != ik.tckdb_identity(triplet)
     assert ik.tckdb_identity(singlet)[0] == ik.tckdb_identity(triplet)[0]
     anion, cation = _entry("[CH2-]C=C", -1, 1), _entry("C=C[CH2+]", 1, 1)
@@ -295,25 +99,62 @@ def test_spin_and_charge_stay_in_the_identity(ik):
     assert ik.tckdb_identity(_entry("C=C[CH2]", 0, 2)) == ik.tckdb_identity(_entry("[CH2]C=C", 0, 2))
 
 
-def test_no_identity_for_pseudo_or_unencodable(ik):
+# --- a species with no key ---------------------------------------------------------------
+
+#: A chain of 1024 carbons: InChI encodes at most 1023 atoms, so TCKDB's function has no key for it and the server
+#: keys it on a display form. It is the one structure found that TCKDB accepts and InChI cannot encode.
+UNENCODABLE = "C" * 1024
+
+
+def test_no_identity_for_a_pseudo_species_or_a_text_without_a_key(ik):
     pseudo = _entry("A", 0, 1, kind="pseudo")
     assert ik.tckdb_identity(pseudo) is None
     assert ik.key_basis(pseudo) == "pseudo:A"
-    assert ik.species_identity_key("*C") is None
-    assert ik.tckdb_identity(_entry("*C")) is None
-    assert ik.key_basis(_entry("*C")) == "smiles:*C"
-    assert ik.species_identity_key("C(") is None
-    assert ik.key_basis(_entry("[CH2]C=C", 0, 2)) == "InChI=1/C3H5/c1-3-2/h3H,1-2H2"
+    for text in ("*C", "C(", "CC O"):
+        assert identity_key_of_smiles(text) is None
+        assert ik.tckdb_identity(_entry(text)) is None
+        assert ik.key_basis(_entry(text)) == f"smiles:{text}"
 
 
-def test_a_structure_inchi_cannot_encode_has_no_key(ik, monkeypatch):
-    """No valid text was found that InChI cannot encode: the skeleton is atoms and single bonds, and a search over
-    every element alone, every pair of elements, charges, hydrogen counts and 20000 random drawings found none. The
-    backend keys such a drawing on a display-form SMILES the replica does not compute, so the replica says no key;
-    this test reaches that branch by making InChI return nothing."""
-    monkeypatch.setattr(ik.Chem, "MolToInchi", lambda *args, **kwargs: "")
-    assert ik.species_identity_key.__wrapped__("CCO") is None  # the cached function is bypassed on purpose
+def test_a_structure_inchi_cannot_encode_is_sent_and_has_no_key(ik):
+    """TCKDB accepts it (the server keys it on a display form this package does not compute), so it is sent: no key,
+    never grouped, and its idempotency key names the SMILES sent."""
+    assert identity_key_of_smiles(UNENCODABLE) is None
+    resolved = species_from_smiles("LONG", UNENCODABLE, multiplicity=1)
+    assert resolved.smiles == UNENCODABLE
+    assert ik.tckdb_identity(resolved.identity_payload()) is None
+    assert ik.key_basis(resolved.identity_payload()) == f"smiles:{UNENCODABLE}"
+    twin = species_from_smiles("LONG2", UNENCODABLE, multiplicity=1)
+    assert ik.one_species_warnings({"LONG": resolved, "LONG2": twin}) == []
 
+
+@pytest.mark.parametrize("smiles", ["[5C]", "[100C]", "[1C]", "[5C]C", "[12H]CO", "[999C]"])
+def test_an_isotope_that_does_not_exist_is_refused_before_it_is_sent(smiles):
+    """TCKDB refuses such a drawing (``identity_key_of_smiles`` has no key for it), so the species is not sent."""
+    assert identity_key_of_smiles(smiles) is None
+    with pytest.raises(StructureValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=1)
+    assert "refused by TCKDB" in str(exc.value) and "is not a known isotope" in str(exc.value)
+    assert "The species is not sent." in str(exc.value) and str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("smiles", ["C[2H+]", "[2H+]O", "[3H+]C"])
+def test_a_labelled_hydrogen_whose_charge_tckdb_would_lose_is_refused_before_it_is_sent(smiles):
+    """RDKit reads ``[2H+]C`` as it is written, so the checks of this package pass it; TCKDB's reading removes the
+    isotope label it stores the species without, and then folds the hydrogen and its charge away
+    (``species_smiles_hydrogen_folded``), so the server refuses it."""
+    assert identity_key_of_smiles(smiles) is None
+    with pytest.raises(StructureValueError) as exc:
+        species_from_smiles("X", smiles, multiplicity=1)
+    assert "species_smiles_hydrogen_folded" in str(exc.value) and "The species is not sent." in str(exc.value)
+
+
+@pytest.mark.parametrize("smiles", ["[H+]", "[2H+]", "[H-]", "[2H]O[2H]", "[13CH4]", "[3H][3H]"])
+def test_a_hydrogen_or_an_isotope_that_tckdb_reads_without_loss_is_sent(smiles):
+    species_from_smiles("X", smiles, multiplicity=1)
+
+
+# --- the text check the identity reads through ------------------------------------------
 
 def test_the_wildcard_backstop_refuses_an_atom_of_atomic_number_zero():
     """``[#0]`` and ``*`` are refused as text before RDKit reads them, so the check on the parsed molecule is a
@@ -372,85 +213,6 @@ def test_a_problem_name_the_wrapper_does_not_list_is_still_a_species_smiles_erro
     assert str(exc.value) == "future problem at position 4"
 
 
-@pytest.mark.parametrize("smiles", ["[5C]", "[100C]", "[1C]", "[5C]C"])
-def test_an_impossible_isotope_has_no_key(ik, smiles):
-    """The backend validates isotopes and returns an empty key; the replica has none either."""
-    assert GOLDEN_KEYS[smiles] == ""
-    assert ik.species_identity_key(smiles) is None
-    assert ik.tckdb_identity(_entry(smiles)) is None
-    assert ik.key_basis(_entry(smiles)) == f"smiles:{smiles}"
-
-
-def test_a_real_isotope_still_has_a_key(ik):
-    assert ik.species_identity_key("[13C]") == "InChI=1/C"
-    assert ik.species_identity_key("[37ClH]") == "InChI=1/ClH/h1H"
-
-
-#: SMILES text TCKDB refuses before it computes a key: whitespace, a character outside the SMILES alphabet, a query
-#: feature (``~``), a wildcard atom however it is spelled (``*``, ``[#0]``) and a number RDKit would wrap around.
-REFUSED_TEXT = ["CC O", "C C", "CC\tO", "CC\u00e9", "C~C", "[C+200]", "[CH100]", "[1000C]", "[#0]", "*C"]
-
-
-@pytest.mark.parametrize("smiles", REFUSED_TEXT)
-def test_text_tckdb_refuses_has_no_key(ik, smiles):
-    """The backend refuses this text before RDKit sees it; RDKit alone would read most of it as another molecule."""
-    assert GOLDEN_KEYS[smiles] == ""
-    assert ik.species_identity_key(smiles) is None
-    assert ik.tckdb_identity(_entry(smiles)) is None
-    assert ik.key_basis(_entry(smiles)) == f"smiles:{smiles}"
-
-
-@pytest.mark.parametrize(("smiles", "key"), [("[#6]", "InChI=1/C"), ("C.C", "InChI=1/2CH4/h2*1H4")])
-def test_text_next_to_the_refused_text_still_has_a_key(ik, smiles, key):
-    assert GOLDEN_KEYS[smiles] == key
-    assert ik.species_identity_key(smiles) == key
-
-
-def test_the_replica_names_the_commit_it_mirrors(ik):
-    assert ik.TCKDB_COMMIT == "bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be"
-
-
-# --- the comparison with the real backend function ---------------------------------------
-
-
-def _unavailable(reason):
-    if os.environ.get("TCKDB_REQUIRE_BACKEND") == "1":
-        pytest.fail(f"TCKDB_REQUIRE_BACKEND=1 but {reason}")
-    pytest.skip(reason)
-
-
-def _backend_identity_key_of_smiles():
-    """The backend's ``identity_key_of_smiles``, imported from ``TCKDB_BACKEND_PATH`` (skip, or fail when required)."""
-    backend = os.environ.get("TCKDB_BACKEND_PATH")
-    if not backend:
-        _unavailable("set TCKDB_BACKEND_PATH to a TCKDB backend/ directory to compare with the real function")
-    sys.path.insert(0, backend)
-    try:
-        # The function imports app.chemistry.species (and, for a key InChI cannot encode, app.chemistry.resonance)
-        # when it is called; import both here so a module the fetch lacks reads as "unavailable", not as an error
-        # in the middle of the comparison.
-        import app.chemistry.resonance  # noqa: F401
-        import app.chemistry.species  # noqa: F401
-        from app.chemistry.identity_key import identity_key_of_smiles
-    except ImportError as exc:
-        _unavailable(f"the backend's identity key is not importable from {backend}: {exc}")
-    finally:
-        sys.path.remove(backend)
-    return identity_key_of_smiles
-
-
-def test_identity_key_matches_the_tckdb_backend(ik):
-    backend_key = _backend_identity_key_of_smiles()
-    wrong = {}
-    for smiles in ALL_SMILES:
-        theirs = backend_key(smiles)
-        expected = None if theirs == "" or theirs.startswith("smiles:") else theirs
-        got = ik.species_identity_key(smiles)
-        if got != expected:
-            wrong[smiles] = (got, theirs)
-    assert wrong == {}
-
-
 def test_the_text_check_reports_what_the_tckdb_schemas_module_refuses():
     """``tckdb_chemkin.species_smiles`` refuses exactly what ``tckdb_schemas.species_smiles`` refuses, with its
     problem and position."""
@@ -466,7 +228,7 @@ def test_the_text_check_reports_what_the_tckdb_schemas_module_refuses():
                 exc.context["problem"], exc.context["position"])
         return None
 
-    texts = ALL_SMILES + ["CC O", "C\tC", "[C+119]", "[C+118]", "[CH100]", "[CH99]", "[0013C]", "[C:12]", "[#00]", "[#10]"]
+    texts = TEXTS + ["CC O", "C\tC", "[C+119]", "[C+118]", "[CH100]", "[CH99]", "[0013C]", "[C:12]", "[#00]", "[#10]"]
     assert [t for t in texts
             if verdict(ours, t, SpeciesSmilesError) != verdict(theirs, t, CodedValidationError)] == []
     assert sum(verdict(ours, t, SpeciesSmilesError) is not None for t in texts) >= 8

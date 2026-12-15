@@ -5,10 +5,10 @@ charge or hydrogen count, and reads ``*`` and ``~`` as query features. None of t
 refuses such text (``species_smiles_invalid``) before it computes anything from it. This module asks
 ``tckdb_schemas.species_smiles`` (default flags: no wildcard, no label) and reports its refusal as a
 :class:`SpeciesSmilesError`, which is the form this package's callers and messages use.
-:mod:`tckdb_chemkin.identity` runs it on every SMILES a structure source states, and
-:mod:`tckdb_chemkin.identity_key` runs it before it computes a species identity key, so a drawing TCKDB refuses
-has no key. The rule itself is not copied: ``tests/test_identity_key.py`` compares the problems and positions this
-module reports with the shipped module's.
+:mod:`tckdb_chemkin.identity` runs it on every SMILES a structure source states. The rule itself is not copied:
+``tests/test_identity_key.py`` compares the problems and positions this module reports with the shipped module's. (The
+species identity key, ``tckdb_schemas.chemistry.species_identity.identity_key_of_smiles``, runs the same text check
+before it reads the SMILES, so a drawing TCKDB refuses has no key.)
 
 The module needs no RDKit: :func:`check_no_wildcard_atom` only asks a parsed molecule for its atoms.
 """

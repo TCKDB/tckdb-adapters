@@ -66,10 +66,16 @@ from dataclasses import dataclass, field
 
 from rdkit import Chem, rdBase
 from rdkit.Chem import rdMolDescriptors
+from tckdb_schemas.chemistry.smiles_reading import (
+    acceptor_hydrogen_loss,
+    hydrogen_donor_charges,
+    refuse_dative_acceptor_hydrogen_change,
+)
+from tckdb_schemas.chemistry.species_identity import identity_constitution
+from tckdb_schemas.coded_error import CodedValidationError
 
 from .ast import Mechanism, SpeciesDecl, ThermoEntry
 from .species_smiles import SpeciesSmilesError, check_no_wildcard_atom, check_species_smiles
-from .smiles_reading import acceptor_hydrogen_loss, hydrogen_donor_charges
 
 _BOM = "\ufeff"  # a UTF-8 byte-order mark left at the top of a decoded file
 
@@ -620,10 +626,38 @@ def _check_tckdb_text(smiles: str, where: str) -> None:
         ) from None
 
 
+def _check_tckdb_reads(sent: str, where: str) -> None:
+    """Refuse a SMILES that TCKDB's own reading of the text sent refuses, naming its code.
+
+    The server runs ``tckdb-schemas``' reading on the SMILES it receives: the drawn identity molecule
+    (:func:`~tckdb_schemas.chemistry.species_identity.identity_constitution`: a hydrogen whose charge, bond or
+    isotope-free form RDKit's default reading would lose, a dative bond donated by a hydrogen, an isotope that does
+    not exist for its element) and then the dative-acceptor rule. The checks above are this package's own, with
+    messages that say what to write; this one asks TCKDB's functions about the text sent, so a drawing they refuse
+    is not sent whatever the checks above let through (``C[2H+]``, sent as ``[2H+]C``, is one). A structure InChI
+    cannot encode passes: TCKDB accepts it and keys it on a display form.
+    """
+    try:
+        identity_constitution(sent)
+        refuse_dative_acceptor_hydrogen_change(sent)
+    except CodedValidationError as exc:
+        raise StructureValueError(
+            f"{where}: the SMILES to send, {ascii(sent)}, is refused by TCKDB ({exc.code}): {_plain(exc.detail)} "
+            "The species is not sent."
+        ) from None
+    except ValueError as exc:
+        raise StructureValueError(
+            f"{where}: the SMILES to send, {ascii(sent)}, is refused by TCKDB: {_plain(str(exc))} "
+            "The species is not sent."
+        ) from None
+
+
 def _smiles_to_send(mol: Chem.Mol, stated: Chem.Mol, canonical: str, smiles: str, where: str) -> str:
     """The SMILES to send for a source text: RDKit's canonical text, or its all-hydrogens-explicit spelling.
 
-    TCKDB's dative-bond rules (:mod:`.smiles_reading`) are checked in three places.
+    TCKDB's dative-bond rules (:func:`tckdb_schemas.chemistry.smiles_reading.acceptor_hydrogen_loss` and
+    :func:`~tckdb_schemas.chemistry.smiles_reading.hydrogen_donor_charges`, the functions TCKDB's own refusals are
+    built on) are checked in three places.
 
     * **The source text.** ``species_smiles_dative_acceptor_hydrogens`` is TCKDB's rule for a depositor's text:
       an unbracketed acceptor that reads with another number of hydrogens than it has without the bond (``N->B``,
@@ -714,6 +748,7 @@ def _read_smiles(smiles: str, where: str) -> tuple[Chem.Mol, str, int, dict[str,
         )
     _check_same_molecule(stated, canonical, where, f"SMILES {ascii(smiles)}")
     sent = _smiles_to_send(mol, stated, canonical, smiles, where)
+    _check_tckdb_reads(sent, where)
     return mol, sent, Chem.GetFormalCharge(mol), _formula_from_mol(mol)
 
 
@@ -953,6 +988,7 @@ def _adjlist_to_species(
     # The charge and the multiplicity sent describe the SMILES sent only when RemoveHs and the writer kept the
     # composition of the built molecule (a charged hydrogen is removed with its charge).
     _check_same_molecule(mol, canonical, label, "the adjacency list")
+    _check_tckdb_reads(canonical, label)
     electrons = _electron_count(mol, charge, name)
     if stated_multiplicity is None:
         multiplicity = total_u + 1
