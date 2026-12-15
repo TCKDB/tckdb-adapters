@@ -27,3 +27,7 @@ as `unresolved_torsions` (`not_run`), with ARC's atom indices for them. NH3 has 
 rotor-free, or carry the rotors their own `statmech` lists.
 The 1.4 keys are not in ARC's 1.3 schema, so `arc_1_3_samples_ebc88ec8` (validated against it) carries none and
 stays a 1.3 document.
+
+`arc_1_4_pyscf` and `arc_1_3_pyscf` are hand-composed documents of two PySCF species (a 1.4 one and the same species as a 1.3
+document records them), for the PySCF provenance tests. Their job folders hold ARC's PySCF writer files (`output.yml`, `pyscf.log`),
+already sanitised, some standing in for jobs the examples do not cover. Each fixture's own README says which.

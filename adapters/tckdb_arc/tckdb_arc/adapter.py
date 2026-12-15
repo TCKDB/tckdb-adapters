@@ -46,6 +46,7 @@ from tckdb_schemas.utils import normalize_tunneling_model
 
 from tckdb_arc import arc13
 from tckdb_arc import level_qualifiers as _level_qualifiers
+from tckdb_arc import native_logs as _native_logs
 from tckdb_arc.spin_treatment import decide_spin_treatment, header_software, multiplicity_of
 from tckdb_arc._logging import LOGGER_NAME as _LOGGER_NAME
 from tckdb_arc._logging import get_logger
@@ -551,6 +552,7 @@ from tckdb_arc.finding_warnings import (  # noqa: F401
     _W_CONFORMER_PROGRAM_NOT_STATED,
     _W_IRC_LEVEL_ASSUMED_OPT_LEVEL,
     _W_IRC_LEVEL_NOT_STATED,
+    _W_NATIVE_PROGRAM_LOG_NOT_RECORDED,
     _W_PRIMARY_OPT_PLACEHOLDER_NO_OPT_JOB,
     _W_TS_GUESS_LEVEL_NOT_STATED,
     _W_TS_GUESS_SOFTWARE_NOT_STATED,
@@ -562,6 +564,7 @@ from tckdb_arc.finding_warnings import (  # noqa: F401
     _warn_irc_level_assumed,
     _warn_irc_level_not_stated,
     _warn_isotopes_not_stated,
+    _warn_native_program_log_not_recorded,
     _warn_primary_opt_placeholder,
     _warn_ts_guess_level_not_stated,
 )
@@ -1658,6 +1661,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 if label:
                     block["label"] = str(label)[:64]
                 blocks.append(block)
+                self._register_conformer_native_log(
+                    species_record, opt_calc, conformer_index=conformer_index, label=label, warnings=warnings)
                 # What reading the decks could not state is reported for the calculations that are kept.
                 for calc, calc_type, job_key, decks, arc_level in (
                         (opt_calc, "opt", "conf_opt", opt_decks, level),
@@ -1715,6 +1720,47 @@ class TCKDBAdapter(TCKDBUploaderBase):
         elif omitted:
             _warn_conformer_level_not_stated(warnings, label=label, omitted=omitted)
         return blocks
+
+    def _register_conformer_native_log(
+        self,
+        species_record: Mapping[str, Any],
+        opt_calc: Mapping[str, Any],
+        *,
+        conformer_index: int,
+        label: Any,
+        warnings: list[dict[str, Any]] | None,
+    ) -> None:
+        """Register the native log of a screened conformer's PySCF optimization as that calculation's ``output_log``.
+
+        ARC states it per conformer (``conformer_ess_native_log``) beside the program and banner of the
+        conformer's optimization log; it records no ``output.yml`` path for a conformer, so there is no
+        ``ancillary`` file. A conformer whose program is not PySCF is not touched (ARC exports no log path for a
+        screened conformer, so none is sent today), and a PySCF conformer with a null entry has no
+        ``output_log`` and the finding ``native_program_log_not_recorded``. Posted like any other log, to the
+        calculation's ``calc_`` ref once the bundle is accepted.
+        """
+        artifact_cfg = self._config.artifacts
+        collector = self._artifact_collector
+        if (collector is None or not artifact_cfg.upload or "output_log" not in artifact_cfg.kinds
+                or not _native_logs.is_pyscf(opt_calc["software_release"]["name"])):
+            return
+        calc_key = str(opt_calc["key"])
+        native_log = _native_logs.native_log_of_conformer(species_record, conformer_index)
+        if native_log is not None:
+            resolved = self._resolve_artifact_file(
+                native_log, calc_role="conf_opt", kind="output_log", label=label, warnings=warnings)
+            if resolved is None:
+                collector.unattachable.add(calc_key)
+            else:
+                collector.add(calc_key, str(label or "unlabeled"), "output_log", resolved)
+            return
+        collector.unattachable.add(calc_key)
+        _warn_native_program_log_not_recorded(
+            warnings, label=f"{label or 'unlabeled'} (screened conformer {conformer_index})", calc_role="conf_opt",
+            ancillary=False,
+            why=("ARC states a null conformer_ess_native_log entry for it"
+                 if species_record.get("conformer_ess_native_log") is not None
+                 else "this output.yml is older than 1.4 and records no native log"))
 
     def _build_calc_in_bundle(
         self,
@@ -1850,7 +1896,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if include_artifacts:
             inline_artifacts = self._register_artifact_files(
                 species_record, calc_key=calc_key, calc_role=role, calc_type=calc_type,
-                output_log_path=output_log_path, warnings=warnings)
+                output_log_path=output_log_path, warnings=warnings,
+                program=calc["software_release"]["name"], ess_job_key=ess_job_key)
             if inline_artifacts:
                 calc["artifacts"] = inline_artifacts
 
@@ -2059,6 +2106,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
         calc_type: str | None = None,
         output_log_path: str | None = None,
         warnings: list[dict[str, Any]] | None = None,
+        program: str | None = None,
+        ess_job_key: str | None = None,
+        native_log_path: str | None = None,
     ) -> list[dict[str, Any]]:
         """Sort one calculation's files: what travels in the bundle, and what is posted after it.
 
@@ -2075,18 +2125,33 @@ class TCKDBAdapter(TCKDBUploaderBase):
         other calculation (opt, sp, composite, scan, IRC, path search), which can be large enough to pass
         the upload route's body limit together.
 
-        The size cap and the missing-file finding apply to both.
+        A PySCF calculation (``program``) is sorted differently (:mod:`tckdb_arc.native_logs`): the job's
+        ``output.yml`` (the file the record's log field names) goes up as an ``ancillary`` artifact, posted like
+        any other, and the ``output_log`` is the native ``pyscf.log`` ARC records for the job
+        (``ess_native_logs``; ``native_log_path`` for a calculation the record does not key that way), where it
+        records one. A PySCF calculation without one has no ``output_log`` and the finding
+        ``native_program_log_not_recorded``.
+
+        The size cap and the missing-file finding apply to all of them.
         """
         collector = self._artifact_collector
         label = species_record.get("label")
         inline: list[dict[str, Any]] = []
-        for kind, path_value in self._artifact_sources_for_calc(
-                species_record, calc_role=calc_role, output_log_path=output_log_path):
-            if kind == "output_log" and calc_type != _CALC_TYPE_FREQ:
+        sources = self._artifact_sources_for_calc(
+            species_record, calc_role=calc_role, output_log_path=output_log_path)
+        routed = None
+        if _native_logs.is_pyscf(program):
+            if native_log_path is None:
+                native_log_path = _native_logs.native_log_of_job(
+                    species_record, arc13.software_job_key(species_record, ess_job_key or calc_role))
+            routed = _native_logs.route_files(sources, native_log_path)
+            sources = routed.sources
+        for kind, path_value in sources:
+            if kind == "ancillary" or (kind == "output_log" and calc_type != _CALC_TYPE_FREQ):
                 resolved = self._resolve_artifact_file(
                     path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
                 if resolved is None:
-                    if collector is not None:
+                    if kind == "output_log" and collector is not None:
                         collector.unattachable.add(calc_key)
                 elif collector is not None:
                     collector.add(calc_key, str(label or "unlabeled"), kind, resolved)
@@ -2100,7 +2165,37 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 inline.append(artifact)
                 if kind == "output_log" and collector is not None:
                     collector.inline_logged.add(calc_key)
+        if routed is not None and routed.native_log_missing:
+            self._report_native_log_not_recorded(
+                species_record, calc_key=calc_key, calc_role=calc_role, label=label, warnings=warnings,
+                why=self._native_log_absence(species_record, calc_role=calc_role, ess_job_key=ess_job_key))
         return inline
+
+    @staticmethod
+    def _native_log_absence(
+        species_record: Mapping[str, Any], *, calc_role: str, ess_job_key: str | None,
+    ) -> str:
+        """What ARC states about the native log of a PySCF job, for the finding's message."""
+        if "ess_native_logs" not in species_record:
+            return "this output.yml is older than 1.4 and records no native log"
+        key = arc13.software_job_key(species_record, ess_job_key or calc_role)
+        if species_record.get("ess_native_logs") is None:
+            return "ARC states no ess_native_logs for the record (null)"
+        return f"ARC states no ess_native_logs entry for the {key} job"
+
+    def _report_native_log_not_recorded(
+        self, species_record: Mapping[str, Any], *, calc_key: str, calc_role: str, label: Any,
+        warnings: list[dict[str, Any]] | None, why: str,
+    ) -> None:
+        """Report a PySCF calculation that gets no ``output_log``, and keep the required-role report from repeating it."""
+        collector = self._artifact_collector
+        if collector is not None:
+            collector.unattachable.add(calc_key)
+        _warn_native_program_log_not_recorded(
+            warnings, label=label or "unlabeled", calc_role=calc_role,
+            ancillary=any(item.calculation_key == calc_key and item.kind == "ancillary"
+                          for item in (collector.items if collector is not None else ())),
+            why=why)
 
     @contextlib.contextmanager
     def _collecting_artifacts(self):
@@ -4388,6 +4483,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 f"level of theory for {calc_type} is missing software; "
                 "cannot identify the ESS for TCKDB."
             )
+        # A document before 1.4 records ``yaml`` (the parser of ARC's hand-over file) for a PySCF job; it is
+        # PySCF where the level the job ran at names PySCF. A 1.4 document states ``pyscf``.
+        software_name = _native_logs.sent_program(output_doc, software_name, level, ess_job_key)
 
         level_of_theory = _arc_level_to_tckdb_lot(level)
         if level_of_theory is not None and level_of_theory["method"] != str(level["method"]):
