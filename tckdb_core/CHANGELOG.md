@@ -5,15 +5,15 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires
-`tckdb-client>=0.280,<0.281` and `tckdb-schemas>=0.216,<0.217` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.216.
+Tracks TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0). Requires
+`tckdb-client>=0.282,<0.283` and `tckdb-schemas>=0.218,<0.219` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.218.
 
 An `output_log` is checked with TCKDB's own banner function before it is sent. The 0.216 contract ships
 `tckdb_schemas.output_log_signature` (`OUTPUT_LOG_SIGNATURES`, `OUTPUT_LOG_SIGNATURE_WINDOW` = 4096, `output_log_program`):
 TCKDB refuses an `output_log` whose first 4096 bytes carry no program banner it knows (422
-`output_log_signature_unrecognized`; inside a bundle that refuses the whole deposit), and it now knows PySCF
-(`PySCF version`). The new module `tckdb_core.artifact_signature` (`output_log_program_of_file`) imports that function; the core copies
+`output_log_signature_unrecognized`; inside a bundle that refuses the whole deposit), and it knows PySCF
+(`PySCF version`, from 0.216) and TeraChem (`TeraChem v`, from 0.218; the core copies neither banner, so the pin is the only change). The new module `tckdb_core.artifact_signature` (`output_log_program_of_file`) imports that function; the core copies
 no banner. `TCKDBUploaderBase._screen_output_log` is the check a producer runs when it plans a file: a file that fails it is
 reported with the new code `output_log_signature_unrecognized` (a `CoreWarning`; context `action: sent_as_ancillary`, the
 `program` the calculation is sent as, the `filename` and the name it is `sent_as`) and the producer sends it as an

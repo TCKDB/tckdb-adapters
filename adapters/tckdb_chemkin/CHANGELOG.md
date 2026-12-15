@@ -5,12 +5,12 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires
-`tckdb-client>=0.280,<0.281` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.216,<0.217` (now a direct
+Tracks TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0). Requires
+`tckdb-client>=0.282,<0.283` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.218,<0.219` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`, and, from
 0.215, the species identity key and the SMILES reading are TCKDB's `tckdb_schemas.chemistry`, which needs the `chem`
-extra, that is RDKit; the package already depended on RDKit). The 0.216 contract (the program banner an `output_log`
-must carry, PySCF recognised) changes nothing here: the adapter attaches no output log.
+extra, that is RDKit; the package already depended on RDKit). The 0.216 and 0.218 contracts (the program banner an `output_log`
+must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings) change nothing here: the adapter attaches no output log.
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
 be sent as a zstd frame) changes nothing here: this adapter attaches no artifact. The 0.210 contract refuses a lone
