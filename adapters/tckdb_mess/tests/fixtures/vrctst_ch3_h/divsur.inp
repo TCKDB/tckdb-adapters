@@ -1,0 +1,30 @@
+# CH3 + H dividing surfaces.
+# Fragment 1 frame: origin on atom 1 (C); x along C->H2; z = x cross (H3 - C),
+# i.e. the CH3 C3 axis.  Pivot points sit on that axis at +/- d1.
+# Fragment 2 is the H atom, single pivot point on the atom.
+# All lengths in bohr.
+
+PivotPoints     2
+Frame 1 2 3 1
+
+x1 = 0.000  y1 = 0.000  z1 = d1
+x2 = 0.000  y2 = 0.000  z2 = -d1
+
+PivotPoints     1
+Frame 0 0 0 0
+
+x3 = 0.000  y3 = 0.000  z3 = 0.000
+
+Distances
+
+r11 = r1
+r21 = r1
+
+Conditions 0
+
+Cycles 2
+
+r1 = (7.559, 6.425, 5.669)
+d1 = (1.000)
+
+EndSurface

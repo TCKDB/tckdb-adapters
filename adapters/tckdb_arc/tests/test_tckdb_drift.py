@@ -98,8 +98,8 @@ def test_summary_older_upstream_is_not_drift():
     assert _summary("0.53.0", "0.94.0")["drift"] is False
 
 
-ARC, CORE, CHEMKIN, QCSCHEMA = (drift.package(d) for d in ("adapters/tckdb_arc", "tckdb_core", "adapters/tckdb_chemkin", "adapters/tckdb_qcschema"))
-SECTION_PACKAGES = (CORE, CHEMKIN, QCSCHEMA)
+ARC, CORE, CHEMKIN, QCSCHEMA, MESS = (drift.package(d) for d in ("adapters/tckdb_arc", "tckdb_core", "adapters/tckdb_chemkin", "adapters/tckdb_qcschema", "adapters/tckdb_mess"))
+SECTION_PACKAGES = (CORE, CHEMKIN, QCSCHEMA, MESS)
 
 
 def _version(text):
@@ -500,7 +500,7 @@ def test_check_reports_drift_from_the_oldest_package_and_names_the_lines_that_di
     summary = json.loads(captured.out)
     assert summary["schemas"]["pinned_line"] == "0.54"
     assert summary["lines_differ"] == (
-        "The packages are on different tckdb-schemas lines: 0.54 in tckdb_core, adapters/tckdb_arc, adapters/tckdb_chemkin; "
+        "The packages are on different tckdb-schemas lines: 0.54 in tckdb_core, adapters/tckdb_arc, adapters/tckdb_chemkin, adapters/tckdb_mess; "
         "0.60 in adapters/tckdb_qcschema."
     )
     assert "different lines" in captured.err

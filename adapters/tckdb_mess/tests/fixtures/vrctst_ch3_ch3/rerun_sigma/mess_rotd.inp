@@ -1,0 +1,103 @@
+TemperatureList[K]                    300.  500.  1000.  1500.  2000.
+PressureList[atm]                     0.01  1.  100.
+EnergyStepOverTemperature             0.2
+ExcessEnergyOverTemperature           30
+ModelEnergyLimit[kcal/mol]            400
+CalculationMethod                     direct
+WellCutoff                            10
+ChemicalEigenvalueMax                 0.2
+Model
+  EnergyRelaxation
+    Exponential
+      Factor[1/cm]                    200
+      Power                           0.85
+      ExponentCutoff                  15
+    End
+  CollisionFrequency
+    LennardJones
+      Epsilons[1/cm]                  175.  100.
+      Sigmas[angstrom]                4.30  3.47
+      Masses[amu]                     30.05  39.96
+    End
+  Well W1   # C2H6, UB3LYP/6-31G(d)
+    Species
+      RRHO
+        Geometry[angstrom]            8
+          C      0.00000000     0.76537000    -0.00000000
+          C     -0.00000000    -0.76537000    -0.00000000
+          H     -1.02103200     1.16426300    -0.00000000
+          H      0.51051600     1.16425800     0.88424100
+          H      0.51051600     1.16425800    -0.88424100
+          H     -0.51051600    -1.16425800     0.88424100
+          H      1.02103200    -1.16426300    -0.00000000
+          H     -0.51051600    -1.16425800    -0.88424100
+        Core RigidRotor
+          SymmetryFactor              6
+        End
+        Frequencies[1/cm]             18
+              314.3834      832.7507      832.7660
+             1009.5863     1235.8225     1235.8510
+             1433.2317     1454.3716     1532.0878
+             1532.1172     1537.7284     1537.7586
+             3047.0948     3047.9987     3098.5930
+             3098.6376     3122.9389     3122.9827
+        ZeroEnergy[kcal/mol]          -86.777
+        ElectronicLevels[1/cm]        1
+          0  1
+      End
+  End
+  Bimolecular P1   # CH3 + CH3
+    Fragment CH3_1
+      RRHO
+        Geometry[angstrom]            4
+          C      0.00000000     0.00000000     0.00000000
+          H      0.00000000     1.08231500     0.00000000
+          H      0.93731200    -0.54115700    -0.00000000
+          H     -0.93731200    -0.54115700     0.00000000
+        Core RigidRotor
+          SymmetryFactor              6
+        End
+        Frequencies[1/cm]             6
+              448.7801     1430.3274     1430.3274
+             3147.1497     3322.0179     3322.0184
+        ZeroEnergy[kcal/mol]          0.0
+        ElectronicLevels[1/cm]        1
+          0  2
+      End
+    Fragment CH3_2
+      RRHO
+        Geometry[angstrom]            4
+          C      0.00000000     0.00000000     0.00000000
+          H      0.00000000     1.08231500     0.00000000
+          H      0.93731200    -0.54115700    -0.00000000
+          H     -0.93731200    -0.54115700     0.00000000
+        Core RigidRotor
+          SymmetryFactor              6
+        End
+        Frequencies[1/cm]             6
+              448.7801     1430.3274     1430.3274
+             3147.1497     3322.0179     3322.0184
+        ZeroEnergy[kcal/mol]          0.0
+        ElectronicLevels[1/cm]        1
+          0  2
+      End
+    GroundEnergy[kcal/mol]            0.0
+  End
+  Barrier B1 W1 P1   # CH3 + CH3 -> C2H6, VRC-TST flux from VaReCoF mc_flux
+    RRHO
+      Stoichiometry                   C2H6
+      Core Rotd
+        File                          ch3_ch3_rotd.flux
+        SymmetryFactor                18
+      End
+      Frequencies[1/cm]               12
+            448.7801     1430.3274     1430.3274
+           3147.1497     3322.0179     3322.0184
+            448.7801     1430.3274     1430.3274
+           3147.1497     3322.0179     3322.0184
+      ZeroEnergy[kcal/mol]            0.0
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+  End
+End

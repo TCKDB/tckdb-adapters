@@ -66,7 +66,8 @@ def test_the_check_finds_a_package_on_another_line_and_ignores_one_that_states_n
 
     texts = {pkg.pyproject: text(schemas="0.7") for pkg in drift.PACKAGES}
     assert disagreements(texts) == []
-    chemkin_like = drift.PACKAGES[-1].pyproject
+    chemkin = drift.package("adapters/tckdb_chemkin")
+    chemkin_like = chemkin.pyproject
     texts[chemkin_like] = text(schemas=None)  # no tckdb-schemas bound: nothing to compare
     assert disagreements(texts) == []
     texts[chemkin_like] = text(schemas="0.8", client="0.6")
@@ -74,4 +75,4 @@ def test_the_check_finds_a_package_on_another_line_and_ignores_one_that_states_n
     assert len(found) == 2
     assert any("tckdb-schemas 0.8.x, the core states 0.7.x" in message for message in found)
     assert any("tckdb-client 0.6.x, the core states 0.5.x" in message for message in found)
-    assert all(re.match(rf"{re.escape(drift.PACKAGES[-1].directory)} states ", message) for message in found)
+    assert all(re.match(rf"{re.escape(chemkin.directory)} states ", message) for message in found)

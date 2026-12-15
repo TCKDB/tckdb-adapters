@@ -1,0 +1,199 @@
+TemperatureList[K]                    300.  500.  1000.  1500.  2000.
+PressureList[atm]                     0.01  1.  100.
+EnergyStepOverTemperature             0.2
+ExcessEnergyOverTemperature           30
+ModelEnergyLimit[kcal/mol]            400
+CalculationMethod                     direct
+WellCutoff                            10
+ChemicalEigenvalueMax                 0.2
+Model
+  EnergyRelaxation
+    Exponential
+      Factor[1/cm]                    200
+      Power                           0.85
+      ExponentCutoff                  15
+    End
+  CollisionFrequency
+    LennardJones
+      Epsilons[1/cm]                  98.  100.
+      Sigmas[angstrom]                3.75  3.47
+      Masses[amu]                     16.03  39.96
+    End
+  Well W1   # CH4, UB3LYP/6-31G(d)
+    Species
+      RRHO
+        Geometry[angstrom]            5
+          C      0.00000000     0.00000000     0.00000000
+          H      0.63125400     0.63125400     0.63125400
+          H     -0.63125400     0.63125400    -0.63125400
+          H      0.63125400    -0.63125400    -0.63125400
+          H     -0.63125400    -0.63125400     0.63125400
+        Core RigidRotor
+          SymmetryFactor              12
+        End
+        Frequencies[1/cm]             9
+             1373.2487     1373.2487     1373.2487
+             1593.2134     1593.2134     3052.5681
+             3162.3316     3162.3316     3162.3316
+        ZeroEnergy[kcal/mol]          -103.195
+        ElectronicLevels[1/cm]        1
+          0  1
+      End
+  End
+  Bimolecular P1   # CH3 + H
+    Fragment CH3
+      RRHO
+        Geometry[angstrom]            4
+          C      0.00000000     0.00000000     0.00000000
+          H      0.00000000     1.08231500     0.00000000
+          H      0.93731200    -0.54115700    -0.00000000
+          H     -0.93731200    -0.54115700     0.00000000
+        Core RigidRotor
+          SymmetryFactor              6
+        End
+        Frequencies[1/cm]             6
+              448.7801     1430.3274     1430.3274
+             3147.1497     3322.0179     3322.0184
+        ZeroEnergy[kcal/mol]          0.0
+        ElectronicLevels[1/cm]        1
+          0  2
+      End
+    Fragment H
+      Atom
+        Mass[amu]                     1.007825
+        ElectronicLevels[1/cm]        1
+          0  2
+      End
+    GroundEnergy[kcal/mol]            0.0
+  End
+  Barrier B1 W1 P1   # CH3 + H -> CH4, variational along R(C-H)
+    Variational
+    RRHO   # R(C-H) = 1.60 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00016100     0.00027800     0.04970800
+        H      1.05255300    -0.00051200    -0.22236100
+        H     -0.52671900     0.91128000    -0.22235800
+        H     -0.52602700    -0.91110500    -0.22252800
+        H      0.00003200     0.00005800     1.64970800
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+           1201.6506     1232.4940     1232.9431
+           1488.3784     1489.1556     3124.6666
+           3258.2057     3258.9180
+      ZeroEnergy[kcal/mol]            -66.064
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+    RRHO   # R(C-H) = 2.00 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00000200     0.00000400     0.00054400
+        H      1.06623800    -0.00000800    -0.18963900
+        H     -0.53312600     0.92338600    -0.18963900
+        H     -0.53311500    -0.92338300    -0.18964200
+        H      0.00000100     0.00000100     2.00054400
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+            930.0192      930.0407     1038.3553
+           1461.3898     1461.4106     3155.5282
+           3318.5646     3318.6016
+      ZeroEnergy[kcal/mol]            -28.996
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+    RRHO   # R(C-H) = 2.40 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00003300     0.00005900    -0.05163400
+        H      1.07767700    -0.00013100    -0.15478900
+        H     -0.53895300     0.93323000    -0.15479200
+        H     -0.53879700    -0.93322400    -0.15498200
+        H      0.00004000     0.00006700     2.34836600
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+            517.6100      517.8137      757.7992
+           1441.2595     1441.5560     3152.4415
+           3326.8755     3327.2675
+      ZeroEnergy[kcal/mol]            -9.821
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+    RRHO   # R(C-H) = 2.80 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00000300     0.00000200     0.00564100
+        H      1.08163800    -0.00000300    -0.04181000
+        H     -0.54082000     0.93672400    -0.04179600
+        H     -0.54081600    -0.93672300    -0.04179700
+        H     -0.00000500     0.00000000     2.80564100
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+            290.6645      290.7939      584.5437
+           1434.7382     1434.7540     3147.0975
+           3323.6766     3323.6873
+      ZeroEnergy[kcal/mol]            -3.343
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+    RRHO   # R(C-H) = 3.20 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00000300     0.00000100    -0.00914500
+        H      1.08255300    -0.00000300    -0.03195500
+        H     -0.54127700     0.93751500    -0.03193700
+        H     -0.54127300    -0.93751400    -0.03193800
+        H     -0.00000600     0.00000000     3.19085500
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+            167.4459      167.4762      501.9470
+           1432.5355     1432.5629     3138.6895
+           3319.6676     3319.6894
+      ZeroEnergy[kcal/mol]            -1.079
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+    RRHO   # R(C-H) = 3.60 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00000900     0.00001100    -0.01729600
+        H      1.08260600    -0.00002000    -0.02652600
+        H     -0.54131700     0.93755100    -0.02649700
+        H     -0.54129000    -0.93754400    -0.02650500
+        H     -0.00000700     0.00000200     3.58270400
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+             89.9541       90.3507      465.4700
+           1431.3028     1431.3746     3141.6593
+           3319.7026     3319.7301
+      ZeroEnergy[kcal/mol]            -0.304
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+    RRHO   # R(C-H) = 4.00 A, constrained opt + projected freqs
+      Geometry[angstrom]              5
+        C      0.00001100     0.00001600    -0.02030700
+        H      1.08266300    -0.00002900    -0.02450600
+        H     -0.54135600     0.93759800    -0.02449500
+        H     -0.54131700    -0.93758700    -0.02450500
+        H     -0.00000200     0.00000200     3.97969300
+      Core RigidRotor
+        SymmetryFactor                3
+      End
+      Frequencies[1/cm]               8
+             46.7393       47.7375      455.7507
+           1430.7904     1431.0992     3106.3318
+           3318.8901     3318.9219
+      ZeroEnergy[kcal/mol]            -0.101
+      ElectronicLevels[1/cm]          1
+        0  1
+    End
+  End
+End
+End

@@ -66,7 +66,7 @@ def test_the_release_tool_knows_every_package_in_the_repository():
     pyprojects = [*REPO_ROOT.glob("tckdb_*/pyproject.toml"), *REPO_ROOT.glob("adapters/tckdb_*/pyproject.toml")]
     on_disk = sorted(p.parent.relative_to(REPO_ROOT).as_posix() for p in pyprojects)
     assert sorted(package.directory for package in release.PACKAGES) == on_disk
-    assert NAMES == ["tckdb-adapters-core", "tckdb-arc", "tckdb-chemkin", "tckdb-qcschema"]
+    assert NAMES == ["tckdb-adapters-core", "tckdb-arc", "tckdb-chemkin", "tckdb-mess", "tckdb-qcschema"]
 
 
 @pytest.mark.parametrize("package", release.PACKAGES, ids=lambda p: p.name)
@@ -114,6 +114,7 @@ def test_a_tag_outside_the_scheme_or_the_packages_is_refused(tag):
 def test_in_repo_dependencies_come_before_their_dependents():
     assert release.resolve(package_name="tckdb-adapters-core")["deps"] == ""
     assert release.resolve(package_name="tckdb-arc")["deps"] == "tckdb_core"
+    assert release.resolve(package_name="tckdb-mess")["deps"] == "tckdb_core"
     # The file-format adapters build on tckdb-client and tckdb-schemas, which come from PyPI.
     assert release.resolve(package_name="tckdb-chemkin")["deps"] == ""
     assert release.resolve(package_name="tckdb-qcschema")["deps"] == ""
