@@ -29,6 +29,7 @@ import copy
 import os
 
 from tckdb_arc import arc13
+from tckdb_arc import native_logs as _native_logs
 from tckdb_arc._logging import get_logger
 from tckdb_arc._vendor import read_yaml_file
 from tckdb_arc.config import (
@@ -664,6 +665,8 @@ def _sweep_artifacts_for_species(
             continue
         artifact_items = []
         for kind in kinds:
+            if kind == 'ancillary':
+                continue  # derived from the output_log of a PySCF job below, never read from a record field
             file_path = _resolve_artifact_path(
                 kind=kind,
                 calc_type=calc_type,
@@ -680,6 +683,17 @@ def _sweep_artifacts_for_species(
                     f'no {kind} file is recorded for the {calc_type} calculation')
                 continue
             artifact_items.append((kind, file_path))
+        # A log field that names the output.yml ARC handed a job's results over in (PySCF, ASE, TorchANI) is an
+        # ancillary artifact, never the output_log; the output_log is the native log ARC records beside it, if it does.
+        software_key = arc13.software_job_key(species_record, str(calc_type).lower())
+        routed = _native_logs.route_files(
+            artifact_items, _native_logs.native_log_of_job(species_record, software_key))
+        artifact_items = routed.sources
+        if routed.native_log_missing:
+            counts['skipped'] = counts.get('skipped', 0) + 1
+            print(
+                f'  artifact skipped: {label} output_log: native_program_log_not_recorded: ARC records no '
+                f'native program log beside the output.yml of the {calc_type} calculation')
         if not artifact_items:
             continue
         try:

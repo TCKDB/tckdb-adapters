@@ -46,6 +46,7 @@ from tckdb_schemas.utils import normalize_tunneling_model
 
 from tckdb_arc import arc13
 from tckdb_arc import level_qualifiers as _level_qualifiers
+from tckdb_arc import native_logs as _native_logs
 from tckdb_arc.spin_treatment import decide_spin_treatment, header_software, multiplicity_of
 from tckdb_arc._logging import LOGGER_NAME as _LOGGER_NAME
 from tckdb_arc._logging import get_logger
@@ -551,6 +552,7 @@ from tckdb_arc.finding_warnings import (  # noqa: F401
     _W_CONFORMER_PROGRAM_NOT_STATED,
     _W_IRC_LEVEL_ASSUMED_OPT_LEVEL,
     _W_IRC_LEVEL_NOT_STATED,
+    _W_NATIVE_PROGRAM_LOG_NOT_RECORDED,
     _W_PRIMARY_OPT_PLACEHOLDER_NO_OPT_JOB,
     _W_TS_GUESS_LEVEL_NOT_STATED,
     _W_TS_GUESS_SOFTWARE_NOT_STATED,
@@ -562,6 +564,7 @@ from tckdb_arc.finding_warnings import (  # noqa: F401
     _warn_irc_level_assumed,
     _warn_irc_level_not_stated,
     _warn_isotopes_not_stated,
+    _warn_native_program_log_not_recorded,
     _warn_primary_opt_placeholder,
     _warn_ts_guess_level_not_stated,
 )
@@ -1658,6 +1661,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 if label:
                     block["label"] = str(label)[:64]
                 blocks.append(block)
+                self._register_conformer_native_log(
+                    species_record, opt_calc, conformer_index=conformer_index, label=label, warnings=warnings)
                 # What reading the decks could not state is reported for the calculations that are kept.
                 for calc, calc_type, job_key, decks, arc_level in (
                         (opt_calc, "opt", "conf_opt", opt_decks, level),
@@ -1715,6 +1720,47 @@ class TCKDBAdapter(TCKDBUploaderBase):
         elif omitted:
             _warn_conformer_level_not_stated(warnings, label=label, omitted=omitted)
         return blocks
+
+    def _register_conformer_native_log(
+        self,
+        species_record: Mapping[str, Any],
+        opt_calc: Mapping[str, Any],
+        *,
+        conformer_index: int,
+        label: Any,
+        warnings: list[dict[str, Any]] | None,
+    ) -> None:
+        """Register the native log of a screened conformer's optimization as that calculation's ``output_log``.
+
+        ARC states it per conformer (``conformer_ess_native_log``) beside the program and banner of the
+        conformer's optimization log; it records no ``output.yml`` path for a conformer, so there is no
+        ``ancillary`` file. A conformer with no entry is not touched (ARC exports no log path for a screened
+        conformer, so none is sent), except a PySCF one in a document that has the list: PySCF always writes a
+        native log, so its null entry is reported (``native_program_log_not_recorded``). Posted like any other log,
+        to the calculation's ``calc_`` ref once the bundle is accepted.
+        """
+        artifact_cfg = self._config.artifacts
+        collector = self._artifact_collector
+        if collector is None or not artifact_cfg.upload or "output_log" not in artifact_cfg.kinds:
+            return
+        calc_key = str(opt_calc["key"])
+        native_log = _native_logs.native_log_of_conformer(species_record, conformer_index)
+        if native_log is not None:
+            resolved = self._resolve_artifact_file(
+                native_log, calc_role="conf_opt", kind="output_log", label=label, warnings=warnings)
+            if resolved is None:
+                collector.unattachable.add(calc_key)
+            else:
+                collector.add(calc_key, str(label or "unlabeled"), "output_log", resolved)
+            return
+        if (not _native_logs.is_pyscf(opt_calc["software_release"]["name"])
+                or not isinstance(species_record.get("conformer_ess_native_log"), list)):
+            return
+        collector.unattachable.add(calc_key)
+        _warn_native_program_log_not_recorded(
+            warnings, label=f"{label or 'unlabeled'} (screened conformer {conformer_index})", calc_role="conf_opt",
+            program=opt_calc["software_release"]["name"], ancillary=False, cited=False,
+            why="ARC states a null conformer_ess_native_log entry for it")
 
     def _build_calc_in_bundle(
         self,
@@ -1850,7 +1896,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if include_artifacts:
             inline_artifacts = self._register_artifact_files(
                 species_record, calc_key=calc_key, calc_role=role, calc_type=calc_type,
-                output_log_path=output_log_path, warnings=warnings)
+                output_log_path=output_log_path, warnings=warnings,
+                program=calc["software_release"]["name"], ess_job_key=ess_job_key)
             if inline_artifacts:
                 calc["artifacts"] = inline_artifacts
 
@@ -2059,11 +2106,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
         calc_type: str | None = None,
         output_log_path: str | None = None,
         warnings: list[dict[str, Any]] | None = None,
+        program: str | None = None,
+        ess_job_key: str | None = None,
     ) -> list[dict[str, Any]]:
         """Sort one calculation's files: what travels in the bundle, and what is posted after it.
 
         Inline (the returned list is the calculation's ``artifacts``): the output log of a ``freq``
-        calculation, and any input deck. A freq log is the top-ranked source of TCKDB's Hessian-method
+        calculation, and any input deck of a kind TCKDB takes (``.gjf``, ``.in``). A freq log is the top-ranked source of TCKDB's Hessian-method
         check (``resolve_tau_with_assumption``): an inline one is checked at deposit, a contradiction with
         the recorded ``freq.hessian_method`` is refused (``hessian_method_contradicts_input_deck``,
         ``stated_in: output_log``) and the stored tau basis follows the log, whereas a log attached later
@@ -2075,18 +2124,35 @@ class TCKDBAdapter(TCKDBUploaderBase):
         other calculation (opt, sp, composite, scan, IRC, path search), which can be large enough to pass
         the upload route's body limit together.
 
-        The size cap and the missing-file finding apply to both.
+        A log field that names ARC's hand-over ``output.yml`` (a PySCF, ASE or TorchANI job; ``.yml`` or ``.yaml``) is
+        sorted differently, whatever the program (:mod:`tckdb_arc.native_logs`): that file goes up as an
+        ``ancillary`` artifact, posted like any other, never as the ``output_log``, and the ``output_log`` is the
+        native log ARC records beside it (``ess_native_logs``), where it records one. A native log never travels
+        inline, a freq calculation's included: the server may refuse it, and a refusal inside the bundle would
+        refuse the whole deposit. A calculation with a hand-over file and no native log has no ``output_log`` and
+        the finding ``native_program_log_not_recorded`` (``program`` is what the calculation is sent as).
+
+        An input deck that is a ``.yml`` or ``.yaml`` file (ARC records a PySCF or ASE job's ``input.yml`` as its
+        ``<job>_input``) is treated the same way: TCKDB's ``input`` kind takes ``.gjf`` and ``.in`` names only, and
+        an inline one fails the whole bundle, so it is an ``ancillary`` artifact posted after the bundle, never an
+        ``input`` and never inline.
+
+        The size cap and the missing-file finding apply to all of them.
         """
         collector = self._artifact_collector
         label = species_record.get("label")
         inline: list[dict[str, Any]] = []
-        for kind, path_value in self._artifact_sources_for_calc(
-                species_record, calc_role=calc_role, output_log_path=output_log_path):
-            if kind == "output_log" and calc_type != _CALC_TYPE_FREQ:
+        sources = self._artifact_sources_for_calc(
+            species_record, calc_role=calc_role, output_log_path=output_log_path)
+        routed = _native_logs.route_files(sources, _native_logs.native_log_of_job(
+            species_record, arc13.software_job_key(species_record, ess_job_key or calc_role)))
+        sources = routed.sources
+        for kind, path_value in sources:
+            if kind == "ancillary" or (kind == "output_log" and (calc_type != _CALC_TYPE_FREQ or routed.handover)):
                 resolved = self._resolve_artifact_file(
                     path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
                 if resolved is None:
-                    if collector is not None:
+                    if kind == "output_log" and collector is not None:
                         collector.unattachable.add(calc_key)
                 elif collector is not None:
                     collector.add(calc_key, str(label or "unlabeled"), kind, resolved)
@@ -2100,7 +2166,53 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 inline.append(artifact)
                 if kind == "output_log" and collector is not None:
                     collector.inline_logged.add(calc_key)
+        if routed.native_log_missing:
+            self._report_native_log_not_recorded(
+                calc_key=calc_key, calc_role=calc_role, label=label, warnings=warnings, program=program,
+                why=self._native_log_absence(
+                    species_record, calc_role=calc_role, ess_job_key=ess_job_key, routed=routed, program=program))
         return inline
+
+    @staticmethod
+    def _native_log_absence(
+        species_record: Mapping[str, Any], *, calc_role: str, ess_job_key: str | None,
+        routed: _native_logs.RoutedFiles, program: str | None = None,
+    ) -> str:
+        """What ARC states about the native log of a hand-over job, for the finding's message.
+
+        ``program`` is what the calculation is sent as: only a job that is PySCF has a native log to find, so the
+        advice to upgrade an older document applies to it (and to a ``yaml`` job, which may be one) alone; an ASE or
+        TorchANI job writes none.
+        """
+        key = arc13.software_job_key(species_record, ess_job_key or calc_role)
+        if routed.elsewhere is not None:
+            return (f"ARC names the native log of the {key} job ({routed.elsewhere}), which is not beside this "
+                    "stage's output.yml, so it is another stage's and is not attached to this one")
+        if "ess_native_logs" not in species_record:
+            if _native_logs.is_pyscf(program):
+                return ("the record states no ess_native_logs (this output.yml is older than 1.4; ARC's 1.3 to "
+                        "1.4 upgrader adds it)")
+            return ("the record states no ess_native_logs (this output.yml is older than 1.4); a PySCF job's native "
+                    "log is added by ARC's 1.3 to 1.4 upgrader, and an ASE or TorchANI job writes none")
+        # a document of 1.4 or later that states a program: only PySCF has a native log to find
+        none_written = "" if _native_logs.is_pyscf(program) else "; an ASE or TorchANI job writes no native log"
+        if species_record.get("ess_native_logs") is None:
+            return f"ARC states no ess_native_logs for the record (null{none_written})"
+        return f"ARC states no ess_native_logs entry for the {key} job{none_written}"
+
+    def _report_native_log_not_recorded(
+        self, *, calc_key: str, calc_role: str, label: Any,
+        warnings: list[dict[str, Any]] | None, why: str, program: str | None,
+    ) -> None:
+        """Report a calculation with a hand-over file and no native log (so no ``output_log``), and keep the required-role report from repeating it."""
+        collector = self._artifact_collector
+        if collector is not None:
+            collector.unattachable.add(calc_key)
+        _warn_native_program_log_not_recorded(
+            warnings, label=label or "unlabeled", calc_role=calc_role, program=program,
+            ancillary=any(item.calculation_key == calc_key and item.kind == "ancillary"
+                          for item in (collector.items if collector is not None else ())),
+            why=why)
 
     @contextlib.contextmanager
     def _collecting_artifacts(self):

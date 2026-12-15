@@ -221,6 +221,11 @@ mapping is the constants `MOLPRO_SCF_COMMANDS`, `MOLPRO_UNRESTRICTED_SCF_COMMAND
 `MOLPRO_MULTIREFERENCE_COMMANDS`. It reads program syntax and no producer's
 key. Nothing in the core's own requests changes; the ARC adapter's payloads do (see its changelog).
 
+`ancillary` is an implemented artifact kind (`IMPLEMENTED_ARTIFACT_KINDS`): a file a producer records beside a
+calculation that is not the program's own log, which TCKDB stores and parses nothing of. `config.artifact_kind_enabled(kinds,
+kind)` says whether a producer's `artifacts.kinds` asks for a kind; an `ancillary` file is asked for by name or by
+`output_log` or `input`, so it is sent wherever the log or the input deck is. No request the core builds on its own changes.
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores

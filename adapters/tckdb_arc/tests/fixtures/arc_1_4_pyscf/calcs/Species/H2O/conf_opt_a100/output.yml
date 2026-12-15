@@ -1,0 +1,43 @@
+adapter: pyscf
+basis: sto-3g
+device: cpu
+dipole: 1.2090920953414224
+e_tot_hartree: -74.65890662182409
+error: null
+freqs:
+- 4435.400919348559
+grids_level: 3
+hessian_device: cpu
+log_file: pyscf.log
+modes:
+- - - 0.0
+    - 0.0
+    - -0.06287926185409085
+  - - 0.0
+    - 0.0
+    - 0.9980211412734125
+nlcgrids_level: null
+pyscf_version: 2.13.1
+scf_converged: true
+scf_cycles: 7
+schema_version: 2
+sp: -196016.9324195571
+success: true
+xc: b3lyp
+xyz:
+  coords: !!python/tuple
+  - !!python/tuple
+    - 0.0
+    - 0.0
+    - 0.0
+  - !!python/tuple
+    - 0.0
+    - 0.0
+    - 0.9738
+  isotopes: !!python/tuple
+  - 16
+  - 1
+  symbols: !!python/tuple
+  - O
+  - H
+zpe: 26.52958881897551

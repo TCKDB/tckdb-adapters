@@ -94,6 +94,18 @@ Other per-calculation values:
   `ess_versions` (for example `Gaussian 16, Revision C.02`) is split into `version` and
   `revision` by TCKDB's own `SoftwareReleaseRef` normaliser. A banner of any other shape is
   sent unchanged. No job borrows another program's version.
+  **PySCF.** ARC runs a PySCF job in its own process and writes an `output.yml` for it beside PySCF's own `pyscf.log`;
+  ARC's `<job>_log` fields point at the `output.yml`. Output 1.4 states `ess_software.<job>` as `pyscf` (a hand-over file
+  that names no program, ASE's and TorchANI's, stays `yaml`) and the banner `PySCF 2.13.1` in `ess_versions`, which
+  becomes `software_release` `{name: pyscf, version: 2.13.1}`. Only the PySCF version is stated (gpu4pyscf is recorded
+  nowhere), so no GPU information is sent. Output before 1.4 records `yaml` and no version for a PySCF job (as for ASE
+  and TorchANI), and is sent as it states it: `yaml`, no version, and no program is inferred from a level (the level
+  of an adaptive-level job need not name the program that ran it). ARC's own 1.3 to 1.4 upgrader rewrites the `yaml` to the
+  program each job's `output.yml` names; to deposit PySCF provenance from older output, upgrade the document with it
+  first. Any other program is
+  sent as before: ARC records no `ess_native_logs` entry for a program's own log (`arc/output.py`
+  `_get_ess_native_logs`: "A program's own log names none and contributes no key"; ARC's 1.4 schema describes the key as
+  absent where "the log is the program's own log"), so a Gaussian, ORCA, Q-Chem or Molpro calculation changes in no way.
 - **SCF stability.** `wavefunction_stability` becomes `scf_stability` on the primary opt,
   the job ARC's analysis tests. It is never set on freq or sp.
 - **Deck and log echo.** Where the record also states what the job's log echoed
@@ -760,7 +772,9 @@ Atom maps:
 ## Artifacts
 
 With `artifacts.upload` on, which is the default (no `artifacts` block, or a block that omits `upload`), a
-calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. `artifacts: {upload: false}`
+calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. A calculation whose log is ARC's
+hand-over `output.yml` (PySCF, ASE, TorchANI) is sorted differently (below); that file is an `ancillary` artifact, which
+`output_log` or `input` in `kinds` asks for (it has no entry of its own to add). `artifacts: {upload: false}`
 sends none. The top-level `upload: false` (offline) sends nothing: the offline payload file holds only the logs that travel
 in the bundle (the `freq` calculations', below) and no request is made. How the files go depends on the upload mode:
 
@@ -769,6 +783,41 @@ in the bundle (the `freq` calculations', below) and no request is made. How the 
 | `computed_species`, `computed_reaction` | Posted to `/calculations/{calculation_ref}/artifacts` after the bundle is accepted, by the `calc_` ref the bundle response returns for each calculation (`calculation_key_refs` of a computed-reaction response; each conformer's primary and additional calculations in a computed-species response): one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw. Every output log is posted this way except a `freq` calculation's (species and transition state), which travels inline in the bundle: TCKDB's Hessian-method check ranks an inline log first and refuses a contradiction with the recorded `freq.hessian_method` (422 `hessian_method_contradicts_input_deck`, `stated_in: output_log`), while a log attached later only warns. A freq log is small (at most 0.28 MB on the recorded runs), so the bundle stays far below the body limit. The bundle's payload hash, and so its idempotency key, depend on each inline log's raw SHA-256 and size (not on its encoding) and on no posted log. The posted logs of a calculation go under `<namespace>:<project>:<species>:artifact:<calc_ref>-<plan digest>:artifact-batch` (`...:artifact-batch-2`, `-3` for the later requests of a calculation), the plan digest being over the files' calculation, kind, name, raw SHA-256 and raw size. An `input` deck (opt-in kind) also stays inline, under the same check. The size cap and the missing-file finding apply to an inline freq log as to a posted one. |
 | `conformer` | Posted to `/calculations/{calculation_ref}/artifacts` after the conformer upload is accepted, one request per calculation, or several when its files total more than 64 MiB on the wire (frame bytes) or 200 MiB raw (the first under the plain key, the rest under `artifact-batch-2`, `-3`). |
 | `computed_ts` | Not sent. The transition-state route has no artifact field and the sweep makes no artifact request in this mode. While `artifacts.upload` is on, each request's sidecar says so (`ts_artifacts_not_uploaded`) and one log line per run says that the TS calculations are deposited without logs and cannot be given any, so a kinetics record citing them cannot reach `calculations_with_outputs`; `computed_reaction` mode uploads the TS with its logs and the kinetics. An explicit `upload: false` stays quiet. |
+
+**Hand-over files (PySCF, ASE, TorchANI).** ARC runs these programs in its own process and writes an `output.yml` for
+each job; the `<job>_log` field of the project `output.yml` names that file (any `.yml` or `.yaml` log path), not a log the
+program wrote. Whatever the program, the adapter sends that file as an `ancillary` artifact and never as the
+`output_log`: TCKDB's `output_log` kind accepts `.log`, `.out` and `.orca` names only (an `output.yml` posted as one is
+refused when the request is built, `artifact_not_attached`, and one inline in a freq calculation made the whole bundle
+invalid), TCKDB parses nothing ancillary, and the energies in that file are kJ/mol. The `output_log` is the native log ARC
+records beside it: output 1.4 `ess_native_logs.<job>` (PySCF's `pyscf.log`), or for a screened conformer
+`conformer_ess_native_log`. A native log is taken only from the folder of the hand-over file it belongs to (the rule
+of ARC's `parse_native_log`), so the coarse stage of an optimization, which runs in a folder of its own and has no entry
+(ARC records one native log per job type, the fine stage's), does not get the fine stage's log. A conformer has no
+`output.yml` recorded, so it gets its native log alone. The `ancillary` kind is asked for by `output_log` or `input` in `kinds`
+(it has no entry of its own; `kinds: [ancillary]` alone sends nothing and is warned about at configuration time).
+
+The input deck follows the same rule. ARC 1.4 records `<job>_input` as the job's `input.yml` for PySCF and ASE (`arc/output.py`
+`_derive_input_path`, from `settings.input_filenames`), and TCKDB's `input` kind takes `.gjf` and `.in` names only, so an
+inline `.yml` deck fails the whole bundle's own validation (`filename extension '.yml' is not allowed for kind 'input'`).
+With `input` in `kinds`, a `.yml` or `.yaml` input deck of any calculation is sent as an `ancillary` artifact, posted after the
+bundle with the hand-over file and never as an `input` and never inline; a Gaussian, ORCA or other deck (`.gjf`, `.in`) is sent
+as before. This changes the artifacts of every PySCF and ASE calculation when `input` is enabled.
+
+A native log never travels inline, a freq calculation's included. TCKDB at the pin checks an output log against its
+`OUTPUT_LOG_SIGNATURES`, which has no PySCF entry: `pyscf.log` is refused (`output_log_signature_unrecognized`) until
+TCKDB recognises PySCF logs, and the calculation is reported `artifact_not_attached`. An inline refusal would refuse the
+whole deposit, so the log is posted after the bundle like every other log, where only that artifact fails. No other
+artifact kind stands in for it.
+
+Where the hand-over file has no native log beside it (a null or missing entry, a document before 1.4, the coarse stage,
+a rotor scan, for which ARC records no native log in any version), the calculation is deposited with no `output_log`
+and the sidecar says so (`native_program_log_not_recorded`, one finding per such calculation, naming the program it is
+sent as and the coarse stage where it is one, and advising the 1.3 to 1.4 upgrader only where a PySCF job's native log can be
+added (an ASE or TorchANI job writes none); it also covers the "log not recorded" report of a record that cites it for a
+required role); nothing in the payload says that no log was produced, because TCKDB has no such statement yet. A native
+log that is named but not on disk is `artifact_file_missing`, as for any log. The conformer sweep (`conformer` mode) sorts
+the files the same way.
 
 An IRC calculation carries each of the TS record's `irc_logs` (one per direction) as an `output_log`.
 Rotor scans carry `rotor_scans[].source_log`, and a path search its NEB or GSM log, where ARC states one

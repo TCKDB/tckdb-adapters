@@ -1,0 +1,5 @@
+job_type: freq
+xyz: {symbols: [O, H], isotopes: [16, 1], coords: [[0.0, 0.0, 0.0], [0.0, 0.0, 0.9738]]}
+charge: 0
+multiplicity: 2
+settings: {method: b3lyp, basis: sto-3g, cpu_cores: 2, device: cpu, memory_mb: 2000}

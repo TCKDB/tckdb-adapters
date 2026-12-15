@@ -247,7 +247,7 @@ class TestImplementedKinds(unittest.TestCase):
         # deliberate, test-failing change.
         self.assertEqual(
             IMPLEMENTED_ARTIFACT_KINDS,
-            frozenset({"output_log", "input"}),
+            frozenset({"output_log", "input", "ancillary"}),
         )
 
     def test_unimplemented_kind_warns_but_does_not_raise(self):

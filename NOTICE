@@ -26,6 +26,15 @@ following files hold code or data ported from ARC:
       The level-of-theory normaliser used to compare an atom-correction
       level with an energy level, ported from ARC's
       _normalized_method_and_basis.
+  adapters/tckdb_arc/tests/fixtures/arc_output_yml_schema_ebc88ec8.json
+  adapters/tckdb_arc/tests/fixtures/arc_output_yml_schema_60d5df5b7.json
+      ARC's output.yml JSON Schema (arc/schemas/output_yml_schema.json) at two ARC
+      revisions, vendored verbatim.
+  adapters/tckdb_arc/tests/fixtures/arc_1_4_pyscf/calcs/
+  adapters/tckdb_arc/tests/fixtures/arc_1_3_pyscf/calcs/
+      The PySCF job files (input.yml, output.yml, pyscf.log) of the fixtures, copied
+      from the example runs of ARC's PySCF adapter (ARC revision 60d5df5b7), with host,
+      kernel and environment strings replaced by placeholders.
 
 ARC's MIT License text is the same as the text in LICENSE, with the copyright
 line above.

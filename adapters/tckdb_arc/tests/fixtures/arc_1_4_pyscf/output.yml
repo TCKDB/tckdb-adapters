@@ -1,0 +1,286 @@
+adaptive_levels: null
+arc_aec_yml_sha256: null
+arc_git_commit: bc731fb45d560f5afe6383a7da0c8c3f68c678fd
+arc_version: 1.1.0
+arkane_git_commit: 6b1368de6c19204c7ce4fda6fbecb05da4a0fe0e
+arkane_level_of_theory:
+  basis: cbsb7
+  method: bmk
+  method_type: dft
+  software: gaussian
+arkane_version: 3.3.0
+atom_energy_corrections:
+  C: -37.8
+  H: -0.5
+bac_type: null
+bond_additivity_corrections:
+  C-C: -0.36
+  C-H: -0.17
+composite_method: null
+conformer_opt_level: null
+conformer_sp_level: null
+datetime_completed: 2026-10-01 09:17
+datetime_started: 2023-11-15 00:13
+freq_level: &id001
+  basis: sto-3g
+  method: b3lyp
+  method_type: dft
+  software: pyscf
+freq_scale_factor: 1.0
+freq_scale_factor_key: null
+freq_scale_factor_source: null
+gsm_level: null
+irc_level: null
+opt_level: *id001
+project: pyscf_provenance
+reactions: []
+rmg_database:
+  git_commit: null
+  matches_arc_rmg_db_path: true
+  path_kind: package
+  quantum_corrections_path: /prefix/share/rmgdatabase/input/quantum_corrections/data.py
+  quantum_corrections_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  version: 4.0.0
+scan_level: null
+schema_version: '1.4'
+sp_level: *id001
+species:
+- charge: 0
+  coarse_opt_final_energy_hartree: -75.3227
+  coarse_opt_final_settings: null
+  coarse_opt_input_xyz: 'O      0.00000000     0.00000000     0.15000000
+
+    H      0.00000000     0.77000000    -0.45000000
+
+    H      0.00000000    -0.77000000    -0.45000000'
+  coarse_opt_input_xyz_isotopes: &id002
+  - 16
+  - 1
+  - 1
+  coarse_opt_log: calcs/Species/H2O/opt_a104/output.yml
+  coarse_opt_n_steps: 3
+  coarse_opt_output_xyz: 'O      0.00000000     0.00000000     0.15000000
+
+    H      0.00000000     0.77000000    -0.45000000
+
+    H      0.00000000    -0.77000000    -0.45000000'
+  coarse_opt_output_xyz_isotopes: *id002
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  conformer_energies:
+  - -197759.9
+  - -197759.5
+  - -197759.0
+  conformer_energy_kind: electronic_kj_mol
+  conformer_energy_level: &id003
+    basis: sto-3g
+    method: b3lyp
+  conformer_ess_native_log:
+  - calcs/Species/H2O/conf_opt_a100/pyscf.log
+  - null
+  - null
+  conformer_ess_software:
+  - pyscf
+  - pyscf
+  - null
+  conformer_ess_version:
+  - PySCF 2.13.1
+  - PySCF 2.13.1
+  - null
+  conformer_force_field: null
+  conformer_levels:
+  - *id003
+  - *id003
+  - *id003
+  conformers:
+  - 'O      0.00000000     0.00000000     0.14000000
+
+    H      0.00000000     0.77000000    -0.46000000
+
+    H      0.00000000    -0.77000000    -0.46000000'
+  - 'O      0.00000000     0.00000000     0.16000000
+
+    H      0.00000000     0.77000000    -0.44000000
+
+    H      0.00000000    -0.77000000    -0.44000000'
+  - 'O      0.00000000     0.00000000     0.18000000
+
+    H      0.00000000     0.77000000    -0.42000000
+
+    H      0.00000000    -0.77000000    -0.42000000'
+  conformers_isotopes:
+  - &id004
+    - 16
+    - 1
+    - 1
+  - *id004
+  - *id004
+  converged: true
+  energy_corrections: []
+  ess_native_logs:
+    freq: calcs/Species/H2O/freq_a102/pyscf.log
+    opt: calcs/Species/H2O/opt_a101/pyscf.log
+    sp: calcs/Species/H2O/sp_a103/pyscf.log
+  ess_software:
+    freq: pyscf
+    opt: pyscf
+    sp: pyscf
+  ess_versions:
+    freq: PySCF 2.13.1
+    opt: PySCF 2.13.1
+    sp: PySCF 2.13.1
+  formula: H2O
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: analytic
+  freq_input: calcs/Species/H2O/freq_a102/input.yml
+  freq_log: calcs/Species/H2O/freq_a102/output.yml
+  freq_n_imag: 0
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: null
+  inchi_key: null
+  irc_endpoint_direction: null
+  irc_endpoint_of: null
+  is_ts: false
+  label: H2O
+  levels:
+    composite: null
+    freq: *id003
+    irc: null
+    opt: *id003
+    sp: *id003
+  multiplicity: 1
+  opt_constraints: []
+  opt_converged: true
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -75.32277476458384
+  opt_final_settings: null
+  opt_input: calcs/Species/H2O/opt_a101/input.yml
+  opt_input_xyz: 'O      0.00000000     0.00000000     0.15000000
+
+    H      0.00000000     0.77000000    -0.45000000
+
+    H      0.00000000    -0.77000000    -0.45000000'
+  opt_input_xyz_isotopes: *id002
+  opt_log: calcs/Species/H2O/opt_a101/output.yml
+  opt_n_steps: 4
+  opt_route: null
+  original_label: null
+  rotor_scans: []
+  scf_reference: null
+  smiles: O
+  sp_constraints: []
+  sp_energy_hartree: -75.32277476458384
+  sp_final_settings: null
+  sp_input: calcs/Species/H2O/sp_a103/input.yml
+  sp_log: calcs/Species/H2O/sp_a103/output.yml
+  sp_route: null
+  sp_spin_diagnostic: null
+  sp_t1_diagnostic: null
+  statmech: null
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'O      0.00000000     0.00000000     0.13000000
+
+    H      0.00000000     0.77000000    -0.47000000
+
+    H      0.00000000    -0.77000000    -0.47000000'
+  xyz_isotopes: *id002
+  zpe_hartree: null
+- charge: 0
+  coarse_opt_final_energy_hartree: null
+  coarse_opt_final_settings: null
+  coarse_opt_input_xyz: null
+  coarse_opt_input_xyz_isotopes: null
+  coarse_opt_log: null
+  coarse_opt_n_steps: null
+  coarse_opt_output_xyz: null
+  coarse_opt_output_xyz_isotopes: null
+  composite_input: null
+  composite_log: null
+  composite_route: null
+  conformer_energies: null
+  conformer_energy_kind: null
+  conformer_energy_level: null
+  conformer_force_field: null
+  conformer_levels: null
+  conformers: null
+  conformers_isotopes: null
+  converged: true
+  energy_corrections: []
+  ess_native_logs: null
+  ess_software:
+    freq: pyscf
+    opt: pyscf
+    sp: pyscf
+  ess_versions:
+    freq: PySCF 2.13.1
+    opt: PySCF 2.13.1
+    sp: PySCF 2.13.1
+  formula: HO
+  freq_constraints: []
+  freq_final_settings: null
+  freq_hessian_method: finite_difference_gradient
+  freq_input: calcs/Species/OH/freq_a202/input.yml
+  freq_log: calcs/Species/OH/freq_a202/output.yml
+  freq_n_imag: 0
+  freq_polarizability_angstrom3: null
+  freq_route: null
+  imag_freq_cm1: null
+  imaginary_frequencies_cm1: null
+  inchi: null
+  inchi_key: null
+  irc_endpoint_direction: null
+  irc_endpoint_of: null
+  is_ts: false
+  label: OH
+  levels:
+    composite: null
+    freq: *id003
+    irc: null
+    opt: *id003
+    sp: *id003
+  multiplicity: 2
+  opt_constraints: []
+  opt_converged: true
+  opt_dipole_moment_debye: null
+  opt_dipole_moment_density: null
+  opt_final_energy_hartree: -74.65890662182409
+  opt_final_settings: null
+  opt_input: calcs/Species/OH/opt_a201/input.yml
+  opt_input_xyz: 'O      0.00000000     0.00000000     0.02000000
+
+    H      0.00000000     0.00000000     0.99380000'
+  opt_input_xyz_isotopes: &id005
+  - 16
+  - 1
+  opt_log: calcs/Species/OH/opt_a201/output.yml
+  opt_n_steps: 4
+  opt_route: null
+  original_label: null
+  rotor_scans: []
+  scf_reference: null
+  smiles: '[O][H]'
+  sp_constraints: []
+  sp_energy_hartree: -74.65890662182409
+  sp_final_settings: null
+  sp_input: calcs/Species/OH/sp_a203/input.yml
+  sp_log: calcs/Species/OH/sp_a203/output.yml
+  sp_route: null
+  sp_spin_diagnostic: null
+  sp_t1_diagnostic: null
+  statmech: null
+  thermo: null
+  wavefunction_stability: null
+  xyz: 'O      0.00000000     0.00000000     0.00000000
+
+    H      0.00000000     0.00000000     0.97380000'
+  xyz_isotopes: *id005
+  zpe_hartree: null
+transition_states: []
+ts_guess_level: null

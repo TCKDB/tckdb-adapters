@@ -361,6 +361,10 @@ class ArcWarning(CodedEnum):
         "required_role_log_not_recorded",
         "A calculation that the thermo, statmech or kinetics block of a bundle cites for an energy or frequency role (`sp`, `composite`, `freq`, `ts_energy`, `reactant_energy`, `product_energy`) has no output log recorded by ARC (for example a reused single point, `sp_log: null`), so none is sent and the record is reference tier at TCKDB (left out of default reads, not approvable). Nothing is attached that ARC did not record for that calculation.",
     )
+    NATIVE_PROGRAM_LOG_NOT_RECORDED = (
+        "native_program_log_not_recorded",
+        "A calculation whose log ARC recorded as the `output.yml` it handed the job's results over in (PySCF, ASE, TorchANI; a `.yml` or `.yaml` file) has no native program log to send as its `output_log`: output.yml 1.4 states a null or missing `ess_native_logs` entry (or a null `conformer_ess_native_log` entry of a PySCF conformer) for it, the document is older than 1.4 and records none, or the native log ARC names is not beside this stage's `output.yml` (the coarse stage of an optimization takes none of the fine stage's). It is deposited as it is. The `output.yml` goes up as an `ancillary` artifact, never as the `output_log` (TCKDB's `output_log` kind takes `.log`, `.out` and `.orca` names only, nothing ancillary is parsed, and the energies in that file are kJ/mol); nothing is sent to say that no log was produced. A record that cites the calculation for an energy or frequency role has no `output_log` for it and is reference tier at TCKDB (left out of default reads, not approvable). The context names the `program` the calculation is sent as (`yaml` for a job a document before 1.4 records). Emitted while `artifacts.upload` is on and `output_log` is among the kinds.",
+    )
 
 
 #: The adaptive-level code by calculation kind (``opt``, ``freq``, ``sp``, ``scan``, ``irc``).

@@ -335,3 +335,33 @@ def _warn_isotopes_not_stated(
         warnings.append(_self_check(
             _W_GEOMETRY_ISOTOPES_NOT_STATED, message, "geometry.isotopes",
             {"action": "geometry_omitted"}))
+
+
+_W_NATIVE_PROGRAM_LOG_NOT_RECORDED = ArcWarning.NATIVE_PROGRAM_LOG_NOT_RECORDED.value
+
+
+def _warn_native_program_log_not_recorded(
+    warnings: list[dict[str, Any]] | None, *, label: Any, calc_role: str, ancillary: bool, why: str,
+    program: str | None = None, cited: bool = True,
+) -> None:
+    """Say that a calculation ARC handed over in an ``output.yml`` has no native program log, so it carries no ``output_log``.
+
+    ``why`` is what ARC states (or leaves out) for it; ``program`` is what the calculation is sent as; ``cited`` is
+    whether the calculation can be one a thermo, statmech or kinetics record cites (a screened conformer cannot).
+    Nothing in the payload says that no log was produced.
+    """
+    stage = "coarse-stage opt" if calc_role == "opt_coarse" else calc_role
+    message = (
+        f"The {stage} calculation of {label} (sent as {program or 'its recorded program'}) has no native program log "
+        f"to send: {why}. It is deposited without an output_log"
+        + ("; the output.yml ARC wrote for the job is sent as an ancillary artifact, never as the output_log "
+           "(TCKDB parses nothing ancillary, and its energies are kJ/mol)" if ancillary else "")
+        + "."
+        + (" A record that cites the calculation for an energy or frequency role has no output log for it and "
+           "is reference tier (left out of TCKDB's default reads, not approvable)." if cited else "")
+    )
+    logger.warning("TCKDB %s: %s", _W_NATIVE_PROGRAM_LOG_NOT_RECORDED, message)
+    if warnings is not None:
+        warnings.append(_self_check(
+            _W_NATIVE_PROGRAM_LOG_NOT_RECORDED, message, f"calculation.{calc_role}.artifacts",
+            {"action": "log_not_sent", "calc_role": calc_role, "label": str(label), "program": program}))
