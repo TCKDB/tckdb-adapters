@@ -1228,7 +1228,7 @@ def test_a_smiles_with_an_isotope_or_charge_rdkit_would_wrap_is_refused(smiles):
         parse_species_map_csv(f"X,{smiles},,1\n")
 
 
-@pytest.mark.parametrize("smiles", ["[999C]", "[13CH4]", "[Fe+3]", "[O-2]", "[N+](=O)[O-]", "[CH3:12]", "[Cu++]"])
+@pytest.mark.parametrize("smiles", ["[200Hg]", "[13CH4]", "[Fe+3]", "[O-2]", "[N+](=O)[O-]", "[CH3:12]", "[Cu++]"])
 def test_a_smiles_with_an_ordinary_isotope_or_charge_is_still_accepted(smiles):
     species_from_smiles("X", smiles, multiplicity=_any_valid_multiplicity(smiles))
 
@@ -2384,14 +2384,14 @@ def test_the_csv_a_comment_and_the_report_name_the_source_of_refused_text(smiles
     assert "FOO" in str(comment_exc.value)
 
 
-@pytest.mark.parametrize("smiles", ["[CH99]", "[C+118].[U].[U]", "[999C]", "[13CH4]", "[CH3:1]", "[#6]", "C.C"])
+@pytest.mark.parametrize("smiles", ["[CH99]", "[C+118].[U].[U]", "[200Hg]", "[13CH4]", "[CH3:1]", "[#6]", "C.C"])
 def test_text_next_to_the_refused_text_behaves_as_before(smiles):
     if smiles == "[CH99]":  # RDKit refuses the valence; the hydrogen-count rule does not
         with pytest.raises(ValueError) as exc:
             species_from_smiles("X", smiles, multiplicity=1)
         assert "hydrogen count" not in str(exc.value) and "could not parse" in str(exc.value)
         return
-    multiplicity = {"[CH3:1]": 2, "[999C]": 3}.get(smiles, 1)
+    multiplicity = {"[CH3:1]": 2}.get(smiles, 1)
     assert species_from_smiles("X", smiles, multiplicity=multiplicity).smiles
 
 
@@ -2413,9 +2413,18 @@ def test_a_dictionary_block_whose_smiles_tckdb_refuses_is_a_problem_of_that_bloc
     assert reason in msg and "'A(1)'" in msg and "species dictionary" in msg and msg.isascii()
 
 
-def test_a_dictionary_block_with_the_largest_accepted_values_is_still_a_species():
+def test_a_dictionary_block_with_an_isotope_tckdb_knows_is_still_a_species():
+    text = _adjlist("A(1)", "1 Hg u0 p0 c0 i200\n", "multiplicity 1")
+    assert parse_species_dictionary(text)["A(1)"].smiles == "[200Hg]"
+
+
+def test_a_dictionary_block_with_an_isotope_that_does_not_exist_is_a_problem_of_that_block():
+    """Three digits pass TCKDB's text check, but TCKDB's reading refuses ``[999C]``: no such isotope."""
     text = _adjlist("A(1)", "1 C u0 p0 c0 i999\n", "multiplicity 1")
-    assert parse_species_dictionary(text)["A(1)"].smiles == "[999C]"
+    problems = []
+    rmg = parse_species_dictionary(text, problems=problems)
+    assert [p.name for p in problems] == ["A(1)"] and isinstance(rmg["A(1)"], StructureProblem)
+    assert "is refused by TCKDB" in problems[0].message and "not a known isotope" in problems[0].message
 
 
 #: Valid and invalid text, written by hand. Where TCKDB refuses one, the adapter must refuse it as well.
@@ -2459,10 +2468,9 @@ def test_the_adapter_refuses_whatever_tckdb_refuses():
     assert not_refused == []
 
 
-def test_the_text_check_is_one_implementation_shared_with_the_identity_key():
-    from tckdb_chemkin import identity_key, species_smiles
+def test_the_text_check_is_one_implementation_shared_with_the_identity_module():
+    from tckdb_chemkin import species_smiles
 
-    assert identity_key.check_species_smiles is species_smiles.check_species_smiles
     assert identity.check_species_smiles is species_smiles.check_species_smiles
 
 
@@ -2608,7 +2616,6 @@ _LEGITIMATE = [
     "[BH2-]1[H+][BH2-][H+]1",
     "C[H-]",
     "C[2H-]",
-    "C[2H+]",
     "[H][Fe+]",
     "[FeH+]",
     "C/C=C/C",

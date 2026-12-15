@@ -104,10 +104,10 @@ jobs:
           pip install "$TCKDB_CLIENT_SPEC" "$TCKDB_SCHEMAS_SPEC"
 
       - name: Fetch TCKDB's backend modules at the pinned revision
-        # tests/test_identity_key.py and tests/test_dative_acceptor.py compare the adapter's replicas (the species
-        # identity key, the dative-bond rules of the SMILES check) with the backend's own pure modules. Same repo and
-        # sha as the install above, through the script the arc job and tckdb-drift.yml use; TCKDB_REQUIRE_BACKEND=1
-        # makes the comparison fail, not skip, if this step is ever removed.
+        # tests/test_units.py compares the adapter's kinetics review with the backend's review_rate (it skips: that
+        # module needs sqlalchemy, which this minimal fetch does not hold). The species identity key and the SMILES
+        # reading are imported from tckdb-schemas, so no suite of this job compares them with the backend. Same repo
+        # and sha as the install above, through the script the arc job and tckdb-drift.yml use.
         run: bash ../../tools/fetch_tckdb_backend.sh "$TCKDB_SCHEMAS_SPEC" "$RUNNER_TEMP/tckdb" >> "$GITHUB_ENV"
 
       - name: Install tckdb-chemkin (test extra; brings the RDKit wheel)

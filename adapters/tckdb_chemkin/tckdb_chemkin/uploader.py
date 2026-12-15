@@ -26,7 +26,8 @@ import hashlib
 import json
 from dataclasses import dataclass, field
 
-from .identity_key import _plain, key_basis
+from .identity import _plain
+from .identity_key import key_basis
 from .payloads import BuiltPayloads
 
 

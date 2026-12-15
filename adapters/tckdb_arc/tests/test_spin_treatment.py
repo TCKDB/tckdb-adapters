@@ -596,6 +596,22 @@ def test_a_pre_1_3_molpro_record_with_no_deck_states_nothing_and_says_why(tmp_pa
     assert "molpro" in _spin_findings(warnings, NOT_STATED)[0]["message"]
 
 
+@pytest.mark.parametrize("method", ["ccsd(t)", "ccsd(t)-f12"])
+def test_a_molpro_cc_deck_with_no_scf_card_sends_no_spin_and_so_cannot_disagree_with_tckdb(tmp_path, method):
+    """TCKDB (0.214.1) compares a declared ``spin_treatment`` with the restricted reference it takes a coupled-cluster
+    Molpro deck with no SCF card to run on. The adapter declares none for such a deck, on either multiplicity: a
+    singlet is silent, an open shell is reported as not stated (``spin_treatment_not_stated``)."""
+    deck = "basis=cc-pvtz-f12\nint;\n{%s}" % ("uccsd(t)-f12" if method.endswith("f12") else "uccsd(t)")
+    singlet, label = _molpro_doc(SINGLET, method=method, sp_deck=deck)
+    payload, warnings = _build_species(tmp_path / "singlet", singlet, label)
+    assert _spin(_calcs(payload)["sp"]) is None
+    assert not [w for w in _spin_findings(warnings) if w["field"] == "sp.level_of_theory"]
+    doublet, label = _molpro_doc(DOUBLET, method=method, sp_deck=deck)
+    payload, warnings = _build_species(tmp_path / "doublet", doublet, label)
+    assert _spin(_calcs(payload)["sp"]) is None
+    assert [w["field"] for w in _spin_findings(warnings, NOT_STATED)].count("sp.level_of_theory") == 1
+
+
 def test_a_molpro_singlet_with_no_deck_is_not_reported(tmp_path):
     doc, label = _molpro_doc(SINGLET, decks=False)
     _, warnings = _build_species(tmp_path, doc, label)

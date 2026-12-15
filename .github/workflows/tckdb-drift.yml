@@ -130,9 +130,8 @@ jobs:
 
           # TCKDB's backend modules at the NEW commit (the pin the bump step just moved), as ci.yml
           # fetches them at the pinned one: backend/app/chemistry, the deck parsers under
-          # backend/app/services and the modules the species identity key imports (the list is in
-          # tools/fetch_tckdb_backend.sh; it does not fetch schemas/, which the identity-key
-          # comparison also needs: the install step above provides it from the new commit). The
+          # backend/app/services (the list is in tools/fetch_tckdb_backend.sh; it does not fetch
+          # schemas/, which the install step above provides from the new commit). The
           # comparison tests need them: without TCKDB_BACKEND_PATH they skip, and a change to
           # those modules would pass this job unseen.
           if [ "$result" = pass ]; then
@@ -144,7 +143,7 @@ jobs:
             else
               result=setup-failed
               {
-                echo "Fetching TCKDB's backend modules (backend/app/chemistry, the deck parsers and the modules the species identity key imports) at the new commit failed, so no suite was run."
+                echo "Fetching TCKDB's backend modules (backend/app/chemistry and the deck parsers) at the new commit failed, so no suite was run."
                 cat "$RUNNER_TEMP/backend.log"
               } > "$RUNNER_TEMP/setup.log"
             fi

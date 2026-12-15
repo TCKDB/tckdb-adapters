@@ -7,7 +7,7 @@ Reads a CHEMKIN mechanism (`chem.inp`, with optional `therm.dat` and
 pip install tckdb-chemkin
 ```
 
-It installs `tckdb-client` and RDKit with it. From a checkout of
+It installs `tckdb-client`, `tckdb-schemas` and RDKit with it. From a checkout of
 [tckdb-adapters](https://github.com/TCKDB/tckdb-adapters), `pip install -e adapters/tckdb_chemkin`.
 
 ## Command
@@ -141,10 +141,16 @@ electrons are not compared: the multiplicity is stated separately and checked
 against the electron count. An RMG dictionary block is checked the same way
 (the built molecule against the SMILES written for it), and an atom line with
 `i0` is refused like `[0C]`. Text that states the atoms RDKit sends (`[H]O[H]`,
-`[H][H]`, `[H+]`, `C[H-]`, `C[2H+]`, `[OH-]`) is accepted and sent as before.
+`[H][H]`, `[H+]`, `C[H-]`, `[OH-]`) is accepted and sent as before.
 
-A dative bond is refused when TCKDB's SMILES reading refuses it. Two rules, copied from TCKDB's backend (neither is in
-`tckdb-schemas`; `tests/test_dative_acceptor.py` compares them with the backend's own functions):
+Last, the SMILES to send is put through TCKDB's own reading of it (`tckdb_schemas.chemistry`: the function the server
+calls, `identity_constitution`, and its dative-acceptor rule), and a species that reading refuses is not sent, with the
+TCKDB code or message in the refusal. This catches what the checks above let through: an isotope that does not exist
+(`[5C]`, `[12H]CO`, `[999C]`) and a labelled hydrogen whose charge TCKDB drops once it removes the isotope label
+(`C[2H+]`, sent as `[2H+]C`: `species_smiles_hydrogen_folded`).
+
+A dative bond is refused when TCKDB's SMILES reading refuses it. Two rules, which this adapter asks of
+`tckdb_schemas.chemistry.smiles_reading` (`hydrogen_donor_charges` and `acceptor_hydrogen_loss`) and does not copy:
 a hydrogen atom with charge 0 or above cannot donate a dative bond, so `[2H]->[Fe]`, `C[H]->[Fe]` and
 `[H][H]->[Fe]` are refused (`species_smiles_hydrogen_dative_donor`; a hydride, `[H-]->[Fe+]`, may donate; this one is
 checked on the text sent); and an acceptor written without brackets whose hydrogen count RDKit changes by counting the
@@ -575,31 +581,15 @@ not), it says they are one species and that TCKDB may keep them as separate entr
 names are the same drawing, or state no stereo and no isotopes, does it say the records are filed on
 that species together.
 
-A pseudo species has no structure, so it is never compared. A drawing TCKDB refuses (whitespace, a wildcard
-atom, a charge above 118 in magnitude) or the InChI library cannot
-encode has no key here and is not compared either (TCKDB falls back to a display-form SMILES that this
-adapter does not compute). The key is a replica of TCKDB's backend rule in
-`tckdb_chemkin/identity_key.py`; it mirrors TCKDB commit `bf2f2cd9abdae190711bf8c62d78dcdc71a6a3be`,
-and it is used for this report and for the idempotency keys only, never to change a payload.
-
-The tests compare the replica with a table of keys that the backend's own function produced at that
-commit. To compare it with the function itself, point `TCKDB_BACKEND_PATH` at the `backend/` directory
-of a TCKDB checkout of that commit (or a later one), from `adapters/tckdb_chemkin`:
-
-```
-PYTHONDONTWRITEBYTECODE=1 TCKDB_BACKEND_PATH=/path/to/TCKDB/backend TCKDB_REQUIRE_BACKEND=1 \
-    PYTHONPATH=/path/to/TCKDB/schemas/python/tckdb-schemas python -m pytest tests/test_identity_key.py tests/test_dative_acceptor.py
-```
-
-The backend imports `tckdb_schemas.species_smiles`, so `tckdb-schemas` must be the checkout's own (or a
-release that ships that module), as `PYTHONPATH` does above. `tools/fetch_tckdb_backend.sh` fetches the
-`backend/` files the comparison imports, not `schemas/`: with a fetched backend, put the schemas source
-(`schemas/python/tckdb-schemas` of the same TCKDB commit, a sparse-checkout addition or a full checkout) on
-`PYTHONPATH`, or install `tckdb-schemas` from that commit.
-
-Without `TCKDB_REQUIRE_BACKEND=1` the comparison is skipped when the path is not set. It is not in
-the `ci.yml` chemkin job. The comparison imports the `identity_key` module of the pinned TCKDB revision
-(`backend/app/chemistry/identity_key.py`). The drift workflow runs it.
+A pseudo species has no structure, so it is never compared. A species with no key is never compared either. The key is
+`tckdb_schemas.chemistry.species_identity.identity_key_of_smiles`, the function the server calls, and it returns `None`
+for text TCKDB refuses and for a structure the InChI library cannot encode (TCKDB then keys the structure on a
+display-form SMILES that this adapter does not compute; a chain of 1024 carbons is one). Text TCKDB refuses is never
+sent (see above), so the species left without a key are the pseudo species and those unencodable structures; an
+idempotency key names such a species by the SMILES sent (`smiles:<SMILES>`). The key is used for this report and for
+the idempotency keys only, never to change a payload. `tckdb_chemkin/identity_key.py` holds only what is this adapter's
+own: the grouping, the text of the warning and the idempotency-key basis. Whether TCKDB computes the key as the
+function does is TCKDB's to test; its own corpus does.
 
 ## Idempotency keys
 

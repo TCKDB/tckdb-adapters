@@ -231,6 +231,49 @@ def test_molpro_with_no_scf_command_states_nothing():
     assert spin_from_deck("molpro", "basis=cc-pvtz\nint;\n{ccsd(t)}", multiplicity=1) == NOT_STATED
 
 
+#: The coupled-cluster commands of a Molpro deck TCKDB reads a reference from (its ``COMMAND_LEVELS`` entries with
+#: ``ccsd`` in the name), and the cards that may stand before one in a deck TCKDB reads (``hf``, ``rhf``, ``mp2``).
+_TCKDB_CC_COMMANDS = ["ccsd(t)", "uccsd(t)", "rccsd(t)", "ccsd(t)-f12", "ccsd(t)-f12a", "ccsd(t)-f12b", "uccsd(t)-f12",
+                      "uccsd(t)-f12a", "uccsd(t)-f12b", "rccsd(t)-f12"]
+
+
+def _tckdb_expected_molpro_reference(multiplicity):
+    """What TCKDB's ``level_of_theory_disagrees_with_artifact`` (``component: spin_treatment``, TCKDB 0.214.1) takes a
+    coupled-cluster Molpro deck whose SCF step is ``hf`` / ``rhf``, or has none, to run on: ``restricted`` for a
+    closed shell, ``restricted_open`` for an open shell. A declared value other than it is reported."""
+    return RESTRICTED if multiplicity == 1 else RESTRICTED_OPEN
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2, 3])
+@pytest.mark.parametrize("command", _TCKDB_CC_COMMANDS)
+@pytest.mark.parametrize("scf", ["{hf}", "{rhf}", "{hf;\nwf,spin=1,charge=0;\n}", "{hf}\n{mp2}", "{rhf}\n{mp2}"])
+def test_a_molpro_cc_deck_with_a_restricted_scf_card_states_the_reference_tckdb_expects(scf, command, multiplicity):
+    """The cases TCKDB compares with a declared ``spin_treatment``: the adapter's value is exactly TCKDB's, so a
+    declared value can never be reported as disagreeing with the deck."""
+    deck = f"basis=cc-pvtz\nint;\n{scf}\n{{{command}}}"
+    assert _value("molpro", deck, multiplicity) == _tckdb_expected_molpro_reference(multiplicity)
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2, 3])
+@pytest.mark.parametrize("command", _TCKDB_CC_COMMANDS)
+def test_a_molpro_cc_deck_with_no_scf_card_states_nothing_whatever_the_multiplicity(command, multiplicity):
+    """TCKDB takes a coupled-cluster deck with no SCF card to run on a restricted reference and compares a declared
+    ``spin_treatment`` with it. This module reads only an SCF card. The Molpro manual (2024 and 2025) describes the
+    ``ccsd`` programs as built on the RHF reference of the SCF step before them and says nothing found about a deck
+    with no such step, so it states nothing: no value is sent, and a value that is not sent cannot disagree."""
+    result = spin_from_deck("molpro", f"basis=cc-pvtz\nint;\n{{{command}}}", multiplicity=multiplicity)
+    assert result == NOT_STATED
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2, 3])
+@pytest.mark.parametrize("scf", ["uhf", "uks", "df-uhf"])
+def test_a_molpro_unrestricted_card_is_stated_and_is_not_a_deck_tckdb_compares(scf, multiplicity):
+    """TCKDB cannot determine the level of a deck with a ``uhf`` card (the card is in neither of its command tables), so
+    the ``unrestricted`` the adapter states is never compared with anything."""
+    deck = f"basis=cc-pvtz\nint;\n{{{scf}}}\n{{uccsd(t)}}"
+    assert _value("molpro", deck, multiplicity) == UNRESTRICTED
+
+
 @pytest.mark.parametrize("deck", ["$rem\nUNRESTRICTED true\n$end", "!uks b3lyp def2-svp", "#P ub3lyp/6-31g",
                                   "%scf\nend", "*CFOUR(CALC=CCSD(T),REF=UHF)"])
 def test_another_programs_deck_is_not_read_as_molpros(deck):

@@ -5,9 +5,11 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 3ed6f82 (tckdb-schemas 0.214.0, tckdb-client 0.278.0). Requires
-`tckdb-client>=0.278,<0.279` (was `>=0.211,<0.212`) and `tckdb-schemas>=0.214,<0.215` (now a direct
-dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`).
+Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires
+`tckdb-client>=0.279,<0.280` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.215,<0.216` (now a direct
+dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`, and, from
+0.215, the species identity key and the SMILES reading are TCKDB's `tckdb_schemas.chemistry`, which needs the `chem`
+extra, that is RDKit; the package already depended on RDKit).
 TCKDB 0.202 makes `thermodynamic_target` and `enthalpy_reference_kind` optional on a thermo record; this
 adapter states both on every thermo block it sends, so no payload of it changes. The 0.208 contract (an artifact may
 be sent as a zstd frame) changes nothing here: this adapter attaches no artifact. The 0.210 contract refuses a lone
@@ -224,6 +226,46 @@ text check: it asks `tckdb_schemas.species_smiles` (default flags) and reports t
 `SpeciesSmilesError(problem, position)` with the same message as before, so every refusal, message and payload is
 unchanged. The module docstrings that said the pinned `tckdb-schemas` does not ship that module are corrected, as is the
 `payloads.py` docstring on the NASA mapping (`a1..a7` carry the low range, `b1..b7` the high, as the code does).
+
+The species identity key and the SMILES reading are TCKDB's, not copies. TCKDB 0.215 ships
+`tckdb_schemas.chemistry.species_identity.identity_key_of_smiles` (the function the server calls) and
+`tckdb_schemas.chemistry.smiles_reading` (`acceptor_hydrogen_loss`, `hydrogen_donor_charges`,
+`refuse_dative_acceptor_hydrogen_change`, `mol_from_smiles`), so `tckdb_chemkin/smiles_reading.py` and the replica of
+the key in `tckdb_chemkin/identity_key.py` (the skeleton InChI, the N-oxide rewrite, the isotope check, the onium
+rule, the pinned commit `TCKDB_COMMIT`) are removed and `identity.py` imports TCKDB's functions. What stays in
+`identity_key.py` is this adapter's own: `tckdb_identity` (the `(key, charge, multiplicity)` a species is filed under),
+`key_basis` (what names a species in an idempotency key: the key, else `smiles:<the SMILES sent>`, `pseudo:<label>` for
+a pseudo species), `one_species_warnings` and its helpers (which names land on one species, and where TCKDB files their
+records, from the stereo and isotopes the drawings state; the isotope test is TCKDB's `normalize_isotope`). The key is
+asked once for each SMILES (`functools.lru_cache`), as before.
+
+A species is now refused where TCKDB refuses its SMILES, instead of being sent and met by a 422. The old replica read
+the text with RDKit's plain parser, so it gave a key to text the server refuses; TCKDB's `identity_key_of_smiles`
+returns `None` for it (and for a structure InChI cannot encode, which the server keys on a display form this adapter does
+not compute). Every SMILES the adapter sends, whatever its source (a species map, a dictionary block or a structure
+comment), now also passes `tckdb_schemas.chemistry.species_identity.identity_constitution` and
+`refuse_dative_acceptor_hydrogen_change` as the last check, and a species they refuse is not sent, with TCKDB's code or
+message in the refusal. Two kinds of species were sent before and are now refused: an isotope that does not exist
+(`[5C]`, `[12H]CO`, `[999C]`: `is not a known isotope`) and a labelled hydrogen whose charge TCKDB drops when it
+stores the species without its isotope label (`C[2H+]`, sent as `[2H+]C`, `[2H+]O`, `[3H+]C`:
+`species_smiles_hydrogen_folded`). TCKDB refused both on upload. Every other species is sent as before.
+
+What a species with no key does. A pseudo species and a structure InChI cannot encode (a chain of 1024 carbons is the
+one found) have no key. They are never grouped in `species_stored_as_one`, and an idempotency key names them by
+`pseudo:<label>` or `smiles:<the SMILES sent>`, which is what was done for every species the replica could not key.
+No payload and no idempotency key changes for a species still sent: the replica's key and TCKDB's function agreed on every
+SMILES tried that the adapter sends (TCKDB's own corpus of 2240 SMILES, and 3910 texts from the tests and docs). They
+differed only for text with a hydrogen whose charge, bond or isotope-free form RDKit's default reading drops (23 of the
+2240, 25 of the 3910): the replica keyed it, TCKDB's function returns `None`. The adapter already refused all of these
+before the key was asked for, except the labelled-hydrogen charge above, and the species with an isotope that does not
+exist had no replica key either. The species listed above are the only ones this release stops sending.
+
+Tests. The comparisons with the backend's own functions (`test_identity_key_matches_the_tckdb_backend`,
+`test_the_check_matches_the_tckdb_backend`, `test_the_donor_check_matches_the_tckdb_backend`,
+`test_the_backend_accepts_exactly_what_the_adapter_sends`, the table of keys the backend produced) are removed: there is
+no replica left to compare, and TCKDB tests its own functions against a corpus of its own. The tests that remain are of
+what this adapter does with them (grouping, the key basis, which species have no key, what is refused and what is sent,
+the idempotency keys).
 
 ## 0.7.22
 

@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 3ed6f82 (schemas 0.214.0, client 0.278.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 968e9f0 (schemas 0.215.0, client 0.279.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -46,7 +46,17 @@ of tracked releases.
 
 ## 0.15.26
 
-Tracks TCKDB faab247 (tckdb-schemas 0.213.0, tckdb-client 0.277.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+The 0.214 contract adds `kinetics_sum_warnings` (the sum warnings the server stores with a kinetics record); this adapter
+sends no sum and uses none of it. The 0.214.1 contract makes TCKDB compare a declared `spin_treatment` with the SCF
+reference of a Molpro coupled-cluster deck whose SCF step is `hf`/`rhf` or absent (`restricted` for a singlet,
+`restricted_open` above it; `level_of_theory_disagrees_with_artifact`, `component: spin_treatment`). The adapter never
+draws it: for a deck with an `hf`/`rhf` card it states exactly that value (`tckdb_core.deck_spin`), for one with no SCF
+card it states none (nothing is declared, so nothing is compared), and for a `uhf` card, which TCKDB cannot determine
+and does not compare, it states `unrestricted`; Molpro takes nothing from `scf_reference` or from ARC's multiplicity
+rule. Tests pin each case (`test_deck_spin.py`, `test_spin_treatment.py`). The 0.215 contract ships the species identity
+key and the SMILES reading (`tckdb_schemas.chemistry`); this adapter computes neither (the thermodynamic target reads the
+SMILES through `thermo_target_from_structure`, as before). No payload changes.
 The 0.213 contract ships the sum checks of a kinetics record (`kinetics_sum_groups`, `ea_to_kj_mol`, `kinetics_sum_refusal`);
 this adapter sends one rate per record and never a sum of terms, so it uses none of them and holds no replica of them (its
 A check is `arrhenius_a_refusal`, as before). The 0.212.1 contract stores a program under its one canonical spelling (`Q-Chem`
