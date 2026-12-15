@@ -21,8 +21,8 @@ classifiers = [
 ]
 dependencies = [
     "tckdb-adapters-core>=0.5.24,<0.6",  # producer-agnostic upload pipeline, numerics, rules, test kit
-    "tckdb-client>=0.278,<0.279",   # tested transport + replay contract
-    "tckdb-schemas[chem]>=0.214,<0.215", # the producer contract module ships from 0.52; [chem] (RDKit) for the thermo target rule, which ships from 0.198
+    "tckdb-client>=0.279,<0.280",   # tested transport + replay contract
+    "tckdb-schemas[chem]>=0.215,<0.216", # the producer contract module ships from 0.52; [chem] (RDKit) for the thermo target rule, which ships from 0.198
     "PyYAML>=6",                  # vendored read_yaml_file
 ]
 
