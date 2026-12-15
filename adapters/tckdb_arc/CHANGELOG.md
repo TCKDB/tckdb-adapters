@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 9e9406a (schemas 0.216.0, client 0.280.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB bcbea0c (schemas 0.218.0, client 0.282.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -58,10 +58,10 @@ whose sidecar states `output_schema_version` 1.3: the evidence is now accepted w
 or its `upgraded_from`, with the `document_id` still binding sidecar to document (before, the Hessians and the IRC result of
 such a document were dropped as a version mismatch).
 
-Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 The 0.216 contract ships `tckdb_schemas.output_log_signature`: TCKDB refuses an `output_log` whose first 4096 bytes carry no
-program banner it knows (`output_log_signature_unrecognized`), and recognises PySCF (`PySCF version`); a stored PySCF log earns
-the server's `output_log_not_fully_read` (no reader reads it). Every `output_log` the adapter would send is now checked with
+program banner it knows (`output_log_signature_unrecognized`), and recognises PySCF (`PySCF version`; 0.218 adds TeraChem,
+`TeraChem v`); a stored PySCF or TeraChem log earns the server's `output_log_not_fully_read` (no reader reads it). Every `output_log` the adapter would send is now checked with
 that function (imported, never copied; `TCKDBUploaderBase._screen_output_log`) before it is planned or inlined, whatever the
 program. A file TCKDB would refuse (a log cut before its banner, a traceback written before PySCF printed one, a PySCF log
 that opens with a dumped script longer than the window, a text file named `.log`) is sent as an `ancillary` artifact under
@@ -71,10 +71,12 @@ posted after the bundle and never inline, and the calculation gets no `output_lo
 (the gate lives in `tckdb_core`). This changes the artifacts (kind and filename, so the artifact idempotency key) of a
 calculation whose log TCKDB does not recognise, and only of those: every recognised log, of every program, is sent as before.
 A freq calculation with an unrecognised log leaves the inline bundle (its log is posted after the bundle as `ancillary`), which
-changes the bundle payload and so its idempotency key; before, TCKDB refused such a bundle whole, now it deposits. TeraChem is
-the ARC program that has no TCKDB signature yet (it is not in `OUTPUT_LOG_SIGNATURES`; TCKDB is adding one in a later release):
-until the pin carries it, every TeraChem log is sent as `ancillary` under its name with `.txt` appended, and the calculation has
-no `output_log`, so a record that cites it for an energy or frequency role is reference tier. Programs whose jobs ARC hands over
+changes the bundle payload and so its idempotency key; before, TCKDB refused such a bundle whole, now it deposits. TeraChem
+is recognised since TCKDB 0.218 (`OUTPUT_LOG_SIGNATURES["terachem"]` is `b"TeraChem v"`), so a TeraChem log is sent as an
+`output_log` like any other program's (a freq calculation's inline in the bundle), with no
+`output_log_signature_unrecognized` finding; the 0.217 contract (`tckdb_schemas.selection_ordering`, stored selection orderings)
+changes nothing a producer sends. A TeraChem log's fixture (`tests/fixtures/terachem/output.out`, sanitised) is recognised by the
+shipped function. Programs whose jobs ARC hands over
 in an `output.yml` and that write no native log (ASE, TorchANI) have no log to check.
 A conformer-mode upload copies the finding `output_log_signature_unrecognized` of a diverted log from the artifact's sidecar into
 the conformer upload's own sidecar, and the finding names the calculation's role (`calculation.freq.artifacts`). The artifact sidecars

@@ -5,9 +5,9 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires
-`tckdb-client>=0.280,<0.281` and `tckdb-schemas>=0.216,<0.217` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The 0.216 contract (the program banner an `output_log` must carry, PySCF recognised) changes nothing
+Tracks TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0). Requires
+`tckdb-client>=0.282,<0.283` and `tckdb-schemas>=0.218,<0.219` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The 0.216 and 0.218 contracts (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings) change nothing
 here: the adapter attaches no `output_log` (its raw-document artifact is `ancillary`, named `<stem>.qcschema.json`). The 0.214.1 contract (a Molpro `spin_treatment` check) and the 0.215 contract (the species identity key,
 the SMILES reading and the isotope helpers in `tckdb_schemas.chemistry`, which needs RDKit) change nothing this adapter
 sends: it reads no deck for a spin and computes no species identity, and it keeps its two-entry `D`/`T` table

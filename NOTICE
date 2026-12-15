@@ -35,6 +35,11 @@ following files hold code or data ported from ARC:
       The PySCF job files (input.yml, output.yml, pyscf.log) of the fixtures, copied
       from the example runs of ARC's PySCF adapter (ARC revision 60d5df5b7), with host,
       kernel and environment strings replaced by placeholders.
+  adapters/tckdb_arc/tests/fixtures/terachem/output.out
+      ARC's TeraChem frequency test log (arc/testing/freq/formaldehyde_freq_terachem_output.out,
+      ARC revision 26f382e46, the last commit that touches that file), with the user, host,
+      absolute paths, licence host ids and e-mail address replaced by placeholders and the
+      line endings normalised from CRLF to LF.
 
 ARC's MIT License text is the same as the text in LICENSE, with the copyright
 line above.

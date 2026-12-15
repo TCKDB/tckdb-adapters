@@ -3,10 +3,10 @@
 ## 0.1.0
 
 First, unreleased version: readers for MESS and VaReCoF files. There is no upload step yet; it waits for
-TCKDB's barrierless contract. Pinned to TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0; bounds
-`tckdb-client>=0.280,<0.281`, `tckdb-schemas>=0.216,<0.217`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 contract (the
-program banner an `output_log` must carry, PySCF recognised) changes nothing here: the package reads files and uploads
-nothing, so it attaches no output log.
+TCKDB's barrierless contract. Pinned to TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0; bounds
+`tckdb-client>=0.282,<0.283`, `tckdb-schemas>=0.218,<0.219`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
+(the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
+change nothing here: the package reads files and uploads nothing, so it attaches no output log.
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,

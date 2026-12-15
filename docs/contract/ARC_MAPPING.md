@@ -809,7 +809,8 @@ recorded Hessian method against it at deposit) and every other calculation's is 
 after the bundle. TCKDB 0.216 recognises PySCF: its `OUTPUT_LOG_SIGNATURES` has the entry `pyscf` (the banner
 `PySCF version`, which a log written at PySCF verbose 4 or above carries in its system-information block), and `pyscf`
 is a canonical program name. TCKDB has no PySCF reader, so a stored PySCF log earns the server's
-`output_log_not_fully_read` (program `pyscf`) and nothing is read from it. No other artifact kind stands in for it.
+`output_log_not_fully_read` (program `pyscf`) and nothing is read from it. No other artifact kind stands in for it. (TCKDB 0.218
+adds the same for TeraChem; see the signature check below.)
 
 An `output_log` is checked against TCKDB's signature before it is sent, whatever the program. The adapter imports
 `tckdb_schemas.output_log_signature.output_log_program` and runs it over the first `OUTPUT_LOG_SIGNATURE_WINDOW` (4096) bytes
@@ -827,10 +828,11 @@ freq calculation's, the screened conformers' native logs, IRC and rotor-scan log
 program. A file that is not a program log at all, a Python traceback written before PySCF printed its banner (the case
 TCKDB names in its change note), or a PySCF log that opens with a dumped input script longer than the window, is sent this
 way. No fixture log of any program in this repository is diverted (`tests/test_arc_output_log_signature.py`); a program that
-TCKDB's table has no entry for (ARC runs TeraChem jobs; TeraChem is not in it) has all its logs sent this way, which
-is what TCKDB would otherwise refuse (TeraChem has no fixture here; TCKDB is adding a signature for it in a later release,
-and the next pin then sends its logs as `output_log`). Until then a TeraChem calculation has no `output_log` and a record that
-cites it for an energy or frequency role is reference tier. A freq calculation whose log is not recognised is not inline in
+TCKDB's table has no entry for has all its logs sent this way, which is what TCKDB would otherwise refuse. TeraChem was
+such a program until TCKDB 0.218 added the entry `terachem` (the banner `TeraChem v`, as in `TeraChem v1.9-2018.07-dev`): since
+this pin a TeraChem log is sent as an `output_log` like any other program's (the fixture `tests/fixtures/terachem/output.out`
+is recognised as `terachem`; a freq calculation's travels inline in the bundle). TCKDB has no TeraChem reader, so a stored
+TeraChem log earns the server's `output_log_not_fully_read` (program `terachem`) and nothing is read from it. A freq calculation whose log is not recognised is not inline in
 the bundle: its log is posted after the bundle as `ancillary`, which changes the bundle's payload and key (TCKDB refused such a
 bundle whole; now it deposits).
 
