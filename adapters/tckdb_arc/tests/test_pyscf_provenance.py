@@ -551,6 +551,57 @@ def test_a_recognised_log_is_never_reported(tmp_path):
     assert not _findings(outcome, UNRECOGNIZED)
 
 
+def test_the_conformer_sweep_keeps_one_sidecar_per_file_and_the_finding_in_them_and_in_the_conformer_sidecar(tmp_path):
+    """Two diverted logs and the hand-over files of one species: no sidecar overwrites another's, and no finding is lost."""
+    import shutil
+    from types import SimpleNamespace
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    for job in ("opt_a101", "freq_a102"):
+        shutil.copy(TRACEBACK_LOG, tmp_path / f"calcs/Species/H2O/{job}/pyscf.log")
+    config = TCKDBConfig(
+        enabled=True, base_url="http://localhost:8000/api/v1", payload_dir=str(tmp_path / "payloads"),
+        api_key_env="X_TCKDB_API_KEY", project_label="pyscf", upload_mode="conformer", upload=True, preflight=False,
+        artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",)))
+    server = BundleServer()
+    conformer_sidecar = tmp_path / "H2O.conformer.meta.json"
+    conformer_sidecar.write_text(json.dumps({"status": "uploaded", "warnings": []}))
+    outcome = SimpleNamespace(
+        status="uploaded", sidecar_path=conformer_sidecar,
+        primary_calculation={"calculation_ref": "calc_opt", "calculation_id": 1, "type": "opt"},
+        additional_calculations=[{"calculation_ref": "calc_freq", "calculation_id": 2, "type": "freq"},
+                                 {"calculation_ref": "calc_sp", "calculation_id": 3, "type": "sp"}])
+    counts, failures = {}, []
+    with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+        adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)
+        _sweep_artifacts_for_species(
+            adapter=adapter, output_doc=doc, species_record=_record(doc, "H2O"), outcome=outcome,
+            counts=counts, failures=failures, kinds=("output_log",))
+    assert failures == [] and counts == {"uploaded": 6}
+    assert server.posted() == {
+        "calc_opt": ["pyscf.log.txt", "output.yml"], "calc_freq": ["pyscf.log.txt", "output.yml"],
+        "calc_sp": ["pyscf.log", "output.yml"]}
+    # one sidecar per posted file, each recording its own file
+    sidecars = [json.loads(p.read_text()) for p in sorted((tmp_path / "payloads").rglob("*.artifact.meta.json"))]
+    assert len(sidecars) == 6
+    assert sorted((sc["calculation_ref"], sc["kind"], sc["filename"]) for sc in sidecars) == [
+        ("calc_freq", "ancillary", "output.yml"), ("calc_freq", "ancillary", "pyscf.log.txt"),
+        ("calc_opt", "ancillary", "output.yml"), ("calc_opt", "ancillary", "pyscf.log.txt"),
+        ("calc_sp", "ancillary", "output.yml"), ("calc_sp", "output_log", "pyscf.log")]
+    assert all(sc["status"] == "uploaded" for sc in sidecars)
+    # the finding is in the sidecar of each diverted file, naming the real calculation role
+    found = {sc["calculation_ref"]: [w for w in sc["warnings"] if w["code"] == UNRECOGNIZED]
+             for sc in sidecars if sc["filename"] == "pyscf.log.txt"}
+    assert sorted(found) == ["calc_freq", "calc_opt"] and all(len(v) == 1 for v in found.values())
+    assert found["calc_opt"][0]["field"] == "calculation.opt.artifacts"
+    assert found["calc_freq"][0]["context"]["calc_role"] == "freq"
+    assert "freq log pyscf.log" in found["calc_freq"][0]["message"]
+    assert not [w for sc in sidecars if sc["filename"] != "pyscf.log.txt" for w in sc["warnings"]
+                if w.get("code") == UNRECOGNIZED]
+    # and in the conformer upload's own sidecar, once each
+    held = [w for w in json.loads(conformer_sidecar.read_text())["warnings"] if w["code"] == UNRECOGNIZED]
+    assert sorted(w["context"]["calc_role"] for w in held) == ["freq", "opt"]
+
+
 def test_route_files_keeps_a_log_that_is_not_a_hand_over_file():
     routed = native_logs.route_files([("output_log", "c/opt.log"), ("input", "c/in.in")], "c/pyscf.log")
     assert routed.sources == [("output_log", "c/opt.log"), ("input", "c/in.in")]

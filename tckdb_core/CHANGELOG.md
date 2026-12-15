@@ -245,6 +245,17 @@ calculation that is not the program's own log, which TCKDB stores and parses not
 kind)` says whether a producer's `artifacts.kinds` asks for a kind; an `ancillary` file is asked for by name or by
 `output_log` or `input`, so it is sent wherever the log or the input deck is. No request the core builds on its own changes.
 
+The sidecar of an `ancillary` artifact is named by the file too:
+`{species}.{calculation}.ancillary.{filename}-{sha256[:8]}.artifact.meta.json` (the other kinds keep
+`{species}.{calculation}.{kind}.artifact.meta.json`). A calculation can have several ancillary files (a producer's hand-over
+document, a deck, a diverted log, two diverted IRC logs), and they used to overwrite one sidecar, losing the finding
+`output_log_signature_unrecognized`. `submit_artifacts_for_calculation` and `submit_artifact_batch_for_calculation` take an
+optional `calc_role`, which the last gate's finding names in its message and `field` (`calculation.<role>.artifacts`; without a
+role, `calculation.artifacts`). `submit_standalone` runs every inline `output_log` entry of a finished request
+(`artifact_signature.inline_output_log_findings`; a network request's `calculations[].artifacts`) through TCKDB's banner check and
+raises `StandalonePayloadError` naming the entry before anything is written, because TCKDB refuses the whole deposit for one and a
+finished request is not rebuilt (nothing is diverted).
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores

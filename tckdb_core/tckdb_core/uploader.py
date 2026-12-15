@@ -929,12 +929,16 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         return False
 
     def _unrecognized_log_finding(
-        self, filename: str, *, calc_role: str, label: Any, program: str | None,
+        self, filename: str, *, calc_role: str | None, label: Any, program: str | None,
     ) -> dict[str, Any]:
-        """The ``output_log_signature_unrecognized`` finding for a log sent as ``ancillary``, logged."""
+        """The ``output_log_signature_unrecognized`` finding for a log sent as ``ancillary``, logged.
+
+        ``calc_role`` is the calculation's role (``opt``, ``freq``, ...) when the caller knows it; without it the
+        message and the ``field`` name the calculation alone.
+        """
         sent_as = coerce_artifact_filename(filename, "ancillary")
         message = (
-            f"The {calc_role} log {filename} of {label} (sent as {program or 'its recorded program'}) does not open "
+            f"The {calc_role + ' ' if calc_role else ''}log {filename} of {label} (sent as {program or 'its recorded program'}) does not open "
             "with a program banner TCKDB recognises in its first "
             f"{OUTPUT_LOG_SIGNATURE_WINDOW} bytes, so TCKDB would refuse it as an output_log. It is sent as an "
             f"ancillary artifact named {sent_as} instead, its content unchanged, so the calculation gets no "
@@ -943,7 +947,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             "default reads, not approvable).")
         self._log.warning("TCKDB %s: %s", _W_OUTPUT_LOG_SIGNATURE_UNRECOGNIZED, message)
         return AdapterWarning(
-            _W_OUTPUT_LOG_SIGNATURE_UNRECOGNIZED, message, f"calculation.{calc_role}.artifacts",
+            _W_OUTPUT_LOG_SIGNATURE_UNRECOGNIZED, message,
+            f"calculation.{calc_role}.artifacts" if calc_role else "calculation.artifacts",
             {"action": "sent_as_ancillary", "calc_role": calc_role, "label": str(label), "program": program,
              "filename": filename, "sent_as": sent_as, "kind": "ancillary"},
         ).to_dict(CHECK_SOURCE)
@@ -1354,6 +1359,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         file_path: str | Path,
         artifact_cfg: Any,
         calculation_ref: str | None = None,
+        calc_role: str | None = None,
     ) -> PreparedArtifactUpload | ArtifactUploadOutcome:
         if not calculation_ref:
             # TCKDB 0.116: a calculation is addressed by its ``calc_`` ref only; an integer id is
@@ -1398,7 +1404,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         unrecognized: dict[str, Any] | None = None
         if kind == "output_log" and output_log_program(content) is None:
             unrecognized = self._unrecognized_log_finding(
-                resolved.name, calc_role="artifact", label=species_label, program=None)
+                resolved.name, calc_role=calc_role, label=species_label, program=None)
             kind = "ancillary"
         # An ancillary file takes a name its kind accepts: a diverted log is ``<name>.txt``, and the planned ones
         # (screened by the producer) reach this point already ancillary.
@@ -1466,6 +1472,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         file_path: str | Path,
         kind: str = "output_log",
         output_doc: Mapping[str, Any] | None = None,
+        calc_role: str | None = None,
     ) -> ArtifactUploadOutcome | None:
         """Upload one local file as an artifact attached to a TCKDB calculation.
 
@@ -1480,6 +1487,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             calculation_ref=calculation_ref,
             artifacts=[(kind, file_path)],
             output_doc=output_doc,
+            calc_role=calc_role,
         )
         if outcomes is None:
             return None
@@ -1493,6 +1501,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         calculation_ref: str | None = None,
         artifacts: list[tuple[str, str | Path]],
         output_doc: Mapping[str, Any] | None = None,
+        calc_role: str | None = None,
     ) -> list[ArtifactUploadOutcome] | None:
         """Upload artifacts for one calculation with client-side batch grouping.
 
@@ -1504,6 +1513,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         ``species_label`` names the sidecars and keys the idempotency prefix.
         ``output_doc`` is the producer's own document, handed only to
         :meth:`_project_label_for` for the project label when the config names none.
+        ``calc_role`` is the calculation's role (``opt``, ``freq``, ...) when the caller knows it; it only names the
+        calculation in the finding ``output_log_signature_unrecognized`` of a log sent as ``ancillary``.
 
         Returns ``None`` when the config is disabled. Otherwise returns one
         :class:`ArtifactUploadOutcome` per artifact (skipped ones first, then the
@@ -1518,6 +1529,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             calculation_ref=calculation_ref,
             artifacts=artifacts,
             output_doc=output_doc,
+            calc_role=calc_role,
         )
 
     def _submit_artifact_batch(
@@ -1529,6 +1541,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         artifacts: list[tuple[str, str | Path]],
         output_doc: Mapping[str, Any] | None = None,
         in_input_order: bool = False,
+        calc_role: str | None = None,
     ) -> list[ArtifactUploadOutcome] | None:
         """The artifact batch logic; both public submit methods call it.
 
@@ -1577,6 +1590,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 kind=kind,
                 file_path=file_path,
                 artifact_cfg=artifact_cfg,
+                calc_role=calc_role,
             )
             if isinstance(prepared_item, ArtifactUploadOutcome):
                 slots[slot] = prepared_item

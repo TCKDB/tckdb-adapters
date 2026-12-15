@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import shlex
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -685,6 +686,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # the project's ``restart.yml`` / ``input.yml`` to detect
         # ``adaptive_levels`` runs (see ``tckdb_arc.adaptive``).
         self._input_dict = input_dict
+        # The output document the sweep was told to read (``tckdb-arc-upload --output-file``), when it is not
+        # ``<project>/output/output.yml``; the recovery command names it.
+        self._output_file: str | None = None
         self._adaptive_levels_checked = False
         self._arkane_reverse_rates_read = False
         self._arkane_reverse_rates_cache: Mapping[str, ReverseRate] | None = None
@@ -911,8 +915,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         fallback for a response that carries no ref (an older server): it is used
         only then, with a warning, and never preferred over a ref.
 
-        ``calculation_type`` is accepted for the callers that pass it and is not
-        used: the endpoint takes the calculation handle directly.
+        ``calculation_type`` does not address anything (the endpoint takes the calculation handle directly); it
+        only names the calculation in the finding ``output_log_signature_unrecognized``.
         """
         outcomes = self.submit_artifact_batch_for_calculation(
             output_doc=output_doc,
@@ -943,8 +947,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         returned no ref. The upload itself is
         :meth:`tckdb_core.uploader.TCKDBUploaderBase.submit_artifact_batch_for_calculation`;
         this method supplies the species label from ``species_record`` and hands
-        ``output_doc`` to :meth:`_project_label_for`. ``calculation_type`` is
-        accepted for the callers that pass it and is not used.
+        ``output_doc`` to :meth:`_project_label_for`. ``calculation_type`` only
+        names the calculation in the finding ``output_log_signature_unrecognized``.
         """
         if not self._config.enabled:
             return None
@@ -959,6 +963,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             calculation_ref=calculation_ref,
             artifacts=artifacts,
             output_doc=output_doc,
+            calc_role=calculation_type or None,
         )
 
     # ------------------------------------------------------------------
@@ -4713,6 +4718,14 @@ class TCKDBAdapter(TCKDBUploaderBase):
     # ------------------------------------------------------------------
 
 
+    def use_output_file(self, path: str | None) -> None:
+        """Record the output document the sweep reads (``None``: the project's ``output/output.yml``).
+
+        Only the recovery command of a readiness failure uses it, so that re-running it reads the same
+        document. It changes nothing a payload, a request or a sidecar holds.
+        """
+        self._output_file = os.path.abspath(path) if path is not None else None
+
     def _log_readiness_recovery(self) -> None:
         """Tell the user the payloads are on disk and how to re-run manually.
 
@@ -4733,12 +4746,16 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 f"tckdb-arc-upload {input_ref} "
                 f"-p {project_dir} --upload-mode {mode}"
             )
+            if self._output_file is not None:
+                recovery_cmd += f" --output-file {shlex.quote(self._output_file)}"
         else:
             # No project directory in scope — give the invariant shape with
             # a clear placeholder rather than a wrong absolute path.
             recovery_cmd = (
                 f"tckdb-arc-upload <input.yml> --upload-mode {mode}"
             )
+            if self._output_file is not None:
+                recovery_cmd += f" --output-file {shlex.quote(self._output_file)}"
         logger.warning(
             "TCKDB server was not ready after %d attempts; payloads were "
             "written to %s. Re-run the upload once it is up:\n%s",

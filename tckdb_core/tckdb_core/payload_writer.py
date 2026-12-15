@@ -397,7 +397,8 @@ class PayloadWriter:
     ) -> WrittenArtifact:
         """Write a ``pending`` artifact sidecar before the network call.
 
-        One sidecar per (species, calculation, kind) tuple. The same
+        One sidecar per (species, calculation, kind) tuple, and for an ``ancillary`` file one per file (its name and a
+        short digest are part of the sidecar's name). The same
         species can have multiple sidecars across calculations (opt /
         freq / sp) and across kinds (output_log / checkpoint). The
         kind+calc-id+species combination keeps filenames distinct and
@@ -408,6 +409,11 @@ class PayloadWriter:
         safe_species = _safe_label(species_label)
         safe_kind = _safe_label(kind)
         target = _safe_label(calculation_ref) if calculation_ref else f"calc{calculation_id}"
+        if kind == "ancillary":
+            # A calculation can have several ancillary files (a producer hand-over document, a deck file, a log that TCKDB
+            # does not recognise as an output_log, two IRC logs), so the name carries the file's own name and a short
+            # digest of its content; the other kinds keep one sidecar per (species, calculation, kind).
+            safe_kind = f"{safe_kind}.{_safe_label(filename)}-{sha256[:8]}"
         sidecar_name = f"{safe_species}.{target}.{safe_kind}{self.ARTIFACT_SIDECAR_SUFFIX}"
         sidecar_path = directory / sidecar_name
 

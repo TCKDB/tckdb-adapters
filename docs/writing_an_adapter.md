@@ -210,7 +210,9 @@ runs TCKDB's own banner function (`tckdb_schemas.output_log_signature.output_log
 returns `False`, with the finding `output_log_signature_unrecognized` in `warnings`, for a file TCKDB would refuse as an
 `output_log`. Such a file is registered as an `ancillary` plan item, never inline (the base class names it `<name>.txt`,
 since `ancillary` does not take `.log`); a refusal inside a bundle would refuse the whole deposit. `_prepare_artifact_upload`
-applies the same diversion to any `output_log` that reaches it unscreened, so a direct caller is not refused either.
+applies the same diversion to any `output_log` posted to a calculation that reaches it unscreened, so a direct caller of
+`submit_artifact_batch_for_calculation` is not refused either (the artifact's sidecar carries the finding; pass `calc_role=`
+to name the calculation in it). A file inline in a finished request is not covered: see "Posting a standalone record".
 
 #### Artifacts as zstd frames
 
@@ -439,12 +441,19 @@ outcome = adapter.submit_standalone(
 It follows the submit sequence above, minus the build step: `config.rights` is added to a copy
 of the request when the request has none (a request whose `rights` differ from the configured
 ones is refused), the request is validated against the shipped schema (here, and again by `_upload`
-before the POST), and the finished request
+before the POST), every inline `output_log` entry is run through TCKDB's banner check (below), and the finished request
 goes to `_write_and_upload`, which builds the key
 (`<namespace>:<project>:<label>:<qualifier>:<kind>:<hash>`), writes the payload and a `pending`
 sidecar, and skips or uploads exactly as the other routes do (readiness probe, POST, sidecar
 status, strict mode). It returns `None` when the
 config is disabled.
+
+A request that carries an inline `output_log` entry (the pressure-dependent network request has them, under
+`calculations[].artifacts`) is checked with TCKDB's own `output_log_program` over the first 4096 bytes of each
+entry's content (decoded from base64, or from its zstd frame). TCKDB refuses the whole deposit for an entry it does
+not recognise, so `submit_standalone` raises `StandalonePayloadError` naming the entry (`<path>: output_log_signature_unrecognized`)
+before anything is written. It does not divert the file: a finished request is not rebuilt, so build it with that file as an
+`ancillary` artifact named `*.txt` (`coerce_artifact_filename(name, "ancillary")`) or without it.
 
 An invalid request raises `StandalonePayloadError` before any file is written, in strict mode
 or not, and whatever `validate_before_upload` says. A payload that never passed the contract has

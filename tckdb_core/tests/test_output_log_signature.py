@@ -160,3 +160,101 @@ def test_an_input_deck_and_a_planned_ancillary_are_not_screened(tmp_path):
     entries = upload_calls(client)[0]["json"]["artifacts"]
     assert [(e["kind"], e["filename"]) for e in entries] == [("input", "run.in"), ("ancillary", "output.yml")]
     assert [o.status for o in outcomes] == ["uploaded", "uploaded"]
+
+
+# ------------------------------------------------------------------ one sidecar per ancillary file
+
+def test_each_ancillary_file_of_a_calculation_has_a_sidecar_of_its_own_and_the_other_kinds_keep_their_names(tmp_path):
+    adapter, client = _adapter(tmp_path)
+    files = {}
+    for name, data in (("pyscf.log", b"no banner\n"), ("output.yml", b"a: 1\n"), ("input.yml", b"b: 2\n"),
+                       ("run.log", b" Entering Gaussian System, Link 0=g16\n"), ("run.in", b"deck\n")):
+        files[name] = tmp_path / name
+        files[name].write_bytes(data)
+    outcomes = adapter.submit_artifact_batch_for_calculation(
+        species_label="CH4", calculation_ref="calc_1", calc_role="freq",
+        artifacts=[("output_log", files["pyscf.log"]), ("ancillary", files["output.yml"]),
+                   ("ancillary", files["input.yml"]), ("output_log", files["run.log"]), ("input", files["run.in"])])
+    paths = [o.sidecar_path for o in outcomes]
+    assert len(set(paths)) == 5 and all(p.is_file() for p in paths)
+    names = sorted(p.name for p in paths)
+    assert "CH4.calc_1.output_log.artifact.meta.json" in names and "CH4.calc_1.input.artifact.meta.json" in names
+    ancillary = [n for n in names if ".ancillary." in n]
+    assert len(ancillary) == 3 and all(n.startswith("CH4.calc_1.ancillary.") for n in ancillary)
+    assert any("pyscf.log.txt" in n for n in ancillary) and any("output.yml" in n for n in ancillary)
+    by_name = {json.loads(p.read_text())["filename"]: json.loads(p.read_text()) for p in paths}
+    assert set(by_name) == {"pyscf.log.txt", "output.yml", "input.yml", "run.log", "run.in"}
+    (finding,) = [w for w in by_name["pyscf.log.txt"]["warnings"] if w.get("code") == CODE]
+    # the caller named the calculation's role, so the finding does too
+    assert finding["field"] == "calculation.freq.artifacts" and finding["context"]["calc_role"] == "freq"
+    assert "freq log pyscf.log" in finding["message"]
+
+
+def test_two_diverted_logs_of_the_same_name_and_different_content_keep_separate_sidecars(tmp_path):
+    adapter, _ = _adapter(tmp_path)
+    first, second = tmp_path / "a" / "irc.log", tmp_path / "b" / "irc.log"
+    for path, data in ((first, b"forward\n"), (second, b"reverse\n")):
+        path.parent.mkdir()
+        path.write_bytes(data)
+    outcomes = adapter.submit_artifact_batch_for_calculation(
+        species_label="TS0", calculation_ref="calc_9", artifacts=[("output_log", first), ("output_log", second)])
+    assert len({o.sidecar_path for o in outcomes}) == 2
+    finding = [w for o in outcomes for w in json.loads(o.sidecar_path.read_text())["warnings"] if w["code"] == CODE]
+    assert len(finding) == 2 and finding[0]["field"] == "calculation.artifacts"      # no role was given
+
+
+# ------------------------------------------------------------------ inline entries of a finished request
+
+def _entry(data, *, zstd=False, filename="run.log"):
+    import base64
+    import hashlib
+    from tckdb_client.builders import artifact as client_artifact
+    if zstd:
+        return {"kind": "output_log", "filename": filename,
+                **client_artifact.zstd_wire_fields(data, client_artifact.DEFAULT_ZSTD_LEVEL)}
+    return {"kind": "output_log", "filename": filename, "content_base64": base64.b64encode(data).decode("ascii"),
+            "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+
+
+def test_inline_output_logs_are_screened_whatever_their_encoding():
+    good = b" Entering Gaussian System, Link 0=g16\n"
+    bad = b"Traceback (most recent call last):\n"
+    request = {"species": [{"calculations": [
+        {"artifacts": [_entry(good), _entry(bad), _entry(bad, zstd=True, filename="b.log"), _entry(good, zstd=True)]},
+        {"artifacts": [{"kind": "input", "filename": "x.in", "content_base64": "bm8gYmFubmVy"}]}]}]}
+    found = artifact_signature.inline_output_log_findings(request)
+    assert [line.split(": ")[0] for line in found] == [
+        "species[0].calculations[0].artifacts[1]", "species[0].calculations[0].artifacts[3]"][:1] + [
+        "species[0].calculations[0].artifacts[2]"]
+    assert all("output_log_signature_unrecognized" in line and line.isascii() for line in found)
+    assert "'b.log'" in found[1]
+    assert artifact_signature.inline_output_log_findings({"artifacts": [_entry(good)]}) == []
+    assert artifact_signature.inline_output_log_findings({"artifacts": [{"kind": "output_log", "content_base64": "!!"}]}) == []
+
+
+def _pdep_request(*entries):
+    from tckdb_schemas import contract
+    request = json.loads(json.dumps(contract.json_schema("NetworkPDepUploadRequest")["examples"][0]))
+    request["species"][0]["calculations"] = [{
+        "key": "opt0", "type": "opt", "level_of_theory": {"method": "b3lyp", "basis": "6-31g"},
+        "artifacts": list(entries)}]
+    return request
+
+
+def test_a_standalone_request_with_an_unrecognised_inline_log_is_refused_naming_the_entry_and_writes_nothing(tmp_path):
+    from tckdb_core.standalone import StandalonePayloadError
+    client = StubClient(response=StubResponse({"warnings": []}))
+    adapter = DemoAdapter(
+        TCKDBConfig(enabled=True, base_url="https://example.invalid", payload_dir=str(tmp_path / "out"),
+                    api_key_env="DEMO_TCKDB_KEY", preflight=False, project_label="proj"),
+        client_factory=lambda *a, **k: client)
+    good = _entry(b" Entering Gaussian System, Link 0=g16\n")
+    adapter.submit_standalone("network_pdep", _pdep_request(good), label="net")        # a recognised log goes through
+    assert len(upload_calls(client)) == 1
+    with pytest.raises(StandalonePayloadError) as caught:
+        adapter.submit_standalone("network_pdep", _pdep_request(good, _entry(b"nothing\n", filename="bad.log")),
+                                  label="net2")
+    (finding,) = caught.value.errors
+    assert finding.startswith("species[0].calculations[0].artifacts[1]: output_log_signature_unrecognized")
+    assert "'bad.log'" in finding and "bad.log" in str(caught.value)
+    assert len(upload_calls(client)) == 1 and not list((tmp_path / "out").rglob("net2*"))

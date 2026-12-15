@@ -267,6 +267,34 @@ def test_schema_1_2_parser_evidence_pair(tmp_path, output_version, sidecar_versi
     assert store.lookup(output, "species", "H2", "freq_hessian").state == state
 
 
+@pytest.mark.parametrize("output_version,upgraded_from,sidecar_version,state", [
+    # ARC's upgrader (1.3 -> 1.4) keeps the descriptor of the sidecar the 1.3 writer wrote and sets upgraded_from
+    ("1.4", "1.3", "1.3", "available"),
+    ("1.4", "1.3", "1.4", "available"),   # a sidecar of the document's own version still binds
+    ("1.4", "1.3", "1.2", "fallback"),
+    ("1.4", None, "1.3", "fallback"),     # nothing says the document was upgraded
+    ("1.4", "1.2", "1.2", "fallback"),    # ARC's upgrader starts from 1.3 only
+    ("1.3", "1.3", "1.3", "available"),
+])
+def test_upgraded_document_takes_the_sidecar_of_the_version_it_started_from(
+        tmp_path, output_version, upgraded_from, sidecar_version, state):
+    store, output, document = write_parser_pair(tmp_path)
+    output["schema_version"] = output_version
+    output["upgraded_from"] = upgraded_from
+    document["output_schema_version"] = sidecar_version
+    (tmp_path / "output" / "parser_evidence.json").write_text(json.dumps(document))
+    assert store.lookup(output, "species", "H2", "freq_hessian").state == state
+
+
+def test_upgraded_document_still_needs_the_document_id_of_its_sidecar(tmp_path):
+    store, output, document = write_parser_pair(tmp_path)
+    output["schema_version"], output["upgraded_from"] = "1.4", "1.3"
+    document["output_schema_version"] = "1.3"
+    document["document_id"] = "f" * 32
+    (tmp_path / "output" / "parser_evidence.json").write_text(json.dumps(document))
+    assert store.lookup(output, "species", "H2", "freq_hessian").state == "fallback"
+
+
 @pytest.mark.parametrize("field,value", [
     ("path", "../parser_evidence.json"),
     ("schema_name", "arc-tckdb-evidence"),

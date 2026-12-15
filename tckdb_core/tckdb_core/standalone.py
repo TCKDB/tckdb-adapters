@@ -18,6 +18,9 @@ For one request it
    :meth:`~tckdb_core.uploader.TCKDBUploaderBase._upload` makes just before the POST. It raises
    :class:`StandalonePayloadError` before anything is written when TCKDB's contract
    would refuse it;
+   and it runs every inline ``output_log`` entry (a network request's ``calculations[].artifacts``) through
+   TCKDB's banner check, refusing the request the same way for an entry TCKDB would refuse (it refuses the
+   whole deposit);
 3. hands the finished request to
    :meth:`~tckdb_core.uploader.TCKDBUploaderBase._write_and_upload`, which builds the
    idempotency key, writes the payload and a ``pending`` sidecar, and finishes as
@@ -39,6 +42,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from tckdb_core.artifact_signature import inline_output_log_findings
 from tckdb_core.constants import (
     KINETICS_ENDPOINT,
     KINETICS_KIND,
@@ -174,7 +178,8 @@ class StandaloneSubmitMixin:
 
         Returns ``None`` when the config is disabled. Raises :class:`StandalonePayloadError`,
         before any file is written, for a request the contract refuses, a request whose
-        ``rights`` differ from the configured ones, an empty ``label``, or a label, qualifier or
+        ``rights`` differ from the configured ones, an inline ``output_log`` entry that TCKDB's banner check
+        would refuse (``output_log_signature_unrecognized``; TCKDB refuses the whole deposit for one), an empty ``label``, or a label, qualifier or
         project label so long that the idempotency key exceeds the server's 200 characters, whatever
         ``config.validate_before_upload`` says (that switch governs only the check just before the
         POST); strict mode does not
@@ -206,6 +211,16 @@ class StandaloneSubmitMixin:
                     ["rights: differs from config.rights"],
                 )
         validate_standalone_payload(kind, request)
+        unrecognized = inline_output_log_findings(request)
+        if unrecognized:
+            # A finished request is not rebuilt here, so a log TCKDB would refuse (it refuses the whole deposit for
+            # one) is not diverted to another kind: the request is refused, naming the entry, before anything is written.
+            raise StandalonePayloadError(
+                f"the {kind} payload carries {len(unrecognized)} inline output_log(s) that TCKDB would refuse "
+                "(output_log_signature_unrecognized): build the request with that file as an ancillary artifact "
+                "named *.txt, or leave it out\n" + "\n".join(f"  at {line}" for line in unrecognized),
+                unrecognized,
+            )
 
         project = project_label if project_label is not None else self._config.project_label
         species_label, conformer_label = label, qualifier or DEFAULT_QUALIFIER

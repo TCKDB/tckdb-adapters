@@ -44,8 +44,8 @@ nothing in the code accounts for it.
 
 | File | Use |
 |---|---|
-| `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. |
-| `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. |
+| `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. `tckdb-arc-upload --output-file PATH` reads another such document instead (`output_completed.yml`, say); the files below and every path inside the document are still resolved against the project directory, and no payload or sidecar records the name or path of the file read. |
+| `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. Its `output_schema_version` must be the document's `schema_version`, or `1.3` for a `1.4` document with `upgraded_from: "1.3"` (ARC's upgrader keeps the descriptor of the 1.3 run's sidecar); its `document_id` must be the one the document's descriptor names. |
 | `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. |
 | `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |
 | `calcs/statmech/kinetics/output.py` (the project's Arkane kinetics output) | Only for a kinetics record's `reversible`: whether Arkane reports a reverse rate for the reaction (see "Kinetics"). `output.yml` does not name the file, so it is looked for under the project directory. |
@@ -828,7 +828,11 @@ program. A file that is not a program log at all, a Python traceback written bef
 TCKDB names in its change note), or a PySCF log that opens with a dumped input script longer than the window, is sent this
 way. No fixture log of any program in this repository is diverted (`tests/test_arc_output_log_signature.py`); a program that
 TCKDB's table has no entry for (ARC runs TeraChem jobs; TeraChem is not in it) has all its logs sent this way, which
-is what TCKDB would otherwise refuse (TeraChem has no fixture here).
+is what TCKDB would otherwise refuse (TeraChem has no fixture here; TCKDB is adding a signature for it in a later release,
+and the next pin then sends its logs as `output_log`). Until then a TeraChem calculation has no `output_log` and a record that
+cites it for an energy or frequency role is reference tier. A freq calculation whose log is not recognised is not inline in
+the bundle: its log is posted after the bundle as `ancillary`, which changes the bundle's payload and key (TCKDB refused such a
+bundle whole; now it deposits).
 
 Where the hand-over file has no native log beside it (a null or missing entry, a document before 1.4, the coarse stage,
 a rotor scan, for which ARC records no native log in any version), the calculation is deposited with no `output_log`

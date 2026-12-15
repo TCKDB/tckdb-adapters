@@ -46,6 +46,18 @@ of tracked releases.
 
 ## 0.15.26
 
+`tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version the adapter reads,
+for example `output_completed.yml`) instead of `<project>/output/output.yml`, and `run_upload_sweep` takes an optional
+`output_path` for it (ARC's in-process call is unchanged). A relative path is resolved against the working directory; a
+missing file, or one that is not a supported ARC output document, is an error with exit code 2, not the skip of the default
+path. Paths inside the document (logs, `restart.yml`, the Arkane files, `parser_evidence.json`) still resolve against the
+project directory. No payload or sidecar records the document's name or path, so no payload changes. The command logged when
+the server is not ready names the file (`--output-file <abs path>`), so re-running it reads the same document.
+A document ARC's upgrader wrote (schema 1.4, `upgraded_from: "1.3"`) keeps the `parser_evidence` descriptor of the 1.3 run,
+whose sidecar states `output_schema_version` 1.3: the evidence is now accepted when the sidecar states the document's version
+or its `upgraded_from`, with the `document_id` still binding sidecar to document (before, the Hessians and the IRC result of
+such a document were dropped as a version mismatch).
+
 Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 The 0.216 contract ships `tckdb_schemas.output_log_signature`: TCKDB refuses an `output_log` whose first 4096 bytes carry no
 program banner it knows (`output_log_signature_unrecognized`), and recognises PySCF (`PySCF version`); a stored PySCF log earns
@@ -58,6 +70,16 @@ posted after the bundle and never inline, and the calculation gets no `output_lo
 `output_log_signature_unrecognized` names the `program` the calculation is sent as, the file and the action. It is a core code
 (the gate lives in `tckdb_core`). This changes the artifacts (kind and filename, so the artifact idempotency key) of a
 calculation whose log TCKDB does not recognise, and only of those: every recognised log, of every program, is sent as before.
+A freq calculation with an unrecognised log leaves the inline bundle (its log is posted after the bundle as `ancillary`), which
+changes the bundle payload and so its idempotency key; before, TCKDB refused such a bundle whole, now it deposits. TeraChem is
+the ARC program that has no TCKDB signature yet (it is not in `OUTPUT_LOG_SIGNATURES`; TCKDB is adding one in a later release):
+until the pin carries it, every TeraChem log is sent as `ancillary` under its name with `.txt` appended, and the calculation has
+no `output_log`, so a record that cites it for an energy or frequency role is reference tier. Programs whose jobs ARC hands over
+in an `output.yml` and that write no native log (ASE, TorchANI) have no log to check.
+A conformer-mode upload copies the finding `output_log_signature_unrecognized` of a diverted log from the artifact's sidecar into
+the conformer upload's own sidecar, and the finding names the calculation's role (`calculation.freq.artifacts`). The artifact sidecars
+of one calculation's ancillary files are now one per file (see the core changelog), so a diverted log and the hand-over `output.yml`
+no longer overwrite each other's.
 A traceback-only `pyscf.log` is the case the server's own change note names. The `pyscf.log` of a recognised PySCF job is
 `output_log` again, sent like any other program's: a freq calculation's travels inline in the bundle (TCKDB checks it at
 deposit), the others are posted after it. This reverses the rule below that a native log is always posted (TCKDB did not
