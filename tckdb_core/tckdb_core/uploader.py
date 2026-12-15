@@ -31,6 +31,7 @@ from tckdb_core._logging import CORE_LOGGER_NAME, get_logger, resolve_log
 from tckdb_core.config import (
     IMPLEMENTED_ARTIFACT_KINDS,
     TCKDBConfig,
+    artifact_kind_enabled,
 )
 from tckdb_core.constants import (
     ARTIFACTS_ENDPOINT_TEMPLATE,
@@ -1302,7 +1303,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         if not self._config.upload:
             # Offline: the default now uploads artifacts, so the top-level switch is checked here too.
             return _skip(calculation_id, kind, "config.upload is False", calculation_ref, log=self._log)
-        if kind not in artifact_cfg.kinds:
+        if not artifact_kind_enabled(artifact_cfg.kinds, kind):
             return _skip(calculation_id, kind, f"kind {kind!r} not in config.kinds", calculation_ref, log=self._log)
         if kind not in IMPLEMENTED_ARTIFACT_KINDS:
             return _skip(

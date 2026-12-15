@@ -22,7 +22,7 @@ line still works regardless of the producer's input file.
 import math
 import os
 import shlex
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -84,9 +84,21 @@ VALID_ARTIFACT_KINDS = frozenset(kind.value for kind in ArtifactKind)
 # As new upload paths land, add their kinds here. Today:
 #   - output_log: the calculation's log file
 #   - input:      the calculation's input deck
-IMPLEMENTED_ARTIFACT_KINDS = frozenset({"output_log", "input"})
+#   - ancillary:  a file a producer records beside a calculation that is not the program's own log (for
+#                 the ARC adapter, the file an in-core job such as PySCF hands its results over in)
+IMPLEMENTED_ARTIFACT_KINDS = frozenset({"output_log", "input", "ancillary"})
 
 DEFAULT_ARTIFACT_KINDS: tuple[str, ...] = ("output_log",)
+
+
+def artifact_kind_enabled(kinds: Iterable[str], kind: str) -> bool:
+    """Whether a producer's ``artifacts.kinds`` asks for ``kind``.
+
+    A kind is asked for by name. An ``ancillary`` file is also asked for by ``output_log``: it is the record
+    a producer keeps of a run beside the log, sent whenever the log is, with no entry of its own.
+    """
+    kinds = tuple(kinds)
+    return kind in kinds or (kind == "ancillary" and "output_log" in kinds)
 DEFAULT_ARTIFACT_MAX_SIZE_MB = 50
 #: How a file travels: ``zstd`` is one zstd frame of it (TCKDB 0.208 on); ``identity`` is the file as it is.
 DEFAULT_ARTIFACT_CONTENT_ENCODING = "zstd"
