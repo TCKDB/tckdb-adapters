@@ -5,9 +5,13 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 3ed6f82 (tckdb-schemas 0.214.0, tckdb-client 0.278.0). Requires
-`tckdb-client>=0.278,<0.279` and `tckdb-schemas>=0.214,<0.215` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). It sends no thermo record, so the optional
+Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires
+`tckdb-client>=0.279,<0.280` and `tckdb-schemas>=0.215,<0.216` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The 0.214.1 contract (a Molpro `spin_treatment` check) and the 0.215 contract (the species identity key,
+the SMILES reading and the isotope helpers in `tckdb_schemas.chemistry`, which needs RDKit) change nothing this adapter
+sends: it reads no deck for a spin and computes no species identity, and it keeps its two-entry `D`/`T` table
+(`exporter._HYDROGEN_ISOTOPE_SYMBOLS`) rather than depend on RDKit for it; `tests/test_hydrogen_isotope_symbols_parity.py`
+compares it with TCKDB's `HYDROGEN_ISOTOPE_SYMBOLS` wherever RDKit is installed. It sends no thermo record, so the optional
 `thermodynamic_target` and `enthalpy_reference_kind` of TCKDB 0.202 change nothing here, and neither does anything the 0.209,
 0.210, 0.211 and 0.212 contracts add (the Arrhenius A rule and sum checks, `EnergyTransferIn` fields, the `multi_plog` model kind and `kinetics_additive_component_needs_group`): it sends no kinetics or transport record. The 0.213 and 0.214 contracts add the sum checks and sum warnings of a kinetics record for producers, which this
 adapter does not send, and the 0.212.1 contract stores a program under its one canonical spelling (`Q-Chem` for `qchem`, `QChem` or

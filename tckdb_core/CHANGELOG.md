@@ -5,9 +5,16 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 3ed6f82 (tckdb-schemas 0.214.0, tckdb-client 0.278.0). Requires
-`tckdb-client>=0.278,<0.279` and `tckdb-schemas>=0.214,<0.215` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.214. The 0.207 contract changes nothing the core
+Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires
+`tckdb-client>=0.279,<0.280` and `tckdb-schemas>=0.215,<0.216` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.215. The 0.214.1 contract makes TCKDB compare a
+declared `spin_treatment` with the restricted reference of a Molpro coupled-cluster deck whose SCF step is `hf`/`rhf` or
+absent; `deck_spin` already states exactly that value for an `hf`/`rhf` card and none for a deck with no SCF card, so
+no value it returns can be reported (tests added in `test_deck_spin.py`). The 0.215 contract ships the species identity
+key, the SMILES reading and the isotope helpers (`tckdb_schemas.chemistry`, which needs RDKit and so `tckdb-schemas[chem]`);
+the core builds no species identity and does not depend on RDKit, so it keeps its own table of most abundant isotopes
+(`isotopes.MOST_ABUNDANT_ISOTOPE`), now compared with TCKDB's `most_common_isotope` by
+`tests/test_isotope_table_parity.py` wherever RDKit is installed. No code of the core changes. The 0.207 contract changes nothing the core
 sends: a `rights.license` of `CC-BY-4.0` also covers `CC-BY-NC-4.0` (the core passes `config.rights` as stated, with
 no matching of its own); the seven `network_table_*` refusals and the `tabulated` model kind belong to
 `/uploads/networks/pdep`, which the core validates against the shipped schema and builds nothing for; and
