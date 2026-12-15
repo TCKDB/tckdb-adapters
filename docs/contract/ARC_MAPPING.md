@@ -44,7 +44,7 @@ nothing in the code accounts for it.
 
 | File | Use |
 |---|---|
-| `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. |
+| `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. `tckdb-arc-upload --output-file PATH` reads another such document instead (`output_completed.yml`, say); the files below and every path inside the document are still resolved against the project directory, and no payload or sidecar records the name or path of the file read. |
 | `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. |
 | `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. |
 | `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |

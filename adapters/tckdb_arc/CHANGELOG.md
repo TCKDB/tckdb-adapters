@@ -46,6 +46,12 @@ of tracked releases.
 
 ## 0.15.26
 
+`tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version, for example
+`output_completed.yml`) instead of `<project>/output/output.yml`, and `run_upload_sweep` takes an optional `output_path`
+for it (ARC's in-process call is unchanged). A relative path is resolved against the working directory; a missing file is an
+error with exit code 2, not the skip of the default path. Paths inside the document still resolve against the project
+directory. No payload or sidecar records the document's name or path, so no payload changes.
+
 Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 The 0.214 contract adds `kinetics_sum_warnings` (the sum warnings the server stores with a kinetics record); this adapter
 sends no sum and uses none of it. The 0.214.1 contract makes TCKDB compare a declared `spin_treatment` with the SCF

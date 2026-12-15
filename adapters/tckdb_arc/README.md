@@ -42,12 +42,21 @@ tckdb-arc-upload /path/to/project/input.yml --offline
 tckdb-arc-upload /path/to/project/input.yml
 tckdb-arc-upload /path/to/project/input.yml --upload-mode computed_reaction
 tckdb-arc-upload /path/to/project/input.yml --project-directory /elsewhere/project
+tckdb-arc-upload /path/to/project/input.yml --output-file /path/to/project/output/output_completed.yml
 ```
 
 `--offline` writes payloads and sidecars and makes no request. Payloads go under
 `<project>/tckdb_payloads/` unless `payload_dir` says otherwise. `--upload-mode` overrides
 the mode in the input file. The project directory is `--project-directory`, else
-`project_directory` in the input file, else the directory that holds the input file.
+`project_directory` in the input file, else the directory that holds the input file. The document read is `<project>/output/output.yml`
+(a project without one is skipped with a message, exit code 0), or the file named by
+`--output-file`: an ARC output document of any schema version the adapter reads, such as the
+`output_completed.yml` ARC's upgrader writes beside an original it never edits. A relative path is
+resolved against the current working directory, not the project directory, and a file that does not
+exist is an error (message on stderr, exit code 2), not a skip. The paths inside the document (the
+`calcs/...` logs, `restart.yml`, the Arkane files, `parser_evidence.json`) are always resolved against
+the project directory, never against the directory of the file given, so a copy kept anywhere uploads
+the same payloads as the original. No payload or sidecar records the name or path of the file read.
 
 From Python:
 
@@ -203,7 +212,7 @@ The modules that were already separate:
 - `evidence.py` reads ARC's parser evidence and the older TCKDB evidence sidecars.
 - `orca_neb.py` reads the converged band of an ORCA NEB run from its log.
 - `config.py` parses the `tckdb` block of `input.yml`.
-- `sweep.py` and `cli.py` run the upload sweep over a project's `output.yml`, from ARC and from the command line.
+- `sweep.py` and `cli.py` run the upload sweep over a project's `output.yml` (or the file `--output-file` names), from ARC and from the command line. `run_upload_sweep` takes an optional `output_path` for it.
 - `warning_codes.py` is the registry of the warning codes the adapter emits.
 - `idempotency.py` binds the core's idempotency-key inputs to the `arc` namespace.
 - `constraints.py`, `level_rules.py` and `payload_writer.py` are compatibility modules that forward their old public names to `tckdb_core`.

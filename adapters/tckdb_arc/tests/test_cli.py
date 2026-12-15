@@ -90,7 +90,12 @@ class TestArgParsing(unittest.TestCase):
         self.assertEqual(args.input_file, '/tmp/foo.yml')
         self.assertIsNone(args.project_directory)
         self.assertIsNone(args.upload_mode)
+        self.assertIsNone(args.output_file)
         self.assertFalse(args.offline)
+
+    def test_output_file_option(self):
+        args = parse_args(['input.yml', '--output-file', 'output/output_completed.yml'])
+        self.assertEqual(args.output_file, 'output/output_completed.yml')
 
     def test_all_overrides(self):
         args = parse_args([
