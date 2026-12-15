@@ -27,6 +27,11 @@ from tckdb_client.errors import TCKDBError
 from tckdb_client.retry import RetryPolicy
 
 from tckdb_core import artifact_wire
+from tckdb_core.artifact_signature import (
+    OUTPUT_LOG_SIGNATURE_WINDOW,
+    output_log_program,
+    output_log_program_of_file,
+)
 from tckdb_core._logging import CORE_LOGGER_NAME, get_logger, resolve_log
 from tckdb_core.config import (
     IMPLEMENTED_ARTIFACT_KINDS,
@@ -39,6 +44,7 @@ from tckdb_core.constants import (
     PREFLIGHT_BASE_DELAY_SECONDS,
     PREFLIGHT_MAX_ATTEMPTS,
     PREFLIGHT_MAX_DELAY_SECONDS,
+    ANCILLARY_ALLOWED_EXTS,
     OUTPUT_LOG_ALLOWED_EXTS,
 )
 from tckdb_core.idempotency import (
@@ -79,7 +85,7 @@ def _escape_percent(text: str) -> str:
 
 def coerce_artifact_filename(name: str, kind: str) -> str:
     """Adapt an artifact ``filename`` to satisfy the backend's per-kind
-    extension allowlist. Currently only ``output_log`` is coerced —
+    extension allowlist. Only ``output_log`` and ``ancillary`` are coerced;
     other kinds either match upstream (``input``, ``checkpoint``) or
     aren't emitted by ARC.
 
@@ -87,9 +93,16 @@ def coerce_artifact_filename(name: str, kind: str) -> str:
     (``.log`` / ``.out`` / ``.orca``), the name is returned verbatim.
     For non-conforming names (e.g. GSM ``stringfile.xyz0000``), a
     ``.log`` suffix is appended so the original basename is preserved
-    as the prefix (``stringfile.xyz0000.log``). The coercion is a
-    no-op for any other kind.
+    as the prefix (``stringfile.xyz0000.log``).
+
+    An ``ancillary`` name with a permitted extension (``.txt``, ``.csv``, ``.yml``,
+    ``.yaml``, ``.json``, ``.dat``) is returned verbatim; any other gets a ``.txt``
+    suffix the same way (``pyscf.log`` -> ``pyscf.log.txt``): a log that TCKDB does not
+    recognise as an ``output_log`` is sent as ``ancillary`` under such a name, the file's
+    content unchanged. The coercion is a no-op for any other kind.
     """
+    if kind == "ancillary":
+        return name if os.path.splitext(name)[1].lower() in ANCILLARY_ALLOWED_EXTS else f"{name}.txt"
     if kind != "output_log":
         return name
     ext = os.path.splitext(name)[1].lower()
@@ -633,6 +646,7 @@ _W_ARTIFACT_FILE_MISSING = CoreWarning.ARTIFACT_FILE_MISSING.value
 _W_ARTIFACT_OVER_SIZE_CAP = CoreWarning.ARTIFACT_OVER_SIZE_CAP.value
 _W_ARTIFACT_NOT_ATTACHED = CoreWarning.ARTIFACT_NOT_ATTACHED.value
 _W_UPLOAD_IDEMPOTENCY_CONFLICT = CoreWarning.UPLOAD_IDEMPOTENCY_CONFLICT.value
+_W_OUTPUT_LOG_SIGNATURE_UNRECOGNIZED = CoreWarning.OUTPUT_LOG_SIGNATURE_UNRECOGNIZED.value
 #: The server code of a request whose key was seen with another body.
 _IDEMPOTENCY_CONFLICT = "idempotency_conflict"
 
@@ -889,6 +903,56 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             return None
         return resolved
 
+    def _screen_output_log(
+        self,
+        resolved: Path,
+        *,
+        calc_role: str,
+        label: Any,
+        program: str | None = None,
+        warnings: list[dict[str, Any]] | None = None,
+    ) -> bool:
+        """Whether TCKDB will take ``resolved`` as an ``output_log``; when it will not, report it.
+
+        TCKDB checks the first ``OUTPUT_LOG_SIGNATURE_WINDOW`` bytes of an ``output_log`` for the banner of a program
+        it knows (``tckdb_schemas.output_log_signature.output_log_program``, the shipped function) and refuses the
+        file otherwise. ``False`` means the caller sends the file as an ``ancillary`` artifact instead (never
+        inline), and the finding ``output_log_signature_unrecognized`` is a logged warning and, when ``warnings``
+        is given, a sidecar finding. ``program`` is the program the calculation is sent as, for the message.
+        """
+        if output_log_program_of_file(resolved) is not None:
+            return True
+        finding = self._unrecognized_log_finding(
+            resolved.name, calc_role=calc_role, label=label, program=program)
+        if warnings is not None:
+            warnings.append(finding)
+        return False
+
+    def _unrecognized_log_finding(
+        self, filename: str, *, calc_role: str | None, label: Any, program: str | None,
+    ) -> dict[str, Any]:
+        """The ``output_log_signature_unrecognized`` finding for a log sent as ``ancillary``, logged.
+
+        ``calc_role`` is the calculation's role (``opt``, ``freq``, ...) when the caller knows it; without it the
+        message and the ``field`` name the calculation alone.
+        """
+        sent_as = coerce_artifact_filename(filename, "ancillary")
+        message = (
+            f"The {calc_role + ' ' if calc_role else ''}log {filename} of {label} (sent as {program or 'its recorded program'}) does not open "
+            "with a program banner TCKDB recognises in its first "
+            f"{OUTPUT_LOG_SIGNATURE_WINDOW} bytes, so TCKDB would refuse it as an output_log. It is sent as an "
+            f"ancillary artifact named {sent_as} instead, its content unchanged, so the calculation gets no "
+            "output_log from it. TCKDB reads nothing from an ancillary file. A record that cites the calculation "
+            "for an energy or frequency role has no output log for it and is reference tier (left out of TCKDB's "
+            "default reads, not approvable).")
+        self._log.warning("TCKDB %s: %s", _W_OUTPUT_LOG_SIGNATURE_UNRECOGNIZED, message)
+        return AdapterWarning(
+            _W_OUTPUT_LOG_SIGNATURE_UNRECOGNIZED, message,
+            f"calculation.{calc_role}.artifacts" if calc_role else "calculation.artifacts",
+            {"action": "sent_as_ancillary", "calc_role": calc_role, "label": str(label), "program": program,
+             "filename": filename, "sent_as": sent_as, "kind": "ancillary"},
+        ).to_dict(CHECK_SOURCE)
+
     def _read_artifact_file(
         self,
         path_value: str | Path,
@@ -904,15 +968,21 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         default), as one zstd frame of it; ``sha256`` and ``bytes`` are the raw file's either way, and
         ``artifacts.max_size_mb`` is a limit on the raw file.
 
-        For a file that travels inside the bundle (an input deck: small, and the published request
-        model reads it to check the recorded Hessian method). A calculation's log never does: it is
-        posted after the bundle (:meth:`_post_planned_artifacts`). Returns ``None`` when
+        For a file that travels inside the bundle (an input deck, or a ``freq`` calculation's output log: small, and
+        the published request model reads it to check the recorded Hessian method). The caller has screened an
+        output log with :meth:`_screen_output_log` first: a log TCKDB does not recognise inside a bundle would refuse
+        the whole deposit. Every other calculation's log is posted after the bundle
+        (:meth:`_post_planned_artifacts`). Returns ``None`` when
         :meth:`_resolve_artifact_file` finds the file missing or over the cap.
         """
         resolved = self._resolve_artifact_file(
             path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
         if resolved is None:
             return None
+        return self._encode_artifact_file(resolved, kind)
+
+    def _encode_artifact_file(self, resolved: Path, kind: str) -> dict[str, Any]:
+        """The inline ``artifacts`` entry of a file already resolved (present, under the cap)."""
         content = resolved.read_bytes()
         entry = {"kind": kind, "filename": coerce_artifact_filename(resolved.name, kind)}
         if self._config.artifacts.content_encoding == artifact_wire.ZSTD:
@@ -1289,6 +1359,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         file_path: str | Path,
         artifact_cfg: Any,
         calculation_ref: str | None = None,
+        calc_role: str | None = None,
     ) -> PreparedArtifactUpload | ArtifactUploadOutcome:
         if not calculation_ref:
             # TCKDB 0.116: a calculation is addressed by its ``calc_`` ref only; an integer id is
@@ -1328,6 +1399,17 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             content = fh.read()
         sha256 = hashlib.sha256(content).hexdigest()
 
+        # Last gate for every caller (the planned posts are screened earlier, with the program they are sent as): a
+        # log TCKDB would refuse as an ``output_log`` goes up as ``ancillary``, under a name that kind takes.
+        unrecognized: dict[str, Any] | None = None
+        if kind == "output_log" and output_log_program(content) is None:
+            unrecognized = self._unrecognized_log_finding(
+                resolved.name, calc_role=calc_role, label=species_label, program=None)
+            kind = "ancillary"
+        # An ancillary file takes a name its kind accepts: a diverted log is ``<name>.txt``, and the planned ones
+        # (screened by the producer) reach this point already ancillary.
+        filename = coerce_artifact_filename(resolved.name, kind) if kind == "ancillary" else resolved.name
+
         if calculation_ref:
             # A project uploaded before 0.10 keyed (and named the sidecar of) each artifact by the
             # calculation's integer id. TCKDB keeps one calculation_artifact row per upload, even for
@@ -1356,7 +1438,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             calculation_id=calculation_id,
             calculation_ref=calculation_ref,
             kind=kind,
-            filename=resolved.name,
+            filename=filename,
             sha256=sha256,
             bytes_=size_bytes,
             endpoint=endpoint,
@@ -1364,6 +1446,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             source_path=str(resolved),
             base_url=self._config.base_url,
         )
+        if unrecognized is not None:
+            written_artifact.sidecar.warnings.append(unrecognized)
         return PreparedArtifactUpload(
             written=written_artifact,
             calculation_key=f"{kind}-{sha256[:16]}",
@@ -1373,7 +1457,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             label=species_label,
             sha256=sha256,
             bytes=size_bytes,
-            filename=resolved.name,
+            filename=filename,
             calculation_ref=calculation_ref,
             content_encoding=artifact_cfg.content_encoding,
             zstd_level=client_artifact.DEFAULT_ZSTD_LEVEL,
@@ -1388,6 +1472,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         file_path: str | Path,
         kind: str = "output_log",
         output_doc: Mapping[str, Any] | None = None,
+        calc_role: str | None = None,
     ) -> ArtifactUploadOutcome | None:
         """Upload one local file as an artifact attached to a TCKDB calculation.
 
@@ -1402,6 +1487,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             calculation_ref=calculation_ref,
             artifacts=[(kind, file_path)],
             output_doc=output_doc,
+            calc_role=calc_role,
         )
         if outcomes is None:
             return None
@@ -1415,6 +1501,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         calculation_ref: str | None = None,
         artifacts: list[tuple[str, str | Path]],
         output_doc: Mapping[str, Any] | None = None,
+        calc_role: str | None = None,
     ) -> list[ArtifactUploadOutcome] | None:
         """Upload artifacts for one calculation with client-side batch grouping.
 
@@ -1426,6 +1513,8 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         ``species_label`` names the sidecars and keys the idempotency prefix.
         ``output_doc`` is the producer's own document, handed only to
         :meth:`_project_label_for` for the project label when the config names none.
+        ``calc_role`` is the calculation's role (``opt``, ``freq``, ...) when the caller knows it; it only names the
+        calculation in the finding ``output_log_signature_unrecognized`` of a log sent as ``ancillary``.
 
         Returns ``None`` when the config is disabled. Otherwise returns one
         :class:`ArtifactUploadOutcome` per artifact (skipped ones first, then the
@@ -1440,6 +1529,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
             calculation_ref=calculation_ref,
             artifacts=artifacts,
             output_doc=output_doc,
+            calc_role=calc_role,
         )
 
     def _submit_artifact_batch(
@@ -1451,6 +1541,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
         artifacts: list[tuple[str, str | Path]],
         output_doc: Mapping[str, Any] | None = None,
         in_input_order: bool = False,
+        calc_role: str | None = None,
     ) -> list[ArtifactUploadOutcome] | None:
         """The artifact batch logic; both public submit methods call it.
 
@@ -1499,6 +1590,7 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
                 kind=kind,
                 file_path=file_path,
                 artifact_cfg=artifact_cfg,
+                calc_role=calc_role,
             )
             if isinstance(prepared_item, ArtifactUploadOutcome):
                 slots[slot] = prepared_item

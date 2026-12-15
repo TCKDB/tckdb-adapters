@@ -11,8 +11,9 @@ for the screened conformers). What the adapter sends:
 * a ``<job>_log`` that is a hand-over ``output.yml`` (PySCF, ASE, TorchANI, whatever the program) as an ``ancillary``
   artifact, never as the ``output_log`` (TCKDB takes ``.log``, ``.out`` and ``.orca`` names for it, parses nothing
   ancillary, and the energies are kJ/mol), inline or posted;
-* the ``pyscf.log`` ARC records beside it as the ``output_log``, posted after the bundle (also a freq calculation's:
-  TCKDB at the pin does not recognise a PySCF log, and a refusal inside the bundle would refuse the whole deposit);
+* the ``pyscf.log`` ARC records beside it as the ``output_log``, sent like any other program's log (TCKDB 0.216
+  recognises the banner ``PySCF version``): a freq calculation's inline in the bundle, the others posted after it; a
+  log without that banner (a traceback written before it) is sent as ``ancillary`` instead;
 * with no native log beside the file (a null or missing entry, a document before 1.4, the coarse stage of an
   optimization): no ``output_log`` and the finding ``native_program_log_not_recorded``; nothing in the payload says that
   no log was produced.
@@ -154,13 +155,13 @@ def test_the_native_log_is_the_output_log_and_the_output_yml_is_ancillary(tmp_pa
     doc = _project(tmp_path, "arc_1_4_pyscf")
     payload, server, outcome = _submit(tmp_path, doc, "H2O")
     record = _record(doc, "H2O")
-    # nothing travels in the bundle, a freq calculation's native log included: TCKDB at the pin does not recognise a
-    # PySCF log (output_log_signature_unrecognized), and only a posted artifact can fail alone
-    assert _inline(payload) == {}
+    # TCKDB recognises a PySCF log (tckdb-schemas 0.216: banner "PySCF version"), so the freq calculation's native
+    # log travels in the bundle like any other program's, and every other calculation's is posted after it
+    assert _inline(payload) == {"freq": [("output_log", "pyscf.log")]}
     wire = _wire(server)
     assert wire["opt"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
     assert wire["sp"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
-    assert wire["freq"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
+    assert wire["freq"] == [("ancillary", "output.yml")]
     # never the output.yml as an output_log, in any calculation
     sent = [(kind, name) for files in (*wire.values(), *_inline(payload).values()) for kind, name in files]
     assert ("output_log", "output.yml") not in sent and ("output_log", "output.yml.log") not in sent
@@ -177,12 +178,13 @@ def test_a_yml_input_deck_is_posted_as_ancillary_never_as_input_or_inline(tmp_pa
     doc = _project(tmp_path, "arc_1_4_pyscf")
     record = _record(doc, "H2O")
     assert record["opt_input"] == "calcs/Species/H2O/opt_a101/input.yml"
-    # the bundle validates (an inline .yml input would fail the request's own check), and carries no artifact
+    # the bundle validates (an inline .yml input would fail the request's own check), and carries no .yml
     payload, server, outcome = _submit(tmp_path, doc, "H2O", kinds=("output_log", "input"))
-    assert _inline(payload) == {}
     wire = _wire(server)
-    for key in ("opt", "freq", "sp"):
+    assert _inline(payload) == {"freq": [("output_log", "pyscf.log")]}
+    for key in ("opt", "sp"):
         assert wire[key] == [("output_log", "pyscf.log"), ("ancillary", "output.yml"), ("ancillary", "input.yml")]
+    assert wire["freq"] == [("ancillary", "output.yml"), ("ancillary", "input.yml")]
     sent = [pair for files in wire.values() for pair in files]
     assert not [pair for pair in sent if pair[0] == "input"]
     assert all(o.status == "uploaded" for o in outcome.artifact_outcomes)
@@ -219,8 +221,9 @@ def test_the_artifact_bytes_are_the_native_log_and_the_hand_over_file(tmp_path):
     folder = tmp_path / "calcs/Species/H2O"
     assert by_calc["opt"] == [("output_log", folder / "opt_a101/pyscf.log"), ("ancillary", folder / "opt_a101/output.yml")]
     assert by_calc["sp"] == [("output_log", folder / "sp_a103/pyscf.log"), ("ancillary", folder / "sp_a103/output.yml")]
-    assert by_calc["freq"] == [("output_log", folder / "freq_a102/pyscf.log"), ("ancillary", folder / "freq_a102/output.yml")]
-    assert collector.inline_logged == set()
+    # a freq calculation's native log travels in the bundle (it is not planned), its hand-over file is posted
+    assert by_calc["freq"] == [("ancillary", folder / "freq_a102/output.yml")]
+    assert collector.inline_logged == {"freq"}
     assert record["ess_native_logs"]["opt"] == "calcs/Species/H2O/opt_a101/pyscf.log"
 
 
@@ -441,12 +444,162 @@ def test_an_ase_or_torchani_hand_over_file_is_ancillary_and_never_an_output_log(
     assert {w["context"]["program"] for w in found} == {"yaml"}
 
 
-def test_a_freq_calculation_that_ran_in_pyscf_posts_its_native_log_as_it_does_any_other(tmp_path):
-    """TCKDB at the pin refuses a PySCF log (``output_log_signature_unrecognized``): it must not sit inside the bundle."""
+def test_a_freq_calculation_that_ran_in_pyscf_carries_its_native_log_inline_like_any_other_programs(tmp_path):
+    """TCKDB 0.216 recognises a PySCF log (banner ``PySCF version``), so it is checked at deposit like a Gaussian one."""
     doc = _project(tmp_path, "arc_1_4_pyscf")
-    payload, server, _ = _submit(tmp_path, doc, "H2O")
-    assert not _every_calc(payload)["freq"].get("artifacts")
-    assert ("output_log", "pyscf.log") in _wire(server)["freq"]
+    payload, server, outcome = _submit(tmp_path, doc, "H2O")
+    (log,) = _every_calc(payload)["freq"]["artifacts"]
+    assert (log["kind"], log["filename"]) == ("output_log", "pyscf.log")
+    assert ("output_log", "pyscf.log") not in _wire(server).get("freq", [])
+    assert not _findings(outcome, "output_log_signature_unrecognized")
+
+
+# ---------------------------------------------------------------- a log TCKDB does not recognise is not an output_log
+
+UNRECOGNIZED = "output_log_signature_unrecognized"
+TRACEBACK_LOG = Path(__file__).parent / "fixtures" / "arc_1_4_pyscf_failed_exception" / "pyscf.log"
+
+
+def _sha(path):
+    import hashlib
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def _posted_entries(server):
+    """Calculation key -> ``[{kind, filename, sha256, bytes}]`` of the files posted to it, in order."""
+    out = {}
+    for call in server.artifact_calls():
+        key = call["path"].split("/")[2].removeprefix("calc_")
+        out.setdefault(key, []).extend(call["json"]["artifacts"])
+    return out
+
+
+def test_a_pyscf_traceback_without_the_banner_is_sent_as_ancillary_txt_never_inline(tmp_path):
+    """A job that raised before PySCF printed its banner leaves a traceback in ``pyscf.log``: TCKDB refuses it as an ``output_log``."""
+    import shutil
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    log = tmp_path / "calcs/Species/H2O/freq_a102/pyscf.log"
+    shutil.copy(TRACEBACK_LOG, log)
+    assert b"PySCF version" not in log.read_bytes()
+    payload, server, outcome = _submit(tmp_path, doc, "H2O")
+    # nothing of it travels in the bundle: a refusal inside the bundle would refuse the whole deposit
+    assert _inline(payload) == {}
+    wire = _wire(server)
+    assert wire["freq"] == [("ancillary", "pyscf.log.txt"), ("ancillary", "output.yml")]
+    # the other calculations' logs are recognised and sent as before
+    assert wire["opt"] == [("output_log", "pyscf.log"), ("ancillary", "output.yml")]
+    # the content is the file's, unchanged; only the name carries the suffix
+    entry = _posted_entries(server)["freq"][0]
+    assert entry["sha256"] == _sha(TRACEBACK_LOG) and entry["bytes"] == TRACEBACK_LOG.stat().st_size
+    # the finding names the program the calculation is sent as, the file and the action
+    (found,) = _findings(outcome, UNRECOGNIZED)
+    assert found["field"] == "calculation.freq.artifacts"
+    assert found["context"]["action"] == "sent_as_ancillary"
+    assert found["context"]["program"] == "pyscf"
+    assert found["context"]["filename"] == "pyscf.log" and found["context"]["sent_as"] == "pyscf.log.txt"
+    assert found["context"]["kind"] == "ancillary" and found["context"]["calc_role"] == "freq"
+    assert "4096" in found["message"] and "banner" in found["message"]
+    # the calculation has no output_log, which the finding says; the required-role report does not repeat it
+    assert not _findings(outcome, "required_role_log_not_recorded")
+    assert all(o.status == "uploaded" for o in outcome.artifact_outcomes)
+
+
+def test_a_text_file_named_log_that_is_no_program_log_is_diverted_for_any_program(tmp_path):
+    doc = _gaussian(_project(tmp_path, "arc_1_4_pyscf"))
+    for job in ("opt", "freq", "sp"):
+        log = tmp_path / f"calcs/Species/H2O/{job}/output.log"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text(" Entering Gaussian System\n" if job != "freq" else "some notes, not a program log\n")
+    payload, server, outcome = _submit(tmp_path, doc, "H2O")
+    assert _inline(payload) == {}                                   # the freq file is not inline
+    assert _wire(server) == {"opt": [("output_log", "output.log")], "sp": [("output_log", "output.log")],
+                             "freq": [("ancillary", "output.log.txt")]}
+    (found,) = _findings(outcome, UNRECOGNIZED)
+    assert found["context"]["program"] == "gaussian" and found["context"]["filename"] == "output.log"
+    assert not _findings(outcome, "required_role_log_not_recorded")
+
+
+def test_a_banner_after_the_first_4096_bytes_is_not_recognised(tmp_path):
+    """TCKDB reads a window of the file; a PySCF log that opens with a long dumped script is not recognised."""
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    log = tmp_path / "calcs/Species/H2O/freq_a102/pyscf.log"
+    log.write_bytes(b"# script\n" * 600 + b"PySCF version 2.13.1\n")
+    payload, server, outcome = _submit(tmp_path, doc, "H2O")
+    assert _inline(payload) == {}
+    assert _wire(server)["freq"][0] == ("ancillary", "pyscf.log.txt")
+    assert len(_findings(outcome, UNRECOGNIZED)) == 1
+
+
+def test_a_diverted_screened_conformer_log_is_sent_as_ancillary_with_the_finding(tmp_path):
+    import shutil
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    shutil.copy(TRACEBACK_LOG, tmp_path / "calcs/Species/H2O/conf_opt_a100/pyscf.log")
+    adapter = TCKDBAdapter(_config(tmp_path, upload_artifacts=True), project_directory=str(tmp_path))
+    warnings = []
+    with adapter._collecting_artifacts() as collector:
+        _species_payload(adapter, doc, "H2O", warnings)
+    conformer = [item for item in collector.items if item.path.parent.name == "conf_opt_a100"]
+    assert [(item.kind, item.path.name) for item in conformer] == [("ancillary", "pyscf.log")]
+    found = [w for w in warnings if w["code"] == UNRECOGNIZED]
+    assert [w["field"] for w in found] == ["calculation.conf_opt.artifacts"]
+    assert found[0]["context"]["program"] == "pyscf"
+
+
+def test_a_recognised_log_is_never_reported(tmp_path):
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    _, _, outcome = _submit(tmp_path, doc, "H2O")
+    assert not _findings(outcome, UNRECOGNIZED)
+
+
+def test_the_conformer_sweep_keeps_one_sidecar_per_file_and_the_finding_in_them_and_in_the_conformer_sidecar(tmp_path):
+    """Two diverted logs and the hand-over files of one species: no sidecar overwrites another's, and no finding is lost."""
+    import shutil
+    from types import SimpleNamespace
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    for job in ("opt_a101", "freq_a102"):
+        shutil.copy(TRACEBACK_LOG, tmp_path / f"calcs/Species/H2O/{job}/pyscf.log")
+    config = TCKDBConfig(
+        enabled=True, base_url="http://localhost:8000/api/v1", payload_dir=str(tmp_path / "payloads"),
+        api_key_env="X_TCKDB_API_KEY", project_label="pyscf", upload_mode="conformer", upload=True, preflight=False,
+        artifacts=TCKDBArtifactConfig(upload=True, kinds=("output_log",)))
+    server = BundleServer()
+    conformer_sidecar = tmp_path / "H2O.conformer.meta.json"
+    conformer_sidecar.write_text(json.dumps({"status": "uploaded", "warnings": []}))
+    outcome = SimpleNamespace(
+        status="uploaded", sidecar_path=conformer_sidecar,
+        primary_calculation={"calculation_ref": "calc_opt", "calculation_id": 1, "type": "opt"},
+        additional_calculations=[{"calculation_ref": "calc_freq", "calculation_id": 2, "type": "freq"},
+                                 {"calculation_ref": "calc_sp", "calculation_id": 3, "type": "sp"}])
+    counts, failures = {}, []
+    with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}):
+        adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)
+        _sweep_artifacts_for_species(
+            adapter=adapter, output_doc=doc, species_record=_record(doc, "H2O"), outcome=outcome,
+            counts=counts, failures=failures, kinds=("output_log",))
+    assert failures == [] and counts == {"uploaded": 6}
+    assert server.posted() == {
+        "calc_opt": ["pyscf.log.txt", "output.yml"], "calc_freq": ["pyscf.log.txt", "output.yml"],
+        "calc_sp": ["pyscf.log", "output.yml"]}
+    # one sidecar per posted file, each recording its own file
+    sidecars = [json.loads(p.read_text()) for p in sorted((tmp_path / "payloads").rglob("*.artifact.meta.json"))]
+    assert len(sidecars) == 6
+    assert sorted((sc["calculation_ref"], sc["kind"], sc["filename"]) for sc in sidecars) == [
+        ("calc_freq", "ancillary", "output.yml"), ("calc_freq", "ancillary", "pyscf.log.txt"),
+        ("calc_opt", "ancillary", "output.yml"), ("calc_opt", "ancillary", "pyscf.log.txt"),
+        ("calc_sp", "ancillary", "output.yml"), ("calc_sp", "output_log", "pyscf.log")]
+    assert all(sc["status"] == "uploaded" for sc in sidecars)
+    # the finding is in the sidecar of each diverted file, naming the real calculation role
+    found = {sc["calculation_ref"]: [w for w in sc["warnings"] if w["code"] == UNRECOGNIZED]
+             for sc in sidecars if sc["filename"] == "pyscf.log.txt"}
+    assert sorted(found) == ["calc_freq", "calc_opt"] and all(len(v) == 1 for v in found.values())
+    assert found["calc_opt"][0]["field"] == "calculation.opt.artifacts"
+    assert found["calc_freq"][0]["context"]["calc_role"] == "freq"
+    assert "freq log pyscf.log" in found["calc_freq"][0]["message"]
+    assert not [w for sc in sidecars if sc["filename"] != "pyscf.log.txt" for w in sc["warnings"]
+                if w.get("code") == UNRECOGNIZED]
+    # and in the conformer upload's own sidecar, once each
+    held = [w for w in json.loads(conformer_sidecar.read_text())["warnings"] if w["code"] == UNRECOGNIZED]
+    assert sorted(w["context"]["calc_role"] for w in held) == ["freq", "opt"]
 
 
 def test_route_files_keeps_a_log_that_is_not_a_hand_over_file():
@@ -530,8 +683,8 @@ def test_no_fixture_file_names_a_person_a_host_or_a_cluster():
     """The fixtures are public: they hold the placeholders ARC's examples were sanitised to, and nothing else."""
     import re
     root = Path(__file__).parent / "fixtures"
-    pattern = re.compile(r"/home/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b", re.I)
-    hits = [str(path.relative_to(root)) for name in ("arc_1_4_pyscf", "arc_1_3_pyscf")
+    pattern = re.compile(r"/home/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b|worktrees", re.I)
+    hits = [str(path.relative_to(root)) for name in ("arc_1_4_pyscf", "arc_1_3_pyscf", "arc_1_4_pyscf_failed_exception")
             for path in (root / name).rglob("*") if path.is_file() and pattern.search(path.read_text())]
     assert hits == []
 

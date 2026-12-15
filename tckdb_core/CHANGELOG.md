@@ -5,9 +5,28 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires
-`tckdb-client>=0.279,<0.280` and `tckdb-schemas>=0.215,<0.216` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.215. The 0.214.1 contract makes TCKDB compare a
+Tracks TCKDB 9e9406a (tckdb-schemas 0.216.0, tckdb-client 0.280.0). Requires
+`tckdb-client>=0.280,<0.281` and `tckdb-schemas>=0.216,<0.217` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.216.
+
+An `output_log` is checked with TCKDB's own banner function before it is sent. The 0.216 contract ships
+`tckdb_schemas.output_log_signature` (`OUTPUT_LOG_SIGNATURES`, `OUTPUT_LOG_SIGNATURE_WINDOW` = 4096, `output_log_program`):
+TCKDB refuses an `output_log` whose first 4096 bytes carry no program banner it knows (422
+`output_log_signature_unrecognized`; inside a bundle that refuses the whole deposit), and it now knows PySCF
+(`PySCF version`). The new module `tckdb_core.artifact_signature` (`output_log_program_of_file`) imports that function; the core copies
+no banner. `TCKDBUploaderBase._screen_output_log` is the check a producer runs when it plans a file: a file that fails it is
+reported with the new code `output_log_signature_unrecognized` (a `CoreWarning`; context `action: sent_as_ancillary`, the
+`program` the calculation is sent as, the `filename` and the name it is `sent_as`) and the producer sends it as an
+`ancillary` artifact instead. `_prepare_artifact_upload`, which every posted artifact passes, is the last gate: an
+`output_log` it finds unrecognised goes up as `ancillary` with the same finding in its sidecar, so a direct caller of
+`submit_artifact_batch_for_calculation` is not refused either (the outcome's `kind` is then `ancillary`).
+`coerce_artifact_filename` now coerces an `ancillary` name too: one with an extension that kind takes (`.txt`, `.csv`,
+`.yml`, `.yaml`, `.json`, `.dat`) is kept, any other gets `.txt` appended (`pyscf.log` -> `pyscf.log.txt`; the content is
+unchanged), because the `ancillary` kind does not take `.log`; `constants.ANCILLARY_ALLOWED_EXTS` is TCKDB's own list.
+`_read_artifact_file` is split into resolving and `_encode_artifact_file`. A log that TCKDB recognises is sent exactly as
+before, so no payload of a recognised log changes. `_screen_output_log` and the diversion of the `ancillary` file need
+`artifact_kind_enabled` to allow `ancillary` where `output_log` is enabled, which it already does. The core's tests accept
+every log (`conftest._every_log_is_recognised`) except `test_output_log_signature.py`, which runs the shipped function. The 0.214.1 contract makes TCKDB compare a
 declared `spin_treatment` with the restricted reference of a Molpro coupled-cluster deck whose SCF step is `hf`/`rhf` or
 absent; `deck_spin` already states exactly that value for an `hf`/`rhf` card and none for a deck with no SCF card, so
 no value it returns can be reported (tests added in `test_deck_spin.py`). The 0.215 contract ships the species identity
@@ -225,6 +244,17 @@ key. Nothing in the core's own requests changes; the ARC adapter's payloads do (
 calculation that is not the program's own log, which TCKDB stores and parses nothing of. `config.artifact_kind_enabled(kinds,
 kind)` says whether a producer's `artifacts.kinds` asks for a kind; an `ancillary` file is asked for by name or by
 `output_log` or `input`, so it is sent wherever the log or the input deck is. No request the core builds on its own changes.
+
+The sidecar of an `ancillary` artifact is named by the file too:
+`{species}.{calculation}.ancillary.{filename}-{sha256[:8]}.artifact.meta.json` (the other kinds keep
+`{species}.{calculation}.{kind}.artifact.meta.json`). A calculation can have several ancillary files (a producer's hand-over
+document, a deck, a diverted log, two diverted IRC logs), and they used to overwrite one sidecar, losing the finding
+`output_log_signature_unrecognized`. `submit_artifacts_for_calculation` and `submit_artifact_batch_for_calculation` take an
+optional `calc_role`, which the last gate's finding names in its message and `field` (`calculation.<role>.artifacts`; without a
+role, `calculation.artifacts`). `submit_standalone` runs every inline `output_log` entry of a finished request
+(`artifact_signature.inline_output_log_findings`; a network request's `calculations[].artifacts`) through TCKDB's banner check and
+raises `StandalonePayloadError` naming the entry before anything is written, because TCKDB refuses the whole deposit for one and a
+finished request is not rebuilt (nothing is diverted).
 
 ## 0.5.23
 

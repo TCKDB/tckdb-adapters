@@ -19,7 +19,7 @@ from tckdb_schemas.workflows.computed_species_upload import ComputedSpeciesUploa
 from tckdb_arc.adapter import TCKDBAdapter
 from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 
-SCAN_LOG = b" Gaussian, Inc.\n Gaussian 16, Revision A.03\n scan\n"
+SCAN_LOG = b" Entering Gaussian System, Link 0=g16\n Gaussian, Inc.\n Gaussian 16, Revision A.03\n scan\n"
 
 
 @pytest.fixture

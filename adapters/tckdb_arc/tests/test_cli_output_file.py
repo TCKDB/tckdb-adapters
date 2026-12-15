@@ -352,3 +352,54 @@ def test_cli_file_that_is_not_an_arc_output_document_is_an_error_with_exit_2(tmp
     assert f"error: {wrong} is not a supported ARC output document" in err.getvalue()
     assert "Traceback" not in err.getvalue()
     factory.assert_not_called()
+
+
+def test_an_output_file_upload_goes_through_the_signature_screen(tmp_path):
+    """A log TCKDB would refuse as an ``output_log`` is sent as ancillary ``.txt`` on the ``--output-file`` path too."""
+    doc = _doc()
+    clean_root = tmp_path / "clean"
+    clean_root.mkdir()
+    project, document = _project(clean_root, doc, output_name="output_completed.yml")
+    assert not (project / "output" / "output.yml").exists()
+    clean, _, _ = _upload(clean_root, project, output_path=str(document))
+    clean_inline = [a for a in _inline_entries_all(clean) if a["kind"] == "output_log"]
+    clean_posted = [a for call in clean.artifact_calls() for a in call["json"]["artifacts"]]
+    assert clean_inline and clean_posted and not any(a["filename"].endswith(".txt") for a in clean_posted)
+
+    root = tmp_path / "diverted"
+    root.mkdir()
+    project, document = _project(root, doc, output_name="output_completed.yml")
+    assert not (project / "output" / "output.yml").exists()
+    victim = next(path for path in sorted(_log_paths(doc)) if Path(path).name == "freq.out")
+    (project / victim).write_bytes(b"Traceback (most recent call last):\nValueError: not a program log\n")
+    server, _, sidecars = _upload(root, project, output_path=str(document))
+    posted = [a for call in server.artifact_calls() for a in call["json"]["artifacts"]]
+    diverted = [a for a in posted if a["filename"] == "freq.out.txt"]
+    assert len(diverted) == 1 and diverted[0]["kind"] == "ancillary"
+    # one freq log fewer is inline (the diverted one never is), and every other posted log is as before
+    inline = [a for a in _inline_entries_all(server) if a["kind"] == "output_log"]
+    assert len(inline) == len(clean_inline) - 1
+    assert not [a for a in _inline_entries_all(server) if a["filename"].endswith(".txt")]
+    assert sorted(a["filename"] for a in posted if a is not diverted[0]) == sorted(a["filename"] for a in clean_posted)
+    assert any("output_log_signature_unrecognized" in text for text in sidecars.values())
+
+
+def _inline_entries(request):
+    found = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("kind") in {"output_log", "ancillary", "input"} and "filename" in node:
+                found.append(node)
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(request)
+    return found
+
+
+def _inline_entries_all(server):
+    return [a for call in server.bundle_calls() for a in _inline_entries(call["json"])]

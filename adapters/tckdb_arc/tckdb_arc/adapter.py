@@ -915,8 +915,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         fallback for a response that carries no ref (an older server): it is used
         only then, with a warning, and never preferred over a ref.
 
-        ``calculation_type`` is accepted for the callers that pass it and is not
-        used: the endpoint takes the calculation handle directly.
+        ``calculation_type`` does not address anything (the endpoint takes the calculation handle directly); it
+        only names the calculation in the finding ``output_log_signature_unrecognized``.
         """
         outcomes = self.submit_artifact_batch_for_calculation(
             output_doc=output_doc,
@@ -947,8 +947,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         returned no ref. The upload itself is
         :meth:`tckdb_core.uploader.TCKDBUploaderBase.submit_artifact_batch_for_calculation`;
         this method supplies the species label from ``species_record`` and hands
-        ``output_doc`` to :meth:`_project_label_for`. ``calculation_type`` is
-        accepted for the callers that pass it and is not used.
+        ``output_doc`` to :meth:`_project_label_for`. ``calculation_type`` only
+        names the calculation in the finding ``output_log_signature_unrecognized``.
         """
         if not self._config.enabled:
             return None
@@ -963,6 +963,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             calculation_ref=calculation_ref,
             artifacts=artifacts,
             output_doc=output_doc,
+            calc_role=calculation_type or None,
         )
 
     # ------------------------------------------------------------------
@@ -1754,8 +1755,13 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 native_log, calc_role="conf_opt", kind="output_log", label=label, warnings=warnings)
             if resolved is None:
                 collector.unattachable.add(calc_key)
-            else:
+            elif self._screen_output_log(
+                    resolved, calc_role="conf_opt", label=label, program=opt_calc["software_release"]["name"],
+                    warnings=warnings):
                 collector.add(calc_key, str(label or "unlabeled"), "output_log", resolved)
+            else:
+                collector.unattachable.add(calc_key)
+                collector.add(calc_key, str(label or "unlabeled"), "ancillary", resolved)
             return
         if (not _native_logs.is_pyscf(opt_calc["software_release"]["name"])
                 or not isinstance(species_record.get("conformer_ess_native_log"), list)):
@@ -2131,10 +2137,18 @@ class TCKDBAdapter(TCKDBUploaderBase):
         A log field that names ARC's hand-over ``output.yml`` (a PySCF, ASE or TorchANI job; ``.yml`` or ``.yaml``) is
         sorted differently, whatever the program (:mod:`tckdb_arc.native_logs`): that file goes up as an
         ``ancillary`` artifact, posted like any other, never as the ``output_log``, and the ``output_log`` is the
-        native log ARC records beside it (``ess_native_logs``), where it records one. A native log never travels
-        inline, a freq calculation's included: the server may refuse it, and a refusal inside the bundle would
-        refuse the whole deposit. A calculation with a hand-over file and no native log has no ``output_log`` and
-        the finding ``native_program_log_not_recorded`` (``program`` is what the calculation is sent as).
+        native log ARC records beside it (``ess_native_logs``), where it records one, and it is sent like any other
+        program's log: a freq calculation's travels inline, the others are posted after the bundle. A calculation
+        with a hand-over file and no native log has no ``output_log`` and the finding
+        ``native_program_log_not_recorded`` (``program`` is what the calculation is sent as).
+
+        Every ``output_log``, whatever the program, is first checked with TCKDB's own banner function
+        (``tckdb_schemas.output_log_signature.output_log_program``, over the first 4096 bytes of the file) by
+        :meth:`tckdb_core.uploader.TCKDBUploaderBase._screen_output_log`. A file TCKDB would refuse as an
+        ``output_log`` (``output_log_signature_unrecognized``: a log cut before its banner, a traceback written before
+        PySCF printed one, a file named ``.log`` that is not a program log) is sent as an ``ancillary`` artifact under
+        its name with ``.txt`` appended, content unchanged, posted after the bundle and never inline, and the
+        calculation gets no ``output_log`` from it; the finding names the program the calculation is sent as.
 
         An input deck that is a ``.yml`` or ``.yaml`` file (ARC records a PySCF or ASE job's ``input.yml`` as its
         ``<job>_input``) is treated the same way: TCKDB's ``input`` kind takes ``.gjf`` and ``.in`` names only, and
@@ -2152,17 +2166,35 @@ class TCKDBAdapter(TCKDBUploaderBase):
             species_record, arc13.software_job_key(species_record, ess_job_key or calc_role)))
         sources = routed.sources
         for kind, path_value in sources:
-            if kind == "ancillary" or (kind == "output_log" and (calc_type != _CALC_TYPE_FREQ or routed.handover)):
+            if kind == "output_log":
+                # Every output log is screened with TCKDB's own banner check before it is sent, wherever it would
+                # travel: a log TCKDB would refuse as an ``output_log`` is sent as ``ancillary`` (never inline).
                 resolved = self._resolve_artifact_file(
                     path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
                 if resolved is None:
-                    if kind == "output_log" and collector is not None:
+                    if collector is not None:
                         collector.unattachable.add(calc_key)
-                elif collector is not None:
+                    continue
+                if not self._screen_output_log(
+                        resolved, calc_role=calc_role, label=label, program=program, warnings=warnings):
+                    if collector is not None:
+                        collector.unattachable.add(calc_key)
+                        collector.add(calc_key, str(label or "unlabeled"), "ancillary", resolved)
+                    continue
+                if calc_type != _CALC_TYPE_FREQ:
+                    if collector is not None:
+                        collector.add(calc_key, str(label or "unlabeled"), kind, resolved)
+                    continue
+                artifact = self._encode_artifact_file(resolved, kind)
+            elif kind == "ancillary":
+                resolved = self._resolve_artifact_file(
+                    path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
+                if resolved is not None and collector is not None:
                     collector.add(calc_key, str(label or "unlabeled"), kind, resolved)
                 continue
-            artifact = self._read_artifact_file(
-                path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
+            else:
+                artifact = self._read_artifact_file(
+                    path_value, calc_role=calc_role, kind=kind, label=label, warnings=warnings)
             if artifact is None:
                 if kind == "output_log" and collector is not None:
                     collector.unattachable.add(calc_key)

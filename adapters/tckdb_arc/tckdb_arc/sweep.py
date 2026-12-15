@@ -26,7 +26,9 @@ than the live ARC object — output.yml is the contract.
 """
 
 import copy
+import json
 import os
+from pathlib import Path
 
 from tckdb_arc import arc13
 from tckdb_arc import native_logs as _native_logs
@@ -648,6 +650,44 @@ def _resolve_artifact_path(*, kind, calc_type, species_record, output_doc):
     return None
 
 
+_SIGNATURE_FINDING = 'output_log_signature_unrecognized'
+
+
+def _copy_signature_findings(adapter, outcome, art_outcomes):
+    """Put the findings ``output_log_signature_unrecognized`` of a species' posted files into its conformer sidecar.
+
+    A conformer upload is finished before its logs are posted, so the finding of a log sent as ``ancillary`` is written
+    to that file's own artifact sidecar; this copies it to the conformer upload's sidecar too, where the rest of the
+    species' findings are, once. A sidecar that cannot be read or written is left as it is: the finding is still in
+    the artifact's own sidecar.
+    """
+    target = getattr(outcome, 'sidecar_path', None)
+    if target is None:
+        return
+    found = []
+    for art_outcome in art_outcomes:
+        path = getattr(art_outcome, 'sidecar_path', None)
+        if path is None:
+            continue
+        try:
+            warnings = json.loads(Path(path).read_text()).get('warnings') or []
+        except (OSError, ValueError, AttributeError):
+            continue
+        found.extend(w for w in warnings if isinstance(w, dict) and w.get('code') == _SIGNATURE_FINDING)
+    if not found:
+        return
+    try:
+        data = json.loads(Path(target).read_text())
+        held = data.setdefault('warnings', [])
+        added = [w for w in found if w not in held]
+        if not added:
+            return
+        held.extend(added)
+        adapter._writer._write_json_atomic(Path(target), data)
+    except (OSError, ValueError, AttributeError):
+        return
+
+
 def _sweep_artifacts_for_species(
     *,
     adapter,
@@ -733,6 +773,7 @@ def _sweep_artifacts_for_species(
             continue
         if art_outcomes is None:
             continue
+        _copy_signature_findings(adapter, outcome, art_outcomes)
         for art_outcome in art_outcomes:
             counts[art_outcome.status] = counts.get(art_outcome.status, 0) + 1
             if art_outcome.status == 'skipped' and art_outcome.skip_reason:

@@ -134,8 +134,10 @@ def test_the_bundle_payload_and_key_depend_on_the_inline_freq_log_and_on_no_othe
     same = _submit_species(other, _config(other), _record())
     assert same[0].idempotency_key == first[0].idempotency_key and same[2] == first[2]
     # another freq log: another bundle and key
-    (other / "freq.log").write_bytes(b"a different freq log")
+    (other / "freq.log").write_bytes(b" Entering Gaussian System, Link 0=g16\n a different freq log")
     changed = _submit_species(other, _config(other), _record())
+    # the replacement is a recognised log, so it is still inline (a diverted one would leave the bundle)
+    assert _inline_logs(changed[2])["freq"], "the changed freq log must travel inline for this check to mean anything"
     assert changed[0].idempotency_key != first[0].idempotency_key and changed[2] != first[2]
     # no artifacts at all: the bundle without the freq log
     off = tmp_path_factory.mktemp("off")
@@ -401,7 +403,7 @@ def test_the_reaction_bundle_sweep_prints_the_artifact_tally_and_the_logs_not_at
         record["converged"] = True
         record["opt_log"] = f"calcs/{record['label']}/opt.out"
         (tmp_path / record["opt_log"]).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / record["opt_log"]).write_bytes(b" Gaussian 16\n")
+        (tmp_path / record["opt_log"]).write_bytes(b" Entering Gaussian System, Link 0=g16\n Gaussian 16\n")
     config = _config(tmp_path, upload_mode="computed_reaction")
     server = BundleServer(refuse={"ts_opt": RuntimeError("HTTP 403: not the owner")})
     adapter = TCKDBAdapter(config, project_directory=str(tmp_path), client_factory=lambda c, k: server)
