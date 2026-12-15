@@ -74,8 +74,9 @@ def _fixture_output_logs():
 
 FIXTURE_LOGS = _fixture_output_logs()
 
-#: The program each kind of fixture log is, by name (any other fixture log need only be recognised).
-EXPECTED_PROGRAM = {"pyscf.log": "pyscf", "input.log": "orca", "orca.out": "orca", "output.out": "terachem"}
+#: The program each kind of fixture log is, by its path under ``fixtures/`` or else by its bare name (a bare ``output.out``
+#: is every program's: ARC names Q-Chem, CFOUR and xTB logs so too). Any other fixture log need only be recognised.
+EXPECTED_PROGRAM = {"pyscf.log": "pyscf", "input.log": "orca", "orca.out": "orca", "terachem/output.out": "terachem"}
 
 
 def _id(path):
@@ -95,8 +96,10 @@ def test_every_fixture_output_log_is_recognised_by_tckdbs_own_function(path):
     program = shipped.output_log_program(head)
     assert program is not None, f"{_id(path)} would be refused by TCKDB as an output_log"
     assert output_log_program_of_file(path) == program
-    if path.name in EXPECTED_PROGRAM:
-        assert program == EXPECTED_PROGRAM[path.name]
+    name = path.relative_to(TESTS / "fixtures").as_posix()
+    expected = EXPECTED_PROGRAM.get(name) or EXPECTED_PROGRAM.get(path.name)
+    if expected:
+        assert program == expected
     assert program in shipped.OUTPUT_LOG_SIGNATURES
 
 

@@ -720,7 +720,10 @@ def test_no_fixture_file_names_a_person_a_host_or_a_cluster():
     """The fixtures are public: they hold the placeholders ARC's examples were sanitised to, and nothing else."""
     import re
     root = Path(__file__).parent / "fixtures"
-    pattern = re.compile(r"/home/|/gpfs/|/cm/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b|worktrees", re.I)
+    pattern = re.compile(
+        r"/home/|/gpfs/|/cm/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b|worktrees"
+        # a TeraChem log's compiling user, machine and license host ids, each only ever its placeholder
+        r"|Compiled by (?!<user>)|^ On (?!<host>)|Host id: (?!<id>)", re.I | re.M)
     hits = [str(path.relative_to(root)) for name in ("arc_1_4_pyscf", "arc_1_3_pyscf", "arc_1_4_pyscf_failed_exception", "terachem")
             for path in (root / name).rglob("*") if path.is_file() and pattern.search(path.read_text())]
     assert hits == []
