@@ -96,7 +96,7 @@ def test_every_fixture_output_log_is_recognised_by_tckdbs_own_function(path):
     program = shipped.output_log_program(head)
     assert program is not None, f"{_id(path)} would be refused by TCKDB as an output_log"
     assert output_log_program_of_file(path) == program
-    name = path.relative_to(TESTS / "fixtures").as_posix()
+    name = path.relative_to(TESTS / "fixtures").as_posix() if (TESTS / "fixtures") in path.parents else path.name
     expected = EXPECTED_PROGRAM.get(name) or EXPECTED_PROGRAM.get(path.name)
     if expected:
         assert program == expected
