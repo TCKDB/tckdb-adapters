@@ -77,6 +77,10 @@ nav:
           - Importing CHEMKIN mechanisms: adapters/chemkin/index.md
           - Warning codes: contract/CHEMKIN_WARNING_CODES.md
           - tckdb-chemkin changelog: adapters/chemkin/changelog.md
+      - MESS:
+          - Reading MESS and VaReCoF files: adapters/mess/index.md
+          - Warning codes: contract/MESS_WARNING_CODES.md
+          - tckdb-mess changelog: adapters/mess/changelog.md
       - QCSchema:
           - Importing and exporting QCSchema: adapters/qcschema/index.md
           - tckdb-qcschema changelog: adapters/qcschema/changelog.md

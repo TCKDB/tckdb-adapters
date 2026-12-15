@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tckdb-mess"
+version = "0.1.0"
+description = "MESS adapter for TCKDB, part 1: readers for MESS and VaReCoF input and output files (no upload step yet)."
+requires-python = ">=3.11"
+readme = "README.md"
+license = { text = "MIT" }
+authors = [{ name = "The tckdb-adapters contributors" }]
+keywords = ["TCKDB", "kinetics", "computational chemistry", "MESS", "VaReCoF", "barrierless"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
+dependencies = [
+    "tckdb-adapters-core>=0.5.24,<0.6",  # the warning registry and the sidecar warning shape
+    "tckdb-client>=0.279,<0.280",   # tested transport + replay contract
+    "tckdb-schemas>=0.215,<0.216", # the producer contract module ships from 0.52
+]
+
+[project.urls]
+Homepage = "https://github.com/TCKDB/tckdb-adapters"
+Repository = "https://github.com/TCKDB/tckdb-adapters"
+Issues = "https://github.com/TCKDB/tckdb-adapters/issues"
+Changelog = "https://github.com/TCKDB/tckdb-adapters/blob/main/adapters/tckdb_mess/CHANGELOG.md"
+
+[project.optional-dependencies]
+test = ["pytest", "jsonschema>=4.18"]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["tckdb_mess*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "../../tckdb_core"]  # sibling core + this package ahead of cwd/editable installs from another checkout

@@ -33,6 +33,7 @@ REQUIRED_TREES = (
     "tckdb_core/tckdb_core",
     "adapters/tckdb_arc/tckdb_arc",
     "adapters/tckdb_chemkin/tckdb_chemkin",
+    "adapters/tckdb_mess/tckdb_mess",
     "adapters/tckdb_qcschema/tckdb_qcschema",
 )
 
@@ -123,6 +124,11 @@ def test_prose_data_and_marked_lines_are_left_alone(source):
         (
             "adapters/tckdb_chemkin/tckdb_chemkin/parser.py",
             "raise ChemkinParseError(",
+            None,
+        ),
+        (
+            "adapters/tckdb_mess/tckdb_mess/_text.py",
+            "raise MessReadError(",
             None,
         ),
         (

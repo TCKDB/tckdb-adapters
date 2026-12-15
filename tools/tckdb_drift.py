@@ -138,6 +138,10 @@ PACKAGES: tuple[Package, ...] = (
         changelog_style="sections", note="Package code is unchanged.",
     ),
     Package(
+        "adapters/tckdb_mess", "tckdb_mess", "tckdb-mess", version_in_init=True, readme_sentence=False,
+        changelog_style="sections", note="Package code is unchanged.",
+    ),
+    Package(
         "adapters/tckdb_qcschema", "tckdb_qcschema", "tckdb-qcschema", version_in_init=True, readme_sentence=False,
         changelog_style="sections",
         note=(

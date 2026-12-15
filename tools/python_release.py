@@ -52,6 +52,7 @@ PACKAGES: tuple[Package, ...] = (
     Package("tckdb-adapters-core", "tckdb_core", "tckdb_core"),
     Package("tckdb-arc", "adapters/tckdb_arc", "tckdb_arc"),
     Package("tckdb-chemkin", "adapters/tckdb_chemkin", "tckdb_chemkin"),
+    Package("tckdb-mess", "adapters/tckdb_mess", "tckdb_mess"),
     Package("tckdb-qcschema", "adapters/tckdb_qcschema", "tckdb_qcschema"),
 )
 
