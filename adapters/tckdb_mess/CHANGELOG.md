@@ -9,15 +9,28 @@ TCKDB's barrierless contract.
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,
   `Core Rotd` and `Core PhaseSpaceTheory`, or a `Variational` path of ordered `RRHO` points), keyword units as
   written, the comment that carries a chemistry name kept. An unread keyword is kept raw and reported as
-  `mess_keyword_not_read`; a construct this reader does not read (`Rotor`, `Tunneling`, `Union`, ...) refuses
-  the file.
+  `mess_keyword_not_read`; a construct this reader does not read (`Rotor`, `Tunneling`, `Union`, a `Core`
+  other than `RigidRotor`, `Rotd` and `PhaseSpaceTheory` such as `MultiRotor`, or a misspelled `Core` kind)
+  refuses the file, as does any text after the `End` that closes `Model` other than a bare `End`. A barrier
+  keeps its two partners in the order written, each a well or a bimolecular product (`Barrier B P1 W1`, and
+  well to well, are read as MESS reads them). A `Core Rotd` `Units` outside MESS's own unit list is refused.
+  A geometry atom line may be `symbol x y z`, `symbol isotope x y z` (the mass number is kept on
+  `Atom.isotope`) or the Gaussian `index Z type x y z` (read as the element of Z), the three forms MESS reads.
 - `read_mess_output`: the `.out` tables (wells, bimolecular products, barriers, and the six rate-table kinds),
-  `***` read as no value, the high-pressure row `O-O` kept as a label.
-- `read_tst_input` and `read_divsur_input`: VaReCoF `tst.inp` (`face`, `face_symm`, `facets_sampled`) and
+  `***` read as no value, the high-pressure row `O-O` kept as a label. MESS prints 3 significant digits, so
+  298.15 K prints as 298 and 1000 K and 1004 K both as 1e+03: give `mess_input=` and the printed conditions are
+  mapped to the input's `TemperatureList` and `PressureList` by order, as MESS runs them (it keeps each in a
+  set: ascending, duplicates removed; `MessInput.temperatures_as_run` and `pressures_as_run`). Without it the
+  printed numbers are kept and two tables with the same printed condition are refused.
+- `read_tst_input`, `read_mc_flux_input` and `read_divsur_input`: VaReCoF `tst.inp` (`face`, `face_symm`), the
+  `mc_flux.inp` whose `Face` keyword selects the faces a flux file sums (`facets_covered`), and
   `divsur.inp` (pivot points, distances, cycles, `facets_total`; bohr by the program's convention). Keywords
   `multi` skips silently are reported as `varecof_keyword_not_read_by_multi`.
 - `read_flux_file` and `read_flux_for_barrier`: the two-column file a `Core Rotd` names.
 - `symmetry_inputs`: the inputs of TCKDB's symmetry check (fragment symmetry numbers, identical `Fragment`
-  blocks, facets sampled and total). It checks nothing: the rule is TCKDB's.
+  blocks, facets sampled and total, the per-point `SymmetryFactor` of a `Variational` barrier). `facets_sampled`
+  is the sum of `face_symm` over the faces `tst.inp` sampled that `mc_flux.inp` selects; with no `mc_flux.inp`
+  it is from `tst.inp` alone and `varecof_facets_sampled_from_tst_only` says so. It checks nothing: the rule is
+  TCKDB's.
 - A malformed file raises `MessReadError` with a code from `MessReadErrorCode`, the file and the line.
 - Warning-code registry and `docs/contract/MESS_WARNING_CODES.md`.

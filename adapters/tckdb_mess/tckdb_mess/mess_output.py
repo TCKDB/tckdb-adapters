@@ -224,7 +224,8 @@ def parse_mess_output(text: str, *, source: str = "<string>", mess_input=None) -
 
     MESS prints each condition with ``OutPrecision`` significant digits (3 by default), so 298.15 K appears as
     ``298`` and 1000 K and 1004 K both as ``1e+03``. With ``mess_input`` the printed conditions are mapped to the
-    input's ``TemperatureList`` and ``PressureList`` **by order**, when their counts match the output's (each
+    input's ``TemperatureList`` and ``PressureList`` **by order, as MESS runs them** (ascending, duplicates removed:
+    ``MessInput.temperatures_as_run``), when their counts match the output's (each
     temperature has one ``High Pressure Rate Coefficients`` table, followed by one table per pressure); a printed
     number that does not round to the input's number refuses the file (``mess_output_conditions_mismatch``).
     When the counts do not match (or no input is given) the printed numbers are kept, and with an input a
@@ -465,7 +466,7 @@ def _within(printed: float, exact: float) -> bool:
 
 def _map_to_input(tables: list[RateTable], mess, reader) -> list[RateTable] | None:
     """The tables with the input's exact conditions, or ``None`` when the lists do not line up."""
-    temperatures, pressures = list(mess.temperatures), list(mess.pressures)
+    temperatures, pressures = list(mess.temperatures_as_run), list(mess.pressures_as_run)   # MESS keeps sets
     if not temperatures or not pressures:
         return None
     species = [t for t in tables if t.kind == SPECIES_SPECIES]

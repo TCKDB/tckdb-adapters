@@ -25,10 +25,11 @@ Every reader is a pure function that returns frozen dataclasses. `read_*` takes 
 |---|---|---|
 | `read_mess_input` | MESS input | `MessInput`: `TemperatureList` and `PressureList` with their units, `Well`, `Bimolecular` (its `Fragment` blocks and `GroundEnergy`) and `Barrier` blocks; each block's `Geometry`, `Frequencies`, `ZeroEnergy`, `SymmetryFactor` and `ElectronicLevels`; `Core RigidRotor`, `Core Rotd` (`File`, `Units`, `ZeroEnergy[kcal/mol]`) and `Core PhaseSpaceTheory` (`PotentialPrefactor[au]`, `PotentialPowerExponent`, `TSTLevel`); `Variational` barriers as ordered `RRHO` points. Keyword units are kept as written. The comment on the line that opens a block is kept (`Well W1   # C2H6` is often the only place a name appears). |
 | `read_mess_output` | MESS `.out` | `MessOutput`: the `Wells`, `Bimolecular Products` and `Barriers` tables and the six kinds of rate table, with their labels and units. `***` is read as `None` (MESS has no value), `O-O` stays a row label. |
-| `read_tst_input` | VaReCoF `tst.inp` | `TstInput`: the grids, `face`, `face_symm` and `facets_sampled`, the sampling and file settings. |
+| `read_tst_input` | VaReCoF `tst.inp` | `TstInput`: the grids, `face`, `face_symm` and `facets_sampled` (from `tst.inp` alone), the sampling and file settings. |
+| `read_mc_flux_input` | VaReCoF `mc_flux.inp` | `McFluxInput`: `MultiInputFile`, `OutputFile`, `Face`; `facets_covered(tst, mc_flux)` sums `face_symm` over the faces the flux file covers. |
 | `read_divsur_input` | VaReCoF `divsur.inp` | `DivsurInput`: pivot points per fragment, distances, cycles and `facets_total` (the product of the two pivot-point counts). Lengths are bohr by the program's convention; the file never states a unit. |
 | `read_flux_file`, `read_flux_for_barrier` | the flux file | `FluxFile`: energies and numbers of states. The energy unit is the `Units` of the `Core Rotd` block, not the file's. |
-| `symmetry_inputs` | the above | `SymmetryInputs`: fragment symmetry numbers, fragments that are identical by content, `facets_sampled` and `facets_total`. |
+| `symmetry_inputs` | the above | `SymmetryInputs`: fragment symmetry numbers, fragments that are identical by content, `facets_sampled` (from `tst.inp` and `mc_flux.inp`) and `facets_total`, the per-point factors of a `Variational` barrier. |
 
 ## What it does not do
 

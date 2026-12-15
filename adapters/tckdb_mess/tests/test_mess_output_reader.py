@@ -252,3 +252,25 @@ def test_every_fixture_output_maps_to_its_input_without_a_finding(fx):
     for name in OUTPUTS:
         out = read_mess_output(fx / name, mess_input=read_mess_input(fx / name.replace(".out", ".inp")))
         assert out.condition_source == "input" and out.warnings == (), name
+
+
+def test_an_input_list_written_out_of_order_maps_as_mess_ran_it(fx):
+    from tckdb_mess import parse_mess_input
+    text = (fx / "vrctst_ch3_h/mess_rotd.inp").read_text()
+    assert "300.  500.  1000.  1500.  2000." in text
+    shuffled = parse_mess_input(text.replace("300.  500.  1000.  1500.  2000.", "2000. 300. 500. 1000. 1500."),
+                                source="m.inp")
+    assert shuffled.temperatures[0] == 2000.0 and shuffled.temperatures_as_run == (300.0, 500.0, 1000.0, 1500.0, 2000.0)
+    out = read_mess_output(fx / "vrctst_ch3_h/mess_rotd.out", mess_input=shuffled)
+    assert out.condition_source == "input" and out.warnings == ()
+    assert [t.temperature_k for t in out.tables_of(SPECIES_SPECIES) if t.high_pressure] == [
+        300.0, 500.0, 1000.0, 1500.0, 2000.0]
+
+
+def test_a_duplicate_in_an_input_list_maps_once():
+    mess = _input_with("1000. 298.15 1000. 1004.", pressures="10. 1. 10.")
+    assert (mess.temperatures_as_run, mess.pressures_as_run) == ((298.15, 1000.0, 1004.0), (1.0, 10.0))
+    out = parse_mess_output(_rounded_run(["298", "1e+03", "1e+03"]), source="x.out", mess_input=mess)
+    assert out.condition_source == "input" and out.warnings == ()
+    assert [t.temperature_k for t in out.tables_of(SPECIES_SPECIES) if t.high_pressure] == [298.15, 1000.0, 1004.0]
+    assert sorted({t.pressure for t in out.tables_of(SPECIES_SPECIES) if not t.high_pressure}) == [1.0, 10.0]

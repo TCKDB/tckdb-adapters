@@ -314,3 +314,27 @@ Model
   End
 End
 """
+
+
+def test_a_deuterium_line_keeps_its_mass_number():
+    text = _minimal().replace("H  0.0 0.0 0.74", "H 2 0.0 0.0 1.1", 1)
+    atoms = parse_mess_input(text, source="x.inp").wells[0].species.geometry.atoms
+    assert [(a.symbol, a.isotope) for a in atoms] == [("H", None), ("H", 2)]
+    assert (atoms[1].x, atoms[1].y, atoms[1].z) == (0.0, 0.0, 1.1)
+
+
+def test_a_gaussian_six_column_block_gives_the_element_of_z():
+    text = _minimal().replace("          H  0.0 0.0 0.0\n          H  0.0 0.0 0.74\n",
+                              "          1 6 0 0.0 0.0 0.0\n          2 8 0 0.0 0.0 1.2\n", 1)
+    atoms = parse_mess_input(text, source="x.inp").wells[0].species.geometry.atoms
+    assert [(a.symbol, a.isotope, a.z) for a in atoms] == [("C", None, 0.0), ("O", None, 1.2)]
+
+
+@pytest.mark.parametrize("line", ["H 0.0 0.0", "H x 0.0 0.0 0.0", "H 0 0.0 0.0 1.1", "H 2.5 0.0 0.0 1.1",
+                                   "1 6 0 0.0 0.0", "1 200 0 0.0 0.0 0.0", "H 1 2 3 4 5"])
+def test_an_atom_line_in_no_accepted_form_names_the_forms(line):
+    text = _minimal().replace("H  0.0 0.0 0.74", line, 1)
+    with pytest.raises(MessReadError) as raised:
+        parse_mess_input(text, source="x.inp")
+    assert raised.value.code in (MessReadErrorCode.INPUT_SYNTAX, MessReadErrorCode.INPUT_VALUE_INVALID)
+    assert "symbol isotope x y z" in str(raised.value) or "atomic number" in str(raised.value)

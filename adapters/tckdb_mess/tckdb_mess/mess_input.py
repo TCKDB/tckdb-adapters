@@ -114,6 +114,28 @@ _TST_LEVELS = ("EJ", "E", "T", "J=0")                            # model.cc, Pha
 
 _KEYWORD = re.compile(r"^([A-Za-z0-9_]+)(?:\[([^\]\s]*)\])?$")
 _ELEMENT = re.compile(r"^[A-Za-z]{1,2}$")
+#: The atom-line forms ``Atom::_read`` (MESS src/libmess/atom.cc L375-480) takes in a geometry, by item count.
+ATOM_LINE_FORMS = "'symbol x y z', 'symbol isotope x y z' or the Gaussian 'index Z type x y z'"
+_SYMBOLS = ("H He Li Be B C N O F Ne Na Mg Al Si P S Cl Ar K Ca Sc Ti V Cr Mn Fe Co Ni Cu Zn Ga Ge As Se Br Kr Rb Sr Y "
+            "Zr Nb Mo Tc Ru Rh Pd Ag Cd In Sn Sb Te I Xe Cs Ba La Ce Pr Nd Pm Sm Eu Gd Tb Dy Ho Er Tm Yb Lu Hf Ta W Re "
+            "Os Ir Pt Au Hg Tl Pb Bi Po At Rn Fr Ra Ac Th Pa U Np Pu Am Cm Bk Cf Es Fm Md No Lr Rf Db Sg Bh Hs Mt Ds "
+            "Rg Cn Nh Fl Mc Lv Ts Og").split()
+
+
+def _is_int(text: str) -> bool:
+    return re.fullmatch(r"[+-]?\d+", text) is not None
+
+
+def _atom_line_form(tokens: list[str]) -> str | None:
+    """``"plain"``, ``"isotope"`` or ``"gaussian"`` when the tokens are one of the atom-line forms, else ``None``."""
+    if len(tokens) == 4 and _ELEMENT.match(tokens[0]) and all(looks_numeric(t) for t in tokens[1:]):
+        return "plain"
+    if (len(tokens) == 5 and _ELEMENT.match(tokens[0]) and _is_int(tokens[1]) and int(tokens[1]) > 0
+            and all(looks_numeric(t) for t in tokens[2:])):
+        return "isotope"
+    if len(tokens) == 6 and all(_is_int(t) for t in tokens[:3]) and all(looks_numeric(t) for t in tokens[3:]):
+        return "gaussian"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -148,10 +170,15 @@ class Quantity:
 
 @dataclass(frozen=True)
 class Atom:
+    """One atom of a geometry. ``isotope`` is the mass number of a ``symbol isotope x y z`` line (``H 2 ...`` is
+    deuterium), ``None`` when the line states none; a Gaussian ``index Z type x y z`` line gives the element's
+    symbol for ``Z``."""
+
     symbol: str
     x: float
     y: float
     z: float
+    isotope: int | None = None
 
 
 @dataclass(frozen=True)
@@ -368,6 +395,18 @@ class MessInput:
     barriers: tuple[Barrier, ...]
     trailing_end_count: int
     warnings: tuple[AdapterWarning, ...] = ()
+
+    @property
+    def temperatures_as_run(self) -> tuple[float, ...]:
+        """The temperatures as MESS runs them: it keeps ``TemperatureList`` in a ``std::set<double>``
+        (src/mess_driver.cc L620-644, L658-703), so they are ascending with duplicates removed, whatever order
+        the file wrote them in. ``temperatures`` stays as written."""
+        return tuple(sorted(set(self.temperatures)))
+
+    @property
+    def pressures_as_run(self) -> tuple[float, ...]:
+        """The pressures as MESS runs them (ascending, duplicates removed, like ``temperatures_as_run``)."""
+        return tuple(sorted(set(self.pressures)))
 
     def well(self, name: str) -> Well:
         return _by_name(self.wells, name, "well")
@@ -587,7 +626,7 @@ class _Parser:
             children.append(self.node())
 
 
-_COUNTED_FORM = {"Geometry": " ('symbol x y z')", "FragmentGeometry": " ('symbol x y z')",
+_COUNTED_FORM = {"Geometry": f" ({ATOM_LINE_FORMS})", "FragmentGeometry": f" ({ATOM_LINE_FORMS})",
                  "ElectronicLevels": " ('energy degeneracy')"}
 
 
@@ -595,8 +634,7 @@ def _fits_counted_line(name: str, row: _Row) -> bool:
     """The line shape ``Geometry`` and ``ElectronicLevels`` read: ``symbol x y z`` or ``energy degeneracy``."""
     if name == "ElectronicLevels":
         return len(row.tokens) == 2 and all(looks_numeric(t) for t in row.tokens)
-    return len(row.tokens) == 4 and _ELEMENT.match(row.tokens[0]) is not None and all(
-        looks_numeric(t) for t in row.tokens[1:])
+    return _atom_line_form(row.tokens) is not None
 
 
 def _is_data_row(row: _Row) -> bool:
@@ -604,7 +642,7 @@ def _is_data_row(row: _Row) -> bool:
     first = row.tokens[0]
     if looks_numeric(first):
         return True
-    return len(row.tokens) == 4 and _ELEMENT.match(first) is not None and all(looks_numeric(t) for t in row.tokens[1:])
+    return _atom_line_form(row.tokens) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -669,12 +707,25 @@ class _Reader:
         for offset, text in enumerate(keyword.data, 1):
             tokens = text.split()
             line = keyword.line + offset
-            if len(tokens) != 4 or not re.fullmatch(r"[A-Za-z]+", tokens[0]):
-                raise self.fail(E.INPUT_SYNTAX, f"{keyword.written} atom line must be 'symbol x y z', got {text!r}",
-                                line)
+            form = _atom_line_form(tokens)
+            if form is None:
+                raise self.fail(E.INPUT_SYNTAX,
+                                f"{keyword.written} atom line must be {ATOM_LINE_FORMS}, got {text!r}", line)
+            isotope = None
+            if form == "gaussian":
+                number = int(tokens[1])
+                if not 1 <= number <= len(_SYMBOLS):
+                    raise self.fail(E.INPUT_VALUE_INVALID,
+                                    f"{keyword.written} atom line {text!r}: atomic number {number} is not an element "
+                                    f"(1 to {len(_SYMBOLS)})", line)
+                symbol, rest = _SYMBOLS[number - 1], tokens[3:]
+            elif form == "isotope":
+                symbol, isotope, rest = tokens[0], int(tokens[1]), tokens[2:]
+            else:
+                symbol, rest = tokens[0], tokens[1:]
             x, y, z = (to_float(t, path=self.path, line=line, what=f"{keyword.written} coordinate",
-                                code=E.INPUT_VALUE_INVALID) for t in tokens[1:])
-            atoms.append(Atom(tokens[0], x, y, z))
+                                code=E.INPUT_VALUE_INVALID) for t in rest)
+            atoms.append(Atom(symbol, x, y, z, isotope))
         return Geometry(keyword.unit or "", tuple(atoms))
 
     def frequencies(self) -> Frequencies | None:
