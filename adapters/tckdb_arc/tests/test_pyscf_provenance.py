@@ -172,6 +172,41 @@ def test_the_native_log_is_the_output_log_and_the_output_yml_is_ancillary(tmp_pa
     assert all(o.status == "uploaded" for o in outcome.artifact_outcomes)
 
 
+def test_a_yml_input_deck_is_posted_as_ancillary_never_as_input_or_inline(tmp_path):
+    """ARC 1.4 records a PySCF job's ``input.yml`` as its ``<job>_input``; TCKDB's ``input`` kind takes .gjf and .in only."""
+    doc = _project(tmp_path, "arc_1_4_pyscf")
+    record = _record(doc, "H2O")
+    assert record["opt_input"] == "calcs/Species/H2O/opt_a101/input.yml"
+    # the bundle validates (an inline .yml input would fail the request's own check), and carries no artifact
+    payload, server, outcome = _submit(tmp_path, doc, "H2O", kinds=("output_log", "input"))
+    assert _inline(payload) == {}
+    wire = _wire(server)
+    for key in ("opt", "freq", "sp"):
+        assert wire[key] == [("output_log", "pyscf.log"), ("ancillary", "output.yml"), ("ancillary", "input.yml")]
+    sent = [pair for files in wire.values() for pair in files]
+    assert not [pair for pair in sent if pair[0] == "input"]
+    assert all(o.status == "uploaded" for o in outcome.artifact_outcomes)
+    assert not _findings(outcome)
+    # the file is the one the record names
+    assert _same_bytes(tmp_path / record["opt_input"], tmp_path / "calcs/Species/H2O/opt_a101/input.yml")
+
+
+def test_a_gaussian_gjf_input_deck_is_still_an_input(tmp_path):
+    doc = _gaussian(_project(tmp_path, "arc_1_4_pyscf"))
+    record = _record(doc, "H2O")
+    for job in ("opt", "freq", "sp"):
+        record[f"{job}_input"] = f"calcs/Species/H2O/{job}/input.gjf"
+        for name in ("output.log", "input.gjf"):
+            path = tmp_path / f"calcs/Species/H2O/{job}/{name}"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(" Entering Gaussian System\n")
+    payload, server, outcome = _submit(tmp_path, doc, "H2O", kinds=("output_log", "input"))
+    assert _inline(payload)["freq"] == [("output_log", "output.log"), ("input", "input.gjf")]
+    assert _inline(payload)["opt"] == [("input", "input.gjf")]
+    assert _wire(server) == {"opt": [("output_log", "output.log")], "sp": [("output_log", "output.log")]}
+    assert not any(kind == "ancillary" for files in _wire(server).values() for kind, _ in files)
+
+
 def test_the_artifact_bytes_are_the_native_log_and_the_hand_over_file(tmp_path):
     doc = _project(tmp_path, "arc_1_4_pyscf")
     adapter = TCKDBAdapter(_config(tmp_path, upload_artifacts=True), project_directory=str(tmp_path))
@@ -192,7 +227,8 @@ def test_the_artifact_bytes_are_the_native_log_and_the_hand_over_file(tmp_path):
 def test_ancillary_follows_the_output_log_kind_and_is_off_with_artifacts_off(tmp_path):
     doc = _project(tmp_path, "arc_1_4_pyscf")
     _, server, _ = _submit(tmp_path, doc, "H2O", kinds=("input",))
-    assert server.artifact_calls() == []
+    # no output_log asked for: no log, no hand-over file; the .yml deck is the one thing sent, as ancillary
+    assert _wire(server) == {key: [("ancillary", "input.yml")] for key in ("opt", "freq", "sp")}
     _, server, outcome = _submit(tmp_path / "off", _project(tmp_path / "off", "arc_1_4_pyscf"), "H2O", artifacts=False)
     assert server.artifact_calls() == [] and outcome.artifact_outcomes == []
     assert not _findings(outcome)
@@ -246,6 +282,27 @@ def test_the_coarse_stage_does_not_take_the_fine_stages_native_log(tmp_path):
     assert "coarse-stage opt" in found["message"] and "not beside this stage's output.yml" in found["message"]
     assert "calcs/Species/H2O/opt_a101/pyscf.log" in found["message"]
     assert found["context"]["program"] == "pyscf" and found["field"] == "calculation.opt_coarse.artifacts"
+
+
+def test_the_finding_advises_the_upgrader_only_where_a_native_log_can_be_there(tmp_path):
+    """ARC's upgrader adds a PySCF job's native log; an ASE or TorchANI job writes none."""
+    doc = _project(tmp_path, "arc_1_3_pyscf")             # program ``yaml``, no ess_native_logs key
+    _, _, outcome = _submit(tmp_path, doc, "H2O")
+    messages = " ".join(w["message"] for w in _findings(outcome))
+    assert "a PySCF job's native log is added by ARC's 1.3 to 1.4 upgrader" in messages
+    assert "an ASE or TorchANI job writes none" in messages
+    # a 1.4 document that states a ``yaml`` job (ASE, TorchANI): there is no native log to find
+    doc = _project(tmp_path / "ase", "arc_1_4_pyscf")
+    record = _record(doc, "OH")
+    record["ess_software"] = {"opt": "yaml", "freq": "yaml", "sp": "yaml"}
+    record["ess_versions"] = None
+    _, _, outcome = _submit(tmp_path / "ase", doc, "OH")
+    messages = [w["message"] for w in _findings(outcome)]
+    assert messages and all("an ASE or TorchANI job writes no native log" in m and "upgrader" not in m for m in messages)
+    # a PySCF job states none of that
+    doc = _project(tmp_path / "py", "arc_1_4_pyscf")
+    _, _, outcome = _submit(tmp_path / "py", doc, "OH")
+    assert all("ASE" not in w["message"] and "upgrader" not in w["message"] for w in _findings(outcome))
 
 
 def test_a_native_log_is_taken_only_from_beside_its_hand_over_file():
@@ -456,7 +513,9 @@ def test_the_core_sends_ancillary_wherever_the_output_log_is_asked_for():
     assert "ancillary" in IMPLEMENTED_ARTIFACT_KINDS
     assert artifact_kind_enabled(("output_log",), "ancillary")
     assert artifact_kind_enabled(("ancillary",), "ancillary")
-    assert not artifact_kind_enabled(("input",), "ancillary")
+    assert artifact_kind_enabled(("input",), "ancillary")       # a .yml input deck is ancillary, asked for by input
+    assert not artifact_kind_enabled(("ancillary",), "output_log")
+    assert not artifact_kind_enabled(("ancillary",), "input")
     assert not artifact_kind_enabled(("ancillary",), "output_log")
 
 
@@ -508,11 +567,12 @@ def test_the_provenance_keys_of_the_1_4_fixture_validate_against_arcs_1_4_schema
     assert list(validator.iter_errors(bad))
 
 
-def test_kinds_naming_ancillary_without_output_log_is_warned_about(caplog):
+def test_kinds_naming_ancillary_without_output_log_or_input_is_warned_about(caplog):
     with caplog.at_level("WARNING", logger="tckdb_arc"):
         TCKDBArtifactConfig.from_dict({"kinds": ["ancillary"]})
-    assert any("'ancillary' without 'output_log'" in record.getMessage() for record in caplog.records)
-    caplog.clear()
-    with caplog.at_level("WARNING", logger="tckdb_arc"):
-        TCKDBArtifactConfig.from_dict({"kinds": ["output_log", "ancillary"]})
-    assert not caplog.records
+    assert any("'ancillary' without 'output_log' or 'input'" in record.getMessage() for record in caplog.records)
+    for kinds in (["output_log", "ancillary"], ["input", "ancillary"]):
+        caplog.clear()
+        with caplog.at_level("WARNING", logger="tckdb_arc"):
+            TCKDBArtifactConfig.from_dict({"kinds": kinds})
+        assert not caplog.records

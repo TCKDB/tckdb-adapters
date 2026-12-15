@@ -134,7 +134,7 @@ species:
   freq_constraints: []
   freq_final_settings: null
   freq_hessian_method: analytic
-  freq_input: null
+  freq_input: calcs/Species/H2O/freq_a102/input.yml
   freq_log: calcs/Species/H2O/freq_a102/output.yml
   freq_n_imag: 0
   freq_polarizability_angstrom3: null
@@ -160,7 +160,7 @@ species:
   opt_dipole_moment_density: null
   opt_final_energy_hartree: -75.32277476458384
   opt_final_settings: null
-  opt_input: null
+  opt_input: calcs/Species/H2O/opt_a101/input.yml
   opt_input_xyz: 'O      0.00000000     0.00000000     0.15000000
 
     H      0.00000000     0.77000000    -0.45000000
@@ -177,7 +177,7 @@ species:
   sp_constraints: []
   sp_energy_hartree: -75.32277476458384
   sp_final_settings: null
-  sp_input: null
+  sp_input: calcs/Species/H2O/sp_a103/input.yml
   sp_log: calcs/Species/H2O/sp_a103/output.yml
   sp_route: null
   sp_spin_diagnostic: null
@@ -226,7 +226,7 @@ species:
   freq_constraints: []
   freq_final_settings: null
   freq_hessian_method: finite_difference_gradient
-  freq_input: null
+  freq_input: calcs/Species/OH/freq_a202/input.yml
   freq_log: calcs/Species/OH/freq_a202/output.yml
   freq_n_imag: 0
   freq_polarizability_angstrom3: null
@@ -252,7 +252,7 @@ species:
   opt_dipole_moment_density: null
   opt_final_energy_hartree: -74.65890662182409
   opt_final_settings: null
-  opt_input: null
+  opt_input: calcs/Species/OH/opt_a201/input.yml
   opt_input_xyz: 'O      0.00000000     0.00000000     0.02000000
 
     H      0.00000000     0.00000000     0.99380000'
@@ -269,7 +269,7 @@ species:
   sp_constraints: []
   sp_energy_hartree: -74.65890662182409
   sp_final_settings: null
-  sp_input: null
+  sp_input: calcs/Species/OH/sp_a203/input.yml
   sp_log: calcs/Species/OH/sp_a203/output.yml
   sp_route: null
   sp_spin_diagnostic: null

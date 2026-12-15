@@ -84,11 +84,12 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
                 "These will be silently skipped at upload time.",
                 not_implemented, sorted(IMPLEMENTED_ARTIFACT_KINDS),
             )
-        if "ancillary" in kinds and "output_log" not in kinds:
+        if "ancillary" in kinds and "output_log" not in kinds and "input" not in kinds:
             logger.warning(
-                "tckdb.artifacts.kinds lists 'ancillary' without 'output_log': an ancillary file is the output.yml "
-                "ARC handed a job's results over in, found through the job's log field that 'output_log' asks for, "
-                "so nothing is sent for it alone. Add 'output_log' to send it.")
+                "tckdb.artifacts.kinds lists 'ancillary' without 'output_log' or 'input': an ancillary file is the "
+                "output.yml ARC handed a job's results over in or a .yml input deck, found through the job's log "
+                "or input field that 'output_log' or 'input' asks for, so nothing is sent for it alone. Add "
+                "'output_log' or 'input' to send it.")
         max_size_mb = int(raw.get("max_size_mb", DEFAULT_ARTIFACT_MAX_SIZE_MB))
         if max_size_mb <= 0:
             raise ValueError(

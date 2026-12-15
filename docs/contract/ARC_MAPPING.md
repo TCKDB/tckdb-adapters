@@ -774,7 +774,7 @@ Atom maps:
 With `artifacts.upload` on, which is the default (no `artifacts` block, or a block that omits `upload`), a
 calculation's log (`output_log`) is sent, and its input deck (`input`) when `kinds` lists it. A calculation whose log is ARC's
 hand-over `output.yml` (PySCF, ASE, TorchANI) is sorted differently (below); that file is an `ancillary` artifact, which
-`output_log` in `kinds` asks for (it has no entry of its own to add). `artifacts: {upload: false}`
+`output_log` or `input` in `kinds` asks for (it has no entry of its own to add). `artifacts: {upload: false}`
 sends none. The top-level `upload: false` (offline) sends nothing: the offline payload file holds only the logs that travel
 in the bundle (the `freq` calculations', below) and no request is made. How the files go depends on the upload mode:
 
@@ -794,8 +794,15 @@ records beside it: output 1.4 `ess_native_logs.<job>` (PySCF's `pyscf.log`), or 
 `conformer_ess_native_log`. A native log is taken only from the folder of the hand-over file it belongs to (the rule
 of ARC's `parse_native_log`), so the coarse stage of an optimization, which runs in a folder of its own and has no entry
 (ARC records one native log per job type, the fine stage's), does not get the fine stage's log. A conformer has no
-`output.yml` recorded, so it gets its native log alone. The `ancillary` kind is asked for by `output_log` in `kinds` (it
-has no entry of its own; `kinds: [ancillary]` alone sends nothing and is warned about at configuration time).
+`output.yml` recorded, so it gets its native log alone. The `ancillary` kind is asked for by `output_log` or `input` in `kinds`
+(it has no entry of its own; `kinds: [ancillary]` alone sends nothing and is warned about at configuration time).
+
+The input deck follows the same rule. ARC 1.4 records `<job>_input` as the job's `input.yml` for PySCF and ASE (`arc/output.py`
+`_derive_input_path`, from `settings.input_filenames`), and TCKDB's `input` kind takes `.gjf` and `.in` names only, so an
+inline `.yml` deck fails the whole bundle's own validation (`filename extension '.yml' is not allowed for kind 'input'`).
+With `input` in `kinds`, a `.yml` or `.yaml` input deck of any calculation is sent as an `ancillary` artifact, posted after the
+bundle with the hand-over file and never as an `input` and never inline; a Gaussian, ORCA or other deck (`.gjf`, `.in`) is sent
+as before. This changes the artifacts of every PySCF and ASE calculation when `input` is enabled.
 
 A native log never travels inline, a freq calculation's included. TCKDB at the pin checks an output log against its
 `OUTPUT_LOG_SIGNATURES`, which has no PySCF entry: `pyscf.log` is refused (`output_log_signature_unrecognized`) until
@@ -806,7 +813,8 @@ artifact kind stands in for it.
 Where the hand-over file has no native log beside it (a null or missing entry, a document before 1.4, the coarse stage,
 a rotor scan, for which ARC records no native log in any version), the calculation is deposited with no `output_log`
 and the sidecar says so (`native_program_log_not_recorded`, one finding per such calculation, naming the program it is
-sent as and the coarse stage where it is one; it also covers the "log not recorded" report of a record that cites it for a
+sent as and the coarse stage where it is one, and advising the 1.3 to 1.4 upgrader only where a PySCF job's native log can be
+added (an ASE or TorchANI job writes none); it also covers the "log not recorded" report of a record that cites it for a
 required role); nothing in the payload says that no log was produced, because TCKDB has no such statement yet. A native
 log that is named but not on disk is `artifact_file_missing`, as for any log. The conformer sweep (`conformer` mode) sorts
 the files the same way.

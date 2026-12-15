@@ -2112,7 +2112,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         """Sort one calculation's files: what travels in the bundle, and what is posted after it.
 
         Inline (the returned list is the calculation's ``artifacts``): the output log of a ``freq``
-        calculation, and any input deck. A freq log is the top-ranked source of TCKDB's Hessian-method
+        calculation, and any input deck of a kind TCKDB takes (``.gjf``, ``.in``). A freq log is the top-ranked source of TCKDB's Hessian-method
         check (``resolve_tau_with_assumption``): an inline one is checked at deposit, a contradiction with
         the recorded ``freq.hessian_method`` is refused (``hessian_method_contradicts_input_deck``,
         ``stated_in: output_log``) and the stored tau basis follows the log, whereas a log attached later
@@ -2131,6 +2131,11 @@ class TCKDBAdapter(TCKDBUploaderBase):
         inline, a freq calculation's included: the server may refuse it, and a refusal inside the bundle would
         refuse the whole deposit. A calculation with a hand-over file and no native log has no ``output_log`` and
         the finding ``native_program_log_not_recorded`` (``program`` is what the calculation is sent as).
+
+        An input deck that is a ``.yml`` or ``.yaml`` file (ARC records a PySCF or ASE job's ``input.yml`` as its
+        ``<job>_input``) is treated the same way: TCKDB's ``input`` kind takes ``.gjf`` and ``.in`` names only, and
+        an inline one fails the whole bundle, so it is an ``ancillary`` artifact posted after the bundle, never an
+        ``input`` and never inline.
 
         The size cap and the missing-file finding apply to all of them.
         """
@@ -2164,25 +2169,36 @@ class TCKDBAdapter(TCKDBUploaderBase):
         if routed.native_log_missing:
             self._report_native_log_not_recorded(
                 calc_key=calc_key, calc_role=calc_role, label=label, warnings=warnings, program=program,
-                why=self._native_log_absence(species_record, calc_role=calc_role, ess_job_key=ess_job_key, routed=routed))
+                why=self._native_log_absence(
+                    species_record, calc_role=calc_role, ess_job_key=ess_job_key, routed=routed, program=program))
         return inline
 
     @staticmethod
     def _native_log_absence(
         species_record: Mapping[str, Any], *, calc_role: str, ess_job_key: str | None,
-        routed: _native_logs.RoutedFiles,
+        routed: _native_logs.RoutedFiles, program: str | None = None,
     ) -> str:
-        """What ARC states about the native log of a hand-over job, for the finding's message."""
+        """What ARC states about the native log of a hand-over job, for the finding's message.
+
+        ``program`` is what the calculation is sent as: only a job that is PySCF has a native log to find, so the
+        advice to upgrade an older document applies to it (and to a ``yaml`` job, which may be one) alone; an ASE or
+        TorchANI job writes none.
+        """
         key = arc13.software_job_key(species_record, ess_job_key or calc_role)
         if routed.elsewhere is not None:
             return (f"ARC names the native log of the {key} job ({routed.elsewhere}), which is not beside this "
                     "stage's output.yml, so it is another stage's and is not attached to this one")
         if "ess_native_logs" not in species_record:
-            return ("the record states no ess_native_logs (this output.yml is older than 1.4; ARC's 1.3 to 1.4 "
-                    "upgrader adds it)")
+            if _native_logs.is_pyscf(program):
+                return ("the record states no ess_native_logs (this output.yml is older than 1.4; ARC's 1.3 to "
+                        "1.4 upgrader adds it)")
+            return ("the record states no ess_native_logs (this output.yml is older than 1.4); a PySCF job's native "
+                    "log is added by ARC's 1.3 to 1.4 upgrader, and an ASE or TorchANI job writes none")
+        # a document of 1.4 or later that states a program: only PySCF has a native log to find
+        none_written = "" if _native_logs.is_pyscf(program) else "; an ASE or TorchANI job writes no native log"
         if species_record.get("ess_native_logs") is None:
-            return "ARC states no ess_native_logs for the record (null)"
-        return f"ARC states no ess_native_logs entry for the {key} job"
+            return f"ARC states no ess_native_logs for the record (null{none_written})"
+        return f"ARC states no ess_native_logs entry for the {key} job{none_written}"
 
     def _report_native_log_not_recorded(
         self, *, calc_key: str, calc_role: str, label: Any,

@@ -15,7 +15,8 @@ adds (`ess_software`, `ess_versions`, `ess_native_logs`, `conformer_ess_software
   or not copied), so ARC finds no native log to record and writes `null`.
 
 `calcs/Species/<label>/<job>/output.yml` and `pyscf.log` are files of ARC's PySCF writer
-(`arc/job/adapters/scripts/pyscf_script.py`, ARC 60d5df5b7), copied byte for byte from the example jobs that ARC
+(`arc/job/adapters/scripts/pyscf_script.py`, ARC 60d5df5b7; the job `input.yml` files are the examples' too, named by the
+record's `<job>_input` as ARC 1.4 records them), copied byte for byte from the example jobs that ARC
 commit's author kept, untouched. The `opt` job of `H2O` is the closed-shell water optimization with its
 27 KB `pyscf.log`; every other job (including the conformer's) is the open-shell OH frequency job, standing in for a job
 the examples do not cover: the adapter reads the path of these files and not their content, so their geometry, level

@@ -97,11 +97,12 @@ DEFAULT_ARTIFACT_CONTENT_ENCODING = "zstd"
 def artifact_kind_enabled(kinds: Iterable[str], kind: str) -> bool:
     """Whether a producer's ``artifacts.kinds`` asks for ``kind``.
 
-    A kind is asked for by name. An ``ancillary`` file is also asked for by ``output_log``: it is the record
-    a producer keeps of a run beside the log, sent whenever the log is, with no entry of its own.
+    A kind is asked for by name. An ``ancillary`` file is also asked for by ``output_log`` or ``input``: it is a
+    log or an input deck a producer records in a form the kind it belongs to does not take (a job's hand-over
+    file, a ``.yml`` deck), sent as ancillary wherever that log or deck is asked for, with no entry of its own.
     """
     kinds = tuple(kinds)
-    return kind in kinds or (kind == "ancillary" and "output_log" in kinds)
+    return kind in kinds or (kind == "ancillary" and ("output_log" in kinds or "input" in kinds))
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,5 @@
+job_type: opt
+xyz: {symbols: [O, H, H], isotopes: [16, 1, 1], coords: [[0.0, 0.0, 0.13], [0.0, 0.77, -0.47], [0.0, -0.77, -0.47]]}
+charge: 0
+multiplicity: 1
+settings: {method: b3lyp, basis: sto-3g, cpu_cores: 2, device: cpu, memory_mb: 2000}

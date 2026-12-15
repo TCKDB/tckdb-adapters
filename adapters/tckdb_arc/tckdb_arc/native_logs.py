@@ -18,7 +18,8 @@ up as an ``ancillary`` artifact and never as the ``output_log`` (TCKDB's ``outpu
 and ``.orca`` names only, parses nothing ancillary, and the energies in that file are kJ/mol). The native log, where
 ARC records one beside that file, is the calculation's ``output_log``. A calculation with a hand-over file and no
 native log gets no ``output_log``; the finding ``native_program_log_not_recorded`` says so, and nothing in the payload
-does.
+does. The input deck ARC records for such a job is a ``.yml`` file too (``input.yml``), which TCKDB's ``input`` kind
+(``.gjf``, ``.in``) does not take: it is sent as ``ancillary`` as well.
 """
 
 from __future__ import annotations
@@ -111,6 +112,10 @@ def route_files(sources: Sequence[tuple[str, str]], native_log: str | None) -> R
                     native_placed = True
                 else:
                     elsewhere = native_log
+            routed.append(("ancillary", path))
+        elif kind == "input" and is_handover_file(path):
+            # ARC records a PySCF or ASE job's input.yml as its input deck; TCKDB's ``input`` kind takes .gjf and
+            # .in names only, so the file goes up as ancillary, posted after the bundle like the hand-over log.
             routed.append(("ancillary", path))
         else:
             routed.append((kind, path))
