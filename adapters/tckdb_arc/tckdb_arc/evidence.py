@@ -363,7 +363,14 @@ class EvidenceStore:
                 raise ValueError("invalid document_id")
             if descriptor["document_id"] != document_id:
                 raise ValueError("document_id mismatch")
-            if document["output_schema_version"] != version:
+            # An upgraded document (ARC's upgrader, 1.3 -> 1.4) keeps the descriptor of the sidecar the 1.3
+            # writer wrote beside it, and states the version it started from in ``upgraded_from``; the sidecar
+            # then states that version. The document id above still binds the sidecar to the document.
+            accepted_versions = {version}
+            upgraded_from = output_doc.get("upgraded_from")
+            if version == "1.4" and upgraded_from == "1.3":
+                accepted_versions.add(upgraded_from)
+            if document["output_schema_version"] not in accepted_versions:
                 raise ValueError("output schema version mismatch")
             producer = document["producer"]
             if not isinstance(producer, Mapping):

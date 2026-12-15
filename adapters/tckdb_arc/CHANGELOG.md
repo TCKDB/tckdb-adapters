@@ -46,11 +46,17 @@ of tracked releases.
 
 ## 0.15.26
 
-`tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version, for example
-`output_completed.yml`) instead of `<project>/output/output.yml`, and `run_upload_sweep` takes an optional `output_path`
-for it (ARC's in-process call is unchanged). A relative path is resolved against the working directory; a missing file is an
-error with exit code 2, not the skip of the default path. Paths inside the document still resolve against the project
-directory. No payload or sidecar records the document's name or path, so no payload changes.
+`tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version the adapter reads,
+for example `output_completed.yml`) instead of `<project>/output/output.yml`, and `run_upload_sweep` takes an optional
+`output_path` for it (ARC's in-process call is unchanged). A relative path is resolved against the working directory; a
+missing file, or one that is not a supported ARC output document, is an error with exit code 2, not the skip of the default
+path. Paths inside the document (logs, `restart.yml`, the Arkane files, `parser_evidence.json`) still resolve against the
+project directory. No payload or sidecar records the document's name or path, so no payload changes. The command logged when
+the server is not ready names the file (`--output-file <abs path>`), so re-running it reads the same document.
+A document ARC's upgrader wrote (schema 1.4, `upgraded_from: "1.3"`) keeps the `parser_evidence` descriptor of the 1.3 run,
+whose sidecar states `output_schema_version` 1.3: the evidence is now accepted when the sidecar states the document's version
+or its `upgraded_from`, with the `document_id` still binding sidecar to document (before, the Hessians and the IRC result of
+such a document were dropped as a version mismatch).
 
 Tracks TCKDB 968e9f0 (tckdb-schemas 0.215.0, tckdb-client 0.279.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
 The 0.214 contract adds `kinetics_sum_warnings` (the sum warnings the server stores with a kinetics record); this adapter

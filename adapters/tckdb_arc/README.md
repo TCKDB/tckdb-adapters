@@ -55,8 +55,16 @@ the mode in the input file. The project directory is `--project-directory`, else
 resolved against the current working directory, not the project directory, and a file that does not
 exist is an error (message on stderr, exit code 2), not a skip. The paths inside the document (the
 `calcs/...` logs, `restart.yml`, the Arkane files, `parser_evidence.json`) are always resolved against
-the project directory, never against the directory of the file given, so a copy kept anywhere uploads
-the same payloads as the original. No payload or sidecar records the name or path of the file read.
+the project directory, never against the directory of the file given, so the same document uploads the
+same payloads whatever it is called and wherever it is kept. A document ARC's upgrader wrote (schema 1.4
+with `upgraded_from: "1.3"`) still names the `parser_evidence.json` the 1.3 run wrote: the adapter reads
+it from `<project>/output/` when its `output_schema_version` is the document's own or `upgraded_from`
+(1.3) and its `document_id` is the one the document's descriptor names; any other version or id, and the
+file of a different run, is refused and the Hessians and IRC results fall back to the logs. An upgraded
+document is another document than the one it came from, so its payloads can differ from the original's.
+A file that is not a supported ARC output document is an error (exit code 2). When the server is not
+ready, the command the adapter logs to re-run the upload names `--output-file` with the absolute path.
+No payload or sidecar records the name or path of the file read.
 
 From Python:
 

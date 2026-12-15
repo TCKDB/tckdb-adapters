@@ -1,14 +1,16 @@
 """``tckdb-arc-upload --output-file``: another output document, the same project.
 
-The document is read from the path given; every path inside it (``calcs/...`` logs, the evidence
-file, ``restart.yml``) is resolved against the project directory, never against the directory of the
-document. These tests run the real adapter against a stub server and compare what it sends.
+The document is read from the path given. The tests run the real adapter against a stub server and
+compare what it sends: the ``calcs/...`` logs and ``parser_evidence.json`` are taken from the project
+directory (a document outside it has decoys of both beside it), and an upgraded copy keeps its evidence.
+The paths ``restart.yml`` and the Arkane files are read from are covered by the adapter's own tests.
 """
 
-import copy
 import io
 import json
+import logging
 import os
+import re
 import shutil
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -18,13 +20,17 @@ import pytest
 import yaml
 
 from _bundle_server import BundleServer
-from test_output_logs import LOG_BYTES, _doc, _log_paths
+from test_output_logs import FIXTURE, LOG_BYTES, _doc, _log_paths
 from tckdb_arc.adapter import TCKDBAdapter
 from tckdb_arc.cli import main
 from tckdb_arc.config import TCKDBArtifactConfig, TCKDBConfig
 from tckdb_arc.sweep import run_upload_sweep
+from tckdb_client.errors import TCKDBConnectionError
+from tckdb_core.testing.stubs import SequencedReadyzClient, StubResponse
 
 DECOY_BYTES = b" decoy log that must never be read\n"
+EVIDENCE = FIXTURE.parent / "parser_evidence.json"
+_STAMP = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
 
 def _config(root):
@@ -35,8 +41,10 @@ def _config(root):
 
 
 def _project(root, doc, *, output_name="output.yml", output_dir="output"):
-    """A project directory holding the logs the document names and the document under ``output_dir``."""
+    """A project directory holding the logs the document names, its evidence file and the document."""
     project = root / "proj"
+    (project / "output").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(EVIDENCE, project / "output" / "parser_evidence.json")
     for path in _log_paths(doc):
         target = project / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -48,7 +56,12 @@ def _project(root, doc, *, output_name="output.yml", output_dir="output"):
 
 
 def _decoys(directory, doc):
-    """Logs of the same relative names beside a document outside the project, with other bytes."""
+    """Logs of the same relative names, and an evidence file of another document, with other contents."""
+    decoy = json.loads(EVIDENCE.read_text())
+    decoy["document_id"] = "f" * 32
+    (directory / "output").mkdir(parents=True, exist_ok=True)
+    (directory / "output" / "parser_evidence.json").write_text(json.dumps(decoy))
+    (directory / "parser_evidence.json").write_text(json.dumps(decoy))
     for path in _log_paths(doc):
         target = directory / path
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -68,6 +81,25 @@ def _upload(root, project, **sweep_kwargs):
     return server, payloads, sidecars
 
 
+def _evidence_blocks(payloads):
+    """The ``hessian`` and ``irc_result`` blocks of the payloads, each as a sorted JSON text."""
+    found = {"hessian": [], "irc_result": []}
+
+    def walk(node):
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if key in found:
+                    found[key].append(json.dumps(value, sort_keys=True))
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    for text in payloads.values():
+        walk(json.loads(text))
+    return {key: sorted(values) for key, values in found.items()}
+
+
 def _sent(server):
     """Everything that reached the server: method, path, body and idempotency key."""
     return [(c["method"], c["path"], c["json"], c["idempotency_key"]) for c in server.calls]
@@ -82,6 +114,8 @@ def reference(tmp_path):
     project, _ = _project(root, doc)
     server, payloads, sidecars = _upload(root, project)
     assert payloads and server.artifact_calls()
+    # the evidence file was read: the reference payload carries a Hessian and an IRC result
+    assert _evidence_blocks(payloads)["hessian"] and _evidence_blocks(payloads)["irc_result"]
     return doc, server, payloads, sidecars
 
 
@@ -121,7 +155,7 @@ def test_document_outside_the_project_resolves_paths_against_the_project(tmp_pat
     root = tmp_path / "outside"
     root.mkdir()
     project, _ = _project(root, doc)
-    shutil.rmtree(project / "output")
+    (project / "output" / "output.yml").unlink()
     elsewhere = root / "elsewhere" / "deeper"
     elsewhere.mkdir(parents=True)
     document = elsewhere / "doc.yml"
@@ -136,6 +170,79 @@ def test_document_outside_the_project_resolves_paths_against_the_project(tmp_pat
     assert again_payloads == payloads
     assert _sent(again) == _sent(server)
     assert again.posted() == server.posted() and server.posted()
+
+
+def _normalised(sidecars):
+    return {name: _STAMP.sub("<time>", text) for name, text in sidecars.items()}
+
+
+def test_sidecars_of_the_copy_match_the_original_in_the_same_root(tmp_path):
+    doc = _doc()
+    project, document = _project(tmp_path, doc)
+    copy = document.with_name("output_completed.yml")
+    shutil.copyfile(document, copy)
+    _, payloads, sidecars = _upload(tmp_path, project)
+    shutil.rmtree(tmp_path / "payloads")
+    _, again_payloads, again_sidecars = _upload(tmp_path, project, output_path=str(copy))
+    assert sidecars and again_payloads == payloads
+    assert _normalised(again_sidecars) == _normalised(sidecars)
+    assert not any("output_completed" in text for text in again_sidecars.values())
+
+
+def _upgraded(doc, **changes):
+    """The document as ARC's upgrader leaves a 1.3 one: schema 1.4, ``upgraded_from`` 1.3, descriptor kept."""
+    upgraded = json.loads(json.dumps(doc))
+    upgraded.update(schema_version="1.4", upgraded_from="1.3", **changes)
+    return upgraded
+
+
+def test_upgraded_copy_keeps_the_evidence_of_the_original(tmp_path, reference):
+    doc, _, payloads, _ = reference
+    root = tmp_path / "upgraded"
+    root.mkdir()
+    project, document = _project(root, _upgraded(doc), output_name="output_completed.yml")
+    _, again_payloads, _ = _upload(root, project, output_path=str(document))
+    assert _evidence_blocks(again_payloads) == _evidence_blocks(payloads)
+
+
+def test_upgraded_copy_with_another_document_id_loses_the_evidence(tmp_path, reference):
+    doc, _, payloads, _ = reference
+    root = tmp_path / "upgraded"
+    root.mkdir()
+    other = _upgraded(doc)
+    other["parser_evidence"] = dict(other["parser_evidence"], document_id="f" * 32)
+    project, document = _project(root, other, output_name="output_completed.yml")
+    _, again_payloads, _ = _upload(root, project, output_path=str(document))
+    assert _evidence_blocks(again_payloads) == {"hessian": [], "irc_result": []}
+
+
+def _unreachable_upload(root, project, caplog, **sweep_kwargs):
+    """Run the sweep against a server that never answers its readiness probe; return the warnings logged."""
+    config = TCKDBConfig(
+        enabled=True, base_url="http://localhost:8000/api/v1", payload_dir=str(root / "payloads"),
+        api_key_env="X_TCKDB_API_KEY", project_label="outfile", upload_mode="computed_reaction",
+        upload=True, preflight=True, strict=False)
+    client = SequencedReadyzClient(readyz_sequence=[TCKDBConnectionError("down")], response=StubResponse({}))
+    with mock.patch.dict(os.environ, {"X_TCKDB_API_KEY": "tck_x"}), \
+            mock.patch("tckdb_arc.adapter._preflight_sleep"), \
+            redirect_stdout(io.StringIO()), caplog.at_level(logging.WARNING, logger="tckdb_arc"):
+        adapter = TCKDBAdapter(config, project_directory=str(project), client_factory=lambda c, k: client)
+        run_upload_sweep(adapter=adapter, project_directory=str(project), tckdb_config=config, **sweep_kwargs)
+    return caplog.text
+
+
+def test_recovery_command_names_the_output_file_that_was_given(tmp_path, caplog):
+    project, document = _project(tmp_path, _doc(), output_name="output_completed.yml")
+    log = _unreachable_upload(tmp_path, project, caplog, output_path=str(document))
+    assert "Re-run the upload once it is up" in log
+    assert f"-p {project} --upload-mode computed_reaction --output-file {document}" in log
+
+
+def test_recovery_command_of_the_default_path_has_no_output_file(tmp_path, caplog):
+    project, _ = _project(tmp_path, _doc())
+    log = _unreachable_upload(tmp_path, project, caplog)
+    assert f"-p {project} --upload-mode computed_reaction" in log
+    assert "--output-file" not in log
 
 
 def test_a_missing_output_path_is_an_error_not_a_skip(tmp_path):
@@ -228,4 +335,20 @@ def test_cli_missing_output_file_is_an_error_with_exit_2(tmp_path, make_target):
     assert rc == 2
     assert f"error: output file not found: {target}" in err.getvalue()
     assert "skipped" not in out.getvalue()
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("content", ["just: [unclosed", "- a\n- list\n", "schema_version: '9.9'\nspecies: []\n", "plain text, not yaml: [\n"])
+def test_cli_file_that_is_not_an_arc_output_document_is_an_error_with_exit_2(tmp_path, content):
+    project, _ = _project(tmp_path, _doc())
+    input_path = _write_input(project)
+    wrong = tmp_path / "notes.yml"
+    wrong.write_text(content)
+    factory = mock.Mock()
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = main([str(input_path), "--output-file", str(wrong)], adapter_factory=factory)
+    assert rc == 2
+    assert f"error: {wrong} is not a supported ARC output document" in err.getvalue()
+    assert "Traceback" not in err.getvalue()
     factory.assert_not_called()

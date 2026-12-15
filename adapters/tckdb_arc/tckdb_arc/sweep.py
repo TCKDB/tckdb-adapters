@@ -82,6 +82,7 @@ def run_upload_sweep(*, adapter, project_directory, tckdb_config, output_path=No
     ``payload_dir``, optionally POSTs to TCKDB, and prints a one-line
     summary per upload kind.
     """
+    explicit_output_path = output_path
     if output_path is not None:
         if not os.path.isfile(output_path):
             raise FileNotFoundError(f'output file not found: {output_path}')
@@ -93,6 +94,13 @@ def run_upload_sweep(*, adapter, project_directory, tckdb_config, output_path=No
             # objects — the replay path expects output.yml as the contract.
             print(f'TCKDB upload skipped: {output_path} not found (run did not complete?)')
             return
+
+    # The adapter names the document in the command it prints when the server is not ready, so that
+    # re-running the command reads the same file. The default path needs no naming. A stub without the
+    # method (a test double) is left alone.
+    use_output_file = getattr(adapter, 'use_output_file', None)
+    if callable(use_output_file):
+        use_output_file(explicit_output_path)
 
     output_doc = read_yaml_file(path=output_path)
     validate_output_schema(output_doc)

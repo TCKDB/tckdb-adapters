@@ -34,11 +34,14 @@ import argparse
 import os
 import sys
 
+import yaml
+
 from tckdb_arc._vendor import read_yaml_file
 from tckdb_arc.config import (
     TCKDBConfig,
     VALID_UPLOAD_MODES,
 )
+from tckdb_arc.evidence import validate_output_schema
 from tckdb_arc.sweep import run_upload_sweep
 
 
@@ -161,6 +164,13 @@ def main(argv=None, *, adapter_factory=None):
         output_path = os.path.abspath(args.output_file)
         if not os.path.isfile(output_path):
             print(f'error: output file not found: {output_path}', file=sys.stderr)
+            return 2
+        # A file that is not an ARC output document is an error of the option, not a traceback from the sweep.
+        try:
+            validate_output_schema(read_yaml_file(path=output_path))
+        except (ValueError, OSError, yaml.YAMLError) as exc:
+            reason = ' '.join(str(exc).split())
+            print(f'error: {output_path} is not a supported ARC output document: {reason}', file=sys.stderr)
             return 2
 
     try:

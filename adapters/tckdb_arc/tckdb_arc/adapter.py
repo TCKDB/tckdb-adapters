@@ -27,6 +27,7 @@ import json
 import math
 import os
 import re
+import shlex
 import time
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -685,6 +686,9 @@ class TCKDBAdapter(TCKDBUploaderBase):
         # the project's ``restart.yml`` / ``input.yml`` to detect
         # ``adaptive_levels`` runs (see ``tckdb_arc.adaptive``).
         self._input_dict = input_dict
+        # The output document the sweep was told to read (``tckdb-arc-upload --output-file``), when it is not
+        # ``<project>/output/output.yml``; the recovery command names it.
+        self._output_file: str | None = None
         self._adaptive_levels_checked = False
         self._arkane_reverse_rates_read = False
         self._arkane_reverse_rates_cache: Mapping[str, ReverseRate] | None = None
@@ -4682,6 +4686,14 @@ class TCKDBAdapter(TCKDBUploaderBase):
     # ------------------------------------------------------------------
 
 
+    def use_output_file(self, path: str | None) -> None:
+        """Record the output document the sweep reads (``None``: the project's ``output/output.yml``).
+
+        Only the recovery command of a readiness failure uses it, so that re-running it reads the same
+        document. It changes nothing a payload, a request or a sidecar holds.
+        """
+        self._output_file = os.path.abspath(path) if path is not None else None
+
     def _log_readiness_recovery(self) -> None:
         """Tell the user the payloads are on disk and how to re-run manually.
 
@@ -4702,12 +4714,16 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 f"tckdb-arc-upload {input_ref} "
                 f"-p {project_dir} --upload-mode {mode}"
             )
+            if self._output_file is not None:
+                recovery_cmd += f" --output-file {shlex.quote(self._output_file)}"
         else:
             # No project directory in scope — give the invariant shape with
             # a clear placeholder rather than a wrong absolute path.
             recovery_cmd = (
                 f"tckdb-arc-upload <input.yml> --upload-mode {mode}"
             )
+            if self._output_file is not None:
+                recovery_cmd += f" --output-file {shlex.quote(self._output_file)}"
         logger.warning(
             "TCKDB server was not ready after %d attempts; payloads were "
             "written to %s. Re-run the upload once it is up:\n%s",
