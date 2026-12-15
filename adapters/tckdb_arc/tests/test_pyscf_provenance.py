@@ -458,6 +458,7 @@ def test_a_freq_calculation_that_ran_in_pyscf_carries_its_native_log_inline_like
 
 UNRECOGNIZED = "output_log_signature_unrecognized"
 TRACEBACK_LOG = Path(__file__).parent / "fixtures" / "arc_1_4_pyscf_failed_exception" / "pyscf.log"
+TERACHEM_LOG = Path(__file__).parent / "fixtures" / "terachem" / "output.out"
 
 
 def _sha(path):
@@ -502,6 +503,42 @@ def test_a_pyscf_traceback_without_the_banner_is_sent_as_ancillary_txt_never_inl
     # the calculation has no output_log, which the finding says; the required-role report does not repeat it
     assert not _findings(outcome, "required_role_log_not_recorded")
     assert all(o.status == "uploaded" for o in outcome.artifact_outcomes)
+
+
+def _terachem(doc):
+    """Make H2O's jobs TeraChem ones: the program and the log of each job (``output.out``, as ARC's TeraChem adapter names it)."""
+    record = _record(doc, "H2O")
+    record["ess_software"] = {"opt": "terachem", "freq": "terachem", "sp": "terachem"}
+    record["ess_versions"] = {k: "TeraChem v1.9-2018.07-dev" for k in ("opt", "freq", "sp")}
+    record["ess_native_logs"] = None
+    record["conformers"] = record["conformers"][:0] or None
+    for key in ("conformer_levels", "conformer_energies", "conformers_isotopes", "conformer_ess_software",
+                "conformer_ess_version", "conformer_ess_native_log", "coarse_opt_log", "coarse_opt_input_xyz",
+                "coarse_opt_output_xyz"):
+        record[key] = None
+    for job in ("opt", "freq", "sp"):
+        record[f"{job}_log"] = f"calcs/Species/H2O/{job}/output.out"
+    for header in ("opt_level", "freq_level", "sp_level"):
+        doc[header] = {**doc[header], "software": "terachem"}
+    return doc
+
+
+def test_a_terachem_freq_calculation_carries_its_log_inline_as_output_log_from_tckdb_0_218(tmp_path):
+    """TCKDB 0.218 recognises the ``TeraChem v`` banner: the log is no longer diverted to ``ancillary`` ``.txt``."""
+    import shutil
+    doc = _terachem(_project(tmp_path, "arc_1_4_pyscf"))
+    for job in ("opt", "freq", "sp"):
+        log = tmp_path / f"calcs/Species/H2O/{job}/output.out"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(TERACHEM_LOG, log)
+    payload, server, outcome = _submit(tmp_path, doc, "H2O")
+    assert _inline(payload) == {"freq": [("output_log", "output.out")]}
+    assert _wire(server) == {"opt": [("output_log", "output.out")], "sp": [("output_log", "output.out")]}
+    entry = _every_calc(payload)["freq"]["artifacts"][0]
+    assert entry["sha256"] == _sha(TERACHEM_LOG) and entry["bytes"] == TERACHEM_LOG.stat().st_size
+    assert not _findings(outcome, UNRECOGNIZED)
+    assert not _findings(outcome, "required_role_log_not_recorded")
+    assert {c["software_release"]["name"] for c in _every_calc(payload).values()} == {"terachem"}
 
 
 def test_a_text_file_named_log_that_is_no_program_log_is_diverted_for_any_program(tmp_path):
@@ -683,8 +720,8 @@ def test_no_fixture_file_names_a_person_a_host_or_a_cluster():
     """The fixtures are public: they hold the placeholders ARC's examples were sanitised to, and nothing else."""
     import re
     root = Path(__file__).parent / "fixtures"
-    pattern = re.compile(r"/home/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b|worktrees", re.I)
-    hits = [str(path.relative_to(root)) for name in ("arc_1_4_pyscf", "arc_1_3_pyscf", "arc_1_4_pyscf_failed_exception")
+    pattern = re.compile(r"/home/|/gpfs/|/cm/|/Users/|/scratch/|@\w+\.\w+|node='(?!<host>)|\.(?:edu|ac\.[a-z]{2,})\b|\.local\b|worktrees", re.I)
+    hits = [str(path.relative_to(root)) for name in ("arc_1_4_pyscf", "arc_1_3_pyscf", "arc_1_4_pyscf_failed_exception", "terachem")
             for path in (root / name).rglob("*") if path.is_file() and pattern.search(path.read_text())]
     assert hits == []
 

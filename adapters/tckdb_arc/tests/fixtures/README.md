@@ -36,3 +36,10 @@ already sanitised, some standing in for jobs the examples do not cover. Each fix
 Python traceback only (an unknown basis name), no `PySCF version` line. Sanitised like the rest (`<pyscf_env>` for the
 environment path, `<arc>` for the ARC checkout). TCKDB refuses such a file as an `output_log` (`output_log_signature_unrecognized`),
 so the adapter sends it as an `ancillary` artifact; `test_pyscf_provenance.py` puts it in place of a job's `pyscf.log`.
+
+`terachem/output.out` is ARC's TeraChem frequency test log (`arc/testing/freq/formaldehyde_freq_terachem_output.out`, TeraChem
+v1.9-2018.07-dev, formaldehyde B3LYP/6-31G*), kept for `tests/test_arc_output_log_signature.py` (the banner `TeraChem v` that TCKDB 0.218
+recognises) and `tests/test_pyscf_provenance.py` (a TeraChem freq log goes inline as an `output_log`). Sanitised: every absolute
+path (the `ldd` listing of the program's libraries, the license file) is `<path>`, the license host ids are `<id>`, the machine name
+is `<host>`, the compiling user is `<user>` and the vendor's contact address is `<email>`. The banner, the numbers and the layout
+are the original's.

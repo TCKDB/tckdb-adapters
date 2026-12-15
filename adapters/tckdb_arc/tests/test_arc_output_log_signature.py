@@ -75,7 +75,7 @@ def _fixture_output_logs():
 FIXTURE_LOGS = _fixture_output_logs()
 
 #: The program each kind of fixture log is, by name (any other fixture log need only be recognised).
-EXPECTED_PROGRAM = {"pyscf.log": "pyscf", "input.log": "orca", "orca.out": "orca"}
+EXPECTED_PROGRAM = {"pyscf.log": "pyscf", "input.log": "orca", "orca.out": "orca", "output.out": "terachem"}
 
 
 def _id(path):
@@ -84,8 +84,8 @@ def _id(path):
 
 def test_the_fixtures_hold_logs_of_the_programs_the_adapter_reads():
     programs = {output_log_program_of_file(path) for path in FIXTURE_LOGS}
-    assert {"gaussian", "orca", "pyscf"} <= programs, programs
-    assert len(FIXTURE_LOGS) >= 9
+    assert {"gaussian", "orca", "pyscf", "terachem"} <= programs, programs
+    assert len(FIXTURE_LOGS) >= 10
 
 
 @pytest.mark.parametrize("path", FIXTURE_LOGS, ids=_id)
@@ -98,6 +98,14 @@ def test_every_fixture_output_log_is_recognised_by_tckdbs_own_function(path):
     if path.name in EXPECTED_PROGRAM:
         assert program == EXPECTED_PROGRAM[path.name]
     assert program in shipped.OUTPUT_LOG_SIGNATURES
+
+
+def test_a_terachem_log_is_recognised_as_terachem_from_tckdb_0_218():
+    """TCKDB 0.218 added the ``TeraChem v`` banner; ARC's TeraChem jobs write their log as ``output.out``."""
+    log = TESTS / "fixtures" / "terachem" / "output.out"
+    assert shipped.OUTPUT_LOG_SIGNATURES["terachem"] == b"TeraChem v"
+    assert b"TeraChem v" in log.read_bytes()[: shipped.OUTPUT_LOG_SIGNATURE_WINDOW]
+    assert output_log_program_of_file(log) == "terachem"
 
 
 def test_the_core_uses_the_function_tckdb_ships_and_holds_no_copy_of_its_table():
