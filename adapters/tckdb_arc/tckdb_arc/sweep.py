@@ -66,20 +66,41 @@ def _failure_text(exc):
     return text
 
 
-def run_upload_sweep(*, adapter, project_directory, tckdb_config):
+def run_upload_sweep(*, adapter, project_directory, tckdb_config, output_path=None):
     """Top-level dispatch: load output.yml, route per upload_mode, print summary.
+
+    ``output_path`` names the ARC output document to read; ``None`` (the default, and what ARC passes
+    in-process) reads ``<project_directory>/output/output.yml``. The document may be a copy under another
+    name or in another directory (``output_completed.yml``, say). The paths inside it (logs, ``restart.yml``,
+    the Arkane files, the evidence file) are still resolved against ``project_directory``, never against
+    the directory of ``output_path``.
+
+    A missing default file is a soft skip (the run did not complete). A missing ``output_path`` is an
+    error: ``FileNotFoundError`` is raised, since the caller asked for that file.
 
     Returns ``None``. Side effects: writes payloads/sidecars under
     ``payload_dir``, optionally POSTs to TCKDB, and prints a one-line
     summary per upload kind.
     """
-    output_path = os.path.join(project_directory, 'output', 'output.yml')
-    if not os.path.exists(output_path):
-        # Most common cause: the run was interrupted before
-        # write_output_yml ran. Skip cleanly rather than scrape live
-        # objects — the replay path expects output.yml as the contract.
-        print(f'TCKDB upload skipped: {output_path} not found (run did not complete?)')
-        return
+    explicit_output_path = output_path
+    if output_path is not None:
+        if not os.path.isfile(output_path):
+            raise FileNotFoundError(f'output file not found: {output_path}')
+    else:
+        output_path = os.path.join(project_directory, 'output', 'output.yml')
+        if not os.path.exists(output_path):
+            # Most common cause: the run was interrupted before
+            # write_output_yml ran. Skip cleanly rather than scrape live
+            # objects — the replay path expects output.yml as the contract.
+            print(f'TCKDB upload skipped: {output_path} not found (run did not complete?)')
+            return
+
+    # The adapter names the document in the command it prints when the server is not ready, so that
+    # re-running the command reads the same file. The default path needs no naming. A stub without the
+    # method (a test double) is left alone.
+    use_output_file = getattr(adapter, 'use_output_file', None)
+    if callable(use_output_file):
+        use_output_file(explicit_output_path)
 
     output_doc = read_yaml_file(path=output_path)
     validate_output_schema(output_doc)

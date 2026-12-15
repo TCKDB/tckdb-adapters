@@ -6,6 +6,7 @@ Usage::
     tckdb-arc-upload input.yml --offline
     tckdb-arc-upload input.yml --upload-mode computed_reaction
     tckdb-arc-upload input.yml --project-directory /elsewhere/proj
+    tckdb-arc-upload input.yml --output-file output/output_completed.yml
 
 The CLI reads the same ``tckdb`` block from ``input.yml`` that ARC.py
 parses post-``execute()``, and runs the same
@@ -17,6 +18,12 @@ Project-directory resolution order:
 2. ``project_directory:`` value inside ``input.yml`` if present
 3. ``dirname(input.yml)`` — matches ``ARC.py``'s default
 
+``--output-file`` reads another ARC output document (any schema version) in
+place of ``<project>/output/output.yml``; a relative path is resolved against
+the current working directory. The paths inside the document (``calcs/...``
+logs, ``restart.yml``, the Arkane files) are still resolved against the
+project directory, not against the directory of that file.
+
 Why this exists: when an ARC run already wrote ``output/output.yml``
 but the upload sweep didn't fire (or fired in the wrong mode), you
 shouldn't have to re-execute jobs to push payloads. Output.yml is the
@@ -27,11 +34,14 @@ import argparse
 import os
 import sys
 
+import yaml
+
 from tckdb_arc._vendor import read_yaml_file
 from tckdb_arc.config import (
     TCKDBConfig,
     VALID_UPLOAD_MODES,
 )
+from tckdb_arc.evidence import validate_output_schema
 from tckdb_arc.sweep import run_upload_sweep
 
 
@@ -41,7 +51,8 @@ def parse_args(argv=None):
         prog='tckdb-arc-upload',
         description=(
             'Re-run the TCKDB upload sweep against an existing ARC project '
-            "(reads <project>/output/output.yml; doesn't re-execute jobs)."
+            "(reads <project>/output/output.yml unless --output-file is given; "
+            "doesn't re-execute jobs)."
         ),
     )
     parser.add_argument(
@@ -74,6 +85,19 @@ def parse_args(argv=None):
             'original run used the wrong mode (e.g. uploaded conformers '
             "but you wanted reactions) and you don't want to edit the "
             'input file.'
+        ),
+    )
+    parser.add_argument(
+        '--output-file',
+        default=None,
+        metavar='PATH',
+        help=(
+            'Read this ARC output document (any schema version) instead of '
+            '<project>/output/output.yml, e.g. output/output_completed.yml. A '
+            'relative PATH is resolved against the current working directory, '
+            'not the project directory. Paths inside the document (logs, '
+            'restart.yml, Arkane files) still resolve against the project '
+            'directory. A missing file is an error (exit 2).'
         ),
     )
     return parser.parse_args(argv)
@@ -135,6 +159,20 @@ def main(argv=None, *, adapter_factory=None):
         )
         return 2
 
+    output_path = None
+    if args.output_file is not None:
+        output_path = os.path.abspath(args.output_file)
+        if not os.path.isfile(output_path):
+            print(f'error: output file not found: {output_path}', file=sys.stderr)
+            return 2
+        # A file that is not an ARC output document is an error of the option, not a traceback from the sweep.
+        try:
+            validate_output_schema(read_yaml_file(path=output_path))
+        except (ValueError, OSError, yaml.YAMLError) as exc:
+            reason = ' '.join(str(exc).split())
+            print(f'error: {output_path} is not a supported ARC output document: {reason}', file=sys.stderr)
+            return 2
+
     try:
         cfg = _build_config(
             input_dict, offline=args.offline,
@@ -153,6 +191,8 @@ def main(argv=None, *, adapter_factory=None):
         return 2
 
     print(f'TCKDB CLI: project={project_directory}')
+    if output_path is not None:
+        print(f'TCKDB CLI: output file={output_path}')
     print(f'TCKDB CLI: mode={cfg.upload_mode}  base_url={cfg.base_url}  upload={cfg.upload}')
 
     if adapter_factory is None:
@@ -168,6 +208,7 @@ def main(argv=None, *, adapter_factory=None):
         adapter=adapter,
         project_directory=project_directory,
         tckdb_config=cfg,
+        output_path=output_path,
     )
     return 0
 
