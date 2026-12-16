@@ -4,8 +4,8 @@
 
 First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, and the bundle builder
 for barrierless rates (`vrc_tst`, `phase_space_theory`). There is no upload step yet: the package builds payloads and
-contacts no server. Pinned to TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0; bounds
-`tckdb-client>=0.285,<0.286`, `tckdb-schemas>=0.221,<0.222`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
+contacts no server. Pinned to TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0; bounds
+`tckdb-client>=0.287,<0.288`, `tckdb-schemas>=0.223,<0.224`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
 change nothing here: the readers attach no output log (the bundle builder below does). The 0.219 contract (the `barrierless` block,
 `RateTreatment`, `tckdb_schemas.barrierless_symmetry`) is used by the bundle builder through the core's wrappers. The 0.220 contract
@@ -13,7 +13,7 @@ change nothing here: the readers attach no output log (the bundle builder below 
 (`tckdb_schemas.method_keys`, the rule for when two method names are one method) reaches the package through the core's Gaussian log
 reader (`species.py` names the level with `level_of_theory`; `checks.py` reads each log with `read_gaussian_log`, which refuses steps at
 different levels): the reader now names a `ROCBS-QB3` route `rocbs-qb3` (it was `cbs-qb3`) and does not take `ROCBS-QB3` and `CBS-QB3`
-steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical.
+steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical. The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` and to the deposit-warning software vocabularies; the package uses neither, and the six bundles are byte-identical on 0.221 and on 0.223.
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,

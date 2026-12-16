@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0). Requires
-`tckdb-client>=0.285,<0.286` and `tckdb-schemas>=0.221,<0.222` (were `>=0.211,<0.212` and
+Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
+`tckdb-client>=0.287,<0.288` and `tckdb-schemas>=0.223,<0.224` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). The 0.220 contract adds the optional calculation field `output_log_absence`, which this adapter does not state
 (its raw-document artifact is `ancillary`, never an `output_log`, so nothing it sends can raise `calculation_output_log_contradiction`),
 and the 0.221 contract ships `tckdb_schemas.method_keys`, the rule for when two method names are one method, which this adapter does not use (it
@@ -48,6 +48,8 @@ arise; it is not replayed. A timeout that outlasts the three attempts ends the e
 `--smiles` is passed to TCKDB verbatim, with no RDKit reading of its own, so a SMILES TCKDB refuses (an unbracketed
 dative acceptor such as `N->B`: `species_smiles_dative_acceptor_hydrogens`) reaches the user as TCKDB's 422. The payload records
 the adapter version, so its request body differs from 0.9.12's; the idempotency keys do not.
+
+The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. This adapter uses neither (its raw-document artifact is `ancillary`), so no payload changes.
 
 ## 0.9.12
 
