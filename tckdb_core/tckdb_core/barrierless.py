@@ -8,11 +8,13 @@ producer's keyword or uploads anything.
 * :func:`barrierless_block` builds the ``barrierless`` dict from a :class:`BarrierlessFacts`. A fact that is
   ``None`` is not stated and is left out. It never builds a combination TCKDB refuses (a field of another
   method, a lone symmetry factor, one facet count without the other, more facets sampled than exist, identical
-  fragments with unequal symmetry numbers): what the source leaves incomplete or contradictory is left out and
-  comes back as a :class:`BarrierlessFinding` for the producer to word and report.
+  fragments with unequal symmetry numbers): the fewest facts that make the rest acceptable are left out, each drop
+  coming back as a :class:`BarrierlessFinding` for the producer to word and report. Each fact is first read into the
+  type the contract states, so the block does not depend on a producer's Python types.
 * :func:`kinetics_artifact` builds one ``KineticsArtifactIn`` entry from a file on disk.
 * :func:`symmetry_findings` calls TCKDB's own judgement of the symmetry factor
-  (``tckdb_schemas.barrierless_symmetry``) and returns what it finds as findings. It never refuses.
+  (``tckdb_schemas.barrierless_symmetry``) on the block that is sent, as the server judges what it stores, and
+  returns what it finds as findings. It never refuses.
 
 Enum values come from ``tckdb_schemas`` and never from literals here. A value or file the contract refuses for a
 reason of its own (a correction factor outside (0, 1], a file extension no kind takes) is a coded
@@ -29,6 +31,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import numpy as np
 from pydantic import ValidationError
 from tckdb_schemas.barrierless_symmetry import (
     BARRIERLESS_SYMMETRY_TOLERANCE,
@@ -97,6 +100,16 @@ class BarrierlessErrorCode(CodedEnum):
         "The block built from the facts fails TCKDB's own model (a value out of range, a malformed level of "
         "theory, a file that does not decode). Nothing is sent that TCKDB would refuse.",
     )
+    VALUE_TYPE_INVALID = (
+        "barrierless_value_type_invalid",
+        "A fact is not of the type the contract states (an integer field holds a non-integral number or a string, "
+        "identical_fragments is not a bool, a pair is not a sequence of two integers, a level is not a mapping). "
+        "Integral floats and numpy numbers are converted; nothing is guessed from a string.",
+    )
+    ARTIFACT_ENCODING_UNKNOWN = (
+        "kinetics_artifact_encoding_unknown",
+        "The content encoding is neither zstd nor identity.",
+    )
     ARTIFACT_KIND_UNKNOWN = (
         "kinetics_artifact_kind_unknown",
         "The file kind is not one TCKDB stores with a barrierless rate.",
@@ -124,10 +137,15 @@ class BarrierlessErrorCode(CodedEnum):
     )
 
 
+def _ascii(text: str) -> str:
+    return text.encode("ascii", "replace").decode("ascii")
+
+
 class BarrierlessError(ValueError):
     """A builder refused. ``code`` is a :class:`BarrierlessErrorCode`; the text is ``[code] detail`` and ASCII."""
 
     def __init__(self, code: BarrierlessErrorCode, detail: str, **context: Any):
+        detail = _ascii(detail)       # a path or a value in the text can carry any character; the text stays ASCII
         self.code = code
         self.detail = detail
         self.context = dict(context)
@@ -140,10 +158,12 @@ class BarrierlessFindingKind(str, Enum):
     #: A fact (or file) belongs to another method than the one stated; it is left out. ``fields`` names them
     #: (``files (<kind>)`` for a file); ``context["method"]`` is the stated method.
     FIELD_NOT_FOR_METHOD = "field_not_for_method"
-    #: The symmetry parts are not stated together (a lone factor, or one facet count without the other); the whole
-    #: symmetry group is left out. ``detail`` says what is missing, ``fields`` is the group left out.
+    #: The symmetry parts are not stated together (a factor whose parts are missing, or one facet count without the
+    #: other): the fewest fields that make the rest acceptable are left out. ``fields`` is exactly what was left out,
+    #: ``context["kept"]`` the symmetry fields that stay, ``detail`` says why.
     SYMMETRY_INCOMPLETE = "symmetry_incomplete"
-    #: The symmetry parts contradict each other; the whole symmetry group is left out. Same shape as above.
+    #: The symmetry parts contradict each other (more facets sampled than exist, identical fragments with unequal
+    #: numbers): the two parts that contradict, and the factor that rests on them, are left out. Same shape as above.
     SYMMETRY_CONTRADICTION = "symmetry_contradiction"
     #: TCKDB's judgement of the stated factor against its parts (:func:`symmetry_findings`): it is a warning of
     #: TCKDB's, never a refusal. ``context`` is TCKDB's (``method``, ``stated``, ``product``,
@@ -241,10 +261,6 @@ _BLOCK_ORDER = (
 )
 
 
-def _ascii(text: str) -> str:
-    return text.encode("ascii", "replace").decode("ascii")
-
-
 def _enum(enum_cls: type[Enum], value: Any, field: str) -> Enum:
     try:
         return enum_cls(value)
@@ -277,27 +293,141 @@ def _file_kind(entry: Mapping[str, Any]) -> KineticsArtifactKind:
     return _enum(KineticsArtifactKind, entry["kind"], "files[].kind")  # type: ignore[return-value]
 
 
-def _symmetry_problems(stated: Mapping[str, Any], *, has_facets: bool) -> tuple[list[str], list[str]]:
-    """The incomplete and the contradictory statements among the symmetry facts, as the contract judges them."""
-    incomplete: list[str] = []
-    contradiction: list[str] = []
+# --- coercion to the types the contract states: the payload does not depend on a producer's Python types ---------
+
+def _wrong_type(field: str, expected: str, value: Any) -> BarrierlessError:
+    return BarrierlessError(
+        BarrierlessErrorCode.VALUE_TYPE_INVALID, f"{field} must be {expected}; got {value!r}.", field=field)
+
+
+def _as_int(value: Any, field: str) -> int:
+    """An integer, or a number that is exactly one (``6.0``); not a bool, a string or a fraction."""
+    if isinstance(value, (bool, np.bool_)):
+        raise _wrong_type(field, "an integer", value)
+    if isinstance(value, (int, np.integer)):
+        return int(value)
+    if isinstance(value, (float, np.floating)) and math.isfinite(float(value)) and float(value).is_integer():
+        return int(value)
+    raise _wrong_type(field, "an integer", value)
+
+
+def _as_float(value: Any, field: str) -> float:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        raise _wrong_type(field, "a number", value)
+    return float(value)
+
+
+def _as_bool(value: Any, field: str) -> bool:
+    """A real bool; a numpy bool is converted. A string, an integer or anything else is not a statement."""
+    if isinstance(value, (bool, np.bool_)):
+        return bool(value)
+    raise _wrong_type(field, "a bool", value)
+
+
+def _as_int_pair(value: Any, field: str) -> list[int]:
+    if isinstance(value, (str, bytes, Mapping)) or not isinstance(value, (Sequence, np.ndarray)) or len(value) != 2:
+        raise _wrong_type(field, "a sequence of two integers", value)
+    return [_as_int(v, field) for v in value]
+
+
+def _as_str(value: Any, field: str) -> str:
+    if not isinstance(value, str):
+        raise _wrong_type(field, "a string", value)
+    return value
+
+
+def _as_level(value: Any, field: str) -> dict[str, Any]:
+    if not isinstance(value, Mapping):
+        raise _wrong_type(field, "a mapping", value)
+    return dict(value)
+
+
+def _as_level_or_none(value: Any, field: str) -> dict[str, Any] | str:
+    if isinstance(value, str):
+        if value != "none":
+            raise _wrong_type(field, "a level of theory or the string 'none'", value)
+        return value
+    return _as_level(value, field)
+
+
+#: How each fact is read into the type the contract states.
+_COERCE = {
+    "sampling_level_of_theory": _as_level,
+    "correction_level": _as_level_or_none,
+    "dynamical_correction_factor": _as_float,
+    "sampling_relative_error": _as_float,
+    "fragment_symmetry_numbers": _as_int_pair,
+    "identical_fragments": _as_bool,
+    "facets_sampled": _as_int,
+    "facets_total": _as_int,
+    "master_equation_symmetry_factor": _as_float,
+    "potential_prefactor_au": _as_float,
+    "potential_exponent": _as_int,
+    "tst_level": lambda v, f: _enum(PstTstLevel, v, f).value,
+    "prefactor_source": lambda v, f: _enum(PstPrefactorSource, v, f).value,
+    "path_coordinate_atom_indices": _as_int_pair,
+    "capture_model": lambda v, f: _enum(CaptureModel, v, f).value,
+    "polarizability_angstrom3": _as_float,
+    "dipole_debye": _as_float,
+    "high_pressure_kinetics_ref": _as_str,
+}
+assert set(_COERCE) == set(_BLOCK_ORDER)
+
+_FACTOR = "master_equation_symmetry_factor"
+
+
+def _drop(stated: dict[str, Any], names: Sequence[str]) -> tuple[str, ...]:
+    """Remove the named facts that are stated; return those that were."""
+    gone = tuple(name for name in names if name in stated)
+    for name in gone:
+        del stated[name]
+    return gone
+
+
+def _symmetry_findings_dropping(stated: dict[str, Any], method: RateTreatment) -> list[BarrierlessFinding]:
+    """Leave out the fewest symmetry facts that TCKDB would refuse, one finding per drop; ``stated`` is changed.
+
+    The contract accepts each symmetry part alone, so a part is left out only where it is the one that is wrong or
+    the factor rests on it:
+
+    * one facet count without the other (``vrc_tst``): that count, and the factor (it needs both);
+    * more facets sampled than exist: both counts, and the factor;
+    * identical fragments with unequal numbers: the numbers, ``identical_fragments`` and the factor;
+    * a factor still missing a part it needs (the numbers, ``identical_fragments`` and, for ``vrc_tst``, both
+      counts): the factor.
+    """
+    findings: list[BarrierlessFinding] = []
+
+    def report(kind: BarrierlessFindingKind, gone: tuple[str, ...], why: str) -> None:
+        kept = tuple(name for name in _SYMMETRY_GROUP if name in stated)
+        left = ", ".join(gone)
+        findings.append(BarrierlessFinding(
+            kind, gone, f"{why}; {left} left out" + (f" ({', '.join(kept)} kept)." if kept else "."),
+            {"method": method.value, "kept": kept}))
+
+    has_facets = method is RateTreatment.vrc_tst
     sampled, total = stated.get("facets_sampled"), stated.get("facets_total")
-    if (sampled is None) != (total is None):
-        incomplete.append("facets_sampled and facets_total are stated together")
-    if stated.get("master_equation_symmetry_factor") is not None:
-        needed = ["fragment_symmetry_numbers", "identical_fragments"]
-        if has_facets:
-            needed += ["facets_sampled", "facets_total"]
-        absent = [name for name in needed if stated.get(name) is None]
-        if absent:
-            incomplete.append("master_equation_symmetry_factor needs " + ", ".join(absent))
+    if has_facets and (sampled is None) != (total is None):
+        lone = "facets_sampled" if sampled is not None else "facets_total"
+        report(BarrierlessFindingKind.SYMMETRY_INCOMPLETE, _drop(stated, [lone, _FACTOR]),
+               "facets_sampled and facets_total are stated together, and only " + lone + " is")
+    sampled, total = stated.get("facets_sampled"), stated.get("facets_total")
     if sampled is not None and total is not None and sampled > total:
-        contradiction.append("facets_sampled is greater than facets_total")
+        report(BarrierlessFindingKind.SYMMETRY_CONTRADICTION,
+               _drop(stated, ["facets_sampled", "facets_total", _FACTOR]), "facets_sampled is greater than facets_total")
     numbers = stated.get("fragment_symmetry_numbers")
-    if stated.get("identical_fragments") is True and numbers is not None and len(numbers) == 2 \
-            and numbers[0] != numbers[1]:
-        contradiction.append("identical_fragments is true and fragment_symmetry_numbers differ")
-    return incomplete, contradiction
+    if stated.get("identical_fragments") is True and numbers is not None and numbers[0] != numbers[1]:
+        report(BarrierlessFindingKind.SYMMETRY_CONTRADICTION,
+               _drop(stated, ["fragment_symmetry_numbers", "identical_fragments", _FACTOR]),
+               "identical_fragments is true and fragment_symmetry_numbers differ")
+    if _FACTOR in stated:
+        needed = ["fragment_symmetry_numbers", "identical_fragments"] + (
+            ["facets_sampled", "facets_total"] if has_facets else [])
+        absent = [name for name in needed if name not in stated]
+        if absent:
+            report(BarrierlessFindingKind.SYMMETRY_INCOMPLETE, _drop(stated, [_FACTOR]),
+                   "master_equation_symmetry_factor needs " + ", ".join(absent) + ", which are not stated")
+    return findings
 
 
 def barrierless_block(facts: BarrierlessFacts) -> BarrierlessBlock:
@@ -306,16 +436,23 @@ def barrierless_block(facts: BarrierlessFacts) -> BarrierlessBlock:
     * A ``None`` fact is not stated and is left out. Nothing is defaulted.
     * A fact (or file) that belongs to another method is left out and reported
       (``FIELD_NOT_FOR_METHOD``); TCKDB refuses it.
-    * The symmetry group (``fragment_symmetry_numbers``, ``identical_fragments``, ``facets_sampled``,
-      ``facets_total``, ``master_equation_symmetry_factor``) is sent whole or not at all. A factor with no parts, one
-      facet count without the other (``SYMMETRY_INCOMPLETE``), or parts that contradict each other
-      (``SYMMETRY_CONTRADICTION``: more facets sampled than exist, identical fragments with unequal numbers) leave
-      the whole group out, because TCKDB refuses each of those.
+    * Each stated fact is read into the type the contract states, so the block does not depend on a producer's
+      Python types: an integral float is an ``int`` (``6.0`` is sent as ``6``), a numpy number is a Python one,
+      ``identical_fragments`` is a real ``bool`` (a numpy bool is converted), a pair is a sequence of two
+      integers. A string where a number or bool belongs, or a non-integral number where an integer does, is a
+      :class:`BarrierlessError` with code ``VALUE_TYPE_INVALID``.
+    * The symmetry parts TCKDB refuses are left out, and only those: one facet count without the other (that count
+      and the factor), more facets sampled than exist (both counts and the factor), identical fragments with unequal
+      numbers (the numbers, ``identical_fragments`` and the factor), and a factor whose parts are not all stated (the
+      factor). The parts that agree stay: the contract takes each alone. Each drop is one finding
+      (``SYMMETRY_INCOMPLETE`` or ``SYMMETRY_CONTRADICTION``) naming exactly the fields left out and, in
+      ``context["kept"]``, those that stay. The checks run on the coerced values.
     * The result is checked against TCKDB's own ``BarrierlessTreatmentIn``; a value that model refuses (a correction
       factor outside (0, 1], an exponent of 2) is a :class:`BarrierlessError`, never sent.
 
-    :raises BarrierlessError: no method, or one that is not barrierless; an enum value TCKDB does not know; more
-        files than TCKDB takes; flux files naming more than one barrier; a block TCKDB's model refuses.
+    :raises BarrierlessError: no method, or one that is not barrierless; an enum value TCKDB does not know; a fact of
+        the wrong type; more files than TCKDB takes; flux files naming more than one barrier; a block TCKDB's model
+        refuses.
     """
     method = _method(facts.method)
     findings: list[BarrierlessFinding] = []
@@ -336,16 +473,8 @@ def barrierless_block(facts: BarrierlessFacts) -> BarrierlessBlock:
             {"method": method.value}))
         stated = {name: value for name, value in stated.items() if name in own}
 
-    incomplete, contradiction = _symmetry_problems(stated, has_facets=method is RateTreatment.vrc_tst)
-    for kind, sentences in ((BarrierlessFindingKind.SYMMETRY_INCOMPLETE, incomplete),
-                            (BarrierlessFindingKind.SYMMETRY_CONTRADICTION, contradiction)):
-        if sentences:
-            left_out = tuple(name for name in _SYMMETRY_GROUP if name in stated)
-            findings.append(BarrierlessFinding(
-                kind, left_out, "; ".join(sentences) + ". The whole symmetry group is left out.",
-                {"method": method.value}))
-    if incomplete or contradiction:
-        stated = {name: value for name, value in stated.items() if name not in _SYMMETRY_GROUP}
+    stated = {name: _COERCE[name](value, name) for name, value in stated.items()}
+    findings += _symmetry_findings_dropping(stated, method)
 
     if len(entries) > MAX_FILES:
         raise BarrierlessError(
@@ -363,21 +492,10 @@ def barrierless_block(facts: BarrierlessFacts) -> BarrierlessBlock:
     for name in _BLOCK_ORDER:
         if name not in stated:
             continue
-        value = stated[name]
         if name == "path_coordinate_atom_indices":
-            block["path_coordinate"] = {"atom_indices": list(value)}
-        elif name == "tst_level":
-            block[name] = _enum(PstTstLevel, value, name).value
-        elif name == "prefactor_source":
-            block[name] = _enum(PstPrefactorSource, value, name).value
-        elif name == "capture_model":
-            block[name] = _enum(CaptureModel, value, name).value
-        elif name in ("fragment_symmetry_numbers",):
-            block[name] = list(value)
-        elif name in ("sampling_level_of_theory", "correction_level") and isinstance(value, Mapping):
-            block[name] = dict(value)
+            block["path_coordinate"] = {"atom_indices": stated[name]}
         else:
-            block[name] = value
+            block[name] = stated[name]
     if entries:
         block["files"] = [dict(entry) for entry in entries]
 
@@ -387,7 +505,7 @@ def barrierless_block(facts: BarrierlessFacts) -> BarrierlessBlock:
         detail = "; ".join(
             f"{'.'.join(str(p) for p in err['loc']) or 'block'}: {err['msg']}" for err in exc.errors())
         raise BarrierlessError(
-            BarrierlessErrorCode.REFUSED_BY_CONTRACT, _ascii(detail), method=method.value) from None
+            BarrierlessErrorCode.REFUSED_BY_CONTRACT, detail, method=method.value) from None
     return BarrierlessBlock(block, tuple(findings))
 
 
@@ -410,9 +528,14 @@ def kinetics_artifact(
     ``mess_barrier_label`` is the label of the barrier a ``vrc_flux`` file belongs to, and is required for that kind
     and for no other. ``label`` names the file in a refusal's text (a producer's own name for it); it is not sent.
 
-    :raises BarrierlessError: an unknown kind, an extension the kind does not take, a missing or misplaced barrier
+    :raises BarrierlessError: an unknown kind or content encoding, an extension the kind does not take, a missing or misplaced barrier
         label, an unreadable, oversized or non-UTF-8 file, an entry TCKDB's model refuses.
     """
+    if content_encoding not in (artifact_wire.ZSTD, artifact_wire.IDENTITY):
+        raise BarrierlessError(
+            BarrierlessErrorCode.ARTIFACT_ENCODING_UNKNOWN,
+            f"content_encoding {content_encoding!r} is neither {artifact_wire.ZSTD} nor {artifact_wire.IDENTITY}.",
+            content_encoding=str(content_encoding))
     kind_member: KineticsArtifactKind = _enum(KineticsArtifactKind, kind, "kind")  # type: ignore[assignment]
     resolved = Path(path)
     name = label or resolved.name
@@ -480,47 +603,47 @@ def _is_number(value: Any) -> bool:
 
 
 def symmetry_findings(
-    *,
-    method: RateTreatment | str,
-    fragment_symmetry_numbers: Sequence[int] | None,
-    identical_fragments: bool | None,
-    master_equation_symmetry_factor: float | None,
-    facets_sampled: int | None = None,
-    facets_total: int | None = None,
-    dynamical_correction_factor: float | None = None,
-    tolerance: float = BARRIERLESS_SYMMETRY_TOLERANCE,
+    block: BarrierlessBlock | Mapping[str, Any], *, tolerance: float = BARRIERLESS_SYMMETRY_TOLERANCE,
 ) -> tuple[BarrierlessFinding, ...]:
-    """TCKDB's judgement of a stated symmetry factor against its parts, as findings. It never refuses.
+    """TCKDB's judgement of the symmetry factor a ``barrierless`` block states, as findings. It never refuses.
+
+    ``block`` is what is sent: the ``barrierless`` dict, or the :class:`BarrierlessBlock` :func:`barrierless_block`
+    returned. TCKDB judges the values it stores, so this reads them from the block, never from the facts they came
+    from: a factor :func:`barrierless_block` left out cannot be judged, and cannot produce a mismatch.
 
     The shipped function (``tckdb_schemas.barrierless_symmetry.barrierless_symmetry_warnings``) is called only when
-    every part the method needs is present: the two fragment symmetry numbers, ``identical_fragments`` and the
+    every part the method needs is in the block: the two fragment symmetry numbers, ``identical_fragments`` and the
     factor, and for ``vrc_tst`` both facet counts. With a part missing, or for a method that states no symmetry
-    group, the result is empty: a factor that cannot be judged earns no finding. A mismatch is a warning of TCKDB's,
-    never a reason to leave the value out, so :func:`barrierless_block` does not call this.
+    group, the result is empty. A mismatch is a warning of TCKDB's, never a reason to leave the value out, so
+    :func:`barrierless_block` does not call this.
 
     Each finding is ``SYMMETRY_FACTOR_MISMATCH`` with TCKDB's code as ``detail`` and TCKDB's context
     (``method``, ``stated``, ``product``, ``product_over_kappa``, ``tolerance``) as ``context``.
     """
+    values = block.block if isinstance(block, BarrierlessBlock) else block
     try:
-        name = RateTreatment(method)
+        name = RateTreatment(values.get("method"))
     except ValueError:
         return ()
     if name not in (RateTreatment.vrc_tst, RateTreatment.phase_space_theory):
         return ()
-    if fragment_symmetry_numbers is None or len(fragment_symmetry_numbers) != 2 \
-            or not all(_is_number(n) for n in fragment_symmetry_numbers):
+    numbers = values.get("fragment_symmetry_numbers")
+    factor = values.get("master_equation_symmetry_factor")
+    identical = values.get("identical_fragments")
+    if numbers is None or len(numbers) != 2 or not all(_is_number(n) for n in numbers):
         return ()
-    if identical_fragments is None or not _is_number(master_equation_symmetry_factor):
+    if not isinstance(identical, bool) or not _is_number(factor):
         return ()
-    if name is RateTreatment.vrc_tst and not (_is_number(facets_sampled) and _is_number(facets_total)):
+    sampled, total = values.get("facets_sampled"), values.get("facets_total")
+    if name is RateTreatment.vrc_tst and not (_is_number(sampled) and _is_number(total)):
         return ()
-    kappa = dynamical_correction_factor if _is_number(dynamical_correction_factor) else None
+    kappa = values.get("dynamical_correction_factor")
+    kappa = kappa if _is_number(kappa) else None
     warnings = barrierless_symmetry_warnings(
-        method=name, fragment_symmetry_numbers=list(fragment_symmetry_numbers),
-        identical_fragments=bool(identical_fragments),
-        master_equation_symmetry_factor=master_equation_symmetry_factor,
-        facets_sampled=facets_sampled if name is RateTreatment.vrc_tst else None,
-        facets_total=facets_total if name is RateTreatment.vrc_tst else None,
+        method=name, fragment_symmetry_numbers=list(numbers), identical_fragments=identical,
+        master_equation_symmetry_factor=factor,
+        facets_sampled=sampled if name is RateTreatment.vrc_tst else None,
+        facets_total=total if name is RateTreatment.vrc_tst else None,
         dynamical_correction_factor=kappa, tolerance=tolerance)
     return tuple(
         BarrierlessFinding(

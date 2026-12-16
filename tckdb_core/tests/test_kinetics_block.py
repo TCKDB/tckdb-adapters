@@ -12,6 +12,7 @@ from tckdb_core.kinetics_block import (
     MAX_ARRHENIUS_T0_K,
     T0_NOT_STATED,
     GAS_CONSTANT_KJ_MOL_K,
+    MAX_FIT_CONDITION_NUMBER,
     ArrheniusFindingKind,
     KineticsFitError,
     KineticsFitErrorCode,
@@ -416,3 +417,55 @@ def test_the_fit_marks_nothing():
     """It is arithmetic: no note, no warning, no sink; the producer that sends it says so."""
     fit = fit_modified_arrhenius(TEMPERATURES, _modified_arrhenius(1e-10, 0.0, 0.0, TEMPERATURES))
     assert set(vars(fit)) == {"a", "n", "ea_kj_mol", "t0_k", "tmin_k", "tmax_k", "points", "max_relative_deviation"}
+
+
+# --- the fit is refused where it would be set by rounding, or would overflow ------------------------------------
+
+@pytest.mark.parametrize("temps", [
+    [300.0, 301.0, 302.0],
+    [300.0, 300.0001, 300.0002],
+    [500.0, 501.0, 502.0, 503.0],
+])
+def test_temperatures_too_close_together_to_determine_three_parameters_are_refused(temps):
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius(temps, list(_modified_arrhenius(1e-10, 0.5, 3.0, temps)))
+    assert exc.value.code is KineticsFitErrorCode.FIT_ILL_CONDITIONED and str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("temps", [
+    [200.0, 1000.0, 3000.0],
+    [200.0, 500.0, 1000.0, 2000.0, 3000.0],
+    [300.0, 400.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0],
+    list(np.linspace(200.0, 3000.0, 15)),
+    [300.0, 305.0, 310.0],           # a narrow range still fits where the parameters are determined
+])
+def test_a_realistic_table_still_fits(temps):
+    rates = _modified_arrhenius(2.0e-11, 0.4, 6.0, temps)
+    fit = fit_modified_arrhenius(temps, rates, t0_k=298.15)
+    assert fit.max_relative_deviation < 1e-6
+    assert np.allclose(_modified_arrhenius(fit.a, fit.n, fit.ea_kj_mol, temps, t0_k=298.15), rates, rtol=1e-6)
+
+
+def test_the_limit_sits_between_the_range_that_fits_and_the_one_that_does_not():
+    assert MAX_FIT_CONDITION_NUMBER == 1e6
+
+
+def test_a_fit_that_would_overflow_is_a_coded_error_not_an_overflow_error():
+    temps = np.array([300.0, 600.0, 900.0])
+    # every rate is an ordinary float, but ln a (the rate at T = t0 with no activation energy) is 800: a is beyond a float
+    rates = np.exp(800.0 + 30.0 * np.log(temps / 1e10))
+    assert np.all(np.isfinite(rates)) and rates.max() < 1e300
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius(list(temps), list(rates), t0_k=1e10)
+    assert exc.value.code is KineticsFitErrorCode.FIT_NOT_FINITE
+    # rates a float holds, at temperatures too close for the fit to be set: a code, never an OverflowError
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius([300.0, 300.0001, 300.0002], [1e300, 1e-300, 1e300])
+    assert exc.value.code is KineticsFitErrorCode.FIT_ILL_CONDITIONED
+
+
+def test_the_fit_error_text_is_ascii():
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius([300.0, 600.0, 900.0], [1.0, "\u00e9", 3.0])
+    assert exc.value.code is KineticsFitErrorCode.RATE_NOT_POSITIVE
+    assert str(exc.value).isascii() and exc.value.detail.isascii()

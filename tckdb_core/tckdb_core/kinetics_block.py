@@ -18,6 +18,7 @@ these functions; nothing here reads a file or names a producer.
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as _dataclass_field
 from enum import Enum
@@ -352,6 +353,15 @@ def reused_result_origin(calc_type: str, reason: str, producer: str) -> dict[str
     }
 
 
+#: The largest condition number of the fit's column-scaled design matrix. The three parameters of a modified
+#: Arrhenius form are only separated by a wide temperature range: over 300, 301 and 302 K the condition number is
+#: 6e6, so a rate rounded to three figures leaves n and Ea meaningless; 300 to 310 K (2e5) still fits. A realistic
+#: table (200 to 3000 K) is below 1e3.
+MAX_FIT_CONDITION_NUMBER = 1e6
+
+#: ``ln`` of the largest float; ``exp`` of a larger ``ln a`` overflows.
+_MAX_LN_FLOAT = math.log(sys.float_info.max)
+
 #: The gas constant of the fit's activation energy, kJ/(mol K) (CODATA 2018: 8.314462618 J/(mol K)).
 GAS_CONSTANT_KJ_MOL_K = 8.314462618e-3
 
@@ -380,6 +390,15 @@ class KineticsFitErrorCode(CodedEnum):
         "kinetics_fit_t0_not_positive",
         "The reference temperature t0_k is not a finite number above zero kelvin.",
     )
+    FIT_ILL_CONDITIONED = (
+        "kinetics_fit_ill_conditioned",
+        "The temperatures are too close together to determine three parameters: the condition number of the "
+        "column-scaled design matrix is above the limit, so the fitted values would be set by rounding in the rates.",
+    )
+    FIT_NOT_FINITE = (
+        "kinetics_fit_not_finite",
+        "A fitted parameter or a fitted rate is not a finite number (the rates span more than a float holds).",
+    )
     TEMPERATURES_DEGENERATE = (
         "kinetics_fit_temperatures_degenerate",
         "The points do not span three distinct temperatures, so the three parameters are not determined.",
@@ -390,6 +409,7 @@ class KineticsFitError(ValueError):
     """The fit was refused. ``code`` is a :class:`KineticsFitErrorCode`; the text is ``[code] detail`` and ASCII."""
 
     def __init__(self, code: KineticsFitErrorCode, detail: str):
+        detail = detail.encode("ascii", "replace").decode("ascii")   # a value in the text can carry any character
         self.code = code
         self.detail = detail
         super().__init__(f"[{code}] {detail}")
@@ -451,17 +471,30 @@ def fit_modified_arrhenius(
         np.ones_like(temperatures), np.log(temperatures / t0_k), -1.0 / (GAS_CONSTANT_KJ_MOL_K * temperatures)])
     # Columns scaled to unit length so the three very different magnitudes do not decide the rank.
     scale = np.linalg.norm(design, axis=0)
-    solution, _, rank, _ = np.linalg.lstsq(design / scale, np.log(rates), rcond=None)
+    scaled = design / scale
+    condition = float(np.linalg.cond(scaled))
+    if not math.isfinite(condition) or condition > MAX_FIT_CONDITION_NUMBER:
+        raise KineticsFitError(
+            KineticsFitErrorCode.FIT_ILL_CONDITIONED,
+            f"the temperatures {temperatures.min():g} to {temperatures.max():g} K are too close together to "
+            f"determine three parameters (condition number {condition:.3g}, limit {MAX_FIT_CONDITION_NUMBER:.0e}).")
+    solution, _, rank, _ = np.linalg.lstsq(scaled, np.log(rates), rcond=None)
     if rank < 3:
         raise KineticsFitError(
             KineticsFitErrorCode.TEMPERATURES_DEGENERATE, "the temperatures do not determine three parameters.")
     ln_a, n, ea = solution / scale
-    fitted = np.exp(design @ (solution / scale))
+    with np.errstate(over="ignore", invalid="ignore"):
+        fitted = np.exp(design @ (solution / scale))
+        deviation = float(np.max(np.abs(fitted / rates - 1.0)))
+    if not (math.isfinite(ln_a) and ln_a < _MAX_LN_FLOAT and math.isfinite(n) and math.isfinite(ea)
+            and np.all(np.isfinite(fitted)) and math.isfinite(deviation)):
+        raise KineticsFitError(
+            KineticsFitErrorCode.FIT_NOT_FINITE, "a fitted parameter or a fitted rate is not a finite number.")
     return ModifiedArrheniusFit(
         a=float(math.exp(ln_a)), n=float(n), ea_kj_mol=float(ea), t0_k=float(t0_k),
         tmin_k=float(temperatures.min()), tmax_k=float(temperatures.max()),
         points=tuple((float(t), float(k)) for t, k in zip(temperatures, rates)),
-        max_relative_deviation=float(np.max(np.abs(fitted / rates - 1.0))))
+        max_relative_deviation=deviation)
 
 
 def _is_positive_finite(value: Any) -> bool:

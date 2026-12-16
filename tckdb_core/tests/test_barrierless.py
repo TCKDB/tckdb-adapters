@@ -4,7 +4,10 @@ import base64
 import copy
 import hashlib
 import itertools
+import json
+import math
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 from tckdb_client.builders import artifact as client_artifact
@@ -219,7 +222,7 @@ def test_a_file_list_that_leaves_nothing_is_not_sent_as_an_empty_list(files):
     assert "files" not in result.block
 
 
-# --- symmetry_incomplete and symmetry_contradiction ----------------------------------------------------------------
+# --- the symmetry group: only what TCKDB refuses is left out -------------------------------------------------------
 
 def _facts(base, **override):
     values = dict(base)
@@ -239,66 +242,97 @@ def _raw(facts):
 
 SYMMETRY_GROUP = {"fragment_symmetry_numbers", "identical_fragments", "facets_sampled", "facets_total",
                   "master_equation_symmetry_factor"}
+N, I, S, T, F = ("fragment_symmetry_numbers", "identical_fragments", "facets_sampled", "facets_total",
+                 "master_equation_symmetry_factor")
+INCOMPLETE = "kinetics_barrierless_symmetry_incomplete"
+CONTRADICTION = "kinetics_barrierless_symmetry_contradiction"
 
 
-@pytest.mark.parametrize("facts,code,kind", [
-    # a lone factor
-    (BarrierlessFacts(method="vrc_tst", master_equation_symmetry_factor=3.0),
-     "kinetics_barrierless_symmetry_incomplete", Kind.SYMMETRY_INCOMPLETE),
-    (BarrierlessFacts(method="phase_space_theory", master_equation_symmetry_factor=6.0),
-     "kinetics_barrierless_symmetry_incomplete", Kind.SYMMETRY_INCOMPLETE),
-    # the factor without its fragment numbers, or without identical_fragments
+@pytest.mark.parametrize("facts,code,kind,dropped", [
+    # a factor whose parts are missing: only the factor goes, the stated parts stay
+    (BarrierlessFacts(method="vrc_tst", master_equation_symmetry_factor=3.0), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {F}),
+    (BarrierlessFacts(method="phase_space_theory", master_equation_symmetry_factor=6.0), INCOMPLETE,
+     Kind.SYMMETRY_INCOMPLETE, {F}),
     (BarrierlessFacts(method="phase_space_theory", identical_fragments=False, master_equation_symmetry_factor=6.0),
-     "kinetics_barrierless_symmetry_incomplete", Kind.SYMMETRY_INCOMPLETE),
+     INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {F}),
     (BarrierlessFacts(method="phase_space_theory", fragment_symmetry_numbers=[6, 1],
-                      master_equation_symmetry_factor=6.0),
-     "kinetics_barrierless_symmetry_incomplete", Kind.SYMMETRY_INCOMPLETE),
-    # a VRC-TST factor without the facet counts
+                      master_equation_symmetry_factor=6.0), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {F}),
     (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False,
-                      master_equation_symmetry_factor=3.0),
-     "kinetics_barrierless_symmetry_incomplete", Kind.SYMMETRY_INCOMPLETE),
-    # one facet count without the other
-    (BarrierlessFacts(method="vrc_tst", facets_sampled=1), "kinetics_barrierless_symmetry_incomplete",
-     Kind.SYMMETRY_INCOMPLETE),
-    (BarrierlessFacts(method="vrc_tst", facets_total=2, fragment_symmetry_numbers=[6, 1]),
-     "kinetics_barrierless_symmetry_incomplete", Kind.SYMMETRY_INCOMPLETE),
-    # more facets sampled than exist
-    (BarrierlessFacts(method="vrc_tst", facets_sampled=5, facets_total=2),
-     "kinetics_barrierless_symmetry_contradiction", Kind.SYMMETRY_CONTRADICTION),
-    # identical fragments with unequal symmetry numbers
-    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 3], identical_fragments=True),
-     "kinetics_barrierless_symmetry_contradiction", Kind.SYMMETRY_CONTRADICTION),
+                      master_equation_symmetry_factor=3.0), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {F}),
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], master_equation_symmetry_factor=3.0,
+                      facets_sampled=1, facets_total=2), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {F}),
+    # one facet count: that count, and (vrc_tst) the factor that needs both; the numbers stay
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=1,
+                      master_equation_symmetry_factor=3.0), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {S, F}),
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_total=2,
+                      master_equation_symmetry_factor=3.0), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {T, F}),
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], facets_total=2), INCOMPLETE,
+     Kind.SYMMETRY_INCOMPLETE, {T}),
+    (BarrierlessFacts(method="vrc_tst", facets_sampled=1), INCOMPLETE, Kind.SYMMETRY_INCOMPLETE, {S}),
+    # more facets sampled than exist: both counts and the factor; the numbers stay
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=5,
+                      facets_total=2, master_equation_symmetry_factor=3.0), CONTRADICTION,
+     Kind.SYMMETRY_CONTRADICTION, {S, T, F}),
+    (BarrierlessFacts(method="vrc_tst", facets_sampled=5, facets_total=2), CONTRADICTION,
+     Kind.SYMMETRY_CONTRADICTION, {S, T}),
+    # identical fragments with unequal numbers: the numbers, identical_fragments and the factor; the facets stay
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 3], identical_fragments=True, facets_sampled=1,
+                      facets_total=2, master_equation_symmetry_factor=3.0), CONTRADICTION,
+     Kind.SYMMETRY_CONTRADICTION, {N, I, F}),
+    (BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 3], identical_fragments=True), CONTRADICTION,
+     Kind.SYMMETRY_CONTRADICTION, {N, I}),
     (BarrierlessFacts(method="phase_space_theory", fragment_symmetry_numbers=[6, 1], identical_fragments=True,
-                      master_equation_symmetry_factor=12.0),
-     "kinetics_barrierless_symmetry_contradiction", Kind.SYMMETRY_CONTRADICTION),
+                      master_equation_symmetry_factor=12.0), CONTRADICTION, Kind.SYMMETRY_CONTRADICTION, {N, I, F}),
 ])
-def test_incomplete_or_contradictory_symmetry_is_refused_by_tckdb_and_left_out_whole_by_the_builder(facts, code, kind):
-    assert _refusal(_raw(facts)) == code
+def test_only_what_tckdb_refuses_is_left_out_of_the_symmetry_group_one_finding_per_drop(facts, code, kind, dropped):
+    assert _refusal(_raw(facts)) == code                       # TCKDB refuses the facts as stated
     result = barrierless_block(facts)
-    assert BarrierlessTreatmentIn.model_validate(result.block)
-    assert not SYMMETRY_GROUP & set(result.block)
-    finding = next(f for f in result.findings if f.kind is kind)
-    assert set(finding.fields) == {n for n in SYMMETRY_GROUP if getattr(facts, n) is not None}
-    assert finding.context == {"method": facts.method} and finding.detail.isascii()
-    assert "symmetry group is left out" in finding.detail
+    assert BarrierlessTreatmentIn.model_validate(result.block)  # and accepts what is sent
+    stated = {n for n in SYMMETRY_GROUP if getattr(facts, n) is not None}
+    assert stated - set(result.block) == dropped               # exactly the dropped fields are missing
+    (finding,) = result.findings
+    assert finding.kind is kind and set(finding.fields) == dropped
+    assert set(finding.context["kept"]) == stated - dropped and finding.context["method"] == facts.method
+    assert finding.detail.isascii() and "left out" in finding.detail
+    for name in stated - dropped:                              # the parts that agree are sent as stated
+        assert result.block[name] == (list(getattr(facts, name)) if name == N else getattr(facts, name))
 
 
-def test_the_group_is_left_out_whole_but_nothing_else_is(files):
+def test_the_kept_parts_are_accepted_alone_by_tckdb_and_the_database_constraints_hold():
+    """Every block the cases above send passes the model; the rows TCKDB stores also need the numbers together (a
+    pair of two integers of at least 1), the facet counts together and at least 1, and a factor above 0."""
+    for facts in (
+        BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False,
+                         facets_sampled=5, facets_total=2, master_equation_symmetry_factor=3.0),
+        BarrierlessFacts(method="vrc_tst", fragment_symmetry_numbers=[6, 3], identical_fragments=True,
+                         facets_sampled=1, facets_total=2, master_equation_symmetry_factor=3.0),
+    ):
+        block = barrierless_block(facts).block
+        assert (block.get(N) is None) or (len(block[N]) == 2 and min(block[N]) >= 1)
+        assert (S in block) == (T in block) and all(block.get(k, 1) >= 1 for k in (S, T))
+        assert block.get(F, 1.0) > 0
+
+
+def test_a_part_left_out_does_not_take_the_agreeing_parts_with_it(files):
     facts = BarrierlessFacts(
         method="vrc_tst", sampling_level_of_theory=LEVEL, correction_level="none", dynamical_correction_factor=1.0,
         fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=3, facets_total=2,
         master_equation_symmetry_factor=3.0, files=[_entry(files, "mess_input")])
     result = barrierless_block(facts)
     assert set(result.block) == {
-        "method", "sampling_level_of_theory", "correction_level", "dynamical_correction_factor", "files"}
+        "method", "sampling_level_of_theory", "correction_level", "dynamical_correction_factor",
+        "fragment_symmetry_numbers", "identical_fragments", "files"}
     (finding,) = result.findings
-    assert finding.kind is Kind.SYMMETRY_CONTRADICTION and set(finding.fields) == SYMMETRY_GROUP
+    assert finding.kind is Kind.SYMMETRY_CONTRADICTION and set(finding.fields) == {S, T, F}
 
 
-def test_a_contradiction_and_an_incompleteness_are_both_reported_once_each():
+def test_two_drops_are_two_findings_and_a_part_is_named_once():
+    """A lone count and unequal identical numbers: the count and the factor go first, then the numbers."""
     result = barrierless_block(BarrierlessFacts(
-        method="vrc_tst", facets_sampled=1, fragment_symmetry_numbers=[2, 1], identical_fragments=True))
-    assert [f.kind for f in result.findings] == [Kind.SYMMETRY_INCOMPLETE, Kind.SYMMETRY_CONTRADICTION]
+        method="vrc_tst", facets_sampled=1, fragment_symmetry_numbers=[2, 1], identical_fragments=True,
+        master_equation_symmetry_factor=1.0))
+    assert [(f.kind, set(f.fields)) for f in result.findings] == [
+        (Kind.SYMMETRY_INCOMPLETE, {S, F}), (Kind.SYMMETRY_CONTRADICTION, {N, I})]
     assert not SYMMETRY_GROUP & set(result.block)
 
 
@@ -322,6 +356,102 @@ def test_a_mismatching_factor_is_still_sent_the_judgement_is_tckdbs_warning():
     """6 against a product of 3: TCKDB warns and accepts; the builder neither refuses nor drops it."""
     result = barrierless_block(_facts(VRC, master_equation_symmetry_factor=6.0))
     assert result.block["master_equation_symmetry_factor"] == 6.0 and result.findings == ()
+
+
+# --- coercion to the contract's types ------------------------------------------------------------------------------
+
+def test_an_integral_float_is_sent_as_an_int_and_numpy_numbers_as_python_ones():
+    result = barrierless_block(BarrierlessFacts(
+        method="phase_space_theory", potential_prefactor_au=np.float32(30.0), potential_exponent=6.0,
+        fragment_symmetry_numbers=(np.int64(6), 1.0), identical_fragments=np.False_,
+        master_equation_symmetry_factor=np.float64(6.0)))
+    block = result.block
+    assert block["potential_exponent"] == 6 and type(block["potential_exponent"]) is int
+    assert block["fragment_symmetry_numbers"] == [6, 1] and all(type(n) is int for n in block["fragment_symmetry_numbers"])
+    assert block["identical_fragments"] is False
+    assert type(block["potential_prefactor_au"]) is float and type(block["master_equation_symmetry_factor"]) is float
+    assert json.loads(json.dumps(block)) == block and result.findings == ()
+    scan = barrierless_block(BarrierlessFacts(method="variational_tst_scan", path_coordinate_atom_indices=(1.0, 5)))
+    assert scan.block["path_coordinate"] == {"atom_indices": [1, 5]}
+    assert [type(i) for i in scan.block["path_coordinate"]["atom_indices"]] == [int, int]
+    vrc = barrierless_block(BarrierlessFacts(method="vrc_tst", facets_sampled=np.int32(1), facets_total=2.0))
+    assert vrc.block["facets_total"] == 2 and type(vrc.block["facets_total"]) is int
+
+
+def test_a_numpy_true_is_converted_and_the_block_serialises():
+    block = barrierless_block(_facts(VRC, identical_fragments=np.True_, fragment_symmetry_numbers=[6, 6],
+                                     master_equation_symmetry_factor=6.0, facets_total=2)).block
+    assert block["identical_fragments"] is True
+    json.dumps(block)
+
+
+@pytest.mark.parametrize("facts", [
+    dict(method="phase_space_theory", potential_exponent=6.5),
+    dict(method="phase_space_theory", potential_exponent="6"),
+    dict(method="phase_space_theory", potential_exponent=True),
+    dict(method="phase_space_theory", potential_exponent=math.nan),
+    dict(method="vrc_tst", facets_sampled="15", facets_total=20),
+    dict(method="vrc_tst", facets_sampled=1.5, facets_total=2),
+    dict(method="vrc_tst", identical_fragments="yes"),
+    dict(method="vrc_tst", identical_fragments=1),
+    dict(method="vrc_tst", identical_fragments=0),
+    dict(method="vrc_tst", identical_fragments="true"),
+    dict(method="vrc_tst", fragment_symmetry_numbers="61"),
+    dict(method="vrc_tst", fragment_symmetry_numbers=(6, "1")),
+    dict(method="vrc_tst", fragment_symmetry_numbers=(6, 1, 1)),
+    dict(method="vrc_tst", fragment_symmetry_numbers=(6.5, 1)),
+    dict(method="vrc_tst", dynamical_correction_factor="0.9"),
+    dict(method="vrc_tst", dynamical_correction_factor=True),
+    dict(method="vrc_tst", sampling_level_of_theory="casscf/cc-pvdz"),
+    dict(method="vrc_tst", correction_level="b3lyp"),
+    dict(method="variational_tst_scan", path_coordinate_atom_indices="15"),
+    dict(method="variational_tst_scan", path_coordinate_atom_indices=(1, "5")),
+    dict(method="variational_tst_scan", path_coordinate_atom_indices=(1,)),
+    dict(method="variational_tst_scan", path_coordinate_atom_indices={1: 5}),
+    dict(method="inverse_laplace_transform", high_pressure_kinetics_ref=5),
+])
+def test_a_fact_of_the_wrong_type_is_refused_not_guessed(facts):
+    with pytest.raises(BarrierlessError) as exc:
+        barrierless_block(BarrierlessFacts(**facts))
+    assert exc.value.code is Code.VALUE_TYPE_INVALID and str(exc.value).isascii()
+
+
+def test_the_symmetry_checks_run_on_the_coerced_values():
+    """``6.0`` and ``np.int64(6)`` are the same number as ``6``: identical fragments of those are not a contradiction,
+    and 5.0 facets sampled of 2 are."""
+    ok = barrierless_block(BarrierlessFacts(
+        method="vrc_tst", fragment_symmetry_numbers=(6.0, np.int64(6)), identical_fragments=np.True_))
+    assert ok.findings == () and ok.block["fragment_symmetry_numbers"] == [6, 6]
+    bad = barrierless_block(BarrierlessFacts(method="vrc_tst", facets_sampled=5.0, facets_total=np.int64(2)))
+    assert [f.kind for f in bad.findings] == [Kind.SYMMETRY_CONTRADICTION] and not {S, T} & set(bad.block)
+
+
+def test_a_foreign_fact_is_not_coerced_it_is_left_out_as_before():
+    result = barrierless_block(BarrierlessFacts(method="capture", facets_sampled="not a number"))
+    assert [f.kind for f in result.findings] == [Kind.FIELD_NOT_FOR_METHOD]
+
+
+# --- text stays ASCII ----------------------------------------------------------------------------------------------
+
+def test_an_error_text_is_ascii_whatever_the_name_or_value_it_quotes(tmp_path):
+    odd = tmp_path / "fl\u00fcx.exe"
+    odd.write_text("x\n")
+    with pytest.raises(BarrierlessError) as exc:
+        kinetics_artifact(odd, "vrc_flux", mess_barrier_label="B1")
+    assert exc.value.code is Code.ARTIFACT_EXTENSION_NOT_ALLOWED
+    assert str(exc.value).isascii() and exc.value.detail.isascii() and "fl?x.exe" in str(exc.value)
+    with pytest.raises(BarrierlessError) as exc:
+        barrierless_block(BarrierlessFacts(method="phase_space_theory", tst_level="\u00e9"))
+    assert exc.value.code is Code.ENUM_VALUE_UNKNOWN and str(exc.value).isascii() and exc.value.detail.isascii()
+    with pytest.raises(BarrierlessError) as exc:
+        barrierless_block(BarrierlessFacts(method="\u00e9tat"))
+    assert str(exc.value).isascii()
+    with pytest.raises(BarrierlessError) as exc:
+        barrierless_block(BarrierlessFacts(method="phase_space_theory", potential_exponent="\u00e9"))
+    assert str(exc.value).isascii()
+    with pytest.raises(BarrierlessError) as exc:
+        kinetics_artifact(odd.with_name("n\u00e4me.inp"), "mess_input")      # a missing file
+    assert str(exc.value).isascii()
 
 
 # --- files ---------------------------------------------------------------------------------------------------------
@@ -542,21 +672,28 @@ def test_the_builder_does_not_change_the_files_it_is_given(files):
 
 # --- symmetry_findings ---------------------------------------------------------------------------------------------
 
-def _symmetry(**kw):
+def _block(**kw):
+    """A ``barrierless`` dict as it is sent (``None`` leaves the part out)."""
     parts = dict(method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=1,
                  facets_total=2, master_equation_symmetry_factor=3.0)
     parts.update(kw)
-    return symmetry_findings(**parts)
+    return {k: v for k, v in parts.items() if v is not None}
+
+
+def _symmetry(tolerance=None, **kw):
+    return symmetry_findings(_block(**kw)) if tolerance is None else symmetry_findings(_block(**kw), tolerance=tolerance)
+
+
+def _pst(**kw):
+    return dict(method="phase_space_theory", facets_sampled=None, facets_total=None, **kw)
 
 
 #: The runs of the contract's own decision record (sigma_A, sigma_B, identical, facets sampled/total, stated).
 @pytest.mark.parametrize("name,kwargs,product,warns", [
     ("CH3+H VRC, stated 6", dict(master_equation_symmetry_factor=6.0), 3.0, True),
     ("CH3+H VRC, stated 3", dict(master_equation_symmetry_factor=3.0), 3.0, False),
-    ("CH3+H PST, stated 3", dict(method="phase_space_theory", facets_sampled=None, facets_total=None,
-                                 master_equation_symmetry_factor=3.0), 6.0, True),
-    ("CH3+H PST, stated 6", dict(method="phase_space_theory", facets_sampled=None, facets_total=None,
-                                 master_equation_symmetry_factor=6.0), 6.0, False),
+    ("CH3+H PST, stated 3", _pst(master_equation_symmetry_factor=3.0), 6.0, True),
+    ("CH3+H PST, stated 6", _pst(master_equation_symmetry_factor=6.0), 6.0, False),
     ("CH3+CH3 VRC, stated 18", dict(fragment_symmetry_numbers=[6, 6], identical_fragments=True, facets_total=4,
                                     master_equation_symmetry_factor=18.0), 18.0, False),
     ("CH3+CH3 VRC, stated 72", dict(fragment_symmetry_numbers=[6, 6], identical_fragments=True, facets_total=4,
@@ -582,19 +719,40 @@ def test_the_symmetry_cases_of_the_contracts_decision_record(name, kwargs, produ
         assert finding.context["tolerance"] == 1e-3
 
 
-def test_the_five_runs_of_the_design_table_give_the_expected_results():
+def test_the_five_runs_of_the_design_table_give_the_expected_results_through_the_builder():
     """vrctst_ch3_h 6 warns (product 3), its rerun 3 clean; mess_pst_ch3_h 3 warns (product 6), its rerun 6 clean;
     vrctst_ch3_ch3 18 clean. The numbers are the fixtures' (sigma 6 and 1; one face of 2 or of 4)."""
     h = dict(fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=1, facets_total=2)
-    pst = dict(method="phase_space_theory", fragment_symmetry_numbers=[6, 1], identical_fragments=False)
+    pst = dict(fragment_symmetry_numbers=[6, 1], identical_fragments=False)
     cc = dict(fragment_symmetry_numbers=[6, 6], identical_fragments=True, facets_sampled=1, facets_total=4)
-    (warned,) = symmetry_findings(method="vrc_tst", master_equation_symmetry_factor=6.0, **h)
+
+    def judged(method, factor, **parts):
+        built = barrierless_block(BarrierlessFacts(method=method, master_equation_symmetry_factor=factor, **parts))
+        assert built.findings == ()                     # the group is complete, so all of it is sent
+        return symmetry_findings(built)
+
+    (warned,) = judged("vrc_tst", 6.0, **h)
     assert warned.context["product"] == 3.0
-    assert symmetry_findings(method="vrc_tst", master_equation_symmetry_factor=3.0, **h) == ()
-    (warned,) = symmetry_findings(master_equation_symmetry_factor=3.0, **pst)
+    assert judged("vrc_tst", 3.0, **h) == ()
+    (warned,) = judged("phase_space_theory", 3.0, **pst)
     assert warned.context["product"] == 6.0
-    assert symmetry_findings(master_equation_symmetry_factor=6.0, **pst) == ()
-    assert symmetry_findings(method="vrc_tst", master_equation_symmetry_factor=18.0, **cc) == ()
+    assert judged("phase_space_theory", 6.0, **pst) == ()
+    assert judged("vrc_tst", 18.0, **cc) == ()
+
+
+def test_a_factor_the_builder_left_out_cannot_produce_a_mismatch():
+    """More facets sampled than exist: the contradiction is reported, the factor is not sent, and nothing is judged."""
+    built = barrierless_block(BarrierlessFacts(
+        method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=5,
+        facets_total=2, master_equation_symmetry_factor=6.0))
+    assert [f.kind for f in built.findings] == [Kind.SYMMETRY_CONTRADICTION]
+    assert F not in built.block
+    assert symmetry_findings(built) == () and symmetry_findings(built.block) == ()
+    # the same facts with the counts the right way round are judged, as the factor is sent
+    sent = barrierless_block(BarrierlessFacts(
+        method="vrc_tst", fragment_symmetry_numbers=[6, 1], identical_fragments=False, facets_sampled=1,
+        facets_total=2, master_equation_symmetry_factor=6.0))
+    assert symmetry_findings(sent) == symmetry_findings(sent.block) and len(symmetry_findings(sent)) == 1
 
 
 def test_the_wrapper_is_tckdbs_function_with_nothing_of_its_own():
@@ -607,7 +765,7 @@ def test_the_wrapper_is_tckdbs_function_with_nothing_of_its_own():
         ours = _symmetry(master_equation_symmetry_factor=factor)
         assert [(f.detail, f.context) for f in ours] == [(w.code, w.context) for w in theirs]
     assert _symmetry(master_equation_symmetry_factor=3.002) == () and _symmetry(master_equation_symmetry_factor=3.01)
-    assert _symmetry(master_equation_symmetry_factor=3.4, tolerance=0.2) == ()
+    assert _symmetry(tolerance=0.2, master_equation_symmetry_factor=3.4) == ()
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -626,6 +784,7 @@ def test_the_wrapper_is_tckdbs_function_with_nothing_of_its_own():
     dict(master_equation_symmetry_factor=float("nan")),
     dict(master_equation_symmetry_factor=-1.0),
     dict(master_equation_symmetry_factor=True),
+    dict(identical_fragments="no"),
     dict(dynamical_correction_factor="0.9"),
 ])
 def test_a_part_that_is_missing_or_unusable_is_not_judged_and_nothing_is_refused(kwargs):
@@ -633,9 +792,12 @@ def test_a_part_that_is_missing_or_unusable_is_not_judged_and_nothing_is_refused
 
 
 def test_a_pst_rate_needs_no_facets_and_does_not_read_them():
-    assert symmetry_findings(
-        method="phase_space_theory", fragment_symmetry_numbers=[6, 1], identical_fragments=False,
-        master_equation_symmetry_factor=3.0, facets_sampled=1, facets_total=2)[0].context["product"] == 6.0
+    assert symmetry_findings(_block(**{**_pst(master_equation_symmetry_factor=3.0), "facets_sampled": 1,
+                                       "facets_total": 2}))[0].context["product"] == 6.0
+
+
+def test_a_block_with_no_method_is_not_judged():
+    assert symmetry_findings({}) == ()
 
 
 # --- the idempotency key -------------------------------------------------------------------------------------------
@@ -705,3 +867,28 @@ def test_no_file_without_the_field_changes_its_identity_so_no_existing_key_moves
     payload = {"species": [{"calculations": [{"artifacts": entries}]}], "kinetics": [{"a": 1.0}]}
     old = {"species": [{"calculations": [{"artifacts": [before(e) for e in entries]}]}], "kinetics": [{"a": 1.0}]}
     assert raw_content_view(payload) == old
+
+
+# --- the content encoding ------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("encoding", ["gzip", "ZSTD", "", None, "base64", 1])
+def test_an_encoding_that_is_neither_zstd_nor_identity_is_refused_before_a_file_is_read(encoding, tmp_path):
+    missing = tmp_path / "never_read.inp"
+    with pytest.raises(BarrierlessError) as exc:
+        kinetics_artifact(missing, "mess_input", content_encoding=encoding)
+    assert exc.value.code is Code.ARTIFACT_ENCODING_UNKNOWN and str(exc.value).isascii()
+    with pytest.raises(artifact_wire.ArtifactEncodingError) as wire:
+        artifact_wire.file_entry(missing, "mess_input", "never_read.inp", content_encoding=encoding)
+    assert wire.value.code == "artifact_content_encoding_unknown" and str(wire.value).isascii()
+
+
+def test_the_two_encodings_the_configuration_allows_are_the_two_the_wire_takes(tmp_path):
+    """The uploader passes ``config.artifacts.content_encoding``, which the configuration limits to these two, so
+    refusing any other value changes no payload."""
+    from tckdb_client.builders import artifact as client_artifact
+
+    assert set(client_artifact.CONTENT_ENCODINGS) == {artifact_wire.ZSTD, artifact_wire.IDENTITY}
+    path = tmp_path / "a.inp"
+    path.write_text("x\n")
+    for encoding in client_artifact.CONTENT_ENCODINGS:
+        assert artifact_wire.file_entry(path, "mess_input", "a.inp", content_encoding=encoding)["kind"] == "mess_input"

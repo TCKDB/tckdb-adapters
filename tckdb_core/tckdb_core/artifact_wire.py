@@ -84,6 +84,17 @@ def artifact_body(item: Any, fields: dict[str, Any] | None = None) -> dict[str, 
     return body
 
 
+class ArtifactEncodingError(ValueError):
+    """A content encoding that is neither ``zstd`` nor ``identity``. ``code`` is ``artifact_content_encoding_unknown``."""
+
+    code = "artifact_content_encoding_unknown"
+
+    def __init__(self, content_encoding: Any):
+        self.content_encoding = content_encoding
+        text = f"content_encoding {content_encoding!r} is neither {ZSTD} nor {IDENTITY}."
+        super().__init__(f"[{self.code}] " + text.encode("ascii", "replace").decode("ascii"))
+
+
 def file_entry(path: str | Path, kind: str, filename: str, *, content_encoding: str = ZSTD) -> dict[str, Any]:
     """The inline ``ArtifactIn`` dict for the file at ``path``, read now: ``kind``, ``filename`` and the content.
 
@@ -91,7 +102,11 @@ def file_entry(path: str | Path, kind: str, filename: str, *, content_encoding: 
     fields are the client's ``zstd_wire_fields``; with ``identity`` it is the file base64-encoded as it is. The
     ``sha256`` and ``bytes`` are the raw file's either way. The uploader's inline artifacts and a producer's own
     attached files (a barrierless rate's) are encoded here, so they cannot disagree about a frame.
+
+    :raises ArtifactEncodingError: ``content_encoding`` is neither ``zstd`` nor ``identity`` (nothing is read).
     """
+    if content_encoding not in (ZSTD, IDENTITY):
+        raise ArtifactEncodingError(content_encoding)
     content = Path(path).read_bytes()
     entry: dict[str, Any] = {"kind": kind, "filename": filename}
     if content_encoding == ZSTD:
@@ -108,6 +123,7 @@ def file_entry(path: str | Path, kind: str, filename: str, *, content_encoding: 
 __all__ = [
     "IDENTITY",
     "ZSTD",
+    "ArtifactEncodingError",
     "artifact_body",
     "file_entry",
     "frame_bytes",
