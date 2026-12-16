@@ -5,9 +5,12 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0). Requires
-`tckdb-client>=0.282,<0.283` and `tckdb-schemas>=0.218,<0.219` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.218.
+Tracks TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0). Requires
+`tckdb-client>=0.283,<0.284` and `tckdb-schemas>=0.219,<0.220` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.219. The 0.219 contract (the `barrierless` block of a computed-reaction kinetics fit, the
+`reaction_path_point` and `reaction_path_scan` kinetics source roles, the `RateTreatment` names on a network channel
+treatment and `tckdb_schemas.barrierless_symmetry`) is additive and changes nothing the core sends or checks: the
+core builds no kinetics fit and no barrierless payload.
 
 An `output_log` is checked with TCKDB's own banner function before it is sent. The 0.216 contract ships
 `tckdb_schemas.output_log_signature` (`OUTPUT_LOG_SIGNATURES`, `OUTPUT_LOG_SIGNATURE_WINDOW` = 4096, `output_log_program`):

@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB bcbea0c (schemas 0.218.0, client 0.282.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 0827264 (schemas 0.219.0, client 0.283.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -58,7 +58,11 @@ whose sidecar states `output_schema_version` 1.3: the evidence is now accepted w
 or its `upgraded_from`, with the `document_id` still binding sidecar to document (before, the Hessians and the IRC result of
 such a document were dropped as a version mismatch).
 
-Tracks TCKDB bcbea0c (tckdb-schemas 0.218.0, tckdb-client 0.282.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+Tracks TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0). Requires `tckdb-adapters-core>=0.5.24,<0.6`.
+The 0.219 contract (the optional `barrierless` block of a computed-reaction kinetics fit, the `reaction_path_point` and
+`reaction_path_scan` kinetics source roles, the `RateTreatment` names on a network channel treatment) is additive and
+changes no payload of this adapter: it sends no `barrierless` block, no path-point link and no channel treatment, and the
+new fields on a kinetics source link default to absent. The barrierless upload is not part of this release.
 The 0.216 contract ships `tckdb_schemas.output_log_signature`: TCKDB refuses an `output_log` whose first 4096 bytes carry no
 program banner it knows (`output_log_signature_unrecognized`), and recognises PySCF (`PySCF version`; 0.218 adds TeraChem,
 `TeraChem v`); a stored PySCF or TeraChem log earns the server's `output_log_not_fully_read` (no reader reads it). Every `output_log` the adapter would send is now checked with
