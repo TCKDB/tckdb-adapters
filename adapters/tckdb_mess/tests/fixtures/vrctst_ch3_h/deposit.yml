@@ -1,0 +1,17 @@
+# Deposit map of the CH3 + H VRC-TST run (MESS Core Rotd). The SymmetryFactor of the barrier is the run's own (6).
+mess_input: mess_rotd.inp
+mess_output: mess_rotd.out
+barrier: B1
+method: vrc_tst
+species:
+  W1:  {smiles: "C",     log: ../g16_ch4/ch4_opt_freq.log}
+  CH3: {smiles: "[CH3]", log: ../g16_ch4/ch3_opt_freq.log}
+  H:   {smiles: "[H]",   log: ../g16_ch4/h_atom.log}
+vrc_tst:
+  flux_file: ch3_h_rotd.flux
+  tst_input: tst.inp
+  mc_flux_input: mc_flux.inp
+  dividing_surfaces: divsur.inp
+  structure_input: structure.inp
+  sampling_level: {method: casscf, basis: cc-pvdz}
+  correction_level: none

@@ -21,6 +21,11 @@ numbers are positions among the face blocks of ``flux.dat`` (the loop ``for(face
 which follow ``tst.inp``'s ``face`` list in order. So the faces a flux file covers are the ones ``tst.inp`` sampled
 **and** ``mc_flux.inp`` selects: ``facets_covered`` combines the two.
 
+``structure.inp`` lists the rigid fragments the sampler moves (file_formats: ``src/rotd.cc`` L544-547): per fragment a block
+``Nonlinear`` (or ``Linear``), the atom count, one ``symbol mass_number x y z`` line per atom (Angstrom) and ``End``,
+or ``Monoatomic`` with one ``symbol mass_number`` line and ``End``. ``read_structure_input`` reads exactly that;
+nothing is converted.
+
 ``divsur.inp`` is parsed by ``surf_init`` (src/divsur.cc L5-465). Per surface group: ``PivotPoints n`` and
 ``Frame a b c d`` for each of the two fragments (fragment 1 first, in ``structure.inp`` order), 3n
 ``name = expression`` coordinates after each, ``Distances`` with n1*n2 ``name = expression`` entries
@@ -593,3 +598,94 @@ def _cycles(body: str, line: int, source: str, refuse) -> tuple[Cycle, ...]:
     if len(cycles) != expected:
         raise refuse(f"Cycles {expected} announces {expected} cycles, found {len(cycles)}", line)
     return tuple(cycles)
+
+
+# ---------------------------------------------------------------------------------------- structure.inp
+
+#: The block heads of ``structure.inp`` this reader reads.
+_STRUCTURE_HEADS = ("Nonlinear", "Linear", "Monoatomic")
+
+
+@dataclass(frozen=True)
+class StructureAtom:
+    """One atom of a ``structure.inp`` block: element symbol, mass number and, except in a ``Monoatomic`` block,
+    coordinates in Angstrom."""
+
+    symbol: str
+    mass_number: int
+    x: float | None = None
+    y: float | None = None
+    z: float | None = None
+
+
+@dataclass(frozen=True)
+class StructureFragment:
+    """A block of ``structure.inp``. ``kind`` is ``Nonlinear``, ``Linear`` or ``Monoatomic``."""
+
+    kind: str
+    atoms: tuple[StructureAtom, ...]
+    line: int = field(default=0, compare=False)
+
+
+@dataclass(frozen=True)
+class StructureInput:
+    """A ``structure.inp`` as read: its fragments in the order written (fragment 1 first)."""
+
+    source: str
+    fragments: tuple[StructureFragment, ...]
+
+
+def read_structure_input(path: str | Path) -> StructureInput:
+    """Read a VaReCoF ``structure.inp``; a malformed file raises :class:`~tckdb_mess.errors.MessReadError`."""
+    text, name = read_text(path)
+    return parse_structure_input(text, source=name)
+
+
+def parse_structure_input(text: str, *, source: str = "<string>") -> StructureInput:
+    """Read ``structure.inp`` text. ``source`` names the file in errors."""
+    code = E.STRUCTURE_INPUT_MALFORMED
+    rows = []
+    for number, raw in enumerate(text.splitlines(), 1):
+        body = raw.split("#", 1)[0].strip()
+        if body:
+            rows.append((number, body.split()))
+    fragments: list[StructureFragment] = []
+    i = 0
+    while i < len(rows):
+        number, tokens = rows[i]
+        head = tokens[0]
+        if head not in _STRUCTURE_HEADS or len(tokens) != 1:
+            raise MessReadError(code, f"expected Nonlinear, Linear or Monoatomic, found {' '.join(tokens)[:40]!r}",
+                                path=source, line=number)
+        i += 1
+        atoms: list[StructureAtom] = []
+        if head == "Monoatomic":
+            width, count = 2, 1
+        else:
+            if i >= len(rows) or len(rows[i][1]) != 1:
+                raise MessReadError(code, f"{head} is not followed by an atom count", path=source, line=number)
+            count = to_int(rows[i][1][0], path=source, line=rows[i][0], what="atom count", code=code)
+            if count < 2:
+                raise MessReadError(code, f"{head} block with {count} atoms", path=source, line=rows[i][0])
+            width = 5
+            i += 1
+        for _ in range(count):
+            if i >= len(rows):
+                raise MessReadError(code, f"the {head} block at line {number} ends before its {count} atom lines",
+                                    path=source, line=number)
+            line_no, atom = rows[i]
+            if len(atom) != width or not re.fullmatch(r"[A-Za-z]{1,2}", atom[0]):
+                raise MessReadError(code, f"expected {'symbol mass_number' if width == 2 else 'symbol mass_number x y z'}, "
+                                    f"found {' '.join(atom)[:40]!r}", path=source, line=line_no)
+            mass = to_int(atom[1], path=source, line=line_no, what="mass number", code=code)
+            xyz = [to_float(t, path=source, line=line_no, what="coordinate", code=code) for t in atom[2:]]
+            atoms.append(StructureAtom(atom[0], mass, *xyz) if xyz else StructureAtom(atom[0], mass))
+            i += 1
+        if i >= len(rows) or rows[i][1] != ["End"]:
+            raise MessReadError(code, f"the {head} block at line {number} has no End after its atoms", path=source,
+                                line=number)
+        i += 1
+        fragments.append(StructureFragment(head, tuple(atoms), line=number))
+    if not fragments:
+        raise MessReadError(code, "the file holds no fragment block", path=source)
+    return StructureInput(source=source, fragments=tuple(fragments))
