@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.1
+
+Tracks TCKDB c60a298 (tckdb-schemas 0.219.0, tckdb-client 0.283.0). Requires
+`tckdb-client>=0.283,<0.284` and `tckdb-schemas>=0.219,<0.220` and
+`tckdb-adapters-core>=0.5.25,<0.6` (were `>=0.282,<0.283` and `>=0.218,<0.219` and `>=0.5.24,<0.6`).
+Package code is unchanged.
+
 ## 0.1.0
 
 First, unreleased version: readers for MESS and VaReCoF files. There is no upload step yet; it waits for
