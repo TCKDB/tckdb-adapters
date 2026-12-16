@@ -113,7 +113,8 @@ almost fits:
 | Numerics and units | `thermo_numerics`, `rmg_units`, `composition`, `xyz`, `isotopes`, `reaction_flatten` |
 | TCKDB rule pre-checks | `rules`, `ts_evidence`, `ts_evidence_rules`, `route_level` |
 | Reaction-family fields; the `thermodynamic_target` block | `reaction_family`, `thermo_target` |
-| Rate fields of a kinetics block, its `source_calculations`, the interpretation mark | `kinetics_block` |
+| Rate fields of a kinetics block, its `source_calculations`, the interpretation mark, a modified-Arrhenius fit of a rate table | `kinetics_block` |
+| The `barrierless` block of a rate with no saddle point, its attached files, TCKDB's symmetry-factor judgement | `barrierless` |
 | Values read from a Gaussian log (geometry, SCF energy, frequencies, ZPE, symmetry number, route, level) | `ess_logs.read_gaussian_log`, `ess_logs.level_of_theory` |
 | Tests | `tckdb_core.testing`: `contract`, `contract_hook`, `contract_pin`, `stubs`, `backend_import`, `live` |
 
