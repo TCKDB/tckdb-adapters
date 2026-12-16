@@ -59,8 +59,13 @@ optional calculation field `output_log_absence` and the refusal `calculation_out
 artifact; the adapter states no `output_log_absence` (whether to state it for a program that writes no log is not decided), so no
 payload carries it and none can raise the refusal. The 0.221 contract ships `tckdb_schemas.method_keys`; the adapter's one method
 comparison between a route and a level (`level_contradicted_by_route`, in the core's `route_level`) now reads it, so a route
-`rpbe/...` is no longer one method with a level `pbe`, nor `r2scan` with `2scan` (it was read as a prefix), and a route `pbe1pbe` against a
-level `pbe0`, or a route with a core option against the plain method, is no longer reported. Every ARC fixture, built to payloads, sidecars and idempotency keys in each upload mode, is
+`rpbe/...` is no longer one method with a level `pbe`: a Gaussian route and the level's method are one method when
+their spellings fold to one or TCKDB's comparison keys, folded the same way, intersect, or when the route's `u`, `ro` or `r` is only in doubt
+(the method is in no table of TCKDB's: ARC writes an open-shell route as `u` plus the level's method, so `upw6b95d3` against
+`pw6b95d3`, `udsdpbep86`, `uohse2pbe` and the like are not contradictions, as before). The pairs that change: a route `rpbe`, `rscan`, `r2scan` or
+`rocbs-qb3` against a level `pbe`, `scan`, `2scan` or `cbs-qb3`, which were accepted as a prefix, are now reported; a route `pbe1pbe` against a
+level `pbe0`, a route with a core option or an RI form against the plain method, and a route prefix against a level that carries the prefix,
+which were reported, are no longer. No other pair changes, over every method of TCKDB's table with each prefix, with and without hyphens. Every ARC fixture, built to payloads, sidecars and idempotency keys in each upload mode, is
 byte-identical before and after, and the test suite's payloads are too, so no payload changes. The two corrections of 0.221 (`ROCBS-QB3`
 against `CBS-QB3`, refitted dispersion functionals against their base) change nothing the adapter sends: it compares levels by TCKDB's
 level identity (`method_identity_key` and the level hash, both unchanged and compared with TCKDB's own code by the suite), not by these keys.

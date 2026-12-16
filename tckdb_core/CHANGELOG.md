@@ -19,15 +19,21 @@ of its own; `spin_prefix_in_doubt` imports `NOT_SPIN_PREFIXED` and `SPIN_PREFIXE
 option and RI form (about 17,000 spellings) the result is the one `strip_spin_prefix` gave, except `ROCBS-QB3`, which 0.221
 no longer compares as `CBS-QB3` (a recipe of its own): `level_of_theory` names it `rocbs-qb3` (was `cbs-qb3`; its
 `spin_treatment` is unchanged), and a log whose steps run at `ROCBS-QB3` and `CBS-QB3` is refused with
-`log_steps_at_different_levels` (it was read as one level). `route_level.route_contradicts_level` read a `ro`, `u` or `r` prefix
-off any route method, so `rpbe/6-31g` agreed with a level `pbe` and `r2scan` with `2scan`, and a prefix on a name TCKDB's table does not know
-was read through; it now treats the two methods as one when their spellings fold to one (`norm_method`) or their
-`method_comparison_keys` intersect, so those routes are reported as contradicting the level (a route `pbe1pbe` against a level `pbe0`, and a
-route with a core option or an RI form against the plain method, which it used to report, are one method now, as TCKDB compares them).
-`testing.backend_import.backend_method_keys` and its parity tests are removed, and `tools/fetch_tckdb_backend.sh` no longer
+`log_steps_at_different_levels` (it was read as one level). `route_level.route_contradicts_level` read a `ro`, `u` or `r` prefix off any route method, so `rpbe/6-31g` agreed with a level `pbe`.
+It now takes the two methods as one when their spellings fold to one (`norm_method`) or their `method_comparison_keys`, folded the same
+way, intersect, and also when the route method starts with a prefix that is only in doubt (`spin_prefix_in_doubt`: the name is not in
+TCKDB's table and not in `NOT_SPIN_PREFIXED`) and the rest folds to the level's method, because ARC writes an open-shell route as `u` plus the
+level's method and TCKDB reads no prefix off a method its table lacks (`upw6b95d3` against `pw6b95d3`, and the like: `udsdpbep86`,
+`uohse2pbe`, `uthcth`, `ump4sdq`; TCKDB only warns on such a mismatch). Which route and level pairs change, over every method of
+TCKDB's table with each prefix, with and without hyphens: a route `rpbe` against a level `pbe`, `rscan` against `scan`, `r2scan` against
+`2scan` and `rocbs-qb3` against `cbs-qb3`, which were accepted as a prefix, are now reported (their names are in `NOT_SPIN_PREFIXED`);
+a route `pbe1pbe` against a level `pbe0`, a route with a core option or an RI form against the plain method, and a route prefix against a
+level that carries the prefix, which were reported, are one method now, as TCKDB compares them. Every other pair, a method TCKDB's
+table lacks included, is read as before. `testing.backend_import.backend_method_keys` and its parity tests are removed, and `tools/fetch_tckdb_backend.sh` no longer
 fetches `app/services/parameter_reconciliation.py`, which nothing else read. No payload of a released adapter changes through these
-(the ARC fixtures build to the same payloads, sidecars and keys); the one adapter that reads a Gaussian log for a level, `tckdb-mess`'s
-bundle builder, is not released.
+(the ARC fixtures build to the same payloads, sidecars and keys); `tckdb-mess`, the one package that reads Gaussian logs for a level (`species.py` names the level with `level_of_theory`, and
+`checks.py` reads each log with `read_gaussian_log`, which refuses steps at different levels), is not released, and the barrierless
+bundles of its six fixture runs are byte-identical.
 
 The 0.220 contract adds the optional calculation field `output_log_absence` (`OutputLogAbsence.not_produced`: the program wrote
 no native output log) and the 422 `calculation_output_log_contradiction` for it beside an `output_log` artifact, or on an assembled

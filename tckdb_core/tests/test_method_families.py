@@ -3,7 +3,7 @@ prefix is read off TCKDB's shipped method keys."""
 
 import pytest
 
-from tckdb_schemas.method_families import CLASSIFICATION, classify_method
+from tckdb_schemas.method_families import CLASSIFICATION, SPIN_PREFIXES, classify_method
 from tckdb_schemas.method_keys import NOT_SPIN_PREFIXED, method_comparison_keys
 from tckdb_schemas.method_names import method_identity_key
 
@@ -69,14 +69,15 @@ def test_a_prefix_is_in_doubt_only_for_an_unknown_name_that_starts_like_one(name
     assert spin_prefix_in_doubt(name) is doubt
 
 
-def test_the_name_is_always_a_key_tckdb_compares_the_method_under():
-    """No rule here: the name is the written one, or one of the keys of ``method_comparison_keys`` (which holds the
-    name minus a spin prefix exactly when TCKDB reads one), and never a ``NOT_SPIN_PREFIXED`` name with a prefix cut."""
-    for name in CORPUS + ["ub3lyp", "uhf", "rohf", "ub2plypd3", "ro-b3lyp", "um06-2x", "rocbs-qb3", "uqwerty"]:
-        if not name.strip():
-            continue
-        written = name.strip().lower()
-        read = level_method_name(name)
-        assert read == written or read in method_comparison_keys(name), (name, read)
-        if method_identity_key(written) in NOT_SPIN_PREFIXED:
-            assert read == written, name
+def test_every_method_of_the_table_loses_a_spin_prefix_unless_tckdb_lists_the_name_as_not_prefixed():
+    """The rule the docstring states, over TCKDB's whole table: ``<prefix><method>`` is named ``<method>``, except a
+    name of ``NOT_SPIN_PREFIXED`` (``rpbe``, ``r2scan``, ``rocbs-qb3``), which stays as written. Independent of how
+    the function finds it."""
+    checked = 0
+    for method in CLASSIFICATION:
+        for prefix in SPIN_PREFIXES:
+            name = prefix + method
+            expected = name if method_identity_key(name) in NOT_SPIN_PREFIXED else method_identity_key(method)
+            assert level_method_name(name) == expected, (name, level_method_name(name), expected)
+            checked += 1
+    assert checked > 600

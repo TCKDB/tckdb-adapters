@@ -10,11 +10,17 @@ refusal. A package that starts to state it removes its path from this check in t
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGE_DIRS = [ROOT / "tckdb_core" / "tckdb_core", *sorted((ROOT / "adapters").glob("tckdb_*/tckdb_*"))]
+#: A package directory is one with an ``__init__.py``: the glob also matches the ``*.egg-info`` directories of an
+#: editable install, which are not source and are absent from a clean checkout.
+PACKAGE_DIRS = [ROOT / "tckdb_core" / "tckdb_core",
+                *(path for path in sorted((ROOT / "adapters").glob("tckdb_*/tckdb_*")) if (path / "__init__.py").is_file())]
+EXPECTED = ["tckdb_core", "tckdb_arc", "tckdb_chemkin", "tckdb_mess", "tckdb_qcschema"]
 
 
 def test_the_package_directories_are_found():
-    assert len(PACKAGE_DIRS) >= 6 and all(path.is_dir() for path in PACKAGE_DIRS), PACKAGE_DIRS
+    """Exactly the five source packages, on a clean checkout as well as after an editable install. A new package
+    is added to ``EXPECTED`` (and so to the check below) in the change that adds it."""
+    assert sorted(path.name for path in PACKAGE_DIRS) == sorted(EXPECTED), PACKAGE_DIRS
 
 
 def test_no_package_source_names_output_log_absence():

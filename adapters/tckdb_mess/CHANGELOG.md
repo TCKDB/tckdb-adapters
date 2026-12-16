@@ -11,8 +11,9 @@ change nothing here: the readers attach no output log (the bundle builder below 
 `RateTreatment`, `tckdb_schemas.barrierless_symmetry`) is used by the bundle builder through the core's wrappers. The 0.220 contract
 (the optional calculation field `output_log_absence`) changes nothing here: the package states no output-log absence. The 0.221 one
 (`tckdb_schemas.method_keys`, the rule for when two method names are one method) reaches the package through the core's Gaussian log
-reader, which `checks.py` and `species.py` use to name a level: it names a `ROCBS-QB3` route `rocbs-qb3` (it was `cbs-qb3`), and
-every other level of the fixture runs is named as before; the six barrierless bundles of the fixtures are byte-identical.
+reader (`species.py` names the level with `level_of_theory`; `checks.py` reads each log with `read_gaussian_log`, which refuses steps at
+different levels): the reader now names a `ROCBS-QB3` route `rocbs-qb3` (it was `cbs-qb3`) and does not take `ROCBS-QB3` and `CBS-QB3`
+steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical.
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,
