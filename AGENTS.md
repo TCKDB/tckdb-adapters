@@ -113,6 +113,7 @@ almost fits:
 | Numerics and units | `thermo_numerics`, `rmg_units`, `composition`, `xyz`, `isotopes`, `reaction_flatten` |
 | TCKDB rule pre-checks | `rules`, `ts_evidence`, `ts_evidence_rules`, `route_level` |
 | Reaction-family fields; the `thermodynamic_target` block | `reaction_family`, `thermo_target` |
+| Rate fields of a kinetics block, its `source_calculations`, the interpretation mark | `kinetics_block` |
 | Tests | `tckdb_core.testing`: `contract`, `contract_hook`, `contract_pin`, `stubs`, `backend_import`, `live` |
 
 Submit sequence for every route: build the payload with a `WarningSink`, run the

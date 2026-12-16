@@ -442,6 +442,14 @@ TCKDB records a re-upload as a new deposit:
   `_get_ess_native_logs`), so a Gaussian, ORCA, Q-Chem or Molpro calculation is sent as before.
 - The conformer sweep (`conformer` mode) sorts the files the same way.
 Requires the core's `ancillary` artifact kind (`tckdb-adapters-core` 0.5.24).
+- The producer-agnostic parts of the kinetics block moved into `tckdb_core.kinetics_block` (core 0.5.24): the Arrhenius and
+  modified-Arrhenius fields (`arrhenius_fields`: the A sign rule, the T0 bound, the Ea pair, the dEa and dA policies), the
+  `source_calculations` links, the interpretation mark on the note, `calculation_multiplicities` and the reused-result
+  `tckdb_origin`. ARC keeps reading `output.yml`, the unit aliases, the Arkane note parts, the declarations and their
+  sentence, reversibility, tunneling and solvation, and words what the core leaves out (every warning code, message and log line
+  is as before, except two debug lines of the unit-alias lookup, which are now made before the core is called). No payload
+  change: every payload, sidecar, warning and idempotency key is byte-identical (checked over the fixtures and an 80,000-record
+  grid of kinetics records).
 
 ## 0.15.25
 
