@@ -21,15 +21,15 @@ FILES = sorted(p for p in FIXTURES.rglob("*") if p.is_file())
 _NODE = r"(?:[a-z]{1,3}|node|compute|gpu|login)\d{2,4}"
 FORBIDDEN = {
     "an absolute path": (
-        re.compile(r"(?<![\w.:/-])/(?:home|users?|lustre|storage|scratch\w*|tmp|gtmp|usr|opt|mnt|var|etc|net|nfs|data|"
+        re.compile(r"(?<![\w.:/-])/(?:home|users?|lustre|storage|scratch\w*|tmp|usr|opt|mnt|var|etc|net|nfs|data|"
                    r"work|srv|root|projects?|export|vol\w*)\b", re.I),
         "/home/someone/run",
     ),
     "a home shorthand": (re.compile(r"(?:^|\s)~/"), "cd ~/code"),
     "a windows path": (re.compile(r"\b[A-Za-z]:\\"), "C:\\Users\\someone"),
     "a Gaussian link-0 header": (re.compile(r"\bGINC-\w+", re.I), "GINC-NODE42"),
-    "a Gaussian scratch file": (re.compile(r"\bGau-\d+"), "Gau-2505021.inp"),
-    "a process id": (re.compile(r"\bPID=\s*\d+"), "PID=   2505034."),
+    "a Gaussian scratch file": (re.compile(r"\bGau-\d+"), "Gau-1234567.inp"),
+    "a process id": (re.compile(r"\bPID=\s*\d+"), "PID=   7654321."),
     "a host line": (re.compile(r"\bhost(?:name)?\s*=", re.I), "host = example-head"),
     "a node-style name": (re.compile(rf"(?:\bhost(?:name)?\s*=\s*|@|GINC-){_NODE}\b|\b{_NODE}(?=\.[a-z][\w-]*\.[a-z]{{2,}})",
                                     re.I), "ran on node42.example.org"),

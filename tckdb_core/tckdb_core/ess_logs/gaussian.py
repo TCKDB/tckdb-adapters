@@ -5,28 +5,36 @@ empty tuple), never a default and never computed. It emits no warnings; a caller
 asks for it with ``require_normal_termination`` or ``require_geometry``, or checks the field itself.
 
 Steps. A log holds one job step, or several: ``opt freq`` is run by Gaussian as two (the second is announced by a
-``Link1:  Proceeding to internal job step number  N.`` line, as is a ``--Link1--`` job in the input). The values are
-taken from steps as follows:
+``Link1:  Proceeding to internal job step number  N.`` line, as is a ``--Link1--`` job in the input). ``job_steps``
+lists every step (its route, whether it terminated normally, its last ``SCF Done`` and whether it printed
+frequencies). A log whose steps state different ``method/basis`` pairs in their routes (a composite such as CBS-QB3, or
+a ``--Link1--`` job that changes the level) is refused with ``log_steps_at_different_levels``: its values would belong to
+different levels. A step whose route states no ``method/basis`` token (the generated ``Geom=AllCheck Guess=Read ...
+Freq`` step) is taken to run at the level of the others. So every step of a log that is read is at one level, and
+the values below may come from different steps of it. They are taken as follows:
 
-* ``banner``, ``version``, ``revision``, ``route``, ``charge`` and ``multiplicity``: the first step (the later steps
-  of an ``opt freq`` carry a generated route, ``#P Geom=AllCheck Guess=TCheck ... Freq``, that states no method of
-  its own choosing).
+* ``banner``, ``version``, ``revision``, ``route``, ``charge`` and ``multiplicity``: the first step.
 * ``geometry``: the last step that prints any orientation block; in it, the last ``Standard orientation`` block,
   else the last ``Input orientation`` block. A ``nosymm`` job prints Input orientation only. A step is never mixed
   with an earlier one: a later step that prints only Input orientation gives that block, not an earlier step's
   Standard one.
-* ``frequencies_cm1``: every ``Frequencies --`` value of the last step that prints any, in order (a three-dash
-  ``Frequencies ---`` line, which ``Freq=HPModes`` prints, is read alike; a ``Low frequencies ---`` line is not a
-  frequency line and is never read). The values are what the line prints: a projected job prints the projected
-  set (3N-7 for a constrained point, 3N-6 otherwise), a non-projected one the full set.
+* ``frequencies_cm1``: every ``Frequencies --`` value of the last step that prints any, in order. Only the
+  two-dash line is read: ``Freq=HPModes`` prints the same frequencies a second time in ``Frequencies ---`` lines, and
+  ``Low frequencies ---`` lines list the unprojected low modes; neither is read. The values are what the line prints:
+  a projected job prints the projected set (3N-7 for a constrained point, 3N-6 otherwise), a non-projected one
+  the full set.
 * ``zero_point_correction_hartree``, ``rotational_symmetry_number`` and ``point_group``: the last occurrence in the
   log. The point group is the ``Full point group`` line of the last geometry the log analyses.
-* ``scf_energy_hartree`` and ``scf_method_label``: the last ``SCF Done`` line. For a correlated method this is the
-  SCF (reference) energy, not the correlated total.
+* ``scf_energy_hartree`` and ``scf_method_label``: the last ``SCF Done`` line. For a double hybrid or a correlated
+  method this is the SCF (reference) energy, not the total energy.
+* ``electronic_energy_hartree``: the last step's last ``SCF Done`` energy, and only when that step printed no
+  correlation energy (an ``E2(``/``EUMP2``/``E(CORR)``/``CCSD`` style line); otherwise ``None``. This reader does not
+  parse a correlated total.
 * ``s_squared_before_annihilation`` and ``s_squared_after_annihilation``: the last ``S**2 before annihilation`` line.
 * ``frozen_bonds``: the ``B i j F`` lines of the ``ModRedundant input section`` the log echoes, in order, once each
   (1-based atom numbers). Angle, dihedral and Cartesian freezes, and scans (``S``), are not read.
 * ``normal_terminations``: the count of ``Normal termination of Gaussian`` lines, over all steps.
+  ``require_normal_termination`` demands that every step terminated normally.
 
 The module names no producer. Strings it raises are ASCII.
 """
@@ -38,14 +46,15 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from tckdb_schemas.method_families import CLASSIFICATION, SPIN_PREFIXES, method_stem_key
+
 from tckdb_core.deck_spin import spin_from_deck
 from tckdb_core.ess_logs.errors import EssLogReadCode, EssLogReadError
-from tckdb_core.method_families import MethodFamily, method_family
-from tckdb_core.route_level import route_method_basis
+from tckdb_core.route_level import norm_basis, norm_method, route_method_basis
 from tckdb_core.software_release import split_version_banner
 from tckdb_core.xyz import SYMBOL_BY_NUMBER
 
-__all__ = ["GaussianLevel", "GaussianLog", "LogGeometry", "level_of_theory", "read_gaussian_log"]
+__all__ = ["GaussianLevel", "GaussianLog", "GaussianStep", "LogGeometry", "level_of_theory", "read_gaussian_log"]
 
 _FLOAT = r"-?\d+\.\d+"
 
@@ -58,12 +67,18 @@ _CITE = re.compile(r"^\s*(Gaussian \d+), Revision (\S+?),?\s*$")
 _VERSION_LINE = re.compile(r"^\s*Gaussian (\d+):\s+\S*-G\d+Rev(\S+)(?:\s|$)")
 _STEP = re.compile(r"^\s*Link1:\s+Proceeding to internal job step number")
 _DASHES = re.compile(r"^\s*-{10,}\s*$")
+#: The box a route is printed in is as wide as the route, so a short route (``# hf/sto3g``) has a short rule.
+_ROUTE_RULE = re.compile(r"^\s*-{2,}\s*$")
+#: A line that states a correlation energy beyond the SCF one (MP2 to MP4, double hybrids, CC, QCI, CI, TD).
+_CORRELATION = re.compile(
+    r"^\s*(?:E2\b|E3\b|E4\(|EUMP\d|EMP\d|UMP4|MP4\(|DE\(Corr\)|E\(CORR\)|CCSD|QCISD|E\(CIDS\)|E\(CISD|"
+    r"Total Energy, E\()", re.IGNORECASE)
 _CHARGE_MULT = re.compile(r"^\s*Charge =\s*(-?\d+)\s+Multiplicity =\s*(\d+)\b")
 _NORMAL_TERMINATION = re.compile(r"^\s*Normal termination of Gaussian")
 _ORIENTATION = re.compile(r"^\s*(Standard|Input) orientation:\s*$")
 _ATOM_ROW = re.compile(rf"^\s*(\d+)\s+(-?\d+)\s+(-?\d+)\s+({_FLOAT})\s*({_FLOAT})\s*({_FLOAT})\s*$")
 _SCF_DONE = re.compile(rf"^\s*SCF Done:\s+E\(([^)]+)\)\s*=\s*({_FLOAT})\s+A\.U\.")
-_FREQUENCIES = re.compile(r"^\s*Frequencies -{2,3}(.*)$")
+_FREQUENCIES = re.compile(r"^\s*Frequencies --(?!-)(.*)$")
 _ZPE = re.compile(rf"^\s*Zero-point correction=\s*({_FLOAT})\s*\(Hartree/Particle\)")
 _SYMMETRY_NUMBER = re.compile(r"^\s*Rotational symmetry number\s+(\d+)\.?\s*$")
 _POINT_GROUP = re.compile(r"^\s*Full point group\s+(\S+)\s+NOp\s+\d+")
@@ -81,6 +96,23 @@ class LogGeometry:
     coordinates_angstrom: tuple[tuple[float, float, float], ...]
     #: ``standard`` or ``input``: which block of the log it is.
     orientation: str
+
+
+@dataclass(frozen=True)
+class GaussianStep:
+    """One job step of a log: what that step alone states."""
+
+    #: The step's route as printed (``None`` when the log is cut before it).
+    route: str | None
+    #: Whether a ``Normal termination of Gaussian`` line closes the step.
+    normal_termination: bool
+    #: The step's last ``SCF Done`` energy and the label inside its ``E(...)``.
+    scf_energy_hartree: float | None
+    scf_method_label: str | None
+    #: Whether the step printed ``Frequencies --`` lines.
+    printed_frequencies: bool
+    #: Whether the step printed a correlation energy line (MP2, double hybrid, CC, ...) besides the SCF one.
+    printed_correlation_energy: bool
 
 
 @dataclass(frozen=True)
@@ -103,6 +135,10 @@ class GaussianLog:
     scf_energy_hartree: float | None
     #: The label inside ``E(...)`` of the SCF Done line, e.g. ``UB3LYP``.
     scf_method_label: str | None
+    #: The total electronic energy of a calculation that is plain SCF (Hartree-Fock or Kohn-Sham): the last step's last
+    #: ``SCF Done`` energy when that step printed no correlation energy line, else ``None`` (a double hybrid's or a
+    #: correlated method's total is not read here).
+    electronic_energy_hartree: float | None
     frequencies_cm1: tuple[float, ...]
     zero_point_correction_hartree: float | None
     rotational_symmetry_number: int | None
@@ -111,6 +147,8 @@ class GaussianLog:
     s_squared_after_annihilation: float | None
     #: ``(i, j)`` 1-based atom numbers of each ``B i j F`` the input echoes.
     frozen_bonds: tuple[tuple[int, int], ...]
+    #: Every job step, in order; one for a single-step log.
+    job_steps: tuple[GaussianStep, ...]
 
 
 @dataclass(frozen=True)
@@ -145,11 +183,16 @@ def read_gaussian_log(
     if not any(pattern.match(line) for line in lines for pattern in _IS_GAUSSIAN):
         raise EssLogReadError(EssLogReadCode.NOT_A_GAUSSIAN_LOG, "no Gaussian banner line found", source=name)
     steps = _steps(lines)
+    job_steps = tuple(_job_step(lines, start, stop) for start, stop in steps)
+    _check_one_level(job_steps, name)
 
     terminations = sum(1 for line in lines if _NORMAL_TERMINATION.match(line))
-    if require_normal_termination and terminations == 0:
+    if require_normal_termination and not all(step.normal_termination for step in job_steps):
+        unfinished = [str(n) for n, step in enumerate(job_steps, 1) if not step.normal_termination]
         raise EssLogReadError(
-            EssLogReadCode.NO_NORMAL_TERMINATION, "the log holds no 'Normal termination of Gaussian' line", source=name,
+            EssLogReadCode.NO_NORMAL_TERMINATION,
+            f"job step {', '.join(unfinished)} of {len(job_steps)} has no 'Normal termination of Gaussian' line",
+            source=name,
         )
     geometry = _geometry(lines, steps, name)
     if require_geometry and geometry is None:
@@ -170,13 +213,14 @@ def read_gaussian_log(
         banner=banner,
         version=release.get("version"),
         revision=release.get("revision"),
-        route=_route(lines),
+        route=job_steps[0].route,
         charge=charge,
         multiplicity=multiplicity,
         normal_terminations=terminations,
         geometry=geometry,
         scf_energy_hartree=float(scf.group(2)) if scf else None,
         scf_method_label=scf.group(1) if scf else None,
+        electronic_energy_hartree=_electronic_energy(job_steps[-1]),
         frequencies_cm1=_frequencies(lines, steps),
         zero_point_correction_hartree=float(zpe.group(1)) if zpe else None,
         rotational_symmetry_number=int(symmetry.group(1)) if symmetry else None,
@@ -184,6 +228,7 @@ def read_gaussian_log(
         s_squared_before_annihilation=float(s_squared.group(1)) if s_squared else None,
         s_squared_after_annihilation=float(s_squared.group(2)) if s_squared else None,
         frozen_bonds=_frozen_bonds(lines),
+        job_steps=job_steps,
     )
 
 
@@ -191,7 +236,9 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
     """The ``method/basis`` of the log's route and the spin treatment it states, or ``None``.
 
     ``None`` when the log has no route, or the route does not state exactly one ``method/basis`` token
-    (:func:`tckdb_core.route_level.route_method_basis`), or the method cannot be told from a reference prefix.
+    (:func:`tckdb_core.route_level.route_method_basis`), or a reference prefix on the method is in doubt
+    (:func:`_method_without_prefix`). ``method`` is the route's method as TCKDB reads it (``ub3lyp`` is a table entry
+    and stays ``ub3lyp``; ``ub2plypd3`` is not and gives ``b2plypd3``).
     The spin treatment is :func:`tckdb_core.deck_spin.spin_from_deck`'s reading of the route and the log's
     multiplicity (``UB3LYP`` is ``unrestricted``); this module adds no rule to it.
     """
@@ -201,7 +248,7 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
     base = _method_without_prefix(pair[0])
     if base is None:
         return None
-    spin = spin_from_deck("gaussian", log.route, multiplicity=log.multiplicity, method=base)
+    spin = spin_from_deck("gaussian", log.route, multiplicity=log.multiplicity, method=_spin_base(base))
     return GaussianLevel(method=base, basis=pair[1], spin_treatment=spin.value)
 
 
@@ -209,21 +256,84 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
 
 
 def _method_without_prefix(method: str) -> str | None:
-    """The method with a ``ro``, ``u`` or ``r`` prefix dropped when TCKDB's table knows the rest, else as written.
+    """The method as TCKDB reads it, without a ``ro``, ``u`` or ``r`` spin prefix when TCKDB reads it through.
 
     ``deck_spin`` finds a Gaussian route's reference by comparing the route's method with the level's, so the
-    level's method must be the one without the prefix. A name whose remainder TCKDB's table does not know is kept
-    whole when the table knows the whole (``r2scan``: ``2scan`` is nothing). ``None`` when neither is in the table:
-    the prefix cannot be told from the method's own first letters, and nothing is guessed.
+    level's method is the one without the prefix. The rule is TCKDB's (``tckdb_schemas.method_families``): a leading
+    prefix is read through only when the rest is a classified method and the prefixed name is not a table entry of its
+    own (``ub3lyp`` is ``b3lyp``; ``rpbe`` and ``r2scan`` are entries and stay whole). Any other name is returned as
+    written, in lower case, whether TCKDB classifies it or not. ``None`` only when the name starts with a prefix and
+    TCKDB can read neither the name nor the rest: the prefix is then in doubt and nothing is guessed.
     """
     name = method.lower()
-    for prefix in ("ro", "u", "r"):
-        rest = name[len(prefix):]
-        if name.startswith(prefix) and rest and method_family(rest) != MethodFamily.unclassified:
-            return rest
-    if method_family(name) != MethodFamily.unclassified:
+    stem = method_stem_key(name)
+    for prefix in SPIN_PREFIXES:
+        if name.startswith(prefix) and len(name) > len(prefix):
+            rest = name[len(prefix):]
+            if stem in CLASSIFICATION and method_stem_key(rest) == stem:
+                return rest
+    if stem in CLASSIFICATION:
         return name
-    return None
+    if any(name.startswith(prefix) and len(name) > len(prefix) for prefix in SPIN_PREFIXES):
+        return None
+    return name
+
+
+def _spin_base(name: str) -> str:
+    """The method ``deck_spin`` is given to find the route's reference prefix: ``name`` without a leading
+    ``ro``/``r``/``u`` when what is left is a method TCKDB's table classifies, else ``name``.
+
+    ``deck_spin`` reads a Gaussian reference by comparing ``<prefix><method>`` with the route's token, so it needs the
+    method without the prefix even where TCKDB lists the prefixed name as an entry (``ub3lyp``).
+    """
+    for prefix in SPIN_PREFIXES:
+        if name.startswith(prefix) and method_stem_key(name[len(prefix):]) in CLASSIFICATION:
+            return name[len(prefix):]
+    return name
+
+
+def _level_key(route: str | None) -> tuple[str, str] | None:
+    """The normalised ``(method, basis)`` a route states, or ``None`` when it states none (or is ambiguous).
+
+    A reference prefix is left out: ``ub3lyp`` and ``rb3lyp`` are one method here, since only the level is compared.
+    """
+    pair = route_method_basis(route)
+    if pair is None:
+        return None
+    return norm_method(_spin_base(pair[0].lower())), norm_basis(pair[1])
+
+
+def _check_one_level(job_steps: tuple[GaussianStep, ...], name: str) -> None:
+    """Refuse a log whose steps state different ``method/basis`` pairs; a step that states none is at the others' level."""
+    stated: dict[tuple[str, str], int] = {}
+    for number, step in enumerate(job_steps, 1):
+        key = _level_key(step.route)
+        if key is not None:
+            stated.setdefault(key, number)
+    if len(stated) > 1:
+        found = "; ".join(f"step {number}: {method}/{basis}" for (method, basis), number in stated.items())
+        raise EssLogReadError(
+            EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS,
+            f"the job steps state different method/basis pairs ({found})".encode("ascii", "replace").decode("ascii"),
+            source=name,
+        )
+
+
+def _job_step(lines: list[str], start: int, stop: int) -> GaussianStep:
+    span = lines[start:stop]
+    scf = _last_match(span, _SCF_DONE)
+    return GaussianStep(
+        route=_route(lines, start, stop),
+        normal_termination=any(_NORMAL_TERMINATION.match(line) for line in span),
+        scf_energy_hartree=float(scf.group(2)) if scf else None,
+        scf_method_label=scf.group(1) if scf else None,
+        printed_frequencies=any(_FREQUENCIES.match(line) for line in span),
+        printed_correlation_energy=any(_CORRELATION.match(line) for line in span),
+    )
+
+
+def _electronic_energy(step: GaussianStep) -> float | None:
+    return None if step.printed_correlation_energy else step.scf_energy_hartree
 
 
 def _load(source: str | os.PathLike[str]) -> tuple[str, str]:
@@ -266,17 +376,21 @@ def _banner(lines: list[str]) -> str | None:
     return None
 
 
-def _route(lines: list[str]) -> str | None:
-    """The first dashed box whose first line starts with ``#``, its lines joined (one leading space dropped each)."""
-    for i, line in enumerate(lines[:-1]):
-        if _DASHES.match(line) and lines[i + 1].lstrip().startswith("#"):
+def _route(lines: list[str], start: int, stop: int) -> str | None:
+    """The route of the step in ``lines[start:stop]``: the first ruled box whose first line starts with ``#``.
+
+    Its lines are joined (one leading space dropped from each). The rule above and below the box is as wide as the
+    route, so it can be short.
+    """
+    for i in range(start, stop - 1):
+        if _ROUTE_RULE.match(lines[i]) and lines[i + 1].lstrip().startswith("#"):
             pieces = []
-            for inner in lines[i + 1:]:
-                if _DASHES.match(inner):
+            for inner in lines[i + 1:stop]:
+                if _ROUTE_RULE.match(inner):
                     break
                 pieces.append(inner[1:] if inner.startswith(" ") else inner)
             else:
-                return None  # the box is not closed: the log ends inside it
+                return None  # the box is not closed: the step ends inside it
             return "".join(pieces).strip()
     return None
 

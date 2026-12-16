@@ -19,8 +19,14 @@ class EssLogReadCode(CodedEnum):
     )
     NO_NORMAL_TERMINATION = (
         "no_normal_termination",
-        "The caller asked for a log that ended normally and the log holds no 'Normal termination of Gaussian' line "
-        "(the run was cut off or failed).",
+        "The caller asked for a log that ended normally and a job step of the log has no 'Normal termination of "
+        "Gaussian' line (the run was cut off or failed).",
+    )
+    LOG_STEPS_AT_DIFFERENT_LEVELS = (
+        "log_steps_at_different_levels",
+        "The job steps of the log state different method/basis pairs in their routes (a composite method such as "
+        "CBS-QB3, or a --Link1-- job that changes the level), so a value read from the log would not belong to one "
+        "level. A step whose route states no method/basis is taken to run at the others' level.",
     )
     GEOMETRY_NOT_FOUND = (
         "geometry_not_found",

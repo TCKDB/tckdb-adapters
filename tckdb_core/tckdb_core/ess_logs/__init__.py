@@ -4,13 +4,21 @@
 """
 
 from tckdb_core.ess_logs.errors import EssLogReadCode, EssLogReadError
-from tckdb_core.ess_logs.gaussian import GaussianLevel, GaussianLog, LogGeometry, level_of_theory, read_gaussian_log
+from tckdb_core.ess_logs.gaussian import (
+    GaussianLevel,
+    GaussianLog,
+    GaussianStep,
+    LogGeometry,
+    level_of_theory,
+    read_gaussian_log,
+)
 
 __all__ = [
     "EssLogReadCode",
     "EssLogReadError",
     "GaussianLevel",
     "GaussianLog",
+    "GaussianStep",
     "LogGeometry",
     "level_of_theory",
     "read_gaussian_log",

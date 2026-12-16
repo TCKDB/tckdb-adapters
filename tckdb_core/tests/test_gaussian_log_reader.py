@@ -149,13 +149,13 @@ def test_a_path_gives_the_same_log_as_its_text(name):
 
 def test_level_of_theory_on_the_opt_freq_route():
     level = level_of_theory(_log("ch4_opt_freq.log"))
-    assert (level.method, level.basis, level.spin_treatment) == ("b3lyp", "6-31g(d)", "unrestricted")
+    assert (level.method, level.basis, level.spin_treatment) == ("ub3lyp", "6-31g(d)", "unrestricted")
 
 
-def test_level_of_theory_of_every_fixture_is_unrestricted_b3lyp():
+def test_level_of_theory_of_every_fixture_is_unrestricted_ub3lyp():
     for path in sorted(FIXTURES.glob("*.log")):
         level = level_of_theory(read_gaussian_log(path))
-        assert (level.method, level.basis, level.spin_treatment) == ("b3lyp", "6-31g(d)", "unrestricted"), path.name
+        assert (level.method, level.basis, level.spin_treatment) == ("ub3lyp", "6-31g(d)", "unrestricted"), path.name
 
 
 def _synthetic(route_lines: list[str], *, multiplicity: int = 1) -> GaussianLog:
@@ -174,10 +174,18 @@ def _synthetic(route_lines: list[str], *, multiplicity: int = 1) -> GaussianLog:
     ("route", "multiplicity", "expected"),
     [
         ("#p b3lyp/6-31g(d) opt", 1, ("b3lyp", "6-31g(d)", "restricted")),
-        ("#p rb3lyp/6-31g(d) opt", 1, ("b3lyp", "6-31g(d)", "restricted")),
-        ("#p ub3lyp/6-31g(d) opt", 1, ("b3lyp", "6-31g(d)", "unrestricted")),
-        ("#p uhf/cc-pvdz", 2, ("hf", "cc-pvdz", "unrestricted")),
-        ("#p rohf/cc-pvdz", 2, ("hf", "cc-pvdz", "restricted_open")),
+        # TCKDB lists ub3lyp, rb3lyp, uhf and rohf as entries of their own: the method stays as written, and the
+        # reference is read from the prefix.
+        ("#p rb3lyp/6-31g(d) opt", 1, ("rb3lyp", "6-31g(d)", "restricted")),
+        ("#p ub3lyp/6-31g(d) opt", 1, ("ub3lyp", "6-31g(d)", "unrestricted")),
+        ("#p uhf/cc-pvdz", 2, ("uhf", "cc-pvdz", "unrestricted")),
+        ("#p rohf/cc-pvdz", 2, ("rohf", "cc-pvdz", "restricted_open")),
+        # Not an entry (the table holds b2plypd3 and not ub2plypd3): TCKDB reads the u through.
+        ("#p ub2plypd3/def2tzvp", 1, ("b2plypd3", "def2tzvp", "unrestricted")),
+        # rpbe is its own entry; its leading r is not read through.
+        ("#p rpbe/6-31g(d)", 1, ("rpbe", "6-31g(d)", "restricted")),
+        # A name TCKDB does not classify and that carries no prefix is returned as written.
+        ("#p Qwertyzz/6-31g(d) opt", 1, ("qwertyzz", "6-31g(d)", "restricted")),
         # An open shell with no prefix: the program's default is not stated, so nothing is sent.
         ("#p b3lyp/6-31g(d) opt", 2, ("b3lyp", "6-31g(d)", None)),
         # r2scan is a method; its leading r is not a prefix.
@@ -194,7 +202,7 @@ def test_level_of_theory_spin_follows_the_core_rule(route, multiplicity, expecte
     [
         "#p opt freq",                                # no method/basis token
         "#p b3lyp/6-31g(d) def2/j opt",               # two slash tokens: ambiguous
-        "#p qwertyzz/6-31g(d) opt",                   # a method TCKDB's table does not know
+        "#p uqwerty/6-31g(d) opt",                    # a prefix in doubt: unknown name that starts with u
     ],
 )
 def test_level_of_theory_is_none_where_the_route_cannot_say(route):
@@ -276,9 +284,23 @@ def test_frequencies_come_from_the_last_step_that_prints_them():
     assert read_gaussian_log(text).frequencies_cm1 == (-50.0, 400.0, 500.0)
 
 
-def test_a_high_precision_frequency_line_is_read():
+def test_a_high_precision_block_does_not_double_count_the_frequencies():
+    """``Freq=HPModes`` prints each frequency line again as ``Frequencies ---``; each value is read once."""
+    lines = _text("ch4_opt_freq.log").splitlines()
+    doubled = []
+    for line in lines:
+        doubled.append(line)
+        if line.lstrip().startswith("Frequencies --"):
+            doubled.append(line.replace("Frequencies --", "Frequencies ---", 1))
+    plain = read_gaussian_log("\n".join(lines) + "\n")
+    both = read_gaussian_log("\n".join(doubled) + "\n")
+    assert len(plain.frequencies_cm1) == 9
+    assert both.frequencies_cm1 == plain.frequencies_cm1
+
+
+def test_a_three_dash_line_alone_is_not_a_frequency_line():
     text = " Entering Gaussian System\n Frequencies ---  1201.6506  1232.4940\n"
-    assert read_gaussian_log(text).frequencies_cm1 == (1201.6506, 1232.494)
+    assert read_gaussian_log(text).frequencies_cm1 == ()
 
 
 def test_only_bond_freezes_are_read_and_each_once():
@@ -376,3 +398,175 @@ def test_the_log_is_frozen():
     log = _log("h_atom.log")
     with pytest.raises(AttributeError):
         log.charge = 1  # type: ignore[misc]
+
+
+# ------------------------------------------------------------------------------------------------ routes and steps
+
+
+def test_a_route_in_a_short_box_is_read():
+    text = " Entering Gaussian System\n ----------\n # hf/sto3g\n ----------\n Charge =  0 Multiplicity = 1\n"
+    assert read_gaussian_log(text).route == "# hf/sto3g"
+    text = " Entering Gaussian System\n ------\n #p hf\n ------\n"
+    assert read_gaussian_log(text).route == "#p hf"
+
+
+def test_the_route_is_the_first_steps_never_a_later_one():
+    text = (
+        " Entering Gaussian System\n"
+        " Link1:  Proceeding to internal job step number  2.\n"
+        " ----------\n #p hf/sto3g\n ----------\n"
+    )
+    log = read_gaussian_log(text)
+    assert log.route is None
+    assert [step.route for step in log.job_steps] == [None, "#p hf/sto3g"]
+
+
+def test_the_steps_of_an_opt_freq_log():
+    log = _log("ch4_opt_freq.log")
+    first, second = log.job_steps
+    assert first.route == "#p ub3lyp/6-31g(d) opt freq"
+    assert second.route == "#P Geom=AllCheck Guess=TCheck SCRF=Check GenChk UB3LYP/6-31G(d) Freq"
+    assert (first.normal_termination, second.normal_termination) == (True, True)
+    assert (first.printed_frequencies, second.printed_frequencies) == (False, True)
+    assert first.scf_energy_hartree == pytest.approx(-40.5183833138, abs=1e-10)
+    assert second.scf_energy_hartree == pytest.approx(-40.5183833138, abs=1e-10)
+    assert (first.scf_method_label, second.scf_method_label) == ("UB3LYP", "UB3LYP")
+    assert not first.printed_correlation_energy and not second.printed_correlation_energy
+
+
+def test_a_single_step_log_has_one_step():
+    (step,) = _log("h_atom.log").job_steps
+    assert step.route == "#p ub3lyp/6-31g(d)"
+    assert step.normal_termination and not step.printed_frequencies
+
+
+_THIRD_STEP = (
+    " Link1:  Proceeding to internal job step number  3.\n"
+    " ---------------\n #p uhf/cc-pvtz\n ---------------\n"
+)
+
+
+def test_a_step_at_another_level_is_refused():
+    """The reviewer's probe: the methane opt+freq with a third step at UHF/cc-pVTZ."""
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(_text("ch4_opt_freq.log") + _THIRD_STEP)
+    assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
+    assert "step 1" in err.value.detail and "step 3" in err.value.detail
+
+
+def test_a_step_at_another_basis_is_refused():
+    text = _text("ch4_opt_freq.log") + _THIRD_STEP.replace("uhf/cc-pvtz", "ub3lyp/cc-pvtz")
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(text)
+    assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
+
+
+def test_a_composite_whose_steps_state_different_levels_is_refused():
+    text = (
+        " Entering Gaussian System\n ----------\n #CBS-QB3\n ----------\n"
+        " Link1:  Proceeding to internal job step number  2.\n ---------------\n #P Geom=AllCheck RB3LYP/CBSB7 Freq\n ---------------\n"
+        " Link1:  Proceeding to internal job step number  3.\n ---------------\n #P Geom=AllCheck CCSD(T)/6-31+G(d') SP\n ---------------\n"
+    )
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(text)
+    assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
+
+
+def test_a_user_link1_job_at_one_level_is_read():
+    text = (
+        " Entering Gaussian System\n ----------\n #p ub3lyp/6-31g(d) opt\n ----------\n"
+        " Link1:  Proceeding to internal job step number  2.\n ----------\n #p rb3lyp/6-31G(D) freq geom=check\n ----------\n"
+        " Link1:  Proceeding to internal job step number  3.\n ----------\n #p geom=allcheck guess=read freq\n ----------\n"
+    )
+    assert len(read_gaussian_log(text).job_steps) == 3
+
+
+def test_require_normal_termination_means_every_step_terminated():
+    lines = _text("ch4_opt_freq.log").splitlines()
+    second = [i for i, line in enumerate(lines) if line.lstrip().startswith("Link1:")][0]
+    cut = "\n".join(lines[: second + 150]) + "\n Error termination via Lnk1e in <path>/l502.exe at Tue Dec 15 14:28:30 2026.\n"
+    log = read_gaussian_log(cut)
+    assert [step.normal_termination for step in log.job_steps] == [True, False]
+    assert log.normal_terminations == 1
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(cut, require_normal_termination=True)
+    assert err.value.code == EssLogReadCode.NO_NORMAL_TERMINATION
+    assert "job step 2 of 2" in err.value.detail
+
+
+# ------------------------------------------------------------------------------------------------ electronic energy
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in FIXTURES.glob("*.log")))
+def test_a_plain_scf_log_states_its_electronic_energy(name):
+    log = _log(name)
+    assert log.electronic_energy_hartree == log.job_steps[-1].scf_energy_hartree
+    assert log.electronic_energy_hartree is not None
+
+
+def _with_energy_lines(route: str, *extra: str) -> GaussianLog:
+    text = "\n".join([
+        " Entering Gaussian System, Link 0=<path>/g16",
+        " ----------", f" {route}", " ----------",
+        " Charge =  0 Multiplicity = 1",
+        " SCF Done:  E(RB2PLYPD3) =  -76.2000000000     A.U. after   10 cycles",
+        *extra,
+        " Normal termination of Gaussian 16 at Tue Dec 15 14:28:32 2026.",
+        "",
+    ])
+    return read_gaussian_log(text)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        " E2(B2PLYPD3) =    -0.1234567890D+00 E(B2PLYPD3) =    -0.7632345679D+02",
+        " E2 =    -0.2000000000D+00 EUMP2 =   -0.7640000000D+02",
+        " E3=       -0.1D-01        EUMP3=      -0.7641D+02",
+        " DE(Corr)= -0.2 E(CORR)=     -76.4 Delta=-1.0D-09",
+        " CCSD(T)= -0.76400000D+02",
+    ],
+)
+def test_a_correlated_or_double_hybrid_log_states_no_electronic_energy(line):
+    log = _with_energy_lines("#p b2plypd3/def2tzvp", line)
+    assert log.scf_energy_hartree == pytest.approx(-76.2)
+    assert log.electronic_energy_hartree is None
+    assert log.job_steps[-1].printed_correlation_energy
+
+
+def test_a_plain_scf_step_states_its_electronic_energy():
+    log = _with_energy_lines("#p hf/sto3g")
+    assert log.electronic_energy_hartree == pytest.approx(-76.2)
+
+
+# ------------------------------------------------------------------------------------------------ the codes
+
+
+def _refusals():
+    probe = _text("ch4_opt_freq.log")
+    cut = "\n".join(probe.splitlines()[:120]) + "\n"
+    lines = probe.splitlines()
+    last = max(i for i, line in enumerate(lines) if "Standard orientation:" in line)
+    return {
+        EssLogReadCode.FILE_UNREADABLE: lambda: read_gaussian_log(FIXTURES / "no_such_file.log"),
+        EssLogReadCode.NOT_A_GAUSSIAN_LOG: lambda: read_gaussian_log("not a log\n"),
+        EssLogReadCode.NO_NORMAL_TERMINATION: lambda: read_gaussian_log(cut, require_normal_termination=True),
+        EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS: lambda: read_gaussian_log(probe + _THIRD_STEP),
+        EssLogReadCode.GEOMETRY_NOT_FOUND: lambda: read_gaussian_log(cut, require_geometry=True),
+        EssLogReadCode.GEOMETRY_MALFORMED: lambda: read_gaussian_log("\n".join(lines[: last + 7]) + "\n"),
+    }
+
+
+def test_every_code_has_a_case_that_raises_it():
+    cases = _refusals()
+    assert set(cases) == set(EssLogReadCode)
+    for code, run in cases.items():
+        with pytest.raises(EssLogReadError) as err:
+            run()
+        assert err.value.code == code
+
+
+def test_the_codes_are_unique():
+    values = [code.value for code in EssLogReadCode]
+    assert len(values) == len(set(values))
+    assert len({code.description for code in EssLogReadCode}) == len(values)
