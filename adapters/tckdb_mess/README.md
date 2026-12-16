@@ -75,7 +75,7 @@ files and reads nothing. The result is a `CheckReport` of refusals and findings;
   factor between 0.8 and 1.1 (so a fragment with one or two frequencies cannot be told from a scaled one, and a real scaling of
   it is refused as "differ"); a path point whose log prints 3N-6 values where MESS has 3N-7, or whose frequency step's route has no
   `Freq=Projected`, was not projected); an imaginary frequency on a well or fragment; a stoichiometry, method or
-  PST exponent that is inconsistent; a path point of another composition than the well, or whose geometry is not its constrained optimisation's, or with an imaginary projected frequency; a path point with no constrained optimisation log in the map (`constrained_opt_not_in_map`, naming the ordinal); a `path_coordinate` that
+  PST exponent that is inconsistent; a path point of another composition than the well, or whose geometry is not its constrained optimisation's, or with an imaginary projected frequency (refused whatever its size: TCKDB would refuse one at or above its 30 cm-1 tolerance and accept a smaller one with a warning, and its tolerance is not copied here); a path point with no constrained optimisation log in the map (`constrained_opt_not_in_map`, naming the ordinal); a `path_coordinate` that
   contradicts the frozen bond of the constrained optimisation logs or names an atom beyond the adduct's; a
   constrained optimisation log with no frozen bond, or numbered like no point of the barrier; no usable rate; `capture` or `inverse_laplace_transform`; and a species whose
   log states no reusable electronic energy (a correlated or double-hybrid log).
@@ -117,8 +117,14 @@ the deposit names. Fields, sources and what is left out are in
   adduct whose `opt` is the point's constrained optimisation log, with a `freq` calculation of the projected frequencies
   (its log inline) and a `reaction_path_point` link carrying the point's ordinal and the distance of the
   `path_coordinate` atoms in its geometry; every point needs both logs in the map, and a point whose frequency job does
-  not state that it ran from the optimisation's checkpoint gets no `freq_on` edge. TCKDB warns
-  `freq_list_incomplete_for_geometry` on each point (8 projected frequencies against 3N-6): expected;
+  not state that it ran from the optimisation's checkpoint (compared by basename, a missing `.chk` normalised; the
+  geometry match, 1e-3 Angstrom, is the evidence, the name only decides whether the edge is stated) gets no `freq_on`
+  edge. TCKDB warns `freq_list_incomplete_for_geometry` on each point (8 projected frequencies against 3N-6): expected.
+  Until TCKDB's fix lands (version to be stated when it ships), TCKDB also counts every point's constrained `opt` as a
+  defining calculation: the 7 points of `variational_ch4` chain to the CH4 minimum as one conformer group, a stretched
+  point (`W1_point_3`) becomes the adduct's representative geometry and `conformer_basin_wide` is emitted per member
+  (the adapter cannot prevent it within the contract and does not send `opt_converged: false`, which the logs do not
+  state; TCKDB will treat a conformer whose primary `opt` states `constraints` as not a stationary point);
 - a field that no file or map entry states is left out and reported (`barrierless_field_not_stated`); nothing is defaulted,
   and no `reversible`, `reaction_family` or tunneling field is sent;
 - a symmetry part TCKDB would refuse is left out with the fewest others and reported (`barrierless_field_left_out`, its

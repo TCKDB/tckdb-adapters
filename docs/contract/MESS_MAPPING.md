@@ -170,11 +170,33 @@ frequencies, `Freq=Projected` on the step that printed them); an opt+freq log us
 frequency step has an imaginary mode along the frozen bond and is never read for frequencies, and the well and fragment
 rule (`mess_imaginary_frequency`) covers the well and fragment logs only. Only an imaginary value among a point's
 projected frequencies is refused (`path_point_imaginary_frequency`), because that `freq` is filed on the adduct, a
-minimum, and the reaction coordinate is projected out of it.
+minimum, and the reaction coordinate is projected out of it. This is the adapter's own rule, not a copy of TCKDB's: TCKDB
+refuses an imaginary mode at or above its soft-mode tolerance (30 cm-1 in magnitude, `n_imag_contradicts_minimum`) and
+accepts one below it with `minimum_imaginary_modes_below_tau`, while the adapter refuses every one of them, because
+TCKDB's tolerance is not copied into an adapter (a minimum with an imaginary frequency stays refused).
+
+**The `freq_on` edge.** The projected-frequency job's first step copies (`%oldchk=`) the checkpoint that the
+constrained optimisation wrote (`%chk=`). The two names are compared by basename, a missing `.chk` extension
+normalised, and the edge is sent when they agree. The evidence that the freq ran on the optimisation's structure is the
+geometry match (1e-3 Angstrom, above); the checkpoint name only decides whether `depends_on` is stated. Where the names
+differ or one is missing the edge is left out and `mess_path_point_freq_not_linked` is reported with the two basenames.
 
 **What TCKDB will say.** One warning per point, `freq_list_incomplete_for_geometry` (8 modes where a 5-atom geometry
-has at least 9): expected, since the frequencies are projected. The conformer rows the points add are structures along a
-stretched bond, filed against the adduct's species entry as TCKDB's own test files them.
+has at least 9): expected, since the frequencies are projected.
+
+**Side effect on the conformer basin, until TCKDB's fix lands (version to be stated when it ships).** Each point is a
+conformer of the adduct whose primary calculation is a constrained `opt`, and TCKDB's `is_defining_calculation` counts
+every point's `opt` as defining: a `constraints` entry changes nothing in that test. With RMSD matching (CH4 has no
+rotors; threshold 0.5 Angstrom) the 7 points of `variational_ch4` chain to the CH4 minimum and form one conformer group.
+The group's medoid, a stretched structure (`W1_point_3` in `variational_ch4`), becomes the adduct's representative
+geometry, and `conformer_basin_wide` is emitted for each member. Expect those findings on a bundle with path points. The
+adapter cannot prevent this within the contract: `opt_converged: false` is not stated by the logs, so it is not sent, and
+the point conformers cannot be left out (a freq calculation's geometry must be a conformer geometry of its species with
+an `opt` primary). TCKDB has committed to the fix: a conformer whose primary `opt` states `constraints` is not a
+stationary point, so it never defines or joins a conformer basin and never becomes the representative geometry, and a
+`freq` on it is not held to the species-minimum imaginary-mode rule (its imaginary count is stored as provenance). There
+is no contract change; the adapter keeps sending `constraints` exactly as now, and its own `path_point_imaginary_frequency`
+refusal stays.
 
 **Not sent in v1.** `reaction_path_scan` and the relaxed-scan log (`ch4_scan.log`: MESS does not use it, and the map has
 no key for it) and the MESS log. The constrained optimisation logs are attached, as `output_log` of each point's `opt`
