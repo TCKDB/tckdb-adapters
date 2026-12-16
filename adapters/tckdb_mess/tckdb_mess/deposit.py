@@ -20,9 +20,9 @@ The shape (every path is relative to the map's directory unless it is absolute):
       H:   {smiles: "[H]",   log: ../g16_ch4/h_atom.log}
       CH3_2: {same_as: CH3_1}            # a second fragment that is the same species and log
     inputs: {CH3: ../g16_ch4/ch3_opt_freq.gjf}   # optional: a species' Gaussian input deck
-    vrc_tst: {...}                       # at most one method block, and only the one `method` names
-    phase_space_theory: {prefactor_source: estimated}
-    variational_tst_scan: {points: {1: ..., 7: ...}, constrained_opt_logs: {1: ...}, path_coordinate: [1, 5]}
+    vrc_tst: {...}                       # at most one method block, and only the one `method` names; the others:
+    #   phase_space_theory: {prefactor_source: estimated}
+    #   variational_tst_scan: {points: {1: ..., 7: ...}, constrained_opt_logs: {1: ...}, path_coordinate: [1, 5]}
     rate: {fit: {a: ..., a_units: ..., n: ..., ea: ..., ea_units: ..., t0_k: ..., tmin_k: ..., tmax_k: ...}}
 
 An unknown key, a missing required key, a species entry that gives neither ``smiles`` with ``log`` nor
@@ -274,8 +274,15 @@ class _Reader:
             raise self.fail(E.DEPOSIT_VALUE_INVALID, f"{where}: expected a positive number, found {value!r}")
         return float(value)
 
+    def factor(self, value: Any, where: str) -> float:
+        """A number above 0 and at most 1 (the contract's bound for a dynamical correction factor)."""
+        number = self.number(value, where, positive=True)
+        if number > 1:
+            raise self.fail(E.DEPOSIT_VALUE_INVALID, f"{where}: expected a number above 0 and at most 1, found {value!r}")
+        return number
+
     def ordinal(self, key: Any, where: str) -> int:
-        if isinstance(key, bool) or not (isinstance(key, int) or (isinstance(key, str) and key.isdigit())) or int(key) < 1:
+        if isinstance(key, bool) or not (isinstance(key, int) or (isinstance(key, str) and key.isascii() and key.isdigit())) or int(key) < 1:
             raise self.fail(E.DEPOSIT_VALUE_INVALID, f"{where}: expected a path point ordinal of 1 or more, found {key!r}")
         return int(key)
 
@@ -389,8 +396,8 @@ class _Reader:
             raw_flux=raw_flux,
             sampling_level=self.level(body["sampling_level"], "vrc_tst.sampling_level") if body.get("sampling_level") is not None else None,
             correction_level=correction,
-            dynamical_correction_factor=(self.number(body["dynamical_correction_factor"],
-                                                     "vrc_tst.dynamical_correction_factor", positive=True)
+            dynamical_correction_factor=(self.factor(body["dynamical_correction_factor"],
+                                                     "vrc_tst.dynamical_correction_factor")
                                          if body.get("dynamical_correction_factor") is not None else None),
             **paths,
         )

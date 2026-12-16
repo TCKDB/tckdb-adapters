@@ -96,7 +96,7 @@ def test_the_two_identical_fragments_are_one_species_and_one_log(fx):
 
 def test_pst_and_variational_maps(fx):
     pst = load_deposit(fx / "pst_ch3_h" / "deposit.yml")
-    assert pst.phase_space_theory.prefactor_source == "estimated"
+    assert pst.phase_space_theory is None and pst.method == "phase_space_theory"
     assert pst.mess_log == fx / "pst_ch3_h" / "mess_pst.log"
     assert load_deposit(fx / "pst_ch3_h" / "rerun_sigma" / "deposit.yml").method is None
     var = load_deposit(fx / "variational_ch4" / "deposit.yml").variational_tst_scan
@@ -248,10 +248,11 @@ def test_the_vrc_tst_block():
     assert block.sampling_template == BASE / "run.tml" and block.raw_flux == (BASE / "mc_flux.out", BASE / "flux.dat")
     assert block.correction_level == Level("caspt2", "cc-pvdz") and block.dynamical_correction_factor == 1.0
     assert isinstance(block.dynamical_correction_factor, float)
+    assert _parse("vrc_tst: {dynamical_correction_factor: 0.25}\n").vrc_tst.dynamical_correction_factor == 0.25
 
 
 @pytest.mark.parametrize("extra", ["vrc_tst: {correction_level: sometimes}\n", "vrc_tst: {dynamical_correction_factor: 0}\n",
-                                   "vrc_tst: {dynamical_correction_factor: -1}\n", "vrc_tst: {dynamical_correction_factor: .nan}\n",
+                                   "vrc_tst: {dynamical_correction_factor: -1}\n", "vrc_tst: {dynamical_correction_factor: 1.5}\n", "vrc_tst: {dynamical_correction_factor: .nan}\n",
                                    "vrc_tst: {dynamical_correction_factor: yes}\n", "vrc_tst: {tst_input: 5}\n",
                                    "vrc_tst: {sampling_level: {method: 1, basis: b}}\n"])
 def test_a_bad_vrc_tst_value_is_refused(extra):
@@ -290,6 +291,8 @@ def test_the_variational_block():
     ("variational_tst_scan: {points: {1: p.log}, path_coordinate: [1, 0]}\n", E.DEPOSIT_VALUE_INVALID),
     ("variational_tst_scan: {points: [p.log]}\n", E.DEPOSIT_SYNTAX),
     ('variational_tst_scan: {points: {1: p.log, "1": q.log}}\n', E.DEPOSIT_SYNTAX),
+    ('variational_tst_scan: {points: {"\u0661": p.log}}\n', E.DEPOSIT_VALUE_INVALID),  # an Arabic-Indic digit one
+    ('variational_tst_scan: {points: {"\u00b2": p.log}}\n', E.DEPOSIT_VALUE_INVALID),  # a superscript two
 ])
 def test_a_bad_variational_block_is_refused(extra, code):
     _refused(code, extra)

@@ -23,6 +23,7 @@ from tckdb_mess import (
     read_mess_output,
     tst_level_from_mess_log,
 )
+from tckdb_mess.checks import route_projects
 
 G = "ch3_opt_freq.log"
 
@@ -34,7 +35,7 @@ EXPECTED_FINDINGS = {
     "vrctst_ch3_h/rerun_sigma": [W.BARRIERLESS_FIELD_NOT_STATED],
     "vrctst_ch3_ch3": [W.SYMMETRY_NUMBER_DIFFERS_FROM_LOG] + [W.BARRIERLESS_FIELD_NOT_STATED] * 3,
     "vrctst_ch3_ch3/rerun_sigma": [W.SYMMETRY_NUMBER_DIFFERS_FROM_LOG] + [W.BARRIERLESS_FIELD_NOT_STATED] * 3,
-    "pst_ch3_h": [],
+    "pst_ch3_h": [W.BARRIERLESS_FIELD_NOT_STATED],
     "pst_ch3_h/rerun_sigma": [W.BARRIERLESS_FIELD_NOT_STATED],
     "variational_ch4": [],
 }
@@ -43,7 +44,7 @@ EXPECTED_FIELDS = {
     "vrctst_ch3_h/rerun_sigma": ["dynamical_correction_factor"],
     "vrctst_ch3_ch3": ["sampling_level_of_theory", "correction_level", "dynamical_correction_factor"],
     "vrctst_ch3_ch3/rerun_sigma": ["sampling_level_of_theory", "correction_level", "dynamical_correction_factor"],
-    "pst_ch3_h": [],
+    "pst_ch3_h": ["prefactor_source"],
     "pst_ch3_h/rerun_sigma": ["prefactor_source"],
     "variational_ch4": [],
 }
@@ -368,6 +369,59 @@ def test_frequencies_that_are_nearly_scaled_but_not_within_tolerance_are_refused
     assert compare_frequencies(mess, base)[0] == "differ"
 
 
+def test_a_common_factor_needs_three_values_and_a_plausible_value():
+    base = [448.7801, 1430.3274, 3147.1497, 3322.0179]
+    assert compare_frequencies([1000.0], [3000.0]) == ("differ", None)  # one value always fits some factor
+    assert compare_frequencies([1000.0, 2000.0], [1500.0, 3000.0]) == ("differ", None)
+    assert compare_frequencies([v * 0.97 for v in base[:3]], base[:3]) == ("scaled", pytest.approx(0.97, abs=1e-6))
+    assert compare_frequencies([v * 0.5 for v in base], base) == ("implausible", pytest.approx(0.5, abs=1e-6))
+    assert compare_frequencies([v * 1.2 for v in base], base)[0] == "implausible"
+    assert compare_frequencies([v * 0.8 for v in base], base)[0] == "scaled"
+    assert compare_frequencies([v * 1.1 for v in base], base)[0] == "scaled"
+
+
+_WELL_FREQS = [1373.2487] * 3 + [1593.2134] * 2 + [3052.5681] + [3162.3316] * 3
+_WELL_FREQ_TEXT = ("1373.2487     1373.2487     1373.2487\n             1593.2134     1593.2134     3052.5681\n"
+                   "             3162.3316     3162.3316     3162.3316")
+
+
+def _scale_well(work, factor):
+    inp = work / "vrctst_ch3_h" / "mess_rotd.inp"
+    text = inp.read_text(encoding="utf-8")
+    assert _WELL_FREQ_TEXT in text
+    inp.write_text(text.replace(_WELL_FREQ_TEXT, "  ".join(f"{v * factor:.4f}" for v in _WELL_FREQS), 1), encoding="utf-8")
+
+
+def test_a_diatomic_with_one_different_frequency_is_refused_not_scaled():
+    """One value always fits some common factor; a diatomic's [1000] against the log's [3000] is a difference."""
+    from types import SimpleNamespace
+
+    from tckdb_mess.checks import _check_frequencies, _Sink
+
+    species = SimpleNamespace(frequencies=SimpleNamespace(unit="1/cm", values=(1000.0,)))
+    sink = _Sink()
+    _check_frequencies(species, SimpleNamespace(frequencies_cm1=(3000.0,)), "well W1", "species.W1", sink, point=False)
+    assert [r.code for r in sink.refusals] == [E.FREQUENCIES_DIFFER] and not sink.findings
+    assert sink.refusals[0].context["reason"] == "differ"
+
+
+def test_the_wells_frequencies_halved_are_refused_not_scaled(work):
+    _scale_well(work, 0.5)
+    report = run_check(work)
+    refusal = one(report, E.FREQUENCIES_DIFFER)
+    assert refusal.context["reason"] == "scale_factor_implausible" and refusal.context["species"] == "well W1"
+    assert refusal.context["factor"] == pytest.approx(0.5, abs=1e-6)
+    assert not findings(report, W.FREQUENCIES_SCALED_FROM_LOG)
+
+
+def test_the_wells_frequencies_times_0_97_are_a_scaled_finding(work):
+    _scale_well(work, 0.97)
+    report = run_check(work)
+    assert not report.refused
+    (finding,) = findings(report, W.FREQUENCIES_SCALED_FROM_LOG)
+    assert finding.context["species"] == "well W1" and finding.context["factor"] == pytest.approx(0.97, abs=1e-6)
+
+
 def test_a_scale_factor_of_one_is_not_a_finding():
     assert compare_frequencies([10.0, 20.0], [10.001, 20.002]) == ("equal", None)
 
@@ -391,6 +445,40 @@ def test_a_path_point_whose_log_was_not_projected_is_refused(work):
     assert refusal.context == {"species": "path point 1", "reason": "log_not_projected", "mess_count": 8, "log_count": 9}
     assert "not projected" in refusal.message
     assert E.IMAGINARY_FREQUENCY not in [r.code for r in report.refusals]  # a path point may have one
+
+
+def test_a_path_point_log_whose_route_has_no_projected_option_is_refused(work):
+    """3N-7 values, but the route asks for no projection: the log is not the projected job."""
+    log = _log(work, "ch4_proj_R160.log")
+    edit(log, "freq=projected geom=allcheck", "freq geom=allcheck")
+    refusal = one(run_check(work, "variational_ch4"), E.FREQUENCIES_DIFFER)
+    assert refusal.context["reason"] == "log_not_projected" and refusal.context["species"] == "path point 1"
+    assert "Freq=Projected" in refusal.message
+
+
+@pytest.mark.parametrize("route", ["freq=projected", "FREQ=PROJECTED", "Freq(Projected)", "freq=(noraman,projected)",
+                                   "freq=(Projected, NoRaman)", "frequency=projected"])
+def test_a_projected_route_is_recognised(route):
+    assert route_projects(f"#p ub3lyp/6-31g(d) {route} nosymm") is True
+
+
+@pytest.mark.parametrize("route", ["freq", "opt freq", "freq=noraman", "freq=(noraman,hpmodes)", "freq=noraman projected=no",
+                                   "opt=modredundant", ""])
+def test_a_route_with_no_projected_freq_option_is_not_projected(route):
+    assert route_projects(f"#p ub3lyp/6-31g(d) {route} nosymm") is False
+    assert route_projects(None) is None
+
+
+def test_a_path_point_log_of_another_composition_is_refused(work):
+    shutil.copy(work / "g16_c2h6" / "c2h6_opt_freq.log", work / "g16_ch4" / "ch4_proj_R200.log")
+    refusal = [r for r in run_check(work, "variational_ch4").refusals
+               if r.code == E.MODEL_INCONSISTENT and r.context.get("reason") == "path_point_composition"]
+    assert len(refusal) == 1 and refusal[0].context == {"reason": "path_point_composition", "ordinal": 2}
+    assert "C2H6" in refusal[0].message and "C1H4" in refusal[0].message
+
+
+def test_the_path_points_of_a_real_run_have_the_wells_composition(fx):
+    assert not [r for r in check_deposit_files(load_deposit(fx / "variational_ch4" / "deposit.yml")).refusals]
 
 
 def test_a_path_points_geometry_is_checked(work):
@@ -477,6 +565,45 @@ def test_the_ground_energy_is_subtracted(work):
     assert finding.context["difference_kcal_mol"] == pytest.approx(-10.0, abs=1e-2)
 
 
+_CH3_ZERO = "        ZeroEnergy[kcal/mol]          0.0\n        ElectronicLevels[1/cm]        1\n          0  2"
+
+
+def test_a_fragments_zero_energy_is_added_to_the_ground_energy(work):
+    """In MESS the bimolecular's energy is GroundEnergy plus the fragments' ZeroEnergy: -5 and +5 make 0."""
+    inp = work / "vrctst_ch3_h" / "mess_rotd.inp"
+    edit(inp, _CH3_ZERO, _CH3_ZERO.replace("0.0", "5.0", 1))
+    edit(inp, "GroundEnergy[kcal/mol]            0.0", "GroundEnergy[kcal/mol]            -5.0")
+    report = run_check(work)
+    assert not report.refused and not findings(report, W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+    assert not findings(report, W.ZERO_ENERGY_NOT_CHECKED)
+
+
+def test_a_fragments_zero_energy_alone_is_a_finding(work):
+    edit(work / "vrctst_ch3_h" / "mess_rotd.inp", _CH3_ZERO, _CH3_ZERO.replace("0.0", "5.0", 1))
+    (finding,) = findings(run_check(work), W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+    assert finding.context["species"] == "well W1" and finding.context["difference_kcal_mol"] == pytest.approx(-5.0, abs=1e-2)
+
+
+def test_a_fragments_zero_energy_is_read_in_its_own_unit(work):
+    inp = work / "vrctst_ch3_h" / "mess_rotd.inp"
+    edit(inp, _CH3_ZERO, _CH3_ZERO.replace("ZeroEnergy[kcal/mol]          0.0", "ZeroEnergy[kJ/mol]            20.92", 1))
+    edit(inp, "GroundEnergy[kcal/mol]            0.0", "GroundEnergy[kcal/mol]            -5.0")
+    assert not findings(run_check(work), W.ZERO_ENERGY_DIFFERS_FROM_LOGS)  # 20.92 kJ/mol = 5.0 kcal/mol
+
+
+def test_a_path_points_zero_energy_follows_the_same_convention(work):
+    """The variational points are on the scale of the wells: GroundEnergy -5 with the CH3 ZeroEnergy 5 passes for
+    the well and all seven points, and the CH3 ZeroEnergy alone is a finding for each of the eight."""
+    inp = work / "variational_ch4" / "mess_var.inp"
+    ch3_zero = "        ZeroEnergy[kcal/mol]          0.0\n"
+    edit(inp, ch3_zero, ch3_zero.replace("0.0", "5.0"))
+    alone = findings(run_check(work, "variational_ch4"), W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+    assert [f.context["species"] for f in alone] == ["well W1"] + [f"path point {n}" for n in range(1, 8)]
+    edit(inp, "GroundEnergy[kcal/mol]            0.0", "GroundEnergy[kcal/mol]            -5.0")
+    report = run_check(work, "variational_ch4")
+    assert not report.refused and not findings(report, W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+
+
 def test_the_symmetry_number_finding_is_silent_when_they_agree(work):
     assert not findings(run_check(work), W.SYMMETRY_NUMBER_DIFFERS_FROM_LOG)
     edit(work / "vrctst_ch3_h" / "mess_rotd.inp", "SymmetryFactor              6\n        End\n        Frequencies[1/cm]             6", "SymmetryFactor              3\n        End\n        Frequencies[1/cm]             6")
@@ -539,7 +666,8 @@ def test_a_method_that_contradicts_the_barrier_is_refused(work):
 
 def test_a_method_block_that_contradicts_the_barrier_without_a_method_is_refused(work):
     edit(work / "pst_ch3_h" / "deposit.yml", "method: phase_space_theory\n", "")
-    edit(work / "pst_ch3_h" / "deposit.yml", "phase_space_theory: {prefactor_source: estimated}", "vrc_tst: {}")
+    with open(work / "pst_ch3_h" / "deposit.yml", "a", encoding="utf-8") as handle:
+        handle.write("vrc_tst: {}\n")
     assert one(run_check(work, "pst_ch3_h"), E.MODEL_INCONSISTENT).context["declared"] == "vrc_tst"
 
 
@@ -750,21 +878,32 @@ def test_a_vrc_tst_deposit_with_no_block_leaves_every_field_unstated(work):
     assert {f.context["method"] for f in report.findings} == {"vrc_tst"}
 
 
+def _tst_level_findings(report):
+    """The unstated-field findings of a PST run other than the prefactor source (the fixture states none)."""
+    return [f for f in findings(report, W.BARRIERLESS_FIELD_NOT_STATED) if f.context["field"] != "prefactor_source"]
+
+
 def test_the_pst_tst_level_comes_from_the_input_or_the_mess_log(work):
     mess_log = work / "pst_ch3_h" / "mess_pst.log"
-    assert not findings(run_check(work, "pst_ch3_h"), W.BARRIERLESS_FIELD_NOT_STATED)
+    assert not _tst_level_findings(run_check(work, "pst_ch3_h"))
     mess_log.write_text("nothing here\n", encoding="utf-8")
-    (finding,) = findings(run_check(work, "pst_ch3_h"), W.BARRIERLESS_FIELD_NOT_STATED)
+    (finding,) = _tst_level_findings(run_check(work, "pst_ch3_h"))
     assert finding.context["field"] == "tst_level" and "none in the MESS log" in finding.message
     edit(work / "pst_ch3_h" / "mess_pst.inp", "PotentialPowerExponent        6", "PotentialPowerExponent        6\n        TSTLevel                      EJ")
-    assert not findings(run_check(work, "pst_ch3_h"), W.BARRIERLESS_FIELD_NOT_STATED)
+    assert not _tst_level_findings(run_check(work, "pst_ch3_h"))
 
 
 def test_the_pst_tst_level_is_unstated_with_no_mess_log_given(work):
     path = work / "pst_ch3_h" / "deposit.yml"
     path.write_text(path.read_text(encoding="utf-8").replace("mess_log: mess_pst.log\n", ""), encoding="utf-8")
-    (finding,) = findings(run_check(work, "pst_ch3_h"), W.BARRIERLESS_FIELD_NOT_STATED)
+    (finding,) = _tst_level_findings(run_check(work, "pst_ch3_h"))
     assert "no MESS log given" in finding.message
+
+
+def test_a_stated_prefactor_source_is_not_reported_unstated(work):
+    path = work / "pst_ch3_h" / "deposit.yml"
+    path.write_text(path.read_text(encoding="utf-8") + "phase_space_theory: {prefactor_source: estimated}\n", encoding="utf-8")
+    assert not findings(run_check(work, "pst_ch3_h"), W.BARRIERLESS_FIELD_NOT_STATED)
 
 
 def test_the_tst_level_line_of_a_mess_log():
@@ -785,11 +924,63 @@ def test_the_path_coordinate_comes_from_the_logs_or_the_map(work):
     assert not run_check(work, "variational_ch4").findings
 
 
-def test_a_constrained_log_with_no_frozen_bond_does_not_state_the_coordinate(work):
+def test_a_constrained_log_with_no_frozen_bond_is_refused(work):
     """The opt+freq log of CH4 freezes nothing."""
     edit(work / "variational_ch4" / "deposit.yml", "ch4_path_R160.log", "ch4_opt_freq.log")
-    (finding,) = findings(run_check(work, "variational_ch4"), W.BARRIERLESS_FIELD_NOT_STATED)
-    assert finding.context["field"] == "path_coordinate"
+    refusal = one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT)
+    assert refusal.context == {"reason": "constrained_log_no_frozen_bond", "ordinal": 1}
+
+
+def test_a_constrained_log_with_no_frozen_bond_is_refused_whatever_the_map_states(work):
+    edit(work / "variational_ch4" / "deposit.yml", "ch4_path_R160.log", "ch4_opt_freq.log")
+    edit(work / "variational_ch4" / "deposit.yml", "variational_tst_scan:\n", "variational_tst_scan:\n  path_coordinate: [1, 5]\n")
+    assert one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT).context["reason"] == "constrained_log_no_frozen_bond"
+
+
+def test_a_path_coordinate_that_contradicts_the_frozen_bond_is_refused(work):
+    edit(work / "variational_ch4" / "deposit.yml", "variational_tst_scan:\n", "variational_tst_scan:\n  path_coordinate: [1, 4]\n")
+    refusal = one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT)
+    assert refusal.context == {"reason": "path_coordinate_contradicts_logs", "path_coordinate": [1, 4], "frozen_bond": [1, 5]}
+
+
+def test_a_path_coordinate_is_compared_with_the_frozen_bond_whatever_the_order(work):
+    edit(work / "variational_ch4" / "deposit.yml", "variational_tst_scan:\n", "variational_tst_scan:\n  path_coordinate: [5, 1]\n")
+    assert not run_check(work, "variational_ch4").findings
+    assert not run_check(work, "variational_ch4").refused
+    # and the log's own order does not matter either: the map states [1, 5], the log freezes B 5 1
+    edit(work / "variational_ch4" / "deposit.yml", "path_coordinate: [5, 1]", "path_coordinate: [1, 5]")
+    log = _log(work, "ch4_path_R160.log")
+    edit(log, " B       1       5 F", " B       5       1 F")
+    report = run_check(work, "variational_ch4")
+    assert not report.refused and not report.findings
+    edit(work / "variational_ch4" / "deposit.yml", "path_coordinate: [1, 5]", "path_coordinate: [1, 4]")
+    assert one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT).context["frozen_bond"] == [1, 5]
+
+
+def test_a_frozen_bond_written_the_other_way_round_still_states_the_coordinate(work):
+    edit(_log(work, "ch4_path_R160.log"), " B       1       5 F", " B       5       1 F")
+    report = run_check(work, "variational_ch4")
+    assert not report.refused and not report.findings  # path_coordinate is stated by the log
+
+
+def test_a_constrained_log_that_is_not_a_point_of_the_barrier_is_refused(work):
+    edit(work / "variational_ch4" / "deposit.yml", "    1: ../g16_ch4/ch4_path_R160.log\n",
+         "    1: ../g16_ch4/ch4_path_R160.log\n    9: ../g16_ch4/ch4_path_R160.log\n")
+    refusal = one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT)
+    assert refusal.context == {"reason": "constrained_ordinal_not_a_point", "ordinal": 9}
+
+
+def test_a_path_coordinate_beyond_the_adducts_atoms_is_refused(work):
+    edit(work / "variational_ch4" / "deposit.yml", "  constrained_opt_logs:\n    1: ../g16_ch4/ch4_path_R160.log\n",
+         "  path_coordinate: [1, 6]\n")
+    refusal = one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT)
+    assert refusal.context == {"reason": "path_coordinate_out_of_range", "path_coordinate": [1, 6], "atoms": 5}
+
+
+def test_a_path_coordinate_inside_the_adduct_is_accepted(work):
+    edit(work / "variational_ch4" / "deposit.yml", "  constrained_opt_logs:\n    1: ../g16_ch4/ch4_path_R160.log\n",
+         "  path_coordinate: [1, 5]\n")
+    assert not run_check(work, "variational_ch4").refused
 
 
 # --------------------------------------------------------------------------------------------- the report

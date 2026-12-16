@@ -1,4 +1,5 @@
 # Deposit map of the CH3 + H phase space theory run (MESS Core PhaseSpaceTheory). SymmetryFactor 3 is the run's own.
+# It states no prefactor source: no run file says where the prefactor came from.
 mess_input: mess_pst.inp
 mess_output: mess_pst.out
 mess_log: mess_pst.log
@@ -8,4 +9,3 @@ species:
   W1:  {smiles: "C",     log: ../g16_ch4/ch4_opt_freq.log}
   CH3: {smiles: "[CH3]", log: ../g16_ch4/ch3_opt_freq.log}
   H:   {smiles: "[H]",   log: ../g16_ch4/h_atom.log}
-phase_space_theory: {prefactor_source: estimated}

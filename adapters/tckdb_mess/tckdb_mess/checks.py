@@ -26,14 +26,25 @@ Conventions, each a reading of what the files state:
   pairwise distance differs by at most 1e-3 Angstrom (rotation and translation do not matter; the atom order is not
   searched). ``au`` is bohr.
 * Frequencies. Sorted, they agree when every value differs by at most 0.01 cm-1. Otherwise they are the log's times one
-  common factor when a least-squares factor leaves every value within 0.01 cm-1 (a finding, with the factor). A log
-  that prints 3N-6 values where a path point of MESS has 3N-7 was not projected. The values a Gaussian log prints are the
-  harmonic ones unless the route scales them; the reader does not undo a ``Scale`` keyword.
-* Zero energy. MESS states ``ZeroEnergy`` of the well (and of each path point) relative to the bimolecular's
-  ``GroundEnergy``. The logs give ``E(SCF) + ZPE`` of the well, less the sum over the fragments. ZPE is the log's
-  ``Zero-point correction``, except for a path point, where it is half the sum of the projected frequencies (what
-  Gaussian prints for a projected job is the same number), and for a single atom, which has none. ``ZeroEnergy`` of a
-  fragment is not used. The threshold is 0.05 kcal/mol.
+  common factor when a least-squares factor leaves every value within 0.01 cm-1 (a finding, with the factor): only with
+  three or more values (one or two always fit some factor) and only for a factor between 0.8 and 1.1 (a scale factor of
+  a real level is near 1; another factor is refused as ``scale_factor_implausible``). A log that prints 3N-6 values where
+  a path point of MESS has 3N-7 was not projected, and so is a path point log whose route has no ``Freq=Projected``
+  (``freq(projected)`` and a ``projected`` among several options count, any case). The values a Gaussian log prints
+  are the harmonic ones unless the route scales them; the reader does not undo a ``Scale`` keyword.
+* Zero energy. In MESS the energy of a bimolecular is its ``GroundEnergy`` plus the ``ZeroEnergy`` of each fragment (an
+  ``Atom`` counts as 0, and so does a fragment that states none), and the ``ZeroEnergy`` of a well, and of a path point
+  of a ``Variational`` barrier, is on that same scale. So ``ZeroEnergy(W) - (GroundEnergy(P) + sum of the fragments'
+  ZeroEnergy)`` is compared with ``E(SCF) + ZPE`` of the well less the sum over the fragments, from the logs (the path
+  points likewise). ZPE is the log's ``Zero-point correction``, except for a path point, where it is half the sum of the
+  projected frequencies (what Gaussian prints for a projected job is the same number), and for a single atom, which
+  has none. The threshold is 0.05 kcal/mol.
+* Symmetry number and electronic degeneracy. The symmetry number is compared for the well and the fragments only: a
+  path point's log is a projected ``nosymm`` calculation of a constrained geometry, which Gaussian reports as C1
+  (number 1), where MESS states the physical number of the point, so the two differ by construction. The lowest
+  ``ElectronicLevels`` degeneracy is compared with the log's multiplicity; for a species with a spin-orbit split or an
+  orbitally degenerate ground state (O 3P, a 2Pi radical) the two can differ without a real mismatch. That is a finding
+  only, and nothing is inferred from it.
 * Reused energy. The reused single point is a log's ``electronic_energy_hartree``; a species whose log gives ``None``
   (a correlated method, a double hybrid, ONIOM) is refused, and ``CheckReport.energy_usable`` names those that pass.
 * Not checked here: TCKDB's symmetry-factor rule (the core wraps it; the builder wires it), the sampling level against
@@ -75,13 +86,16 @@ from .warning_codes import MessWarning as W
 
 __all__ = [
     "CheckReport", "DepositLogs", "GEOMETRY_TOLERANCE_ANGSTROM", "FREQUENCY_TOLERANCE_CM1", "Refusal",
-    "ZERO_ENERGY_THRESHOLD_KCAL_MOL", "barrier_method", "check_deposit", "check_deposit_files", "compare_frequencies",
+    "SCALE_FACTOR_RANGE", "ZERO_ENERGY_THRESHOLD_KCAL_MOL", "barrier_method", "check_deposit", "check_deposit_files", "compare_frequencies",
     "read_deposit_logs", "reused_energy_usable", "tst_level_from_mess_log",
 ]
 
 GEOMETRY_TOLERANCE_ANGSTROM = 1e-3
 FREQUENCY_TOLERANCE_CM1 = 0.01
 ZERO_ENERGY_THRESHOLD_KCAL_MOL = 0.05
+#: The factors a common frequency scaling may be (published scale factors of the usual levels lie inside it).
+SCALE_FACTOR_RANGE = (0.8, 1.1)
+_MIN_VALUES_FOR_SCALE = 3
 
 _KCAL_PER_HARTREE = 627.509474
 _CM1_PER_HARTREE = 219474.6313632
@@ -93,6 +107,7 @@ _TO_KCAL = {"kcal/mol": 1.0, "kJ/mol": 1 / 4.184, "1/cm": _KCAL_PER_HARTREE / _C
 _CORE_METHOD = {"Rotd": "vrc_tst", "PhaseSpaceTheory": "phase_space_theory"}
 _MESS_LOG_TST_LEVEL = re.compile(r"^\s*TST level:\s*(\S+)\s*$", re.MULTILINE)
 _FORMULA = re.compile(r"([A-Z][a-z]?)(\d*)")
+_FREQ_OPTIONS = re.compile(r"\bfreq(?:uency)?\s*(?:=\s*(?:\(([^)]*)\)|(\S+))|\(([^)]*)\))", re.IGNORECASE)
 
 
 # ------------------------------------------------------------------------------------------------ result types
@@ -199,8 +214,10 @@ def compare_frequencies(mess: Sequence[float], log: Sequence[float], *,
     """Compare MESS frequencies with a log's, sorted.
 
     Returns ``("equal", None)`` when every value agrees within ``tolerance``; ``("scaled", factor)`` when they agree
-    after one common factor other than 1 (the least-squares factor, rounded to 6 places in the result); ``("count",
-    None)`` when the numbers of values differ; ``("differ", None)`` otherwise.
+    after one common factor other than 1 (the least-squares factor, rounded to 6 places in the result), with three or
+    more values and a factor in [0.8, 1.1]; ``("implausible", factor)`` for such a fit with a factor outside that range;
+    ``("count", None)`` when the numbers of values differ; ``("differ", None)`` otherwise (with fewer than three values
+    a common factor always exists, so none is accepted).
     """
     if len(mess) != len(log):
         return "count", None
@@ -210,8 +227,10 @@ def compare_frequencies(mess: Sequence[float], log: Sequence[float], *,
     denominator = sum(b * b for b in theirs)
     if denominator > 0:
         factor = sum(a * b for a, b in zip(ours, theirs)) / denominator
-        if all(abs(a - factor * b) <= tolerance for a, b in zip(ours, theirs)):
-            return "scaled", round(factor, 6)
+        if len(ours) >= _MIN_VALUES_FOR_SCALE and all(abs(a - factor * b) <= tolerance for a, b in zip(ours, theirs)):
+            if SCALE_FACTOR_RANGE[0] <= factor <= SCALE_FACTOR_RANGE[1]:
+                return "scaled", round(factor, 6)
+            return "implausible", round(factor, 6)
     return "differ", None
 
 
@@ -380,7 +399,7 @@ def check_deposit(deposit: Deposit, mess: MessInput, output: MessOutput | None, 
     if method == "phase_space_theory":
         _check_phase_space(barrier, product, logs, sink)
     if method == "variational_tst_scan":
-        _check_points(barrier, logs, sink)
+        _check_points(deposit, barrier, well_name, well.species, logs, sink)
     if output is not None:
         _check_rate(mess, output, product_name, well_name, sink)
     _check_zero_energy(logs, barrier, well_name, well.species, product, sink)
@@ -506,6 +525,12 @@ def _check_frequencies(species: Species, log: GaussianLog, what: str, where: str
         sink.find(W.FREQUENCIES_SCALED_FROM_LOG, f"{what}: the MESS frequencies are the log's times {factor}",
                   f"{where}.Frequencies", species=what, factor=factor)
         return
+    if verdict == "implausible":
+        sink.reject(E.FREQUENCIES_DIFFER, f"{what}: the MESS frequencies are the log's times {factor}, a factor outside "
+                    f"{SCALE_FACTOR_RANGE[0]} to {SCALE_FACTOR_RANGE[1]}; they are not a scaling of the log's", f"{where}.Frequencies",
+                    species=what, reason="scale_factor_implausible", factor=factor, mess_count=len(given.values),
+                    log_count=len(log.frequencies_cm1))
+        return
     reason = "differ"
     if verdict == "count":
         reason = "count"
@@ -610,15 +635,102 @@ def _check_phase_space(barrier: Barrier, product, logs: DepositLogs, sink: _Sink
                         f"{where}.FragmentGeometry", species=fragment.name, detail=why)
 
 
-def _check_points(barrier: Barrier, logs: DepositLogs, sink: _Sink) -> None:
+def route_projects(route: str | None) -> bool | None:
+    """Whether a Gaussian route asks for projected frequencies (``Freq=Projected``, ``Freq(Projected)``,
+    ``Freq=(NoRaman,Projected)``, any case); ``None`` when there is no route to read. The spelled-out option is the
+    one Gaussian documents (its Freq page lists ``Projected``)."""
+    if route is None:
+        return None
+    for match in _FREQ_OPTIONS.finditer(route):
+        options = next(group for group in match.groups() if group is not None)
+        if "projected" in {token.lower() for token in re.split(r"[,\s]+", options) if token}:
+            return True
+    return False
+
+
+def _log_projects(log: GaussianLog) -> bool | None:
+    """Whether any step's route of the log asks for projected frequencies; ``None`` when no step has a route."""
+    verdicts = [route_projects(step.route) for step in log.job_steps]
+    if not any(v is not None for v in verdicts):
+        verdicts = [route_projects(log.route)]
+    if verdicts == [None]:
+        return None
+    return any(verdicts)
+
+
+def _check_points(deposit: Deposit, barrier: Barrier, well_name: str, well: Species, logs: DepositLogs,
+                  sink: _Sink) -> None:
+    well_log = logs.species.get(well_name)
+    if well_log is not None and well_log.geometry is not None:
+        well_atoms = _composition(well_log.geometry.symbols)
+    elif well.geometry is not None:
+        well_atoms = _composition([a.symbol for a in well.geometry.atoms])
+    else:
+        well_atoms = None
     for ordinal, species in enumerate(barrier.variational.points, 1):
         log = logs.points.get(ordinal)
         if log is None:
             continue
         what, where = f"path point {ordinal}", f"barrier.{barrier.name}.points.{ordinal}"
+        if well_atoms is not None and log.geometry is not None and _composition(log.geometry.symbols) != well_atoms:
+            sink.reject(E.MODEL_INCONSISTENT, f"{what}: the log is {_formula(_composition(log.geometry.symbols))} but the "
+                        f"well {well_name} is {_formula(well_atoms)}", where, reason="path_point_composition",
+                        ordinal=ordinal)
         _check_geometry(species, log, what, where, sink)
-        _check_frequencies(species, log, what, where, sink, point=True)
+        if _log_projects(log) is False:
+            sink.reject(E.FREQUENCIES_DIFFER, f"{what}: the route of the log has no Freq=Projected, so its frequencies "
+                        "are not the projected ones MESS states (3N-7 values)", f"{where}.Frequencies", species=what,
+                        reason="log_not_projected", mess_count=len(species.frequencies.values) if species.frequencies else None,
+                        log_count=len(log.frequencies_cm1))
+        else:
+            _check_frequencies(species, log, what, where, sink, point=True)
         _check_degeneracy(species, log, what, where, sink)
+    _check_path_coordinate(deposit, barrier, well_name, well_log, well, logs, sink)
+
+
+def _bond(pair: Sequence[int]) -> tuple[int, int]:
+    return (min(pair), max(pair))
+
+
+def _check_path_coordinate(deposit: Deposit, barrier: Barrier, well_name: str, well_log: GaussianLog | None,
+                           well: Species, logs: DepositLogs, sink: _Sink) -> None:
+    """The frozen bond of the constrained optimisation logs against the map's ``path_coordinate``, and the atoms it
+    names against the adduct's."""
+    block = deposit.variational_tst_scan
+    if block is None:
+        return
+    points = len(barrier.variational.points)
+    where = "variational_tst_scan.constrained_opt_logs"
+    for entry in block.constrained_opt_logs:
+        if entry.ordinal > points:
+            sink.reject(E.MODEL_INCONSISTENT, f"constrained optimisation {entry.ordinal}: barrier {barrier.name} has "
+                        f"{points} path points", f"{where}.{entry.ordinal}", reason="constrained_ordinal_not_a_point",
+                        ordinal=entry.ordinal)
+    bonds: set[tuple[int, int]] = set()
+    for ordinal, log in sorted(logs.constrained.items()):
+        if not log.frozen_bonds:
+            sink.reject(E.MODEL_INCONSISTENT, f"constrained optimisation {ordinal}: the log states no frozen bond (no "
+                        "'B i j F' line in its ModRedundant input)", f"{where}.{ordinal}",
+                        reason="constrained_log_no_frozen_bond", ordinal=ordinal)
+        elif len(log.frozen_bonds) == 1:
+            bonds.add(_bond(log.frozen_bonds[0]))
+    stated = block.path_coordinate
+    if stated is None:
+        return
+    atoms = None
+    if well_log is not None and well_log.geometry is not None:
+        atoms = len(well_log.geometry.symbols)
+    elif well.geometry is not None:
+        atoms = len(well.geometry.atoms)
+    if atoms is not None and max(stated) > atoms:
+        sink.reject(E.MODEL_INCONSISTENT, f"path_coordinate {list(stated)} names an atom beyond the {atoms} atoms of "
+                    f"the adduct {well_name}", "variational_tst_scan.path_coordinate",
+                    reason="path_coordinate_out_of_range", path_coordinate=list(stated), atoms=atoms)
+    if len(bonds) == 1 and _bond(stated) not in bonds:
+        (bond,) = bonds
+        sink.reject(E.MODEL_INCONSISTENT, f"path_coordinate {list(stated)} contradicts the frozen bond {list(bond)} the "
+                    "constrained optimisation logs state", "variational_tst_scan.path_coordinate",
+                    reason="path_coordinate_contradicts_logs", path_coordinate=list(stated), frozen_bond=list(bond))
 
 
 def _check_rate(mess: MessInput, output: MessOutput, product_name: str, well_name: str, sink: _Sink) -> None:
@@ -674,16 +786,29 @@ def _check_zero_energy(logs: DepositLogs, barrier: Barrier, well_name: str, well
         skip(f"well {well_name}", f"bimolecular.{product.name}.GroundEnergy", "energy_unit_unknown",
              f"GroundEnergy unit {ground.unit} is unknown")
         return
+    fragment_zero = 0.0
+    for fragment in product.fragments:
+        if fragment.species.kind == "Atom" or fragment.species.zero_energy is None:
+            continue  # an Atom counts as 0 in MESS, and so does a fragment that states none
+        value = _kcal(fragment.species.zero_energy.value, fragment.species.zero_energy.unit)
+        if value is None:
+            skip(f"well {well_name}", f"species.{well_name}.ZeroEnergy", "energy_unit_unknown",
+                 f"ZeroEnergy unit {fragment.species.zero_energy.unit} of fragment {fragment.name} is unknown")
+            return
+        fragment_zero += value
+    reference = ground_kcal + fragment_zero  # MESS: the bimolecular's energy, on the scale of the wells' ZeroEnergy
     _compare_energy(f"well {well_name}", f"species.{well_name}.ZeroEnergy", well, logs.species.get(well_name), False,
-                    fragments, ground_kcal, sink, skip)
+                    fragments, reference, sink, skip)
     if barrier.variational is not None:
         for ordinal, species in enumerate(barrier.variational.points, 1):
             _compare_energy(f"path point {ordinal}", f"barrier.{barrier.name}.points.{ordinal}.ZeroEnergy", species,
-                            logs.points.get(ordinal), True, fragments, ground_kcal, sink, skip)
+                            logs.points.get(ordinal), True, fragments, reference, sink, skip)
 
 
 def _compare_energy(what, where, species: Species, log: GaussianLog | None, point: bool, fragments: float,
-                    ground_kcal: float, sink: _Sink, skip) -> None:
+                    reference_kcal: float, sink: _Sink, skip) -> None:
+    """``reference_kcal`` is GroundEnergy plus the fragments' ZeroEnergy: the energy MESS gives the separated
+    fragments, which the logs' ``fragments`` sum (Hartree) stands for."""
     if log is None:
         return
     if species.zero_energy is None:
@@ -698,12 +823,14 @@ def _compare_energy(what, where, species: Species, log: GaussianLog | None, poin
         skip(what, where, reason, reason.replace("_", " "))
         return
     from_logs = (energy - fragments) * _KCAL_PER_HARTREE
-    difference = (stated - ground_kcal) - from_logs
+    relative = stated - reference_kcal
+    difference = relative - from_logs
     if abs(difference) > ZERO_ENERGY_THRESHOLD_KCAL_MOL:
         sink.find(W.ZERO_ENERGY_DIFFERS_FROM_LOGS,
-                  f"{what}: MESS ZeroEnergy less GroundEnergy is {stated - ground_kcal:.3f} kcal/mol, the logs give "
-                  f"{from_logs:.3f} (difference {difference:.3f}; threshold {ZERO_ENERGY_THRESHOLD_KCAL_MOL})", where,
-                  species=what, mess_kcal_mol=round(stated - ground_kcal, 4), logs_kcal_mol=round(from_logs, 4),
+                  f"{what}: MESS ZeroEnergy less the bimolecular's GroundEnergy and its fragments' ZeroEnergy is "
+                  f"{relative:.3f} kcal/mol, the logs give {from_logs:.3f} (difference {difference:.3f}; threshold "
+                  f"{ZERO_ENERGY_THRESHOLD_KCAL_MOL})", where,
+                  species=what, mess_kcal_mol=round(relative, 4), logs_kcal_mol=round(from_logs, 4),
                   difference_kcal_mol=round(difference, 4), threshold_kcal_mol=ZERO_ENERGY_THRESHOLD_KCAL_MOL)
 
 
@@ -766,7 +893,7 @@ def _unstated_fields(deposit: Deposit, method: str, barrier: Barrier, logs: Depo
             missing("prefactor_source", "the map gives none; the prefactor in the input is not stated to be computed")
     else:
         block = deposit.variational_tst_scan
-        bonds = {log.frozen_bonds for log in logs.constrained.values()}
+        bonds = {tuple(_bond(b) for b in log.frozen_bonds) for log in logs.constrained.values()}
         from_logs = len(bonds) == 1 and len(next(iter(bonds))) == 1
         if not from_logs and (block is None or block.path_coordinate is None):
             missing("path_coordinate", "the constrained optimisation logs state no single agreed frozen bond and the "

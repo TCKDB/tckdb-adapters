@@ -273,9 +273,10 @@ class MessWarning(CodedEnum):
     )
     ZERO_ENERGY_DIFFERS_FROM_LOGS = (
         "mess_zero_energy_differs_from_logs",
-        "A MESS ZeroEnergy relative to the bimolecular's GroundEnergy differs from the logs' electronic energy plus "
-        "zero-point energy, relative to the fragments, by more than 0.05 kcal/mol. A path point's zero-point "
-        "energy is half the sum of its projected frequencies.",
+        "A MESS ZeroEnergy, less the bimolecular's GroundEnergy and its fragments' ZeroEnergy (the energy MESS gives "
+        "the separated fragments), differs from the logs' electronic energy plus zero-point energy, relative to the "
+        "fragments, by more than 0.05 kcal/mol. A path point's zero-point energy is half the sum of its projected "
+        "frequencies.",
     )
     ZERO_ENERGY_NOT_CHECKED = (
         "mess_zero_energy_not_checked",

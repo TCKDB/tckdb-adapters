@@ -55,8 +55,10 @@ species:                           # every MESS name on the barrier's two sides
   # for CH3 + CH3:  CH3_2: {same_as: CH3_1}
 vrc_tst: {tst_input: tst.inp, mc_flux_input: mc_flux.inp, dividing_surfaces: divsur.inp,
           structure_input: structure.inp, sampling_level: {method: casscf, basis: cc-pvdz}, correction_level: none}
-phase_space_theory: {prefactor_source: estimated}
-variational_tst_scan: {points: {1: ../g16_ch4/ch4_proj_R160.log}, constrained_opt_logs: {1: ../g16_ch4/ch4_path_R160.log}}
+# One method block only, the one `method` names (the loader refuses two). The others look like this:
+#   phase_space_theory: {prefactor_source: estimated}
+#   variational_tst_scan: {points: {1: ../g16_ch4/ch4_proj_R160.log},
+#                          constrained_opt_logs: {1: ../g16_ch4/ch4_path_R160.log}, path_coordinate: [1, 5]}
 rate: {fit: null}                  # a depositor's fit is kept as read
 ```
 
@@ -68,14 +70,20 @@ files and reads nothing. The result is a `CheckReport` of refusals and findings;
 - **Refusals** (the deposit cannot go on): a species or path point not mapped; a log that is not usable
   (`ess_log_not_usable`, with the core reader's own code as `context.reader_code`); a geometry that differs from the
   log's (element sequence, or a pairwise distance beyond 1e-3 Angstrom); frequencies that differ (count, or
-  values beyond 0.01 cm-1 that are not the log's times one common factor; a path point whose log prints 3N-6 values
-  where MESS has 3N-7 was not projected); an imaginary frequency on a well or fragment; a stoichiometry, method or
-  PST exponent that is inconsistent; no usable rate; `capture` or `inverse_laplace_transform`; and a species whose
+  values beyond 0.01 cm-1 that are not the log's times one common factor, which needs three or more values and a
+  factor between 0.8 and 1.1; a path point whose log prints 3N-6 values where MESS has 3N-7, or whose route has no
+  `Freq=Projected`, was not projected); an imaginary frequency on a well or fragment; a stoichiometry, method or
+  PST exponent that is inconsistent; a path point of another composition than the well; a `path_coordinate` that
+  contradicts the frozen bond of the constrained optimisation logs or names an atom beyond the adduct's; a
+  constrained optimisation log with no frozen bond, or numbered like no point of the barrier; no usable rate; `capture` or `inverse_laplace_transform`; and a species whose
   log states no reusable electronic energy (a correlated or double-hybrid log).
 - **Findings** (the deposit goes on): frequencies scaled from the log (with the factor); a zero energy that differs
-  from the logs' E(SCF) + ZPE by more than 0.05 kcal/mol, and a zero energy that could not be compared; a
-  symmetry number that differs from the log's; an electronic degeneracy that is not the log's multiplicity;
-  identical fragments the map and the input disagree on; a `structure.inp` geometry that differs from the fragment
+  from the logs' E(SCF) + ZPE by more than 0.05 kcal/mol (MESS's bimolecular energy is its `GroundEnergy` plus the
+  `ZeroEnergy` of each fragment, an `Atom` counting as 0, and the wells' and path points' `ZeroEnergy` is on that scale),
+  and a zero energy that could not be compared; a
+  symmetry number that differs from the log's; an electronic degeneracy that is not the log's multiplicity (a spin-orbit split or orbitally
+  degenerate ground state, such as O 3P or a 2Pi radical, can differ without a real mismatch; nothing is inferred from
+  it); identical fragments the map and the input disagree on; a `structure.inp` geometry that differs from the fragment
   log; and `barrierless_field_not_stated` (`field`, `method`) for each field of the barrierless block that no
   file or map entry states.
 
