@@ -141,7 +141,8 @@ class MessReadErrorCode(CodedEnum):
         "not finite or not positive where it must be, a method name that is not one of the five, a prefactor "
         "source TCKDB does not list, a species name YAML read as a boolean or a number (quote it), or, when the "
         "bundle is built, a stated rate fit that cannot be sent whole (a unit TCKDB has no name for, a value the "
-        "contract refuses, units of another molecularity than the MESS rate, or no MESS temperature inside its range), "
+        "contract refuses, or a prefactor unit of another molecularity than the MESS rate: `per_s` against a bimolecular "
+        "rate, or the reverse; per-mole and per-molecule bimolecular units are both accepted), "
         "a file or block TCKDB's contract refuses (an extension no file kind takes, a block its model refuses) or a "
         "`TSTLevel` printed in the MESS log that is not one of EJ, E, T and J=0.",
     )
@@ -347,6 +348,32 @@ class MessWarning(CodedEnum):
         "The rate fit the deposit states differs from MESS's own high-pressure-limit rate coefficients by more than "
         "10 percent at one of the temperatures in the fit's range. The stated fit is sent as stated (the depositor's "
         "statement wins); `context` holds the largest relative deviation and the temperature it is at.",
+    )
+    RATE_FIT_NOT_COMPARED = (
+        "mess_rate_fit_not_compared",
+        "The rate fit the deposit states covers none of the temperatures MESS printed a high-pressure-limit rate for, "
+        "so it could not be compared with the MESS table. It is sent as stated (the depositor's statement wins); "
+        "`context` holds the fit's range and the table's temperatures.",
+    )
+    ANALYSIS_RELEASE_NOT_STATED = (
+        "mess_analysis_release_not_stated",
+        "The deposit map gives no `mess_version` and MESS writes its version nowhere, so the payload carries no "
+        "`analysis_software_release`; TCKDB records the gap.",
+    )
+    IDENTICAL_FRAGMENTS_UNDECIDED = (
+        "mess_identical_fragments_undecided",
+        "Whether the two fragments of the bimolecular are identical is not stated, so `identical_fragments` is left "
+        "out of the barrierless block, and the master-equation symmetry factor with it (TCKDB reads the factor against "
+        "it). The map and the MESS input disagree (one species and log in the map against unequal blocks, or the "
+        "reverse), or the map gives the fragments one SMILES and different logs. `context` says which; nothing is "
+        "refused.",
+    )
+    FILE_CONTAINS_ABSOLUTE_PATH = (
+        "mess_file_contains_absolute_path",
+        "A file attached to the barrierless block holds text that looks like an absolute file path (a Unix path of "
+        "two or more directories, or a Windows drive or network path). The file is sent verbatim, unchanged; the "
+        "finding lets the depositor look before uploading. `context` holds the file and the line numbers, not the "
+        "text.",
     )
     SYMMETRY_FACTOR_MISMATCH = (
         "barrierless_symmetry_factor_mismatch",

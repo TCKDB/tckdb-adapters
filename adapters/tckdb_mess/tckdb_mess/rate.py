@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from tckdb_core.physical_constants import Na
 from tckdb_core.kinetics_block import GAS_CONSTANT_KJ_MOL_K, ModifiedArrheniusFit, fit_modified_arrhenius
 from tckdb_core.rmg_units import a_units_to_tckdb, ea_units_to_tckdb
 from tckdb_schemas.enums import ActivationEnergyUnits, ArrheniusAUnits
@@ -27,8 +28,8 @@ from .mess_input import MessInput
 from .mess_output import MessOutput
 
 __all__ = [
-    "FitComparison", "MAX_FIT_DEVIATION", "RATE_UNITS", "TablePoints", "compare_stated_fit", "ea_to_kj_mol",
-    "fit_table", "fit_units_to_tckdb", "rate_unit_to_tckdb", "table_points",
+    "FitComparison", "MAX_FIT_DEVIATION", "RATE_UNITS", "TablePoints", "a_unit_molecularity", "a_unit_to_per_molecule",
+    "compare_stated_fit", "ea_to_kj_mol", "fit_table", "fit_units_to_tckdb", "rate_unit_to_tckdb", "table_points",
 ]
 
 #: The largest relative deviation of a fit from a tabulated rate that the adapter's own fit may have, and the one
@@ -39,6 +40,12 @@ MAX_FIT_DEVIATION = 0.10
 #: ``cm^3/sec`` (per molecule); ``1/sec`` is a unimolecular one.
 RATE_UNITS = {"cm^3/sec": "cm3_molecule_s", "1/sec": "per_s"}
 
+#: The bimolecular units of ``ArrheniusAUnits`` as the factor that turns a prefactor in them into cm^3 per molecule per
+#: second (the unit of the MESS rate): per mole divides by the Avogadro constant, m^3 is 1e6 cm^3. Only the comparison of
+#: a stated fit with the table uses it; a stated fit is sent in the unit the depositor wrote.
+_BIMOLECULAR_TO_CM3_MOLECULE_S = {"cm3_molecule_s": 1.0, "cm3_mol_s": 1.0 / Na, "m3_mol_s": 1e6 / Na}
+_UNIMOLECULAR = ("per_s",)
+
 _EA_TO_KJ_MOL = {
     ActivationEnergyUnits.j_mol.value: 1e-3, ActivationEnergyUnits.kj_mol.value: 1.0,
     ActivationEnergyUnits.cal_mol.value: 4.184e-3, ActivationEnergyUnits.kcal_mol.value: 4.184}
@@ -47,6 +54,19 @@ _EA_TO_KJ_MOL = {
 def rate_unit_to_tckdb(unit: str | None) -> str | None:
     """TCKDB's ``ArrheniusAUnits`` value of a MESS rate unit, or ``None`` when it has none (the caller refuses)."""
     return RATE_UNITS.get(str(unit).strip()) if unit is not None else None
+
+
+def a_unit_molecularity(a_unit_enum: str) -> int | None:
+    """1 for a first-order prefactor unit, 2 for a bimolecular one, ``None`` for any other (termolecular)."""
+    if a_unit_enum in _UNIMOLECULAR:
+        return 1
+    return 2 if a_unit_enum in _BIMOLECULAR_TO_CM3_MOLECULE_S else None
+
+
+def a_unit_to_per_molecule(a_unit_enum: str) -> float:
+    """The factor that turns a prefactor in the TCKDB unit ``a_unit_enum`` (``per_s`` or a bimolecular one) into the
+    unit of the MESS rate (``1/sec`` or ``cm^3/sec`` per molecule)."""
+    return 1.0 if a_unit_enum in _UNIMOLECULAR else _BIMOLECULAR_TO_CM3_MOLECULE_S[a_unit_enum]
 
 
 def fit_units_to_tckdb(a_units: str, ea_units: str) -> tuple[str | None, str | None]:
@@ -112,10 +132,11 @@ class FitComparison:
     at_temperature_k: float | None
 
 
-def compare_stated_fit(fit: RateFit, ea_unit_enum: str, table: TablePoints) -> FitComparison:
+def compare_stated_fit(fit: RateFit, ea_unit_enum: str, table: TablePoints, *, a_scale: float = 1.0) -> FitComparison:
     """Evaluate the stated fit at each table temperature inside its own ``tmin_k``..``tmax_k`` and compare.
 
-    ``k = a (T / t0_k) ** n exp(-Ea / (R T))`` with ``Ea`` in kJ/mol. ``compared`` is 0 (and the deviation ``None``)
+    ``k = a (T / t0_k) ** n exp(-Ea / (R T))`` with ``Ea`` in kJ/mol; ``a_scale`` turns the stated prefactor into the
+    table's unit (:func:`a_unit_to_per_molecule`). ``compared`` is 0 (and the deviation ``None``)
     when no printed temperature lies in the fit's range.
     """
     ea_kj = ea_to_kj_mol(fit.ea, ea_unit_enum)
@@ -126,7 +147,7 @@ def compare_stated_fit(fit: RateFit, ea_unit_enum: str, table: TablePoints) -> F
         if not (fit.tmin_k - 1e-9 <= temperature <= fit.tmax_k + 1e-9):
             continue
         try:
-            fitted = fit.a * (temperature / fit.t0_k) ** fit.n * math.exp(-ea_kj / (GAS_CONSTANT_KJ_MOL_K * temperature))
+            fitted = fit.a * a_scale * (temperature / fit.t0_k) ** fit.n * math.exp(-ea_kj / (GAS_CONSTANT_KJ_MOL_K * temperature))
         except (OverflowError, ValueError, ZeroDivisionError):
             fitted = math.inf
         deviation = abs(fitted / rate - 1.0) if math.isfinite(fitted) else math.inf

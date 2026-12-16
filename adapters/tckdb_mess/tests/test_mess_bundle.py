@@ -52,16 +52,16 @@ EXPECTED_WARNINGS = {
     "vrctst_ch3_h": [
         (W.BARRIERLESS_FIELD_NOT_STATED, "dynamical_correction_factor"), (W.KINETICS_FIT_BY_ADAPTER, None),
         (W.FILE_NOT_ATTACHED, "mc_flux.inp"), (W.SYMMETRY_FACTOR_MISMATCH, None),
-        (W.BARRIERLESS_FIELD_NOT_STATED, "analysis_software_release")],
+        (W.ANALYSIS_RELEASE_NOT_STATED, None)],
     "vrctst_ch3_ch3": [
         (W.SYMMETRY_NUMBER_DIFFERS_FROM_LOG, None),
         (W.BARRIERLESS_FIELD_NOT_STATED, "sampling_level_of_theory"), (W.BARRIERLESS_FIELD_NOT_STATED, "correction_level"),
         (W.BARRIERLESS_FIELD_NOT_STATED, "dynamical_correction_factor"), (W.KINETICS_FIT_BY_ADAPTER, None),
-        (W.FILE_NOT_ATTACHED, "mc_flux.inp"), (W.BARRIERLESS_FIELD_NOT_STATED, "analysis_software_release")],
+        (W.FILE_NOT_ATTACHED, "mc_flux.inp"), (W.ANALYSIS_RELEASE_NOT_STATED, None)],
     "pst_ch3_h": [
         (W.BARRIERLESS_FIELD_NOT_STATED, "prefactor_source"), (W.KINETICS_FIT_BY_ADAPTER, None),
         (W.FILE_NOT_ATTACHED, "mess_pst.log"), (W.SYMMETRY_FACTOR_MISMATCH, None),
-        (W.BARRIERLESS_FIELD_NOT_STATED, "analysis_software_release")],
+        (W.ANALYSIS_RELEASE_NOT_STATED, None)],
 }
 #: What a kinetics entry of these runs carries; nothing else is sent.
 KINETICS_KEYS = {
@@ -313,7 +313,7 @@ def test_the_analysis_software_release_is_the_maps_mess_version(work):
     edit(run / "deposit.yml", "method: vrc_tst\n", 'method: vrc_tst\nmess_version: "2026.11.0"\n')
     built = build_barrierless_request(load_deposit(run / "deposit.yml"))
     assert built.payload["analysis_software_release"] == {"name": "mess", "version": "2026.11.0"}
-    assert ("barrierless_field_not_stated", "analysis_software_release") not in reported(built)
+    assert W.ANALYSIS_RELEASE_NOT_STATED not in codes(built)
 
 
 # --------------------------------------------------------------------------------------------- the artifacts
@@ -473,7 +473,7 @@ def test_a_stated_fit_that_deviates_from_the_table_is_sent_and_reported(work):
     ("{a: 1.0e-10, a_units: m, n: 0, ea: 0, ea_units: kJ/mol, t0_k: 1, tmin_k: 300, tmax_k: 2000}", "unit"),
     ("{a: 1.0e-10, a_units: cm^3/sec, n: 0, ea: 0, ea_units: furlong, t0_k: 1, tmin_k: 300, tmax_k: 2000}", "unit"),
     ("{a: 1.0e-10, a_units: 1/sec, n: 0, ea: 0, ea_units: kJ/mol, t0_k: 1, tmin_k: 300, tmax_k: 2000}", "molecularity"),
-    ("{a: 1.0e-10, a_units: cm^3/sec, n: 0, ea: 0, ea_units: kJ/mol, t0_k: 1, tmin_k: 3000, tmax_k: 4000}", "range"),
+    ("{a: 1.0e-10, a_units: cm^6/(mol^2*s), n: 0, ea: 0, ea_units: kJ/mol, t0_k: 1, tmin_k: 300, tmax_k: 2000}", "order"),
     ("{a: 1.0e-10, a_units: cm^3/sec, n: 0, ea: 0, ea_units: kJ/mol, t0_k: 20000, tmin_k: 300, tmax_k: 2000}", "t0"),
 ])
 def test_a_stated_fit_that_cannot_be_sent_whole_or_compared_is_refused(work, fit, reason):
@@ -607,3 +607,184 @@ def test_a_table_with_fewer_than_three_printed_rates_has_no_fit_to_make(work):
     out.write_text(pattern.sub("P1             ***       ***", text, count=3), encoding="utf-8")
     error = refused(work)
     assert error.code == E.NO_USABLE_RATE and "at least 3" in error.detail
+
+
+# --------------------------------------------------------------------------------------------- review fixes
+
+
+def ch3_ch3(work, rerun=True):
+    return work / ("vrctst_ch3_ch3/rerun_sigma" if rerun else "vrctst_ch3_ch3")
+
+
+def with_second_ch3_log(work, run):
+    """The CH3 + CH3 map with CH3_2 given its own copy of the CH3 log, so the map's two fragments differ in log only."""
+    shutil.copy(work / "g16_ch4" / "ch3_opt_freq.log", work / "g16_ch4" / "ch3_copy.log")
+    edit(run / "deposit.yml", "  CH3_2: {same_as: CH3_1}\n",
+         '  CH3_2: {smiles: "[CH3]", log: ../../g16_ch4/ch3_copy.log}\n' if "rerun" in run.name else
+         '  CH3_2: {smiles: "[CH3]", log: ../g16_ch4/ch3_copy.log}\n')
+
+
+def test_two_fragments_of_one_smiles_and_two_logs_state_no_identity_and_no_factor(work):
+    run = ch3_ch3(work)
+    with_second_ch3_log(work, run)
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))
+    block = built.payload["kinetics"][0]["barrierless"]
+    assert "identical_fragments" not in block and "master_equation_symmetry_factor" not in block
+    assert block["fragment_symmetry_numbers"] == [6, 6] and block["facets_total"] > 0
+    [finding] = [w for w in built.warnings if w["code"] == W.IDENTICAL_FRAGMENTS_UNDECIDED]
+    context = finding["context"]
+    assert (context["in_map"], context["in_mess"], context["same_smiles"]) == (False, True, True)
+    assert "same SMILES" in finding["message"] or "different species or logs" in finding["message"]
+    assert W.SYMMETRY_FACTOR_MISMATCH not in codes(built)  # no spurious mismatch
+    [left_out] = [w for w in built.warnings if w["code"] == W.BARRIERLESS_FIELD_LEFT_OUT]
+    assert left_out["context"]["fields"] == ["master_equation_symmetry_factor"]
+    assert [s["key"] for s in built.payload["species"]] == ["CH3_1", "CH3_2", "W1"]  # two species blocks, both kept
+
+
+def test_a_map_and_a_mess_input_that_disagree_state_no_identity(work):
+    run = ch3_ch3(work)
+    text = (run / "mess_rotd.inp").read_text(encoding="utf-8")
+    index = text.index("Fragment CH3_2")
+    (run / "mess_rotd.inp").write_text(
+        text[:index] + text[index:].replace("SymmetryFactor              6", "SymmetryFactor              3", 1),
+        encoding="utf-8")
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))  # CH3_2 is `same_as` CH3_1 in the map
+    [finding] = [w for w in built.warnings if w["code"] == W.IDENTICAL_FRAGMENTS_UNDECIDED]
+    assert (finding["context"]["in_map"], finding["context"]["in_mess"]) == (True, False)
+    assert "identical_fragments" not in built.payload["kinetics"][0]["barrierless"]
+
+
+def test_identity_is_sent_when_map_and_mess_agree_either_way(fx):
+    for run, identical in (("vrctst_ch3_ch3/rerun_sigma", True), ("vrctst_ch3_h/rerun_sigma", False)):
+        built = build(fx, run)
+        assert built.payload["kinetics"][0]["barrierless"]["identical_fragments"] is identical
+        assert W.IDENTICAL_FRAGMENTS_UNDECIDED not in codes(built)
+
+
+def test_the_flux_file_is_compared_by_path_not_by_name(work):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    other = work / "other"
+    other.mkdir()
+    shutil.copy(run / "ch3_h_rotd.flux", other / "ch3_h_rotd.flux")  # the same name, another file
+    edit(run / "deposit.yml", "flux_file: ch3_h_rotd.flux", "flux_file: ../../other/ch3_h_rotd.flux")
+    error = refused(work)
+    assert error.code == E.MODEL_INCONSISTENT and "not the file MESS reads" in error.detail
+
+
+def test_the_flux_file_that_is_sent_is_the_one_mess_reads(work, fx):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    edit(run / "deposit.yml", "flux_file: ch3_h_rotd.flux", "flux_file: ../rerun_sigma/./ch3_h_rotd.flux")  # same file
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))
+    [entry] = [f for f in built.payload["kinetics"][0]["barrierless"]["files"] if f["kind"] == "vrc_flux"]
+    assert entry["sha256"] == hashlib.sha256((run / "ch3_h_rotd.flux").read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("unit, scale", [("cm3_molecule_s", 1.0), ("cm^3/(molecule*s)", 1.0),
+                                         ("cm3_mol_s", 6.02214179e23), ("cm^3/(mol*s)", 6.02214179e23),
+                                         ("m3_mol_s", 6.02214179e17)])
+def test_a_stated_fit_in_a_per_molecule_or_per_mole_unit_is_sent_as_stated(work, unit, scale):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    own = build_barrierless_request(load_deposit(run / "deposit.yml")).payload["kinetics"][0]
+    stated_a = own["a"] * scale
+    with (run / "deposit.yml").open("a", encoding="utf-8") as handle:
+        handle.write("rate:\n  fit: {a: %r, a_units: \"%s\", n: %r, ea: %r, ea_units: kJ/mol, t0_k: 1, tmin_k: 300, "
+                     "tmax_k: 2000}\n" % (stated_a, unit, own["n"], own["reported_ea"]))
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))
+    kinetics = built.payload["kinetics"][0]
+    assert kinetics["a"] == stated_a and "note" not in kinetics  # as stated, not converted
+    assert kinetics["a_units"] in {"cm3_molecule_s", "cm3_mol_s", "m3_mol_s"}
+    assert W.RATE_FIT_DEVIATES not in codes(built)  # compared in the table's unit: no deviation
+
+
+def test_a_per_mole_fit_of_the_wrong_size_is_reported_as_deviating(work):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    own = build_barrierless_request(load_deposit(run / "deposit.yml")).payload["kinetics"][0]
+    with (run / "deposit.yml").open("a", encoding="utf-8") as handle:
+        handle.write("rate:\n  fit: {a: %r, a_units: cm3_mol_s, n: %r, ea: %r, ea_units: kJ/mol, t0_k: 1, tmin_k: 300, "
+                     "tmax_k: 2000}\n" % (own["a"], own["n"], own["reported_ea"]))  # the molecule number, per mole
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))
+    [warning] = [w for w in built.warnings if w["code"] == W.RATE_FIT_DEVIATES]
+    assert warning["context"]["max_relative_deviation"] == pytest.approx(1.0, abs=1e-9)  # k is ~0 by 6e23: converted
+
+
+def test_a_stated_fit_whose_range_covers_no_table_temperature_is_sent_and_reported(work):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    with (run / "deposit.yml").open("a", encoding="utf-8") as handle:
+        handle.write("rate:\n  fit: {a: 1.0e-10, a_units: cm^3/sec, n: 0.1, ea: 1.5, ea_units: kJ/mol, t0_k: 1, "
+                     "tmin_k: 3000, tmax_k: 4000}\n")
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))
+    kinetics = built.payload["kinetics"][0]
+    assert (kinetics["a"], kinetics["tmin_k"], kinetics["tmax_k"]) == (1.0e-10, 3000.0, 4000.0) and "note" not in kinetics
+    [warning] = [w for w in built.warnings if w["code"] == W.RATE_FIT_NOT_COMPARED]
+    assert warning["context"]["table_temperatures_k"] == [300.0, 500.0, 1000.0, 1500.0, 2000.0]
+    assert (warning["context"]["tmin_k"], warning["context"]["tmax_k"]) == (3000.0, 4000.0)
+    assert W.RATE_FIT_DEVIATES not in codes(built) and W.KINETICS_FIT_BY_ADAPTER not in codes(built)
+
+
+def test_a_stated_fit_with_exponent_numbers_and_no_dot_is_read(work):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    with (run / "deposit.yml").open("a", encoding="utf-8") as handle:
+        handle.write("rate:\n  fit: {a: 1e-10, a_units: cm^3/sec, n: 0, ea: 0, ea_units: kJ/mol, t0_k: 1, tmin_k: 3e2, "
+                     "tmax_k: 2e+3}\n")
+    fit = load_deposit(run / "deposit.yml").rate_fit
+    assert (fit.a, fit.tmin_k, fit.tmax_k) == (1e-10, 300.0, 2000.0)
+    assert load_deposit(run / "deposit.yml").mess_version is None
+
+
+def test_the_missing_mess_version_has_its_own_code(fx):
+    built = build(fx, "vrctst_ch3_h/rerun_sigma")
+    [warning] = [w for w in built.warnings if w["code"] == W.ANALYSIS_RELEASE_NOT_STATED]
+    assert warning["field"] == "analysis_software_release"
+    assert not [w for w in built.warnings if w["code"] == W.BARRIERLESS_FIELD_NOT_STATED
+                and w["context"].get("field") == "analysis_software_release"]
+
+
+@pytest.mark.parametrize("route", [
+    "#p ub3lyp/6-31g(d) opt freq scrf", "#p ub3lyp/6-31g(d) opt freq SCRF", "#p ub3lyp/6-31g(d) opt freq scrf=check",
+    "#p ub3lyp/6-31g(d) opt freq scrf(solvent=water)", "#p ub3lyp/6-31g(d) opt freq scrf=(pcm,solvent=water)"])
+def test_a_solvent_keyword_in_the_first_step_refuses_the_log(work, route):
+    edit(work / "g16_ch4" / "ch3_opt_freq.log", "#p ub3lyp/6-31g(d) opt freq", route)
+    error = refused(work)
+    assert error.code == E.LOG_NOT_USABLE and "solvent" in error.detail
+
+
+def test_a_scrf_other_than_check_in_a_generated_step_refuses_and_check_does_not(work, fx):
+    log = fx / "g16_ch4" / "ch3_opt_freq.log"
+    assert "scrf=check" in read_gaussian_log(log).job_steps[1].route.lower()
+    text = (work / "g16_ch4" / "ch3_opt_freq.log").read_text(encoding="utf-8")
+    second = [line for line in text.splitlines() if "scrf=check" in line.lower()]
+    assert second
+    edit(work / "g16_ch4" / "ch3_opt_freq.log", second[0], second[0].lower().replace("scrf=check", "scrf=(check,solvent=water)"))
+    assert refused(work).code == E.LOG_NOT_USABLE
+
+
+def test_the_fit_note_names_the_temperatures_left_out(work):
+    edit(work / "vrctst_ch3_h/rerun_sigma" / "mess_rotd.out", "P1         2.9e-10       ***", "P1             ***       ***")
+    note = build_barrierless_request(load_deposit(work / "vrctst_ch3_h/rerun_sigma" / "deposit.yml")).payload["kinetics"][0]["note"]
+    assert "4 temperatures" in note and "leaving out 500 K where MESS printed no rate" in note
+
+
+def test_a_note_without_a_gap_names_none(fx):
+    assert "leaving out" not in build(fx, "vrctst_ch3_h/rerun_sigma").payload["kinetics"][0]["note"]
+
+
+@pytest.mark.parametrize("line", ["# run in /home/someone/work/ch3h/", "! C:\\runs\\ch3h", "# see /scratch/jobs/run1/x",
+                                  "# \\\\server\\share\\runs", "# log /opt/g16/bin/l1.exe"])
+def test_an_attached_file_with_an_absolute_path_is_named_not_changed(work, line):
+    run = work / "vrctst_ch3_h/rerun_sigma"
+    inp = run / "mess_rotd.inp"
+    original = inp.read_text(encoding="utf-8")
+    inp.write_text(original + "\n" + line + "\n", encoding="utf-8")
+    sent = inp.read_bytes()
+    built = build_barrierless_request(load_deposit(run / "deposit.yml"))
+    [finding] = [w for w in built.warnings if w["code"] == W.FILE_CONTAINS_ABSOLUTE_PATH]
+    assert finding["context"]["file"] == "mess_rotd.inp" and finding["context"]["kind"] == "mess_input"
+    assert finding["context"]["lines"] == [len(original.splitlines()) + 2]
+    assert line.strip("#! ").split()[-1] not in json.dumps(finding)  # the matched text is not repeated
+    entry = next(f for f in built.payload["kinetics"][0]["barrierless"]["files"] if f["kind"] == "mess_input")
+    assert entry["sha256"] == hashlib.sha256(sent).hexdigest()  # sent as it is
+
+
+def test_the_fixtures_attach_no_file_with_an_absolute_path(fx):
+    for run in RUNS:
+        assert W.FILE_CONTAINS_ABSOLUTE_PATH not in codes(build(fx, run))

@@ -21,6 +21,7 @@ only a file this package parses with a reader is attached.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -66,6 +67,9 @@ from .rate import (
     TablePoints,
     compare_stated_fit,
     fit_table,
+    a_unit_molecularity,
+    a_unit_to_per_molecule,
+    compare_stated_fit,
     fit_units_to_tckdb,
     rate_unit_to_tckdb,
     table_points,
@@ -75,6 +79,20 @@ from .symmetry import SymmetryInputs, symmetry_inputs
 from .varecof import facets_covered
 from .warning_codes import MessReadErrorCode as E
 from .warning_codes import MessWarning as W
+
+#: Text that looks like an absolute path, as a generic pattern: a Unix path of two or more directories that starts a
+#: word (``/home/...``, ``/scratch/x/...``), a Windows drive path (``C:\\...``, ``C:/...``) or a network path.
+_ABSOLUTE_PATH = re.compile(
+    r"(?<![\w./:~$-])/(?:[\w.+-]+/){2,}|(?<![\w./:~$-])/(?:home|Users|scratch\w*|root)(?:/|\b)"
+    r"|(?<![\w])[A-Za-z]:[\\/]|\\\\[\w.-]+\\[\w$.-]+")
+_MAX_LINES_NAMED = 20
+
+
+def _absolute_path_lines(path: Path) -> list[int]:
+    """The 1-based numbers of the lines of a text file that hold something that looks like an absolute path."""
+    text = path.read_bytes().decode("utf-8", errors="replace")
+    return [number for number, line in enumerate(text.splitlines(), 1) if _ABSOLUTE_PATH.search(line)]
+
 
 __all__ = ["BarrierlessBundle", "PRODUCER_TAG", "build_barrierless_bundle", "build_barrierless_request"]
 
@@ -191,11 +209,9 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
     if deposit.mess_version is not None:
         payload["analysis_software_release"] = {"name": "mess", "version": deposit.mess_version}
     else:
-        sink.append(AdapterWarning(
-            str(W.BARRIERLESS_FIELD_NOT_STATED),
-            f"{method}: analysis_software_release is not stated (the map gives no mess_version; MESS writes its "
-            "version nowhere); it will be left out", "analysis_software_release",
-            {"field": "analysis_software_release", "method": method, "why": "the map gives no mess_version"}))
+        warn(sink, W.ANALYSIS_RELEASE_NOT_STATED,
+             "analysis_software_release is not stated (the map gives no mess_version and MESS writes its version "
+             "nowhere); it is left out", "analysis_software_release", method=method)
     payload.update({
         "species": [b.block for b in builds.values()],
         "reactant_keys": reactant_keys, "product_keys": product_keys,
@@ -248,19 +264,25 @@ def _rate_fields(deposit: Deposit, mess_unit: str, table: TablePoints, kinetics:
     if a_unit is None or ea_unit is None:
         raise MessReadError(E.DEPOSIT_VALUE_INVALID, f"rate.fit: the unit {fit.a_units if a_unit is None else fit.ea_units!r} "
                             "has no TCKDB unit", path=source)
-    if a_unit != unit:
-        raise MessReadError(E.DEPOSIT_VALUE_INVALID, f"rate.fit: a_units {fit.a_units!r} is {a_unit} but the MESS "
-                            f"rate is {unit} ({mess_unit})", path=source)
+    stated_order, mess_order = a_unit_molecularity(a_unit), a_unit_molecularity(unit)
+    if stated_order is None or stated_order != mess_order:
+        raise MessReadError(E.DEPOSIT_VALUE_INVALID, f"rate.fit: a_units {fit.a_units!r} ({a_unit}) is not of the "
+                            f"molecularity of the MESS rate ({unit}, {mess_unit}); a per-mole or per-molecule unit of "
+                            "the same order is accepted", path=source)
     fields = arrhenius_fields(a=fit.a, a_units=a_unit, n=fit.n, t0_k=fit.t0_k, ea=fit.ea, ea_units=ea_unit,
                               tmin_k=fit.tmin_k, tmax_k=fit.tmax_k, field="kinetics[0]")
     needed = ("a", "a_units", "n", "reported_ea", "reported_ea_units", "tmin_k", "tmax_k")
     if fields.fields is None or any(name not in fields.fields for name in needed):
         why = "; ".join(f"{f.quantity}: {f.kind.value}" + (f" ({f.detail})" if f.detail else "") for f in fields.findings)
         raise MessReadError(E.DEPOSIT_VALUE_INVALID, f"rate.fit cannot be sent whole: {why}", path=source)
-    comparison = compare_stated_fit(fit, ea_unit, table)
+    comparison = compare_stated_fit(fit, ea_unit, table, a_scale=a_unit_to_per_molecule(a_unit))
     if comparison.compared == 0:
-        raise MessReadError(E.DEPOSIT_VALUE_INVALID, f"rate.fit: no MESS temperature lies in its range "
-                            f"{fit.tmin_k:g} to {fit.tmax_k:g} K, so it cannot be compared with the MESS rates", path=source)
+        warn(sink, W.RATE_FIT_NOT_COMPARED,
+             f"the stated rate fit ({fit.tmin_k:g} to {fit.tmax_k:g} K) covers none of the temperatures MESS printed a "
+             f"high-pressure-limit rate for ({', '.join(f'{t:g}' for t, _ in table.points) or 'none'} K), so it could "
+             "not be compared with the MESS table; it is sent as stated", "kinetics[0].a",
+             tmin_k=fit.tmin_k, tmax_k=fit.tmax_k, table_temperatures_k=[t for t, _ in table.points])
+        return fields.fields
     if comparison.max_relative_deviation > MAX_FIT_DEVIATION:
         warn(sink, W.RATE_FIT_DEVIATES,
              f"the stated rate fit differs from the MESS high-pressure-limit rate by {comparison.max_relative_deviation:.1%} "
@@ -289,10 +311,12 @@ def _adapter_fit(deposit: Deposit, unit: str, table: TablePoints, kinetics: dict
     if fields.fields is None or "a" not in fields.fields:
         raise MessReadError(E.NO_USABLE_RATE, "the adapter's fit has no usable prefactor", path=source)
     temperatures = [t for t, _ in fit.points]
+    left_out = (f", leaving out {', '.join(f'{t:g}' for t in table.left_out)} K where MESS printed no rate"
+                if table.left_out else "")
     sentence = (
         "The rate's a, n and reported_ea are a modified Arrhenius fit made by the adapter, not stated by MESS or the "
         "depositor: least squares on ln k to the high-pressure-limit rate coefficients of the MESS output at "
-        f"{len(temperatures)} temperatures ({fit.tmin_k:g} to {fit.tmax_k:g} K), t0 = 1 K, Ea in kJ/mol; the "
+        f"{len(temperatures)} temperatures ({fit.tmin_k:g} to {fit.tmax_k:g} K{left_out}), t0 = 1 K, Ea in kJ/mol; the "
         f"largest deviation of the fit from a tabulated rate is {fit.max_relative_deviation:.1%}.")
     mark_interpretation(
         kinetics, sentence, str(W.KINETICS_FIT_BY_ADAPTER), sink,
@@ -328,6 +352,36 @@ def _level(level: Level | None) -> dict[str, str] | None:
     return None if level is None else {"method": level.method, "basis": level.basis}
 
 
+def _identical_fragments(deposit: Deposit, fragment_names: Sequence[str], key_of: Mapping[str, str],
+                         symmetry: SymmetryInputs, sink: WarningSink) -> bool | None:
+    """Whether the two fragments are identical, when the map and the MESS input agree; otherwise ``None``.
+
+    The map says so through one species and log (``same_as``); the MESS input through two ``Fragment`` blocks of equal
+    content. ``False`` is sent only when the map and MESS agree and the two SMILES differ (the fragments cannot be the
+    same species). Two fragments of one SMILES and different logs, or a map and a MESS input that disagree, state
+    nothing: ``identical_fragments`` is left out (and the master-equation factor with it, which TCKDB reads against
+    it), with a finding that says why. Nothing is refused.
+    """
+    first, second = fragment_names
+    in_map = key_of[first] == key_of[second]
+    in_mess = any(first in group and second in group for group in symmetry.identical_fragment_groups)
+    same_smiles = deposit.species_named(first).smiles == deposit.species_named(second).smiles
+    if in_map and in_mess:
+        return True
+    if not in_map and not in_mess and not same_smiles:
+        return False
+    if in_map:
+        reason = "the map gives the fragments one species and log, and MESS does not read their blocks as equal"
+    elif in_mess:
+        reason = "the MESS blocks of the fragments are equal in content, and the map gives them different species or logs"
+    else:
+        reason = "the map gives the fragments the same SMILES and different logs, and MESS reads their blocks as different"
+    warn(sink, W.IDENTICAL_FRAGMENTS_UNDECIDED,
+         f"identical_fragments is not stated: {reason}; it is left out, and the master-equation symmetry factor with it",
+         "identical_fragments", fragments=list(fragment_names), in_map=in_map, in_mess=in_mess, same_smiles=same_smiles)
+    return None
+
+
 def _facts(deposit: Deposit, files: DepositFiles, barrier, method: str, symmetry: SymmetryInputs,
            fragment_names: Sequence[str], key_of: Mapping[str, str], sink: WarningSink,
            content_encoding: str) -> BarrierlessFacts:
@@ -335,7 +389,7 @@ def _facts(deposit: Deposit, files: DepositFiles, barrier, method: str, symmetry
     numbers = [1 if f.kind == "Atom" else f.symmetry_factor for f in symmetry.fragments]
     common = dict(
         fragment_symmetry_numbers=None if any(n is None for n in numbers) else numbers,
-        identical_fragments=key_of[fragment_names[0]] == key_of[fragment_names[1]],
+        identical_fragments=_identical_fragments(deposit, fragment_names, key_of, symmetry, sink),
         master_equation_symmetry_factor=symmetry.master_equation_symmetry_factor)
     attachments = _attachments(deposit, files, barrier, method, sink, content_encoding)
     if method == RateTreatment.vrc_tst.value:
@@ -376,6 +430,12 @@ def _attachments(deposit: Deposit, files: DepositFiles, barrier, method: str, si
             entries.append(kinetics_artifact(path, kind, content_encoding=content_encoding, **kwargs))
         except BarrierlessError as exc:
             raise MessReadError(E.DEPOSIT_VALUE_INVALID, exc.detail, path=source) from exc
+        lines = _absolute_path_lines(path)
+        if lines:  # the file is sent as it is; the depositor can look before uploading
+            warn(sink, W.FILE_CONTAINS_ABSOLUTE_PATH,
+                 f"{path.name} (sent as {kind.value}) holds text that looks like an absolute path on {len(lines)} "
+                 "line(s); it is sent verbatim and unchanged, so check it before uploading", None,
+                 file=path.name, kind=kind.value, lines=lines[:_MAX_LINES_NAMED], line_count=len(lines))
 
     def not_sent(path: Path, reason: str, why: str, kind: KineticsArtifactKind | None = None) -> None:
         warn(sink, W.FILE_NOT_ATTACHED, f"{path.name} is named by the deposit but not sent: {why}", None,
@@ -387,11 +447,11 @@ def _attachments(deposit: Deposit, files: DepositFiles, barrier, method: str, si
         block = deposit.vrc_tst
         core = barrier.species.core.rotd
         named = block.flux_file if block is not None else None
-        if named is not None and named.name != Path(core.file).name:
+        flux = (deposit.mess_input.resolve().parent / core.file).resolve()  # the file MESS reads
+        if named is not None and named.resolve() != flux:
             raise MessReadError(
-                E.MODEL_INCONSISTENT, f"vrc_tst.flux_file {named.name} is not the file MESS reads ({core.file} of "
+                E.MODEL_INCONSISTENT, f"vrc_tst.flux_file {named} is not the file MESS reads ({flux} for {core.file} of "
                 f"barrier {barrier.name}); the flux file sent is the one MESS read", path=source)
-        flux = named if named is not None else deposit.mess_input.resolve().parent / core.file
         if flux.is_file():
             read_flux_file(flux, units=core.units)  # a file is sent only after its reader accepts it
             attach(flux, KineticsArtifactKind.vrc_flux, mess_barrier_label=barrier.name)

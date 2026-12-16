@@ -50,8 +50,13 @@ PRODUCER = "tckdb-mess"
 
 _OPT_IN_ROUTE = re.compile(r"(?<![a-z0-9])opt(?![a-z])", re.IGNORECASE)
 #: Parts of a Gaussian route that change the level of theory and that this version does not read: a dispersion
-#: correction and a solvent model (``SCRF=Check`` of a restarted step states none).
-_UNREAD_ROUTE_PART = re.compile(r"empiricaldispersion|(?<![a-z])emp\s*=|scrf\s*[=(]\s*(?!check)", re.IGNORECASE)
+#: correction (a solvent model is :data:`_SCRF`).
+_UNREAD_ROUTE_PART = re.compile(r"empiricaldispersion|(?<![a-z])emp\s*=", re.IGNORECASE)
+#: Any use of the ``SCRF`` keyword, with or without ``=`` or ``(``: a solvent model. Gaussian writes ``SCRF=Check`` into
+#: the routes of the steps it generates after the first one (to read the reaction field back from the checkpoint); that
+#: bare check states no solvent, and only there (a first step with it, or a ``SCRF`` with anything else, refuses).
+_SCRF = re.compile(r"(?<![a-z0-9])scrf(?![a-z0-9])", re.IGNORECASE)
+_SCRF_CHECK = re.compile(r"scrf\s*(?:=\s*\(?\s*check\s*\)?|\(\s*check\s*\))(?=\s|$)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -120,7 +125,11 @@ def build_species(
         raise _refuse(log_path, f"{label}: the route states no single method/basis token (or is an ONIOM route), so "
                       "the log states no level of theory")
     for step_number, step in enumerate(log.job_steps, 1):
-        if step.route and _UNREAD_ROUTE_PART.search(step.route):
+        if not step.route:
+            continue
+        solvent = any(not (step_number > 1 and _SCRF_CHECK.match(step.route, m.start()))
+                      for m in _SCRF.finditer(step.route))
+        if solvent or _UNREAD_ROUTE_PART.search(step.route):
             raise _refuse(log_path, f"{label}: the route of job step {step_number} states a dispersion correction or "
                           "a solvent model, which this version does not read into a level of theory")
     level_ref: dict[str, Any] = {"method": level.method, "basis": level.basis}
