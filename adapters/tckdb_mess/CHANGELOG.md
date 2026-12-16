@@ -2,8 +2,8 @@
 
 ## 0.1.0
 
-First, unreleased version: readers for MESS and VaReCoF files. There is no upload step yet; it waits for
-TCKDB's barrierless contract. Pinned to TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0; bounds
+First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks. There is no upload
+step yet. Pinned to TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0; bounds
 `tckdb-client>=0.283,<0.284`, `tckdb-schemas>=0.219,<0.220`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
 change nothing here: the package reads files and uploads nothing, so it attaches no output log. Nor does the 0.219
@@ -39,3 +39,25 @@ the upload step, and its TODO to feed the symmetry check is not a one-line impor
   TCKDB's.
 - A malformed file raises `MessReadError` with a code from `MessReadErrorCode`, the file and the line.
 - Warning-code registry and `docs/contract/MESS_WARNING_CODES.md`.
+- `read_structure_input`: the VaReCoF `structure.inp` (`Nonlinear`, `Linear` and `Monoatomic` blocks) into frozen
+  dataclasses; a malformed file is `varecof_structure_input_malformed`.
+- `load_deposit`: the deposit map, a YAML file in which the depositor states what a MESS run is (SMILES and Gaussian
+  log of every species on the barrier, `same_as` for identical fragments, the method and its block, the path-point
+  logs of a variational run, a rate fit). Frozen dataclasses; paths resolve against the map's directory; the shape is
+  strict (an unknown key, a missing required key, a species with neither `smiles` and `log` nor `same_as`, and a
+  method block that contradicts `method` are each a coded `MessReadError`, `mess_deposit_*`). `rate.fit` is read
+  and kept. No RDKit: SMILES stay strings. Adds the PyYAML dependency.
+- `check_deposit_files` and `check_deposit`: the map against the MESS input and output, the VaReCoF files and the
+  Gaussian logs (read with the core's reader). Refusals: species or path point not mapped, log not usable
+  (`ess_log_not_usable`, the core reader's code in `context.reader_code`), geometry or frequencies differing from the
+  log's (1e-3 Angstrom; 0.01 cm-1 or one common scale factor; a non-projected path-point log), an imaginary
+  frequency on a well or fragment, an inconsistent stoichiometry, method or PST exponent, no usable rate,
+  `capture` and `inverse_laplace_transform` (`barrierless_method_not_supported`), and a species with no usable
+  reused electronic energy. Findings: scaled frequencies, zero energy beyond 0.05 kcal/mol (or not comparable), symmetry
+  number, electronic degeneracy, identical fragments, `structure.inp` geometry, and `barrierless_field_not_stated`.
+  The checks apply no TCKDB rule (the symmetry-factor check is the builder's).
+- `docs/contract/MESS_WARNING_CODES.md` now also lists the core's `EssLogReadCode`, after the core's own section.
+- Fixtures: a `deposit.yml` per run, the Gaussian 16 logs they name (sanitised: install and scratch paths, process
+  ids, the archive host and user), the `structure.inp` of the two VRC-TST runs and the MESS log of the two PST runs.
+
+No payload change: the package does not upload yet.
