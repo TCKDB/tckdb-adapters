@@ -11,20 +11,25 @@ these functions; nothing here reads a file or names a producer.
   block's ``note`` and in the sidecar.
 * :func:`calculation_multiplicities` and :func:`reused_result_origin` are the two small helpers a
   reaction bundle's builders share.
+* :func:`fit_modified_arrhenius` fits the modified Arrhenius form to a table of rates. It is arithmetic: a
+  producer that sends the result states, in its payload and its sidecar, that the fit is its own.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field as _dataclass_field
 from enum import Enum
 from typing import Any, NamedTuple
 
+import numpy as np
 from tckdb_schemas.enums import KineticsCalculationRole
 from tckdb_schemas.fragments.kinetics_arrhenius import arrhenius_a_refusal
 
 from tckdb_core.adapter_warnings import AdapterWarning, WarningSink
+from tckdb_core.warning_codes import CodedEnum
 
 # ``BundleKineticsIn.t0_k``: 0 < t0_k <= 10000 K (tckdb-schemas 0.63).
 MAX_ARRHENIUS_T0_K = 10000.0
@@ -346,3 +351,175 @@ def reused_result_origin(calc_type: str, reason: str, producer: str) -> dict[str
         "independent_ess_job": False,
         "producer": producer,
     }
+
+
+#: The largest condition number of the fit's design matrix, measured where it does not depend on ``t0_k`` or on the
+#: units: an intercept column and the ln T and 1/T columns, each centred and scaled to unit length (a different ``t0_k``
+#: only adds a multiple of the intercept to the ln(T/t0) column). The three parameters of a modified Arrhenius form are
+#: only separated by a temperature range wide enough that ln T and 1/T are not the same line. Measured: a table of
+#: 200 to 3000 K gives 6, seven points over 300 to 2000 K 8, five points over 300 to 500 K 27, three points over 290 to
+#: 310 K 208, over 1000 to 1050 K 284 and over 1500 to 1600 K 215; 298, 299 and 300 K give 2.1e3, 300, 301 and 302 K
+#: 2.1e3, and 300, 300.0001 and 300.0002 K 2e7. The limit sits between the narrowest span that is kept and the
+#: widest that is refused.
+MAX_FIT_CONDITION_NUMBER = 1e3
+
+#: ``ln`` of the largest float; ``exp`` of a larger ``ln a`` overflows.
+_MAX_LN_FLOAT = math.log(sys.float_info.max)
+
+#: The gas constant of the fit's activation energy, kJ/(mol K) (CODATA 2018: 8.314462618 J/(mol K)).
+GAS_CONSTANT_KJ_MOL_K = 8.314462618e-3
+
+
+class KineticsFitErrorCode(CodedEnum):
+    """Why :func:`fit_modified_arrhenius` refused. These are errors of the input, not warnings."""
+
+    LENGTHS_DIFFER = (
+        "kinetics_fit_lengths_differ",
+        "The temperatures and the rate values are not the same number of points.",
+    )
+    TOO_FEW_POINTS = (
+        "kinetics_fit_too_few_points",
+        "Fewer than three points: a modified Arrhenius fit has three parameters.",
+    )
+    TEMPERATURE_NOT_POSITIVE = (
+        "kinetics_fit_temperature_not_positive",
+        "A temperature is not a finite number above zero kelvin.",
+    )
+    RATE_NOT_POSITIVE = (
+        "kinetics_fit_rate_not_positive",
+        "A rate value is not a finite number above zero (the fit is on ln k). The producer drops a value its source "
+        "does not state before fitting.",
+    )
+    T0_NOT_POSITIVE = (
+        "kinetics_fit_t0_not_positive",
+        "The reference temperature t0_k is not a finite number above zero kelvin.",
+    )
+    FIT_ILL_CONDITIONED = (
+        "kinetics_fit_ill_conditioned",
+        "The temperatures are too close together to determine three parameters: the condition number of the "
+        "column-scaled design matrix is above the limit, so the fitted values would be set by rounding in the rates.",
+    )
+    FIT_NOT_FINITE = (
+        "kinetics_fit_not_finite",
+        "A fitted parameter or a fitted rate is not a finite number (the rates span more than a float holds).",
+    )
+    TEMPERATURES_DEGENERATE = (
+        "kinetics_fit_temperatures_degenerate",
+        "The points do not span three distinct temperatures, so the three parameters are not determined.",
+    )
+
+
+class KineticsFitError(ValueError):
+    """The fit was refused. ``code`` is a :class:`KineticsFitErrorCode`; the text is ``[code] detail`` and ASCII."""
+
+    def __init__(self, code: KineticsFitErrorCode, detail: str):
+        detail = detail.encode("ascii", "replace").decode("ascii")   # a value in the text can carry any character
+        self.code = code
+        self.detail = detail
+        super().__init__(f"[{code}] {detail}")
+
+
+@dataclass(frozen=True)
+class ModifiedArrheniusFit:
+    """A fitted ``k = a (T/t0_k)**n exp(-ea_kj_mol / (R T))``.
+
+    ``a`` has the unit of the rate values fitted; ``points`` are the ``(temperature_k, rate)`` pairs used, in the
+    order given; ``max_relative_deviation`` is the largest ``|k_fit / k - 1|`` over them.
+    """
+
+    a: float
+    n: float
+    ea_kj_mol: float
+    t0_k: float
+    tmin_k: float
+    tmax_k: float
+    points: tuple[tuple[float, float], ...]
+    max_relative_deviation: float
+
+
+def fit_modified_arrhenius(
+    temperatures_k: Sequence[float], rate_values: Sequence[float], *, t0_k: float = 1.0,
+) -> ModifiedArrheniusFit:
+    """Fit ``ln k = ln a + n ln(T/t0_k) - ea / (R T)`` to ``(temperatures_k, rate_values)`` by linear least squares.
+
+    The fit is unweighted on ln k, over every point given, with ``R`` = 8.314462618e-3 kJ/(mol K), so ``ea_kj_mol`` is
+    in kJ/mol. ``tmin_k`` and ``tmax_k`` are the lowest and highest temperature used. This does no marking: a
+    producer that sends the result as its own interpretation says so (a note sentence and a warning of its own).
+
+    :raises KineticsFitError: the lengths differ; fewer than three points; a temperature or ``t0_k`` that is not a
+        finite number above zero; a rate value that is not a finite number above zero; fewer than three distinct
+        temperatures.
+    """
+    if len(temperatures_k) != len(rate_values):
+        raise KineticsFitError(
+            KineticsFitErrorCode.LENGTHS_DIFFER,
+            f"{len(temperatures_k)} temperatures and {len(rate_values)} rate values.")
+    if len(temperatures_k) < 3:
+        raise KineticsFitError(
+            KineticsFitErrorCode.TOO_FEW_POINTS, f"{len(temperatures_k)} point(s); at least 3 are needed.")
+    if not _is_positive_finite(t0_k):
+        raise KineticsFitError(KineticsFitErrorCode.T0_NOT_POSITIVE, f"t0_k is {t0_k!r}.")
+    for t in temperatures_k:
+        if not _is_positive_finite(t):
+            raise KineticsFitError(KineticsFitErrorCode.TEMPERATURE_NOT_POSITIVE, f"temperature {t!r} K.")
+    for k in rate_values:
+        if not _is_positive_finite(k):
+            raise KineticsFitError(KineticsFitErrorCode.RATE_NOT_POSITIVE, f"rate value {k!r}.")
+    temperatures = np.asarray(temperatures_k, dtype=float)
+    rates = np.asarray(rate_values, dtype=float)
+    if len(np.unique(temperatures)) < 3:
+        raise KineticsFitError(
+            KineticsFitErrorCode.TEMPERATURES_DEGENERATE,
+            f"{len(np.unique(temperatures))} distinct temperature(s); at least 3 are needed.")
+    design = np.column_stack([
+        np.ones_like(temperatures), np.log(temperatures / t0_k), -1.0 / (GAS_CONSTANT_KJ_MOL_K * temperatures)])
+    # Columns scaled to unit length so the three very different magnitudes do not decide the rank.
+    scale = np.linalg.norm(design, axis=0)
+    scaled = design / scale
+    condition = _fit_condition_number(temperatures)
+    if not math.isfinite(condition) or condition > MAX_FIT_CONDITION_NUMBER:
+        raise KineticsFitError(
+            KineticsFitErrorCode.FIT_ILL_CONDITIONED,
+            f"the temperatures {temperatures.min():g} to {temperatures.max():g} K are too close together to "
+            f"determine three parameters (condition number {condition:.3g}, limit {MAX_FIT_CONDITION_NUMBER:.0e}).")
+    solution, _, rank, _ = np.linalg.lstsq(scaled, np.log(rates), rcond=None)
+    if rank < 3:
+        raise KineticsFitError(
+            KineticsFitErrorCode.TEMPERATURES_DEGENERATE, "the temperatures do not determine three parameters.")
+    ln_a, n, ea = solution / scale
+    with np.errstate(over="ignore", invalid="ignore"):
+        fitted = np.exp(design @ (solution / scale))
+        deviation = float(np.max(np.abs(fitted / rates - 1.0)))
+    if not (math.isfinite(ln_a) and ln_a < _MAX_LN_FLOAT and math.isfinite(n) and math.isfinite(ea)
+            and np.all(np.isfinite(fitted)) and math.isfinite(deviation)):
+        raise KineticsFitError(
+            KineticsFitErrorCode.FIT_NOT_FINITE, "a fitted parameter or a fitted rate is not a finite number.")
+    return ModifiedArrheniusFit(
+        a=float(math.exp(ln_a)), n=float(n), ea_kj_mol=float(ea), t0_k=float(t0_k),
+        tmin_k=float(temperatures.min()), tmax_k=float(temperatures.max()),
+        points=tuple((float(t), float(k)) for t, k in zip(temperatures, rates)),
+        max_relative_deviation=deviation)
+
+
+def _fit_condition_number(temperatures: np.ndarray) -> float:
+    """The condition number of the fit's design for these temperatures, independent of ``t0_k``.
+
+    An intercept column and the centred, unit-length ln T and 1/T columns: the verdict is the same for every
+    reference temperature and every unit of the rate.
+    """
+    columns = [np.full(len(temperatures), 1.0 / math.sqrt(len(temperatures)))]
+    for column in (np.log(temperatures), -1.0 / (GAS_CONSTANT_KJ_MOL_K * temperatures)):
+        centred = column - column.mean()
+        norm = np.linalg.norm(centred)
+        columns.append(centred / norm if norm > 0 else centred)
+    return float(np.linalg.cond(np.column_stack(columns)))
+
+
+def _is_positive_finite(value: Any) -> bool:
+    if isinstance(value, (bool, np.bool_)) or not isinstance(value, (int, float, np.integer, np.floating)):
+        return False
+    try:
+        number = float(value)
+    except OverflowError:
+        return False
+    return math.isfinite(number) and number > 0

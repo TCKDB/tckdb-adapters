@@ -277,6 +277,40 @@ tckdb-schemas 0.219). `mark_interpretation(block, sentence, code, sink, context,
 the block's `note` and reports it through a `WarningSink`. `calculation_multiplicities(species_blocks, ts_block)` and
 `reused_result_origin(calc_type, reason, producer)` complete the module.
 
+New module `tckdb_core.barrierless` and `kinetics_block.fit_modified_arrhenius`: the producer-agnostic pieces of a barrierless
+rate (a computed-reaction kinetics fit with no saddle point, the 0.219 contract). No payload change: nothing calls them yet, and
+every payload, sidecar, warning and idempotency key the ARC adapter builds is byte-identical (an offline sweep of every ARC
+fixture document in every upload mode, hashed before and after, is the proof). `BarrierlessFacts` is a frozen dataclass of plain
+values, one field per field of the contract's `BarrierlessTreatmentIn` (the bond of a scan as `path_coordinate_atom_indices`),
+every field `None` (not stated) until set. `barrierless_block(facts)` returns `BarrierlessBlock(block, findings)`: a `None` fact
+is left out and nothing is defaulted; a fact or file that belongs to another method is left out and reported as
+`FIELD_NOT_FOR_METHOD`; each fact is read into the type the contract states (an integral float is an `int`, a numpy number a Python one, `identical_fragments` a real `bool`, a pair a sequence of two integers; a string or a fraction where a number or integer belongs is a coded `BarrierlessError`, never guessed); and only the symmetry facts TCKDB refuses are left out, one finding per drop naming exactly the fields left out (the parts that agree stay, because the contract takes each alone): one facet count without the other drops that count and the factor, more facets sampled than exist drops both counts and the factor, identical fragments with unequal numbers drops the numbers, `identical_fragments` and the factor, and a factor whose parts are not all stated drops the factor, reported as `SYMMETRY_INCOMPLETE` or `SYMMETRY_CONTRADICTION` (returned `BarrierlessFinding` values for the producer to word, as
+`ArrheniusFinding` is; no warning code is added and no warning page changes). The block is then run through TCKDB's own
+`BarrierlessTreatmentIn`: a value that model refuses (a correction factor outside (0, 1], an exponent of 2), more than 16 files,
+flux files naming two barriers, a method that is not barrierless or an enum value TCKDB does not know is a coded
+`BarrierlessError` (`BarrierlessErrorCode`), never sent. `kinetics_artifact(path, kind, *, label=None, mess_barrier_label=None,
+content_encoding="zstd")` builds one `KineticsArtifactIn` entry: the extension must be in TCKDB's own
+`KIND_ALLOWED_EXTENSIONS` for the kind (a file is refused, never renamed), a `vrc_flux` file states its barrier label and no
+other kind does, the file must be UTF-8 text under TCKDB's size limit, and the entry is the shared inline encoding
+(`artifact_wire.file_entry`, the zstd frame at the client's default level, which refuses any encoding but `zstd` or `identity`
+with a coded `ArtifactEncodingError`: the uploader passes the configuration's, which the configuration limits to those two; the uploader's private `_encode_artifact_file` now
+calls the same function, with the same bytes out). `symmetry_findings(block)` takes the block that is sent (the `barrierless` dict or the `BarrierlessBlock`), as the
+server judges what it stores, so a factor the builder left out cannot give a mismatch; it calls TCKDB's
+`barrierless_symmetry_warnings` only when every part the method needs is in the block and returns its result as
+`SYMMETRY_FACTOR_MISMATCH` findings with TCKDB's context (`stated`, `product`, `product_over_kappa`, `tolerance`, `method`); it
+never refuses. `fit_modified_arrhenius(temperatures_k,
+rate_values, *, t0_k=1.0)` is the unweighted linear least-squares fit of `ln k = ln a + n ln(T/t0) - ea/(R T)`, `R` =
+8.314462618e-3 kJ/(mol K), returning `a`, `n`, `ea_kj_mol`, `t0_k`, `tmin_k`, `tmax_k`, the points used and the largest
+`|k_fit/k - 1|`; it refuses fewer than three points, a non-finite or non-positive rate, fewer than three distinct
+temperatures, temperatures too close together (condition number of the design matrix above `MAX_FIT_CONDITION_NUMBER`, 1e3,
+measured on an intercept and the centred, unit-length ln T and 1/T columns, so the verdict does not depend on `t0_k`: 298, 299
+and 300 K and 300, 301 and 302 K give 2.1e3, three points over 290 to 310 K 208, over 1000 to 1050 K 284, a 200 to 3000 K table 6)
+and a fit whose
+parameters or rates are not finite, each with a coded `KineticsFitError`, and marks nothing (a producer that sends the fit says so itself). In
+`idempotency`, `mess_barrier_label` joins the fields that identify an attached file in a key (the contract's own field name, on
+`vrc_flux` files only); no existing artifact has it, so no existing key moves. The producer-agnostic guard also forbids a
+master-equation or sampler keyword or file name in core source. Error texts are ASCII whatever name or value they quote.
+
 New module `tckdb_core.ess_logs` (Gaussian log reader, part 1 of the barrierless upload step). `read_gaussian_log(path_or_text)`
 returns a frozen `GaussianLog`: the banner as Gaussian cites itself (`Gaussian 16, Revision C.01`) with its `version` and
 `revision` from `software_release.split_version_banner`, the first step's route and charge/multiplicity, the count of `Normal

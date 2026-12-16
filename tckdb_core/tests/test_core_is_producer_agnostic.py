@@ -95,6 +95,24 @@ def test_no_source_names_the_mess_adapter():
     assert not offenders, "\n".join(offenders)
 
 
+def test_no_source_names_a_master_equation_or_sampler_keyword_or_file():
+    """The barrierless pieces take TCKDB's names (``mess_input``, ``vrc_flux``, an enum); they never name the keyword
+    or the file of a program that writes them. The substring ``mess`` itself is TCKDB's own (a contract kind and
+    field name), so it is not forbidden."""
+    forbidden = re.compile(
+        r"tst\.inp|divsur|mc_flux|core\s+rotd|core\s+phasespacetheory|varecof|face_symm|pivotpoints"
+        r"|run\.tml|structure\.inp", re.IGNORECASE)
+    # Keywords of the master-equation input, on their exact spelling: TCKDB's own names (``tst_level``,
+    # ``PstTstLevel``, ``master_equation_symmetry_factor``) are not the keywords. Core source uses neither word.
+    keywords = re.compile(r"\bTSTLevel\b|\bSymmetryFactor\b")
+    offenders = []
+    for path in SOURCES:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if forbidden.search(line) or keywords.search(line):
+                offenders.append(f"{path.name}:{number}: {line.strip()}")
+    assert not offenders, "\n".join(offenders)
+
+
 def test_no_source_mentions_tckdb_arc():
     offenders = []
     for path in SOURCES:

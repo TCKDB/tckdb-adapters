@@ -2,6 +2,7 @@
 
 import math
 
+import numpy as np
 import pytest
 from pydantic import ValidationError
 from tckdb_schemas.workflows.computed_reaction_upload import BundleKineticsIn, KineticsSourceCalculationIn
@@ -10,9 +11,14 @@ from tckdb_core.adapter_warnings import WarningSink
 from tckdb_core.kinetics_block import (
     MAX_ARRHENIUS_T0_K,
     T0_NOT_STATED,
+    GAS_CONSTANT_KJ_MOL_K,
+    MAX_FIT_CONDITION_NUMBER,
     ArrheniusFindingKind,
+    KineticsFitError,
+    KineticsFitErrorCode,
     arrhenius_fields,
     calculation_multiplicities,
+    fit_modified_arrhenius,
     mark_interpretation,
     reused_result_origin,
     source_calculation_links,
@@ -281,3 +287,223 @@ def test_reused_result_origin_names_what_it_is_reused_from_and_who_says_so():
     composite = reused_result_origin("composite", "a composite job", "Example")
     assert composite["reused_from"] == {"calculation_type": "opt", "source_job": "composite"}
     assert list(composite) == ["origin_kind", "reused_from", "reason", "independent_ess_job", "producer"]
+
+
+# --- the modified-Arrhenius fit ---------------------------------------------------------------------------------
+
+TEMPERATURES = [300.0, 400.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0]
+
+
+def _modified_arrhenius(a, n, ea_kj_mol, temperatures, t0_k=1.0):
+    t = np.asarray(temperatures, dtype=float)
+    return a * (t / t0_k) ** n * np.exp(-ea_kj_mol / (GAS_CONSTANT_KJ_MOL_K * t))
+
+
+def test_the_gas_constant_is_codata_2018_in_kj_per_mol_k():
+    assert GAS_CONSTANT_KJ_MOL_K == 8.314462618e-3
+
+
+@pytest.mark.parametrize("a,n,ea", [
+    (3.2e-11, 0.0, 0.0),            # barrierless recombination
+    (1.5e-10, -0.5, 0.0),
+    (4.2e12, 1.5, 40.0),
+    (6.0e-16, 2.3, -3.5),            # a negative activation energy
+    (1.0e3, -2.0, 120.0),
+])
+def test_the_fit_recovers_known_a_n_and_ea_from_synthetic_data(a, n, ea):
+    fit = fit_modified_arrhenius(TEMPERATURES, _modified_arrhenius(a, n, ea, TEMPERATURES))
+    assert fit.a == pytest.approx(a, rel=1e-6)
+    assert fit.n == pytest.approx(n, abs=1e-7)
+    assert fit.ea_kj_mol == pytest.approx(ea, abs=1e-5)
+    assert fit.max_relative_deviation < 1e-8
+    assert (fit.t0_k, fit.tmin_k, fit.tmax_k) == (1.0, 300.0, 2000.0)
+
+
+def test_a_reference_temperature_moves_a_and_leaves_the_rate_the_same():
+    rates = _modified_arrhenius(4.2e12, 1.5, 40.0, TEMPERATURES)
+    for t0 in (1.0, 298.15, 1000.0):
+        fit = fit_modified_arrhenius(TEMPERATURES, rates, t0_k=t0)
+        assert fit.t0_k == t0
+        assert fit.n == pytest.approx(1.5, abs=1e-7) and fit.ea_kj_mol == pytest.approx(40.0, abs=1e-5)
+        assert fit.a == pytest.approx(4.2e12 * t0 ** 1.5, rel=1e-6)   # a (T/t0)**n = (a / t0**n) T**n
+        refit = _modified_arrhenius(fit.a, fit.n, fit.ea_kj_mol, TEMPERATURES, t0_k=t0)
+        assert np.allclose(refit, rates, rtol=1e-7)
+
+
+def test_three_points_are_enough_and_are_fitted_exactly():
+    temps = [300.0, 800.0, 1500.0]
+    fit = fit_modified_arrhenius(temps, _modified_arrhenius(2.0e-12, 0.7, 10.0, temps))
+    assert (fit.a, fit.n, fit.ea_kj_mol) == pytest.approx((2.0e-12, 0.7, 10.0), rel=1e-6)
+    assert fit.max_relative_deviation < 1e-9
+
+
+def test_the_points_are_those_given_in_the_order_given_and_the_range_is_their_extremes():
+    temps = [1000.0, 300.0, 2000.0, 500.0]
+    rates = _modified_arrhenius(1e-10, 0.3, 5.0, temps)
+    fit = fit_modified_arrhenius(temps, list(rates))
+    assert fit.points == tuple(zip(temps, [float(r) for r in rates]))
+    assert (fit.tmin_k, fit.tmax_k) == (300.0, 2000.0)
+
+
+def test_the_deviation_is_the_largest_relative_difference_of_the_fit_from_a_point():
+    rng = np.random.default_rng(7)
+    rates = _modified_arrhenius(2.0e-10, 0.2, 4.0, TEMPERATURES) * (1.0 + rng.normal(0.0, 0.03, len(TEMPERATURES)))
+    fit = fit_modified_arrhenius(TEMPERATURES, rates)
+    fitted = _modified_arrhenius(fit.a, fit.n, fit.ea_kj_mol, TEMPERATURES)
+    assert fit.max_relative_deviation == pytest.approx(float(np.max(np.abs(fitted / rates - 1.0))), rel=1e-9)
+    assert 1e-4 < fit.max_relative_deviation < 0.2
+
+
+def test_the_fit_is_the_least_squares_solution_on_ln_k():
+    """Any other parameters fit the points worse in ln k; checked against a perturbation and an independent solve."""
+    rng = np.random.default_rng(11)
+    rates = _modified_arrhenius(5.0e-11, -0.3, 2.0, TEMPERATURES) * np.exp(rng.normal(0.0, 0.05, len(TEMPERATURES)))
+    fit = fit_modified_arrhenius(TEMPERATURES, rates)
+
+    def residual(a, n, ea):
+        return float(np.sum((np.log(_modified_arrhenius(a, n, ea, TEMPERATURES)) - np.log(rates)) ** 2))
+
+    best = residual(fit.a, fit.n, fit.ea_kj_mol)
+    for da, dn, dea in [(1.01, 0, 0), (0.99, 0, 0), (1, 0.01, 0), (1, -0.01, 0), (1, 0, 0.05), (1, 0, -0.05)]:
+        assert residual(fit.a * da, fit.n + dn, fit.ea_kj_mol + dea) > best
+    t = np.asarray(TEMPERATURES)
+    design = np.column_stack([np.ones_like(t), np.log(t), -1.0 / (8.314462618e-3 * t)])
+    ln_a, n, ea = np.linalg.solve(design.T @ design, design.T @ np.log(rates))
+    assert (fit.a, fit.n, fit.ea_kj_mol) == pytest.approx((math.exp(ln_a), n, ea), rel=1e-6)
+
+
+def test_a_fit_feeds_the_rate_fields_of_a_kinetics_block():
+    fit = fit_modified_arrhenius(TEMPERATURES, _modified_arrhenius(1.5e-10, 0.1, 2.0, TEMPERATURES))
+    result = arrhenius_fields(
+        a=fit.a, a_units="cm3_molecule_s", n=fit.n, t0_k=fit.t0_k, ea=fit.ea_kj_mol, ea_units="kj_mol",
+        tmin_k=fit.tmin_k, tmax_k=fit.tmax_k)
+    assert result.findings == () and result.fields["tmin_k"] == 300.0
+    contract_validate(BundleKineticsIn, {
+        "reactant_keys": ["r"], "product_keys": ["p"], "model_kind": "modified_arrhenius", **result.fields})
+
+
+@pytest.mark.parametrize("temps,rates,code", [
+    ([300.0, 600.0], [1.0, 2.0], KineticsFitErrorCode.TOO_FEW_POINTS),
+    ([], [], KineticsFitErrorCode.TOO_FEW_POINTS),
+    ([300.0, 600.0, 900.0], [1.0, 2.0], KineticsFitErrorCode.LENGTHS_DIFFER),
+    ([300.0, 600.0, 900.0], [1.0, 0.0, 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 600.0, 900.0], [1.0, -2.0, 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 600.0, 900.0], [1.0, math.nan, 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 600.0, 900.0], [1.0, math.inf, 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 600.0, 900.0], [1.0, None, 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 600.0, 900.0], [1.0, "***", 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 600.0, 900.0], [1.0, True, 3.0], KineticsFitErrorCode.RATE_NOT_POSITIVE),
+    ([300.0, 0.0, 900.0], [1.0, 2.0, 3.0], KineticsFitErrorCode.TEMPERATURE_NOT_POSITIVE),
+    ([300.0, -5.0, 900.0], [1.0, 2.0, 3.0], KineticsFitErrorCode.TEMPERATURE_NOT_POSITIVE),
+    ([300.0, math.nan, 900.0], [1.0, 2.0, 3.0], KineticsFitErrorCode.TEMPERATURE_NOT_POSITIVE),
+    ([300.0, 300.0, 300.0], [1.0, 2.0, 3.0], KineticsFitErrorCode.TEMPERATURES_DEGENERATE),
+    ([300.0, 300.0, 600.0, 600.0], [1.0, 2.0, 3.0, 4.0], KineticsFitErrorCode.TEMPERATURES_DEGENERATE),
+])
+def test_a_fit_that_cannot_be_made_is_refused_with_a_code(temps, rates, code):
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius(temps, rates)
+    assert exc.value.code is code
+    assert str(exc.value).startswith(f"[{code.value}] ") and str(exc.value).isascii()
+
+
+@pytest.mark.parametrize("t0", [0.0, -1.0, math.nan, math.inf, None, True])
+def test_a_reference_temperature_that_is_not_a_positive_number_is_refused(t0):
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius([300.0, 600.0, 900.0], [1.0, 2.0, 3.0], t0_k=t0)
+    assert exc.value.code is KineticsFitErrorCode.T0_NOT_POSITIVE
+
+
+def test_the_fit_marks_nothing():
+    """It is arithmetic: no note, no warning, no sink; the producer that sends it says so."""
+    fit = fit_modified_arrhenius(TEMPERATURES, _modified_arrhenius(1e-10, 0.0, 0.0, TEMPERATURES))
+    assert set(vars(fit)) == {"a", "n", "ea_kj_mol", "t0_k", "tmin_k", "tmax_k", "points", "max_relative_deviation"}
+
+
+# --- the fit is refused where it would be set by rounding, or would overflow ------------------------------------
+
+T0S = (1.0, 298.15, 300.0, 1000.0, 2000.0)
+
+
+@pytest.mark.parametrize("t0", T0S)
+@pytest.mark.parametrize("temps", [
+    [298.0, 299.0, 300.0],
+    [300.0, 301.0, 302.0],
+    [300.0, 300.0001, 300.0002],
+    [500.0, 501.0, 502.0, 503.0],
+])
+def test_temperatures_too_close_together_to_determine_three_parameters_are_refused_at_every_t0(temps, t0):
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius(temps, list(_modified_arrhenius(1e-10, 0.5, 3.0, temps, t0_k=t0)), t0_k=t0)
+    assert exc.value.code is KineticsFitErrorCode.FIT_ILL_CONDITIONED and str(exc.value).isascii()
+
+
+def test_the_conditioning_verdict_does_not_depend_on_t0_or_on_the_units_of_the_rate():
+    lists = [[298.0, 299.0, 300.0], [300.0, 301.0, 302.0], [290.0, 300.0, 310.0], [1000.0, 1025.0, 1050.0],
+             [200.0, 1000.0, 3000.0], list(np.linspace(300.0, 500.0, 5)), [300.0, 300.0001, 300.0002]]
+    for temps in lists:
+        verdicts = set()
+        for t0 in T0S:
+            for scale in (1.0, 1e-20):
+                try:
+                    fit_modified_arrhenius(temps, list(_modified_arrhenius(2e-11 * scale, 0.4, 6.0, temps, t0)), t0_k=t0)
+                    verdicts.add("fits")
+                except KineticsFitError as exc:
+                    verdicts.add(exc.code)
+        assert len(verdicts) == 1, (temps, verdicts)
+
+
+@pytest.mark.parametrize("temps", [
+    [200.0, 1000.0, 3000.0],
+    [200.0, 500.0, 1000.0, 2000.0, 3000.0],
+    [300.0, 400.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0],
+    list(np.linspace(200.0, 3000.0, 15)),
+    list(np.linspace(300.0, 500.0, 5)),
+    [290.0, 300.0, 310.0],
+    [300.0, 305.0, 310.0],
+    [1000.0, 1050.0, 1100.0],
+    [1000.0, 1025.0, 1050.0],
+    [1500.0, 1550.0, 1600.0],
+    [2000.0, 2100.0, 2200.0],
+    [298.15, 500.0, 1000.0, 1500.0],
+    [300.0, 500.0, 1000.0, 1500.0, 2000.0],      # the temperature list of the master-equation fixtures
+])
+@pytest.mark.parametrize("t0", T0S)
+def test_a_realistic_table_still_fits_at_every_t0(temps, t0):
+    rates = _modified_arrhenius(2.0e-11, 0.4, 6.0, temps, t0_k=t0)
+    fit = fit_modified_arrhenius(temps, rates, t0_k=t0)
+    assert fit.max_relative_deviation < 1e-6
+    assert np.allclose(_modified_arrhenius(fit.a, fit.n, fit.ea_kj_mol, temps, t0_k=t0), rates, rtol=1e-6)
+
+
+def test_the_limit_sits_between_the_narrowest_span_kept_and_the_widest_refused():
+    from tckdb_core.kinetics_block import _fit_condition_number
+
+    kept = max(_fit_condition_number(np.array(t)) for t in (
+        [290.0, 300.0, 310.0], [1000.0, 1025.0, 1050.0], [1500.0, 1550.0, 1600.0], [2000.0, 2100.0, 2200.0],
+        list(np.linspace(300.0, 500.0, 5)), [200.0, 1000.0, 3000.0], [300.0, 500.0, 1000.0, 1500.0, 2000.0]))
+    refused = min(_fit_condition_number(np.array(t)) for t in (
+        [298.0, 299.0, 300.0], [300.0, 301.0, 302.0], [300.0, 300.0001, 300.0002]))
+    assert kept < MAX_FIT_CONDITION_NUMBER < refused
+    assert (round(kept, -1), round(refused, -2)) == (280.0, 2100.0)
+    assert MAX_FIT_CONDITION_NUMBER == 1e3
+
+
+def test_a_fit_that_would_overflow_is_a_coded_error_not_an_overflow_error():
+    temps = np.array([300.0, 600.0, 900.0])
+    # every rate is an ordinary float, but ln a (the rate at T = t0 with no activation energy) is 800: a is beyond a float
+    rates = np.exp(800.0 + 30.0 * np.log(temps / 1e10))
+    assert np.all(np.isfinite(rates)) and rates.max() < 1e300
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius(list(temps), list(rates), t0_k=1e10)
+    assert exc.value.code is KineticsFitErrorCode.FIT_NOT_FINITE
+    # rates a float holds, at temperatures too close for the fit to be set: a code, never an OverflowError
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius([300.0, 300.0001, 300.0002], [1e300, 1e-300, 1e300])
+    assert exc.value.code is KineticsFitErrorCode.FIT_ILL_CONDITIONED
+
+
+def test_the_fit_error_text_is_ascii():
+    with pytest.raises(KineticsFitError) as exc:
+        fit_modified_arrhenius([300.0, 600.0, 900.0], [1.0, "\u00e9", 3.0])
+    assert exc.value.code is KineticsFitErrorCode.RATE_NOT_POSITIVE
+    assert str(exc.value).isascii() and exc.value.detail.isascii()

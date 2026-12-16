@@ -16,12 +16,15 @@ from typing import Any
 from tckdb_client import make_idempotency_key
 
 
-#: What a file attached to a request is identified by in a key: not how it travels.
-_ARTIFACT_IDENTITY_FIELDS = ("kind", "filename", "sha256", "bytes")
+#: What a file attached to a request is identified by in a key: not how it travels. ``mess_barrier_label`` is the
+#: barrier a ``vrc_flux`` file of a barrierless rate belongs to (the contract's own field, which no other attached
+#: file carries): a file under another label is another deposit.
+_ARTIFACT_IDENTITY_FIELDS = ("kind", "filename", "sha256", "bytes", "mess_barrier_label")
 
 
 def _raw_artifact(entry: dict[str, Any]) -> dict[str, Any]:
-    """An attached file reduced to ``kind``, ``filename`` and the raw file's ``sha256`` and ``bytes``.
+    """An attached file reduced to ``kind``, ``filename`` and the raw file's ``sha256`` and ``bytes``, and, where it
+    states one, ``mess_barrier_label`` (a ``vrc_flux`` file's barrier).
 
     A ``zstd`` entry (and an ``identity`` one) states the raw digest and size beside ``content_base64``;
     an ``identity`` entry that states neither has them taken from its content, so a changed file still
@@ -42,7 +45,8 @@ def raw_content_view(payload: Any) -> Any:
     """``payload`` with every attached file reduced to what it is, not how it is sent.
 
     Any mapping that holds a ``content_base64`` string is an attached file (an inline ``ArtifactIn`` of
-    a bundle). It becomes ``{kind, filename, sha256, bytes}``: the raw file's digest and size, whether the
+    a bundle). It becomes ``{kind, filename, sha256, bytes}`` (and ``mess_barrier_label`` where the file states
+    one): the raw file's digest and size, whether the
     file travels as it is or as a zstd frame, so the key of a request does not depend on the encoding or the
     level of a frame, or on the ``zstandard`` build that made it. A changed file, a renamed one or a file of
     another kind is another key. The payload itself is not changed; this is the copy that is hashed.

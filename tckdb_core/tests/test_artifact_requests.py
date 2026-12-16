@@ -21,7 +21,7 @@ from tckdb_client import TCKDBClient
 from tckdb_client.builders import artifact as client_artifact
 from tckdb_client.builders import PlannedArtifactUpload
 
-from tckdb_core import uploader
+from tckdb_core import artifact_wire, uploader
 from tckdb_core.config import TCKDBArtifactConfig, TCKDBConfig
 from tckdb_core.testing.stubs import StubClient, StubResponse, upload_calls
 from tckdb_core.uploader import TCKDBUploaderBase, artifact_batch_digest
@@ -451,7 +451,7 @@ def test_an_earlier_requests_encoded_body_is_released_before_the_next_one_is_bui
             posting.append(live_requests())  # the request being posted is live; any other is a leak
             return StubResponse({"warnings": []})
 
-    monkeypatch.setattr(uploader.base64, "b64encode", spying_b64encode)
+    monkeypatch.setattr(artifact_wire.base64, "b64encode", spying_b64encode)
     adapter._post_artifact_batches(_Client(), prepared, idempotency_key_prefix=PREFIX)
     assert encoding == [[], [], []]
     assert posting == [["x"], ["y"], ["z"]]
