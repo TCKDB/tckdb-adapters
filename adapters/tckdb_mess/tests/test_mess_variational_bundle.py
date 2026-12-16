@@ -170,6 +170,25 @@ def test_freq_on_is_left_out_where_the_logs_do_not_state_it(work):
     assert finding["context"]["checkpoint"] == "ch4_path_R280.chk"
 
 
+def test_freq_on_compares_basenames_and_a_missing_chk_extension_is_normalised(work):
+    edit(work / "g16_ch4" / "ch4_path_R280.log", "%chk=ch4_path_R280.chk", "%chk=foo")
+    edit(work / "g16_ch4" / "ch4_proj_R280.log", "%oldchk=ch4_path_R280.chk", "%oldchk=dir/foo.chk")
+    built = build_barrierless_request(load_deposit(work / RUN / "deposit.yml"))
+    freqs = {c["key"]: c for c in adduct(built)["calculations"]}
+    assert freqs["W1_point_4_freq"]["depends_on"] == [{"parent_calculation_key": "W1_point_4_opt", "role": "freq_on"}]
+    assert W.PATH_POINT_FREQ_NOT_LINKED not in codes(built)
+
+
+def test_the_unlinked_finding_carries_only_ascii_basenames(work):
+    edit(work / "g16_ch4" / "ch4_path_R280.log", "%chk=ch4_path_R280.chk", "%chk=/home/someone/run/caf\u00e9.chk")
+    edit(work / "g16_ch4" / "ch4_proj_R280.log", "%oldchk=ch4_path_R280.chk", "%oldchk=C:\\Users\\someone\\na\u00efve.chk")
+    built = build_barrierless_request(load_deposit(work / RUN / "deposit.yml"))
+    (finding,) = [w for w in built.warnings if w["code"] == W.PATH_POINT_FREQ_NOT_LINKED]
+    assert finding["context"]["checkpoint"] == "caf?.chk" and finding["context"]["old_checkpoint"] == "na?ve.chk"
+    text = json.dumps(finding, ensure_ascii=False)
+    assert text.isascii() and "someone" not in text and "/home" not in text
+
+
 def test_the_constrained_optimisation_logs_are_posted_after_the_bundle_and_the_freq_logs_travel_inline(fx):
     built = build(fx)
     plan = [(i.calculation_key, i.path.name, i.kind) for i in built.artifact_plan if "_point_" in i.calculation_key]

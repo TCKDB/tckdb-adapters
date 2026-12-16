@@ -200,7 +200,9 @@ class MessReadErrorCode(CodedEnum):
         "(whose own, unprojected frequency step has an imaginary mode along the frozen coordinate) is not read for "
         "this; only an imaginary value among the projected frequencies of a point's frequency log is refused "
         "(`context.reason` is `path_point_imaginary_frequency`), because that calculation is filed on the adduct, a "
-        "minimum, and the reaction coordinate is projected out of it.",
+        "minimum, and the reaction coordinate is projected out of it. Every such value is refused whatever its size: "
+        "TCKDB refuses one at or above its soft-mode tolerance (`n_imag_contradicts_minimum`) and accepts a smaller "
+        "one with `minimum_imaginary_modes_below_tau`, and that tolerance is not copied here.",
     )
     MODEL_INCONSISTENT = (
         "mess_model_inconsistent",
@@ -410,9 +412,11 @@ class MessWarning(CodedEnum):
         "mess_path_point_freq_not_linked",
         "The freq calculation of a path point is sent without a `freq_on` edge from the point's optimisation. The edge "
         "is declared only where the projected frequency log states it: its first job step copies (`%oldchk=`) the "
-        "checkpoint that the constrained optimisation log wrote (`%chk=`). Here the two names differ or one is "
-        "missing, so the calculation stands on the point's geometry alone. `context.ordinal` is the point and "
-        "`context.old_checkpoint` and `context.checkpoint` are the two names the logs print.",
+        "checkpoint that the constrained optimisation log wrote (`%chk=`), the two compared by basename with a missing "
+        "`.chk` extension normalised. Here the two names differ or one is missing, so the calculation stands on the "
+        "point's geometry alone (the geometry match is the evidence that it ran on the optimisation's structure; the "
+        "name only decides whether the edge is stated). `context.ordinal` is the point and `context.old_checkpoint` "
+        "and `context.checkpoint` are the two basenames the logs print.",
     )
     ENERGY_LEVEL_NOT_DECLARED = (
         "kinetics_energy_level_not_declared",

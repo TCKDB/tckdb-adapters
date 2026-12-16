@@ -10,8 +10,11 @@ the projected frequencies exactly as the point's log prints them and the log inl
 same way. No ``opt`` is declared for a point without its own constrained optimisation log (the checks refuse it).
 
 ``depends_on`` (a ``freq_on`` edge from the point's ``opt`` to its ``freq``) is sent only when the freq log states it:
-its first step copies the checkpoint (``%oldchk=``) that the constrained optimisation log wrote (``%chk=``). Otherwise
-the edge is left out and ``mess_path_point_freq_not_linked`` says so.
+its first step copies the checkpoint (``%oldchk=``) that the constrained optimisation log wrote (``%chk=``). The two
+names are compared by their basenames, a missing ``.chk`` extension normalised. The evidence that the freq ran on the
+optimisation's structure is the geometry match (1e-3 Angstrom, checked before this point is built); the checkpoint
+name only decides whether the edge is stated. Otherwise the edge is left out and ``mess_path_point_freq_not_linked``
+says so (naming only the basenames).
 
 The coordinate of a point is the distance between the two ``path_coordinate`` atoms in the geometry sent for it.
 """
@@ -19,6 +22,7 @@ The coordinate of a point is the distance between the two ``path_coordinate`` at
 from __future__ import annotations
 
 import math
+import ntpath
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -39,6 +43,7 @@ from tckdb_schemas.enums import (
 )
 
 from ._text import warn
+from .checks import _ascii
 from .errors import MessReadError
 from .species import _OPT_IN_ROUTE, classify_log, log_level
 from .warning_codes import MessReadErrorCode as E
@@ -174,15 +179,17 @@ def _one_point(adduct_key: str, label: str, point: PathPointLogs, coordinate: tu
         "freq_frequencies_cm1": list(projected.frequencies_cm1)}
     if projected.zero_point_correction_hartree is not None:
         freq["freq_zpe_hartree"] = projected.zero_point_correction_hartree
-    if projected.old_checkpoint is not None and projected.old_checkpoint == constrained.checkpoint:
+    if _same_checkpoint(projected.old_checkpoint, constrained.checkpoint):
         freq["depends_on"] = [{"parent_calculation_key": opt_key, "role": CalculationDependencyRole.freq_on.value}]
     else:
         warn(sink, W.PATH_POINT_FREQ_NOT_LINKED,
              f"{what}: the freq calculation is not declared to run on the constrained optimisation (no freq_on edge): "
-             f"the projected log copies the checkpoint {projected.old_checkpoint!r} and the constrained optimisation "
-             f"log writes {constrained.checkpoint!r}, so the logs do not state it",
+             f"the projected log copies the checkpoint {_checkpoint_name(projected.old_checkpoint)!r} and the "
+             f"constrained optimisation log writes {_checkpoint_name(constrained.checkpoint)!r}, so the logs do not "
+             "state it",
              f"species.{adduct_key}.calculations.{freq_key}.depends_on", ordinal=k,
-             old_checkpoint=projected.old_checkpoint, checkpoint=constrained.checkpoint)
+             old_checkpoint=_checkpoint_name(projected.old_checkpoint),
+             checkpoint=_checkpoint_name(constrained.checkpoint))
 
     # The freq log goes inline when TCKDB takes it as an output_log (it reads the recorded frequencies against it),
     # the constrained optimisation log is posted after the bundle (as the equilibrium optimisation's is).
@@ -198,6 +205,25 @@ def _one_point(adduct_key: str, label: str, point: PathPointLogs, coordinate: tu
     conformer = {"key": conf_key, "label": f"{label} point {k}"[:64], "geometry": {"key": geom_key, "xyz_text": xyz_text},
                  "calculation": opt}
     return conformer, freq, distance, plan
+
+
+def _checkpoint_name(name: str | None) -> str | None:
+    """The basename of a checkpoint as the log prints it, ASCII only (an absolute path never reaches a sidecar)."""
+    if not name:
+        return None
+    return _ascii(ntpath.basename(name.strip().strip('"')))
+
+
+def _same_checkpoint(old: str | None, written: str | None) -> bool:
+    """Whether two checkpoint names are the same file: basenames, a missing ``.chk`` normalised."""
+    first, second = _checkpoint_name(old), _checkpoint_name(written)
+    if not first or not second:
+        return False
+    return _with_chk(first) == _with_chk(second)
+
+
+def _with_chk(name: str) -> str:
+    return name if name.lower().endswith(".chk") else name + ".chk"
 
 
 def _distance(coordinates: Sequence[Sequence[float]], coordinate: tuple[int, int], path: Path, what: str) -> float:

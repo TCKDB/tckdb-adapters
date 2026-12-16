@@ -59,7 +59,8 @@ Conventions, each a reading of what the files state:
   optimisation log's final geometry (the frequency job reads its structure from that job's checkpoint) and the
   optimisation log must be of the adduct's composition. The minimum rule (no imaginary frequency) covers the well and the
   fragments; a constrained optimisation log's own unprojected frequency step has an imaginary mode along the frozen bond
-  and is not read for it, and only an imaginary value among a point's projected frequencies is refused.
+  and is not read for it, and only an imaginary value among a point's projected frequencies is refused (whatever
+  its size: TCKDB's soft-mode tolerance is not copied).
 * Not checked here: TCKDB's symmetry-factor rule (the core wraps it; the builder wires it), the sampling level against
   ``run.tml``, the rate fit against the k-infinity table.
 """
