@@ -129,9 +129,11 @@ def test_identical_fragments_are_reported_by_content_not_name_or_comment(fx):
     assert identical_fragment_groups(different.bimolecular[0]) == ()
 
 
-def test_the_module_checks_nothing_and_names_the_import_it_waits_for():
+def test_the_module_checks_nothing_and_names_where_tckdbs_check_is_called():
+    """The rule is TCKDB's; the bundle builder (not this module) feeds these inputs to it."""
     source = inspect.getsource(symmetry)
-    assert "TODO" in source and "tckdb_schemas" in source
+    assert "TODO" not in source and "barrierless_symmetry_warnings" in source and "tckdb_mess.bundle" in source
+    assert "import barrierless_symmetry" not in source and "from tckdb_schemas" not in source
     public = {name for name, obj in vars(symmetry).items() if inspect.isfunction(obj) and obj.__module__ == symmetry.__name__
               and not name.startswith("_")}
     assert public == {"identical_fragment_groups", "symmetry_inputs"}

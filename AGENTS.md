@@ -6,7 +6,7 @@ adapter is a package under `adapters/`. `adapters/tckdb_arc/` is the ARC adapter
 `adapters/tckdb_chemkin/` (`tckdb-chemkin`) and `adapters/tckdb_qcschema/` (`tckdb-qcschema`) are
 file-format adapters for CHEMKIN mechanisms and MolSSI QCSchema documents; they import
 `tckdb-client` and `tckdb-schemas` directly and do not use the core. `adapters/tckdb_mess/`
-(`tckdb-mess`) reads MESS and VaReCoF files (readers, the deposit map and its log checks; no upload step yet) and uses the core's warning
+(`tckdb-mess`) reads MESS and VaReCoF files (readers, the deposit map and its log checks, and the barrierless bundle builder; no upload step yet) and uses the core's warning
 registry and sidecar shape. A new producer adapter is a
 sibling package `adapters/tckdb_<producer>/`. (`adapters/` is the directory of adapter source
 packages; `docs/adapters/` is the documentation site's section about them and holds no code.)
@@ -78,6 +78,16 @@ ARC or RMG conventions are not.
   `tckdb_core/deck_spin.py`) or `scf_reference` states is stated, not an exception.
   `docs/contract/ARC_MAPPING.md`, "Exceptions to rules 1
   and 3", lists them. Keep the list complete when one is added or removed.
+- **tckdb-mess interpretations.** `adapters/tckdb_mess` sends exactly two interpretations, both approved by the
+  repository owner and both marked in the payload and the sidecar (`docs/contract/MESS_MAPPING.md`, "The two
+  interpretations"). (1) The rate's `a`, `n` and `reported_ea` when the depositor's map states no fit: the adapter's
+  modified Arrhenius fit of the MESS high-pressure-limit table (`tckdb_core.kinetics_block.fit_modified_arrhenius`, t0 1 K,
+  refused above 10% deviation), marked with `mark_interpretation`: a closing sentence in the kinetics `note` and the
+  `kinetics_fit_by_adapter` warning. A fit the map states is sent as stated and only compared with the table
+  (`mess_rate_fit_deviates`). (2) The `sp` calculation of a molecule, which reuses the last SCF energy of its opt+freq
+  log and is marked with `parameters_json.tckdb_origin` (`reused_result_origin`). Every other field comes from a file or
+  the map, or is left out with `barrierless_field_not_stated`. Only a file the package parses with a reader is attached to
+  the barrierless block. A third interpretation is the repository owner's decision; ask before adding one.
 - A minimum with an imaginary frequency stays refused. TCKDB's soft-mode tolerance is not
   copied into an adapter.
 

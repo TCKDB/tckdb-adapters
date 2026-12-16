@@ -92,9 +92,9 @@ from .warning_codes import MessReadErrorCode as E
 from .warning_codes import MessWarning as W
 
 __all__ = [
-    "CheckReport", "DepositLogs", "GEOMETRY_TOLERANCE_ANGSTROM", "FREQUENCY_TOLERANCE_CM1", "Refusal",
+    "CheckReport", "DepositFiles", "DepositLogs", "GEOMETRY_TOLERANCE_ANGSTROM", "FREQUENCY_TOLERANCE_CM1", "Refusal",
     "SCALE_FACTOR_RANGE", "ZERO_ENERGY_THRESHOLD_KCAL_MOL", "barrier_method", "check_deposit", "check_deposit_files", "compare_frequencies",
-    "read_deposit_logs", "reused_energy_usable", "tst_level_from_mess_log",
+    "read_deposit_files", "read_deposit_logs", "reused_energy_usable", "tst_level_from_mess_log",
 ]
 
 GEOMETRY_TOLERANCE_ANGSTROM = 1e-3
@@ -343,9 +343,29 @@ def read_deposit_logs(deposit: Deposit) -> tuple[DepositLogs, tuple[Refusal, ...
 # ------------------------------------------------------------------------------------------------ the checks
 
 
-def check_deposit_files(deposit: Deposit) -> CheckReport:
-    """Read the MESS input and output, the logs and the VaReCoF files the deposit names, and run
-    :func:`check_deposit`.
+@dataclass(frozen=True)
+class DepositFiles:
+    """Every file a deposit names, read: the MESS input and output, the Gaussian logs and the VaReCoF files.
+
+    ``output`` is ``None`` when the MESS output could not be used (``output_refusals`` says why) and
+    ``log_refusals`` are the logs that could not. ``mess_log_tst_level`` is :func:`tst_level_from_mess_log` of the
+    MESS log (``None`` when none was given or it states none). The readers' own findings are on each parsed file.
+    """
+
+    mess: MessInput
+    output: MessOutput | None
+    output_refusals: tuple[Refusal, ...]
+    logs: DepositLogs
+    log_refusals: tuple[Refusal, ...]
+    tst: TstInput | None = None
+    mc_flux: McFluxInput | None = None
+    divsur: DivsurInput | None = None
+    structure: StructureInput | None = None
+    mess_log_tst_level: str | None = None
+
+
+def read_deposit_files(deposit: Deposit) -> DepositFiles:
+    """Read the MESS input and output, the logs and the VaReCoF files the deposit names.
 
     A MESS input or a VaReCoF file that is malformed raises its :class:`~tckdb_mess.errors.MessReadError`; a MESS
     output that cannot be read or does not belong to the input is a refusal (``mess_no_usable_rate``); a log that
@@ -368,9 +388,20 @@ def check_deposit_files(deposit: Deposit) -> CheckReport:
     tst_level = None
     if deposit.mess_log is not None:
         tst_level = tst_level_from_mess_log(read_text(deposit.mess_log)[0])
-    report = check_deposit(deposit, mess, output, logs, tst=tst, mc_flux=mc_flux, divsur=divsur, structure=structure,
-                           mess_log_tst_level=tst_level, mess_log_given=deposit.mess_log is not None)
-    return CheckReport(report.source, report.barrier, report.method, (*log_refusals, *extra, *report.refusals),
+    return DepositFiles(mess, output, tuple(extra), logs, log_refusals, tst, mc_flux, divsur, structure, tst_level)
+
+
+def check_deposit_files(deposit: Deposit, files: DepositFiles | None = None) -> CheckReport:
+    """Read the files the deposit names (:func:`read_deposit_files`) and run :func:`check_deposit`.
+
+    Pass ``files`` when they are read already: the check then reads nothing.
+    """
+    files = files if files is not None else read_deposit_files(deposit)
+    report = check_deposit(deposit, files.mess, files.output, files.logs, tst=files.tst, mc_flux=files.mc_flux,
+                           divsur=files.divsur, structure=files.structure, mess_log_tst_level=files.mess_log_tst_level,
+                           mess_log_given=deposit.mess_log is not None)
+    return CheckReport(report.source, report.barrier, report.method,
+                       (*files.log_refusals, *files.output_refusals, *report.refusals),
                        report.findings, report.energy_usable)
 
 

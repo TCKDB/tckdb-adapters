@@ -139,7 +139,12 @@ class MessReadErrorCode(CodedEnum):
         "mess_deposit_value_invalid",
         "A value in a deposit map is out of range or of the wrong type: a path that is not text, a number that is "
         "not finite or not positive where it must be, a method name that is not one of the five, a prefactor "
-        "source TCKDB does not list, or a species name YAML read as a boolean or a number (quote it).",
+        "source TCKDB does not list, a species name YAML read as a boolean or a number (quote it), or, when the "
+        "bundle is built, a stated rate fit that cannot be sent whole (a unit TCKDB has no name for, a value the "
+        "contract refuses, or a prefactor unit of another molecularity than the MESS rate: `per_s` against a bimolecular "
+        "rate, or the reverse; per-mole and per-molecule bimolecular units are both accepted), "
+        "a file or block TCKDB's contract refuses (an extension no file kind takes, a block its model refuses) or a "
+        "`TSTLevel` printed in the MESS log that is not one of EJ, E, T and J=0.",
     )
     DEPOSIT_SPECIES_INVALID = (
         "mess_deposit_species_invalid",
@@ -162,7 +167,11 @@ class MessReadErrorCode(CodedEnum):
         "ess_log_not_usable",
         "An ESS log the map names cannot be used: it cannot be read, is not a Gaussian log (the only reader in "
         "this version), has a job step with no normal termination, runs its steps at different levels, or has no "
-        "geometry. `context.reader_code` is the core reader's own code (`EssLogReadCode`).",
+        "geometry. `context.reader_code` is the core reader's own code (`EssLogReadCode`). When the bundle is "
+        "built, a log that states no charge or multiplicity, no single level of theory (a route without exactly one "
+        "method/basis token, an ONIOM route), or no optimisation step or no frequencies for a species of more than "
+        "one atom, or states a dispersion correction or a solvent model in its route (not read into a level of theory "
+        "in this version), is refused the same way; the detail names the reason.",
     )
     LOG_ENERGY_NOT_USABLE = (
         "mess_log_energy_not_usable",
@@ -196,19 +205,26 @@ class MessReadErrorCode(CodedEnum):
         "contradicts the barrier's core, the barrier's Stoichiometry, the fragments and the well disagree in "
         "composition, a PST exponent is not an integer, a fragment states neither ZeroEnergy nor ElectronicEnergy, a path "
         "point is of another composition than the well, or the path coordinate or a constrained optimisation log "
-        "contradicts the other. `context.reason` says which.",
+        "contradicts the other. `context.reason` says which. When the bundle is built, a bimolecular that does not "
+        "have two fragments, a flux file the map names that is not the one the barrier's `Core Rotd` reads, or a "
+        "payload TCKDB's request-level rules would refuse (a geometry and a conformer that disagree) is refused "
+        "the same way; the detail says which.",
     )
     NO_USABLE_RATE = (
         "mess_no_usable_rate",
         "The MESS output holds no rate to deposit: it does not belong to the input (conditions mismatch), has no "
         "high-pressure table for the barrier's bimolecular product and well, prints `***` at every temperature, or "
-        "states its bimolecular rate in a unit other than cm^3/sec.",
+        "states its bimolecular rate in a unit other than cm^3/sec. When the bundle is built and the deposit states "
+        "no rate fit, the adapter's own modified Arrhenius fit of the k-infinity table is refused when it cannot be "
+        "made (fewer than three temperatures, temperatures too close together) or deviates from the table by more "
+        "than 10 percent at any temperature.",
     )
     METHOD_NOT_SUPPORTED = (
         "barrierless_method_not_supported",
         "The barrierless method is not one this version deposits: `capture` and `inverse_laplace_transform` (no "
         "MESS file states their fields), or a barrier whose core is none of Rotd, PhaseSpaceTheory and "
-        "Variational.",
+        "Variational. `variational_tst_scan` is read and checked, but its bundle is not built yet (a later part of "
+        "this package), so the bundle builder refuses it with this code.",
     )
     SYMMETRY_NO_BIMOLECULAR_SIDE = (
         "mess_symmetry_no_bimolecular_side",
@@ -313,8 +329,85 @@ class MessWarning(CodedEnum):
     )
     BARRIERLESS_FIELD_NOT_STATED = (
         "barrierless_field_not_stated",
-        "A field of the barrierless block that no file or map entry states, so it will be left out and TCKDB will "
-        "record an evidence gap. `context.field` names it and `context.method` the barrierless method.",
+        "A field of the barrierless block, or the request's `analysis_software_release` (the map states no "
+        "`mess_version`), that no file or map entry states, so it is left out and, for the barrierless block, TCKDB "
+        "records an evidence gap. `context.field` names it and `context.method` the barrierless method.",
+    )
+
+    KINETICS_FIT_BY_ADAPTER = (
+        "kinetics_fit_by_adapter",
+        "The deposit states no rate fit, so the rate's Arrhenius parameters are the adapter's own fit and an "
+        "interpretation, not a statement of the depositor or of MESS: a modified Arrhenius expression fitted by "
+        "least squares on ln k to the high-pressure-limit rate coefficients MESS prints at the input's temperatures "
+        "(a temperature MESS prints `***` for is left out), with t0 1 K and Ea in kJ/mol, accepted only when no "
+        "point deviates by more than 10 percent. The kinetics `note` ends with a sentence that says so; `context` "
+        "holds the temperatures used and left out and the largest relative deviation.",
+    )
+    RATE_FIT_DEVIATES = (
+        "mess_rate_fit_deviates",
+        "The rate fit the deposit states differs from MESS's own high-pressure-limit rate coefficients by more than "
+        "10 percent at one of the temperatures in the fit's range. The stated fit is sent as stated (the depositor's "
+        "statement wins); `context` holds the largest relative deviation and the temperature it is at.",
+    )
+    RATE_FIT_NOT_COMPARED = (
+        "mess_rate_fit_not_compared",
+        "The rate fit the deposit states covers none of the temperatures MESS printed a high-pressure-limit rate for, "
+        "so it could not be compared with the MESS table. It is sent as stated (the depositor's statement wins); "
+        "`context` holds the fit's range and the table's temperatures.",
+    )
+    ANALYSIS_RELEASE_NOT_STATED = (
+        "mess_analysis_release_not_stated",
+        "The deposit map gives no `mess_version` and MESS writes its version nowhere, so the payload carries no "
+        "`analysis_software_release`; TCKDB records the gap.",
+    )
+    IDENTICAL_FRAGMENTS_UNDECIDED = (
+        "mess_identical_fragments_undecided",
+        "Whether the two fragments of the bimolecular are identical is not stated, so `identical_fragments` is left "
+        "out of the barrierless block, and the master-equation symmetry factor with it (TCKDB reads the factor against "
+        "it). The map and the MESS input disagree (one species and log in the map against unequal blocks, or the "
+        "reverse), or the map gives the fragments one SMILES and different logs. `context` says which; nothing is "
+        "refused.",
+    )
+    FILE_CONTAINS_ABSOLUTE_PATH = (
+        "mess_file_contains_absolute_path",
+        "A file attached to the barrierless block holds text that looks like an absolute file path (a Unix path of "
+        "two or more directories, or a Windows drive or network path). The file is sent verbatim, unchanged; the "
+        "finding lets the depositor look before uploading. `context` holds the file and the line numbers, not the "
+        "text.",
+    )
+    SYMMETRY_FACTOR_MISMATCH = (
+        "barrierless_symmetry_factor_mismatch",
+        "TCKDB's own judgement (`tckdb_schemas.barrierless_symmetry`) of the barrier's master-equation symmetry "
+        "factor against the parts it is made of (the fragments' symmetry numbers, whether they are identical and, for "
+        "VRC-TST, the facets): the stated factor is not the product of the parts. It is a warning in TCKDB too, "
+        "never a refusal; the factor is sent as the MESS input states it. `context` is TCKDB's (`stated`, "
+        "`product`, `product_over_kappa`, `tolerance`) and `context.tckdb_code` is its code.",
+    )
+    FILE_NOT_ATTACHED = (
+        "mess_file_not_attached",
+        "A file the deposit names is not sent with the rate. Only a file this adapter parses with a reader is "
+        "attached, and each attached file is sent verbatim: `context.reason` is `no_reader` (a raw VaReCoF flux "
+        "file, a sampling template or a Gaussian input deck: no reader), `no_kind` (a file TCKDB has no kind for, "
+        "such as the mc_flux.inp and the MESS log, which are read but not stored) or `not_on_disk` (the flux file "
+        "the MESS input names is not beside it). `context.file` is the file's name.",
+    )
+    BARRIERLESS_FIELD_LEFT_OUT = (
+        "barrierless_field_left_out",
+        "A fact of the barrierless block was left out although a file or the map states it, so that the rest is "
+        "accepted by TCKDB: it belongs to another method, or the symmetry parts do not make a group TCKDB takes "
+        "(a factor without its parts, one facet count without the other, more facets sampled than exist, identical "
+        "fragments with unequal symmetry numbers). Only the fields that would make the group invalid are left out. "
+        "`context.kind` is `field_not_for_method`, `symmetry_incomplete` or `symmetry_contradiction`, `context.fields` "
+        "names what was left out and `context.kept` the symmetry fields that stay.",
+    )
+    ENERGY_LEVEL_NOT_DECLARED = (
+        "kinetics_energy_level_not_declared",
+        "No `energy_level_of_theory` is declared on the kinetics block: TCKDB's rule for it (mirrored in the core) "
+        "declares none when the energy calculations it links are not one level (a typed qualifier or a refinement "
+        "of the method on one of them only), when the open-shell participants were computed with different spin "
+        "references, when the rule would rest on its one-electron Hartree-Fock exemption (not used here) or when "
+        "the levels cannot be decided. `context.reason` says which and `context.calculation_keys` names the "
+        "calculations concerned.",
     )
 
 DOC_RELATIVE_PATH = "docs/contract/MESS_WARNING_CODES.md"
@@ -332,7 +425,7 @@ def render_markdown() -> str:
         "part. The deposit checks (`tckdb_mess.checks`) return their refusals with a code from the same registry. A",
         "successful read or check returns its findings in `warnings`, each in the sidecar's shape `{code, message, field,",
         "context}` with `context.source` set to `tckdb_mess_self_check`, with a code from `MessWarning`",
-        "(`tckdb_mess/warning_codes.py`). The upload step is not built yet, so no sidecar is written by this version.",
+        "(`tckdb_mess/warning_codes.py`). The bundle builder (`tckdb_mess.bundle`) returns them in a `WarningSink`; the upload step is not built yet, so no sidecar is written by this version.",
         "The codes the shared upload code emits (`CoreWarning`, source `tckdb_core_self_check`) are listed next because",
         "every adapter inherits them. The checks read Gaussian logs through the core's reader, and a refusal for an",
         "unusable log carries the reader's own code (`EssLogReadCode`) as `context.reader_code`; those codes are listed",
