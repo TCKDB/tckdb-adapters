@@ -3,9 +3,10 @@
 Readers for [MESS](https://github.com/Auto-Mech/MESS) and
 [VaReCoF](https://github.com/Auto-Mech/VaReCoF) files: the master-equation input and output, the
 VaReCoF `tst.inp`, `divsur.inp`, `mc_flux.inp` and `structure.inp`, and the flux file a MESS `Core Rotd`
-names; and the deposit map, with its checks against the Gaussian logs the map names. These are parts 1 and 2
-of the MESS adapter. **There is no upload step yet:** nothing here builds a payload or contacts a server.
-The payload builders (VRC-TST, phase space theory, variational TST) and the uploader follow.
+names; the deposit map, with its checks against the Gaussian logs the map names; and the bundle builder that turns
+a `vrc_tst` or `phase_space_theory` barrierless rate into a TCKDB computed-reaction payload. **The package builds
+payloads and does not upload yet:** there is no uploader, no command line and no idempotency key; nothing here
+contacts a server. The `variational_tst_scan` builder and the uploader follow.
 
 Version 0.1.0 is unreleased.
 
@@ -90,15 +91,58 @@ files and reads nothing. The result is a `CheckReport` of refusals and findings;
   log; and `barrierless_field_not_stated` (`field`, `method`) for each field of the barrierless block that no
   file or map entry states.
 
-The checks decide nothing that is TCKDB's: the symmetry-factor rule is not applied here (the builder wires TCKDB's own
+The checks decide nothing that is TCKDB's: the symmetry-factor rule is not applied here (the bundle builder wires TCKDB's own
 function), a sampling level is not compared with `run.tml`, and a rate fit is not compared with the k-infinity
 table.
 
+## The bundle builder
+
+```python
+from tckdb_mess import load_deposit, build_barrierless_bundle
+
+payload, warnings = build_barrierless_bundle(load_deposit("deposit.yml"))
+```
+
+`build_barrierless_bundle(deposit)` runs `check_deposit_files` (a refusal raises its `MessReadError`) and builds one
+`ComputedReactionUploadRequest` body for the deposit's barrier, with a `WarningSink` of everything the adapter left
+out, noticed or interpreted. `build_barrierless_request(deposit)` returns the same plus the artifact plan (the logs
+that are posted to the calculations once the bundle is accepted), the check report and the method. It reads only the files
+the deposit names. Fields, sources and what is left out are in
+[`docs/contract/MESS_MAPPING.md`](../../docs/contract/MESS_MAPPING.md); in short:
+
+- the fragments are the reactants and the well is the product; species, conformers and the `opt`, `freq` and `sp`
+  calculations come from the Gaussian logs (a single atom has one `sp` calculation);
+- one kinetics entry: `modified_arrhenius`, `high_p_limit`, `computed`, with the `barrierless` block of the method
+  (`vrc_tst` or `phase_space_theory`); a `variational_tst_scan` deposit is refused with
+  `barrierless_method_not_supported` until its builder exists;
+- a field that no file or map entry states is left out and reported (`barrierless_field_not_stated`); nothing is defaulted,
+  and no `reversible`, `reaction_family` or tunneling field is sent;
+- a symmetry part TCKDB would refuse is left out with the fewest others and reported (`barrierless_field_left_out`, its
+  `fields` and `kept`): one facet count without the other drops that count and the factor; more facets sampled than exist
+  drops both counts and the factor; identical fragments with unequal symmetry numbers drops the numbers,
+  `identical_fragments` and the factor; a factor without a part it needs drops the factor. `identical_fragments` is stated
+  only when the map and the MESS input agree (`mess_identical_fragments_undecided` otherwise: it and the factor are left
+  out; nothing is refused);
+- **two interpretations**, both marked in the payload and in the warnings: the rate's `a`, `n` and `reported_ea` when the
+  map states no fit (the adapter's modified Arrhenius fit of the MESS k-infinity table, refused above 10% deviation,
+  with a closing sentence in the kinetics `note` and `kinetics_fit_by_adapter`), and the molecule `sp` calculation that
+  reuses the opt+freq log's last SCF energy (`parameters_json.tckdb_origin`). A fit the map states is sent as stated and
+  compared with the table (`mess_rate_fit_deviates` above 10%);
+- the stated symmetry factor goes through TCKDB's own check; a mismatch is a warning, never a refusal;
+- **every attached file is sent verbatim.** Only a file the adapter parses with a reader is attached to the barrierless
+  block (the MESS input and output, the flux file, `tst.inp`, `divsur.inp`, `structure.inp`); a raw flux file, a sampling
+  template, `mc_flux.inp`, a MESS log and a Gaussian input deck are named with `mess_file_not_attached` and not sent.
+  Each attached file is also scanned for text that looks like an absolute path; `mess_file_contains_absolute_path` names
+  the file and its line numbers (not the text) so the depositor can check it before upload. The file is not altered.
+- a stated fit may use a per-mole or per-molecule bimolecular unit; it is sent as stated and converted only for the
+  comparison with the table. A fit whose range holds no table temperature is sent and reported
+  (`mess_rate_fit_not_compared`).
+
 ## What it does not do
 
-- It does not check a barrier's `SymmetryFactor`. The rule is TCKDB's; `symmetry_inputs` exposes
-  the numbers it needs and `tckdb_mess/symmetry.py` carries a TODO for the builder to feed TCKDB's own check
-  (`tckdb_schemas.barrierless_symmetry`) through the core's wrapper. Two `Fragment` blocks of equal content are reported as
+- The checks do not decide a barrier's `SymmetryFactor`. The rule is TCKDB's; `symmetry_inputs` exposes
+  the numbers it needs and the bundle builder feeds TCKDB's own check (`tckdb_schemas.barrierless_symmetry`) through
+  the core's wrapper. Two `Fragment` blocks of equal content are reported as
   identical; MESS has no keyword that says so, and the reader does not decide it.
 - It does not guess. A keyword the reader does not interpret is kept raw in `extra_keywords` and
   reported as `mess_keyword_not_read`. A `tst.inp` keyword that `multi` skips silently (it reads

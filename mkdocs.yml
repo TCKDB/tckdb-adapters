@@ -79,6 +79,7 @@ nav:
           - tckdb-chemkin changelog: adapters/chemkin/changelog.md
       - MESS:
           - Reading MESS and VaReCoF files: adapters/mess/index.md
+          - What goes where: contract/MESS_MAPPING.md
           - Warning codes: contract/MESS_WARNING_CODES.md
           - tckdb-mess changelog: adapters/mess/changelog.md
       - QCSchema:

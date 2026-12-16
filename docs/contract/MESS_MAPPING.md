@@ -1,0 +1,174 @@
+# MESS adapter: what goes where
+
+`tckdb_mess.bundle.build_barrierless_bundle(deposit)` turns a MESS deposit (a depositor's map, the MESS input and
+output, the VaReCoF files and the Gaussian logs the map names) into one `ComputedReactionUploadRequest` for the
+`/uploads/computed-reaction` route. This page says where each field comes from, what is left out and why, and which two
+things are the adapter's interpretation.
+
+**This version builds payloads and does not upload.** There is no uploader, no command line, no idempotency key and no
+sidecar file yet; the function is pure apart from reading the files the deposit names. The contract is TCKDB's
+(tckdb-schemas 0.219.0): the barrierless block exists only on a computed-reaction bundle's kinetics entry
+(`BundleKineticsIn.barrierless`).
+
+Methods built: `vrc_tst` (MESS `Core Rotd`) and `phase_space_theory` (MESS `Core PhaseSpaceTheory`). A
+`variational_tst_scan` deposit is read and checked and is refused here with `barrierless_method_not_supported`: its path
+points need reaction-path-point links that a later part builds. `capture` and `inverse_laplace_transform` are refused too.
+
+## The rules this builder follows
+
+1. Send only what a file or the map states. A field that no file or map entry states is left out and reported with
+   `barrierless_field_not_stated`; nothing is defaulted.
+2. Where the stated parts contradict TCKDB's rules, the part that would make TCKDB refuse the record is left out and
+   reported with `barrierless_field_left_out`; the rest is sent.
+3. An interpretation is sent only when it is marked in the payload and in the warnings. There are two (below).
+4. Only a file this package parses with a reader is attached to the barrierless block, and it is sent verbatim.
+
+## Request
+
+| Field | Source |
+|---|---|
+| `software_release` | The Gaussian banner of the logs (`gaussian`, version, revision). Sent only when every log states the same release; otherwise each calculation carries its own. |
+| `analysis_software_release` | `mess_version` of the map (`name: mess`). MESS writes its version nowhere; without the key the field is left out and `mess_analysis_release_not_stated` is reported. |
+| `species` | One block per distinct (SMILES, log) of the fragments and the well. Two fragments the map points at the same species and log (`CH3_2: {same_as: CH3_1}`) are one block, listed twice in `reactant_keys`. |
+| `reactant_keys`, `product_keys` | The `Barrier` of the MESS input: its bimolecular partner's two fragments are the reactants, its well is the product (recombination only; one record per channel). A MESS name the map does not map is refused. |
+| `kinetics` | One entry: `modified_arrhenius`, `pressure_context: high_p_limit`, `scientific_origin: computed`. |
+
+Never sent: `reaction_family` (and its flags), `reversible`, `direction`, `determination`, `applicability`,
+`protocol`, `degeneracy`, `tunneling_*`, `bath_gas`, `pressure_bar`, `transition_state`, `atom_map`, `rights`,
+`workflow_tool_release`, `literature`. No MESS or VaReCoF file states them.
+
+## A species
+
+| Field | Source |
+|---|---|
+| `species_entry.smiles` | The map. A SMILES is never read from a log, and none is checked against the log's atoms (no RDKit). |
+| `species_entry.charge`, `.multiplicity` | The Gaussian log. |
+| conformer geometry, `opt` output geometry | The log's final geometry. |
+| `level_of_theory` of every calculation | The route's one `method/basis` token, through the core's `level_of_theory`; `spin_treatment` from the route's reference. A route that states a dispersion correction (`empiricaldispersion`, `emp=`), a solvent model (any `scrf`, with or without `=` or `(`; only the `SCRF=Check` Gaussian writes into the routes of the steps after the first is read as none), an ONIOM layering or no single token refuses the log (`ess_log_not_usable`): this version reads none of them into a level. |
+| `software_release` of every calculation | The log's banner. |
+| `opt` (the conformer's primary calculation) | The log, which must hold an optimisation step. |
+| `freq` | The log's frequencies (`freq_frequencies_cm1`), the zero-point correction (`freq_zpe_hartree`), `freq_n_imag` 0 (a log with an imaginary frequency on a well or fragment is refused by the checks). Depends on the `opt` (`freq_on`). The log is attached inline as an `output_log` (zstd frame). |
+| `sp` | The log's last SCF energy (`sp_electronic_energy_hartree`), depending on the `opt` (`single_point_on`). **An interpretation: see "The reused single point".** |
+| a single atom | No `opt` and no `freq`. Its one calculation is its own `sp`, which is the conformer's primary calculation (the contract requires that for a monatomic conformer), carrying the log's energy. It carries no reuse marker, because no other calculation of the log exists to reuse. |
+| artifact plan | Every calculation that does not carry its log inline (the `opt`, the `sp`, an atom's `sp`) is listed in `BarrierlessBundle.artifact_plan` (calculation key, label, `output_log`, path). The upload step posts these after the bundle is accepted. A log whose first bytes carry no program banner TCKDB recognises is planned as `ancillary` instead, with `output_log_signature_unrecognized`. |
+
+## The kinetics entry
+
+| Field | Source |
+|---|---|
+| `a`, `a_units`, `n`, `reported_ea`, `reported_ea_units`, `tmin_k`, `tmax_k` | The depositor's fit when the map states one (`rate.fit`); otherwise the adapter's fit of the MESS table. See "The rate". `t0_k` is 1 K for the adapter's fit and is sent as nothing (1 K is TCKDB's default); a stated fit's `t0_k` is sent unless it is 1 K. |
+| `source_calculations` | `reactant_energy` for each fragment's `sp`, `product_energy` for the well's `sp`. |
+| `energy_level_of_theory` | The core's mirror of TCKDB's rule (`kinetics_energy_level_assessment`), with the level of each participant's own log as its stated level. Declined, with `kinetics_energy_level_not_declared`, when the participants' levels differ, an open shell is mixed, a qualifier is stated on one calculation only, or the declaration would rest on the one-electron Hartree-Fock exemption. |
+| `note` | Only the closing sentence of the adapter's fit (below). |
+| `barrierless` | See "The barrierless block". |
+
+### The rate
+
+MESS states the high-pressure-limit rate at each temperature of its input, printed to three significant figures, and no
+fit. The bundle takes a modified Arrhenius expression, so one has to come from somewhere.
+
+1. **A depositor's fit** (`rate.fit` of the map: `a`, `a_units`, `n`, `ea`, `ea_units`, `t0_k`, `tmin_k`, `tmax_k`) is a
+   statement. It goes through the core's `arrhenius_fields` and is sent as stated, unmarked. It is compared with the MESS
+   k-infinity table at the table's temperatures inside its range; where it differs by more than 10% the adapter reports
+   `mess_rate_fit_deviates` and still sends it. The prefactor unit may be per molecule (`cm3_molecule_s`) or per mole
+   (`cm3_mol_s`, `m3_mol_s`) for the bimolecular rate: it is sent as stated and converted (by the Avogadro constant)
+   only for the comparison. It is refused when a unit is unknown, when the prefactor unit is of another molecularity than the MESS rate
+   (`per_s` against a bimolecular rate, or the reverse) or when a value cannot be sent whole. When no table temperature lies in its range
+   it cannot be compared; it is sent as stated and `mess_rate_fit_not_compared` names its range and the table's temperatures.
+2. **The adapter's fit**, when the map states none. See the first interpretation below.
+
+The rate is the cell of the MESS table from the bimolecular product to the well, at the input's temperatures. A
+temperature MESS printed `***` for is left out of the fit and named in the warning. Units: `cm^3/sec` is
+`cm3_molecule_s`, `1/sec` is `per_s`, anything else refuses. Ea is in kJ/mol.
+
+### The barrierless block
+
+Assembled by the core's `barrierless_block` from `BarrierlessFacts`; the core drops only the symmetry fields TCKDB
+would refuse, and reports each as a finding.
+
+| Field | `vrc_tst` | `phase_space_theory` |
+|---|---|---|
+| `method` | the barrier's core (the map may also state it; a contradiction refuses) | the same |
+| `sampling_level_of_theory` | `vrc_tst.sampling_level` of the map | not for this method |
+| `correction_level` | `vrc_tst.correction_level` of the map: a level or `none` | not for this method |
+| `dynamical_correction_factor` | `vrc_tst.dynamical_correction_factor` of the map, within the contract's range | not for this method |
+| `fragment_symmetry_numbers` | The `SymmetryFactor` of each fragment's `Core RigidRotor`; 1 for an `Atom`. A fragment with none states none: the numbers are left out, and the factor with them (it needs them). | the same |
+| `identical_fragments` | Stated only when the map and the MESS input agree: `true` when the map gives both fragments one species and log (`same_as`) and the two `Fragment` blocks are equal in content; `false` when neither holds and the two SMILES differ. Otherwise (the two disagree, or the map gives one SMILES and two logs) it is left out, and the factor with it, with `mess_identical_fragments_undecided`. Nothing is refused. | the same |
+| `facets_sampled` | `tst.inp` `face`/`face_symm` restricted to the faces of `mc_flux.inp`; sent only when both files are in the map (a flux file's faces are known only from the `mc_flux.inp` that made it) | not for this method |
+| `facets_total` | Product of the pivot-point counts of `divsur.inp` | not for this method |
+| `master_equation_symmetry_factor` | `Core Rotd` `SymmetryFactor`; left out when a part of the symmetry group or a facet count is missing (TCKDB refuses a lone factor) | `Core PhaseSpaceTheory` `SymmetryFactor` |
+| `potential_prefactor_au`, `potential_exponent` | not for this method | `PotentialPrefactor[au]`, `PotentialPowerExponent` (an integer) |
+| `tst_level` | not for this method | `TSTLevel` of the input, else the MESS log's `TST level` line when the map names the log |
+| `prefactor_source` | not for this method | `phase_space_theory.prefactor_source` of the map (the 10.0 in a file is a placeholder, not a source) |
+| `files` | below | below |
+
+Not sent: `sampling_relative_error` (no single number exists), `path_coordinate`, `capture_model`,
+`polarizability_angstrom3`, `dipole_debye`, `high_pressure_kinetics_ref`.
+
+**What is left out of the symmetry group, and when.** The core leaves out the fewest facts TCKDB would refuse, one
+`barrierless_field_left_out` finding per drop (its `fields` and `kept` say what), and the stated rest is sent:
+
+| Cause | Left out |
+|---|---|
+| one facet count without the other (`vrc_tst`) | that count and the factor |
+| more facets sampled than exist | both counts and the factor |
+| identical fragments with unequal symmetry numbers | the numbers, `identical_fragments` and the factor |
+| the factor without a part it needs (the numbers, `identical_fragments`, and for `vrc_tst` both counts) | the factor |
+
+A fragment with no symmetry number and an undecided `identical_fragments` (above) are the second and fourth rows' usual
+causes. `facets_sampled` is not sent without the `mc_flux.inp` that made the flux file (`barrierless_field_not_stated`),
+so a `vrc_tst` run without it sends no factor.
+
+**The symmetry result.** The stated factor is given to TCKDB's own check (`tckdb_schemas.barrierless_symmetry`, through
+the core). When it is not the product of its parts, the adapter reports `barrierless_symmetry_factor_mismatch` with the
+stated and the expected value, and sends the factor as MESS states it. It is never a refusal and the factor is never
+corrected. The original CH3 + H runs of the test fixtures (6 against 3 for VRC-TST, 3 against 6 for phase space theory)
+show it; their reruns and CH3 + CH3 (18) do not.
+
+**Files.** Each is a `KineticsArtifactIn`, zstd framed, sent verbatim with its SHA-256, at most 16 (the builder refuses
+more). A file is never changed. Each attached file is scanned for text that looks like an absolute path (a Unix path of two or
+more directories, a Windows drive path or a network path), and the lines are named, not the text, in
+`mess_file_contains_absolute_path`; the depositor can check the file before it is uploaded. The Gaussian logs are sent
+verbatim too and are not scanned.
+
+| Kind | File | When |
+|---|---|---|
+| `mess_input` | the MESS input | always |
+| `mess_output` | the MESS `.out` | always |
+| `vrc_flux` | the file `Core Rotd` names, with `mess_barrier_label` the barrier's name | `vrc_tst`, read by the flux reader first; when it is not on disk it is named in `mess_file_not_attached` (`not_on_disk`). A map `flux_file` whose name differs from the file MESS reads is refused. |
+| `vrc_tst_input` | `tst.inp` | `vrc_tst`, when the map names it |
+| `vrc_dividing_surfaces` | `divsur.inp` | the same |
+| `vrc_structure_input` | `structure.inp` | the same |
+
+Named by the deposit and not sent, each with `mess_file_not_attached` and a reason: `mc_flux.inp` (`no_kind`: TCKDB has
+no kind for it), the MESS log (`no_kind`), a raw flux file and a sampling template (`no_reader`: TCKDB has kinds for
+them but this package has no reader, and only a file it parses is attached), a Gaussian input deck (`no_reader`).
+
+## The two interpretations
+
+Both are marked in the payload and in the sidecar-shaped warnings. Both were approved by the repository owner. A third
+is not added without asking.
+
+### The adapter's rate fit
+
+When the map states no fit, `a`, `n` and `reported_ea` are the adapter's modified Arrhenius fit of the MESS
+high-pressure-limit table: least squares on ln k over every printed temperature, `t0 = 1 K`, Ea in kJ/mol. The fit needs
+three points. It is refused (`mess_no_usable_rate`) when it deviates from a tabulated rate by more than 10%, and the
+deposit must then state a fit. When it is sent, the kinetics `note` ends with a sentence that says the parameters were
+made by the adapter, not stated by MESS or the depositor, and names the procedure, the temperatures (and any a `***` left out) and the largest
+deviation; the `kinetics_fit_by_adapter` warning carries the temperatures used and left out, `t0_k` and the deviation.
+
+### The reused single point
+
+A molecule's log is an opt+freq job, and the rate's energy roles must point to `sp` calculations. The `sp` calculation
+carries the log's last SCF energy and is not the result of a separate job: it is marked with
+`parameters_json.tckdb_origin` (the core's `reused_result_origin`: `origin_kind: reused_result`, `reused_from`
+`opt`, `independent_ess_job: false`, `producer: tckdb-mess`, and the reason in words). A single atom's `sp` is a real
+job (the log is a single point), so it carries no marker.
+
+## Findings
+
+Every finding is a registered code in `docs/contract/MESS_WARNING_CODES.md` and goes into the sink in the sidecar shape
+(`code`, `message`, `field`, `context` with `source: tckdb_mess_self_check`). The reader findings
+(`varecof_keyword_not_read_by_multi`, `mess_keyword_not_read` and the others) and the deposit checks' findings are in the
+sink too. A refusal is a `MessReadError` with its code and detail.
