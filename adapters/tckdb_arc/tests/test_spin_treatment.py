@@ -716,3 +716,43 @@ def test_a_pyscf_job_recorded_as_yaml_is_pyscf_for_the_spin_decision():
     doc = {"opt_level": {"software": "pyscf"}, "freq_level": None, "sp_level": {"software": "molpro"}}
     assert [header_software(doc, key) for key in ("opt", "freq", "sp", "scan", "irc")] == [
         "pyscf", "pyscf", "molpro", None, None]
+
+
+# ---------------------------------------------------------------- a level whose method is written with a prefix
+
+@pytest.fixture
+def prefixed_gaussian_level(monkeypatch):
+    def use(method):
+        monkeypatch.setitem(_LEVELS, "gaussian", {"method": method, "basis": "def2tzvp"})
+    return use
+
+
+@pytest.mark.parametrize("index,method,expected", [
+    # The route states the reference through the prefix of the level's own method, whatever the multiplicity.
+    (SINGLET, "ub3lyp", "unrestricted"),       # was restricted: the u was read as part of the method
+    (DOUBLET, "ub3lyp", "unrestricted"),       # was left to ARC's rule
+    (DOUBLET, "rob3lyp", "restricted_open"),   # was left to ARC's rule, which would have sent unrestricted
+    (SINGLET, "rb3lyp", "restricted"),
+    (SINGLET, "b3lyp", "restricted"),
+])
+def test_a_level_method_written_with_its_prefix_gets_the_reference_the_route_states(
+        tmp_path, prefixed_gaussian_level, index, method, expected):
+    prefixed_gaussian_level(method)
+    doc, label = _program_doc("gaussian", "", index)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    assert _spins(_calcs(payload), "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), expected)
+    assert not _spin_findings(warnings)        # stated by the deck, not ARC's rule
+    contract_validate(ComputedSpeciesUploadRequest, payload)
+
+
+@pytest.mark.parametrize("method", ["rpbe", "r2scan"])
+def test_a_functional_that_merely_starts_with_r_states_no_reference_of_its_own(tmp_path, prefixed_gaussian_level, method):
+    prefixed_gaussian_level(method)
+    doc, label = _program_doc("gaussian", "", SINGLET)
+    assert _spins(_calcs(_build_species(tmp_path, doc, label)[0]), "opt", "freq", "sp") == dict.fromkeys(
+        ("opt", "freq", "sp"), "restricted")     # a singlet with no prefix: the program's restricted method
+    doc, label = _program_doc("gaussian", "", DOUBLET)
+    payload, warnings = _build_species(tmp_path, doc, label)
+    assert _spins(_calcs(payload), "opt", "freq", "sp") == dict.fromkeys(("opt", "freq", "sp"), "unrestricted")
+    assert {w["field"] for w in _spin_findings(warnings, RULE)} == {      # not the deck: an open shell with no prefix
+        "opt.level_of_theory", "freq.level_of_theory", "sp.level_of_theory"}

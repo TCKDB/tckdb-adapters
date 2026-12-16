@@ -46,6 +46,25 @@ of tracked releases.
 
 ## 0.15.26
 
+Three defects of the core that reach this adapter are fixed (with a review round, below) (the core's 0.5.24 changelog has the detail; the adapter's code is unchanged).
+A Gaussian route written with no space after the `#` (`#B3LYP/def2tzvp`) was read as method `#B3LYP`, so the calculation was left out with
+a false `level_contradicted_by_route`; it is now compared as `B3LYP`, and `#PBE1PBE/...` is read both ways (the Gaussian manual does not
+say whether a blank must follow a `#P`) and contradicts a level only when neither reading agrees with it. A Gaussian level whose method is
+written with its prefix (`ub3lyp`, `rob3lyp`) gets the `spin_treatment` its route states (`ub3lyp` was `restricted` for a singlet, and for a
+doublet was left to ARC's rule, `spin_treatment_from_arc_rule`; `rob3lyp` on a doublet was `unrestricted` by that rule and is `restricted_open`
+from the deck), and a route `rpbe`, `r2scan`, `rscan` or `rocbs-qb3` is no longer read as a prefix on `pbe`, `2scan`, `scan` or `cbs-qb3`. An integer
+too large for a float in a kinetics record (`A`, `n`, `Ea`, `Tmin_k`, `Tmax_k`, `dn`, `dEa`, `dA`) is reported as a malformed number (logged,
+the field left out) where it used to abort the run with `OverflowError`. These change a payload only for the inputs named: ARC's own routes
+(`#P ... [u]<method>/<basis>`, with the level's method unprefixed) are read as before. Every ARC fixture and every local real ARC run, built to
+payloads, sidecars and idempotency keys in each upload mode, and every payload the test suite writes, are byte-identical before and after.
+A payload that does change (a prefixed level's `spin_treatment`) has a new hash and therefore a new idempotency key: TCKDB records a re-upload of
+such a run as a new deposit. The changed results are listed in the core's 0.5.24 changelog: `#P UM06-2X` and `#P UwB97X-D` (any `u` method) are
+`unrestricted`; a route and a level that are one method under two spellings (`cam-b3lyp`/`camb3lyp`, `pbe0`/`pbe1pbe`) state `restricted` for a
+singlet; `rpbe`, `r2scan`, `rscan` and `rocbs-qb3` against the levels `pbe`, `2scan`, `scan` and `cbs-qb3` state nothing; a core option on the
+route (`uccsd(t,full)`, `mp2(full)`) is read; `Stable=Opt` on a route states no restricted reference (ARC writes `stable=(rext,noopt)`, which is
+unchanged); and an integer too large for a float as `A` withholds the kinetics record with `kinetics_not_sent_a_not_positive`, as an infinite `A`
+does, where the other fields stay malformed numbers.
+
 `tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version the adapter reads,
 for example `output_completed.yml`) instead of `<project>/output/output.yml`, and `run_upload_sweep` takes an optional
 `output_path` for it (ARC's in-process call is unchanged). A relative path is resolved against the working directory; a

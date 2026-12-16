@@ -81,6 +81,37 @@ def test_a_malformed_number_is_left_out_not_raised():
     assert all(f.detail for f in result.findings)
 
 
+@pytest.mark.parametrize("name", ["n", "ea", "tmin_k", "tmax_k", "n_uncertainty", "d_ea", "a_uncertainty"])
+@pytest.mark.parametrize("huge", [10 ** 400, -(10 ** 400)], ids=["positive", "negative"])
+def test_an_integer_too_large_for_a_float_is_malformed_not_raised(name, huge):
+    """A YAML integer such as 10**400 makes ``float()`` raise ``OverflowError``; it is reported like any other bad number."""
+    values = {"d_ea": 0.3, "d_ea_units": "kj_mol", "tmin_k": 300, "tmax_k": 2000, "n_uncertainty": 0.1, "a_uncertainty": 2.0}
+    clean = _fields(**values)
+    result = _fields(**{**values, name: huge})
+    assert [(f.kind, f.quantity) for f in result.findings if f.kind is KIND.MALFORMED] == [(KIND.MALFORMED, name)]
+    assert "too large" in result.findings[0].detail
+    assert result.findings[0].value == huge
+    # The field is left out; the others are kept (a goes with its unit, reported_ea with its unit and d_ea).
+    gone = {"a": {"a", "a_units"}, "ea": {"reported_ea", "reported_ea_units", "d_reported_ea"},
+            "d_ea": {"d_reported_ea"}, "a_uncertainty": {"a_uncertainty", "a_uncertainty_kind"}}.get(name, {name})
+    assert not gone & set(result.fields)
+    assert {k: v for k, v in result.fields.items()} == {k: v for k, v in clean.fields.items() if k not in gone}
+
+
+@pytest.mark.parametrize("huge", [10 ** 400, -(10 ** 400)], ids=["positive", "negative"])
+@pytest.mark.parametrize("a_units", ["m3_mol_s", None])
+def test_an_integer_too_large_for_a_float_as_a_refuses_the_record_as_an_infinite_a_does(huge, a_units):
+    result = _fields(a=huge, a_units=a_units)
+    reference = _fields(a=math.inf if huge > 0 else -math.inf, a_units=a_units)
+    assert result.fields is None
+    (finding,) = result.findings
+    (expected,) = reference.findings
+    assert finding.kind is KIND.A_NOT_POSITIVE and finding.quantity == "a"
+    assert finding.detail == expected.detail == "kinetics_arrhenius_a_not_positive"
+    assert finding.context == expected.context
+    assert finding.value == expected.value
+
+
 @pytest.mark.parametrize("t0,sent", [
     (T0_NOT_STATED, None), (1, None), (1.0, None), (298.15, 298.15), (300, 300.0), (MAX_ARRHENIUS_T0_K, MAX_ARRHENIUS_T0_K),
     ("300", 300.0)])

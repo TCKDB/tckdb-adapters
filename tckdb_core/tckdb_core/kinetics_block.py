@@ -116,9 +116,10 @@ def arrhenius_fields(
 
     ``a_units``, ``ea_units`` and ``d_ea_units`` are TCKDB enum values (``ArrheniusAUnits``,
     ``ActivationEnergyUnits``), already resolved by the producer; ``None`` means the producer has no unit for the
-    magnitude. The numbers are the producer's raw values: a value ``float()`` rejects with ``TypeError`` or
-    ``ValueError`` (a string that is not a number, a list) is left out and reported, not raised. An integer too large
-    for a float raises ``OverflowError`` (only ``t0_k`` reports it as a finding). A magnitude is never sent without its unit: ``a`` and ``a_units`` go together, as do
+    magnitude. The numbers are the producer's raw values: a value ``float()`` rejects with ``TypeError``,
+    ``ValueError`` or ``OverflowError`` (a string that is not a number, a list, an integer too large for a float) is
+    left out and reported as ``MALFORMED``, not raised; the exception is an integer too large for a float given as ``a``,
+    which refuses the record as an infinite ``a`` does. A magnitude is never sent without its unit: ``a`` and ``a_units`` go together, as do
     ``reported_ea`` and ``reported_ea_units``, and ``d_reported_ea`` only beside the unit it was stated in.
 
     * ``a`` follows the sign rule of TCKDB's own function (``arrhenius_a_refusal``): zero, a negative number or
@@ -143,6 +144,17 @@ def arrhenius_fields(
     if a is not None:
         try:
             a_value = float(a)
+        except OverflowError:
+            # An integer too large for a float is a number, not a malformed one: it is not finite as a float, and
+            # TCKDB's own rule refuses a pre-exponential factor that is not finite, the sign of the integer given.
+            a_value = math.inf if a > 0 else -math.inf
+            refusal = arrhenius_a_refusal(a_value, field=f"{field}.a", alone=True)
+            if refusal is None:  # pragma: no cover - the rule refuses every non-finite factor
+                findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "a", a, "too large for a float"))
+            else:
+                findings.append(ArrheniusFinding(
+                    ArrheniusFindingKind.A_NOT_POSITIVE, "a", a_value, refusal.code, dict(refusal.context)))
+                return ArrheniusFields(None, tuple(findings))
         except (TypeError, ValueError) as exc:
             findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "a", a, str(exc)))
         else:
@@ -160,7 +172,7 @@ def arrhenius_fields(
     if n is not None:
         try:
             block["n"] = float(n)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "n", n, str(exc)))
 
     if "a" in block and t0_k is not T0_NOT_STATED:
@@ -181,7 +193,7 @@ def arrhenius_fields(
     if ea is not None:
         try:
             ea_value = float(ea)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "ea", ea, str(exc)))
         else:
             if ea_units is None:
@@ -195,7 +207,7 @@ def arrhenius_fields(
             continue
         try:
             number = float(value)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, quantity, value, str(exc)))
             continue
         if number <= 0:
@@ -206,7 +218,7 @@ def arrhenius_fields(
     if n_uncertainty is not None:
         try:
             block["n_uncertainty"] = float(n_uncertainty)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             findings.append(ArrheniusFinding(
                 ArrheniusFindingKind.MALFORMED, "n_uncertainty", n_uncertainty, str(exc)))
 
@@ -214,7 +226,7 @@ def arrhenius_fields(
         if d_ea_units is not None and d_ea_units == ea_units and "reported_ea_units" in block:
             try:
                 block["d_reported_ea"] = float(d_ea)
-            except (TypeError, ValueError) as exc:
+            except (TypeError, ValueError, OverflowError) as exc:
                 findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "d_ea", d_ea, str(exc)))
         else:
             findings.append(ArrheniusFinding(
@@ -224,7 +236,7 @@ def arrhenius_fields(
     if a_uncertainty is not None:
         try:
             factor = float(a_uncertainty)
-        except (TypeError, ValueError) as exc:
+        except (TypeError, ValueError, OverflowError) as exc:
             findings.append(ArrheniusFinding(
                 ArrheniusFindingKind.MALFORMED, "a_uncertainty", a_uncertainty, str(exc)))
         else:

@@ -174,13 +174,15 @@ def test_level_of_theory_of_every_fixture_is_unrestricted_b3lyp():
         assert (level.method, level.basis, level.spin_treatment) == ("b3lyp", "6-31g(d)", "unrestricted"), path.name
 
 
-def _synthetic(route_lines: list[str], *, multiplicity: int = 1) -> GaussianLog:
+def _synthetic(route_lines: list[str], *, multiplicity: int = 1, scf_label: str | None = None) -> GaussianLog:
     dashes = " " + "-" * 40
+    scf = [] if scf_label is None else [f" SCF Done:  E({scf_label}) =  -76.2000000000     A.U. after    9 cycles"]
     text = "\n".join([
         " Entering Gaussian System, Link 0=<path>/g16",
         " Gaussian 16:  EM64L-G16RevC.01  3-Jul-2019",
         dashes, *route_lines, dashes,
         f" Charge =  0 Multiplicity = {multiplicity}",
+        *scf,
         "",
     ])
     return read_gaussian_log(text)
@@ -727,9 +729,6 @@ def test_an_oniom_log_has_no_level_and_no_electronic_energy():
         ("#B3LYP/6-31G(D) Opt=(CalcFC,ModRedun,MaxCyc=16) NoSym", 1, ("b3lyp", "6-31G(D)", "restricted")),
         ("#UB3LYP/6-31G(D) Opt NoSym", 2, ("b3lyp", "6-31G(D)", "unrestricted")),
         ("#uhf/cc-pvdz", 2, ("hf", "cc-pvdz", "unrestricted")),
-        # A method that starts with p: only the # is dropped, never a #P. (deck_spin, left alone here, reads the
-        # leading #P off this route, so it states no reference; nothing is sent for the spin.)
-        ("#PBE1PBE/6-31G(d)", 1, ("pbe1pbe", "6-31G(d)", None)),
         # The usual form, with the space, is unchanged.
         ("#P B3LYP/6-31G(D) Opt", 1, ("b3lyp", "6-31G(D)", "restricted")),
     ],
@@ -737,6 +736,73 @@ def test_an_oniom_log_has_no_level_and_no_electronic_energy():
 def test_a_route_with_no_space_after_the_hash_names_the_method_without_it(route, multiplicity, expected):
     level = level_of_theory(_synthetic([" " + route], multiplicity=multiplicity))
     assert (level.method, level.basis, level.spin_treatment) == expected
+
+
+# A head with no blank after the print-level letter reads two ways. The log's own SCF label names the method Gaussian ran
+# (with its R, U or RO), and that settles the reading; nothing else does.
+
+def _cut_to_the_opt_step(route: str) -> GaussianLog:
+    """The first step of the real c2h6 log (UB3LYP) with the route line replaced."""
+    lines = _text("c2h6_opt_freq.log").splitlines()
+    end = next(i for i, line in enumerate(lines) if "Normal termination" in line)
+    cut = lines[:end + 1]
+    at = next(i for i, line in enumerate(cut) if line.startswith(" #"))
+    cut[at] = " " + route
+    return read_gaussian_log("\n".join(cut) + "\n")
+
+
+@pytest.mark.parametrize(
+    ("route", "expected"),
+    [
+        # The u is the reference: the reading that holds 'ub3lyp' is the one the label E(UB3LYP) names.
+        ("#pub3lyp/6-31g(d) opt freq", ("b3lyp", "6-31g(d)", "unrestricted")),
+        ("#PUB3LYP/6-31G(d) opt freq", ("b3lyp", "6-31G(d)", "unrestricted")),
+        ("#P UB3LYP/6-31G(d) opt freq", ("b3lyp", "6-31G(d)", "unrestricted")),
+    ],
+)
+def test_the_scf_label_of_a_real_log_settles_a_head_with_no_blank(route, expected):
+    level = level_of_theory(_cut_to_the_opt_step(route))
+    assert (level.method, level.basis, level.spin_treatment) == expected
+
+
+def test_a_head_with_no_blank_and_no_label_states_no_level():
+    assert level_of_theory(_synthetic([" #pub3lyp/6-31g(d) opt"])) is None
+    assert level_of_theory(_synthetic([" #PBE1PBE/6-31G(d)"])) is None
+
+
+@pytest.mark.parametrize(
+    ("route", "label", "multiplicity", "expected"),
+    [
+        ("#PBE1PBE/6-31G(d)", "RPBE1PBE", 1, ("pbe1pbe", "6-31G(d)", "restricted")),
+        ("#PUPBE1PBE/6-31G(d)", "UPBE1PBE", 2, ("pbe1pbe", "6-31G(d)", "unrestricted")),
+        ("#PBE1PBE/6-31G(d)", "UPBE1PBE", 2, ("pbe1pbe", "6-31G(d)", None)),
+        # The same text with a label that names the other reading: P is a print level, BE1PBE is the method.
+        ("#PBE1PBE/6-31G(d)", "RBE1PBE", 1, ("be1pbe", "6-31G(d)", "restricted")),
+        # TCKDB lists THCTH as a functional of its own (tau-HCTH); the label says which of the two Gaussian ran.
+        ("#THCTH/6-31G(d)", "RTHCTH", 1, ("thcth", "6-31G(d)", "restricted")),
+        ("#THCTH/6-31G(d)", "RHCTH", 1, ("hcth", "6-31G(d)", "restricted")),
+        # A singlet that runs unrestricted is not restricted because the route has no blank.
+        ("#PUB3LYP/6-31G(d)", "UB3LYP", 1, ("b3lyp", "6-31G(d)", "unrestricted")),
+        ("#PB3LYP/6-31G(d)", "UB3LYP", 2, ("b3lyp", "6-31G(d)", None)),
+        ("#PB3LYP/6-31G(d)", "RB3LYP", 1, ("b3lyp", "6-31G(d)", "restricted")),
+        ("#PROB3LYP/6-31G(d)", "ROB3LYP", 2, ("b3lyp", "6-31G(d)", "restricted_open")),
+        # An MP2 job prints the Hartree-Fock label: neither reading holds it, so nothing settles the head.
+        ("#NMP2/6-31G(d)", "RHF", 1, None),
+        ("#NMP2/6-31G(d)", "RMP2", 1, ("mp2", "6-31G(d)", "restricted")),
+        ("#NUMP2/6-31G(d)", "UMP2", 2, ("mp2", "6-31G(d)", "unrestricted")),
+    ],
+)
+def test_the_scf_label_settles_a_head_with_no_blank(route, label, multiplicity, expected):
+    level = level_of_theory(_synthetic([" " + route], multiplicity=multiplicity, scf_label=label))
+    if expected is None:
+        assert level is None
+    else:
+        assert (level.method, level.basis, level.spin_treatment) == expected
+
+
+def test_a_head_with_a_blank_is_not_read_through_the_label():
+    level = level_of_theory(_synthetic([" #P B3LYP/6-31G(D) Opt"], scf_label="UB3LYP"))
+    assert (level.method, level.spin_treatment) == ("b3lyp", "restricted")
 
 
 def test_the_hash_is_dropped_in_the_step_comparison_too():

@@ -52,16 +52,13 @@ def pno_truncation_applies(name: str | None) -> bool:
     return not (is_hartree_fock(name) or method_family(name) is MethodFamily.dft)
 
 
-def level_method_name(method: str) -> str:
-    """The method as TCKDB's level reading names it: a ``ro``, ``r`` or ``u`` prefix read through, else as written.
+def spin_prefix_read(method: str) -> tuple[str, str]:
+    """``(prefix, rest)``: the ``ro``, ``r`` or ``u`` TCKDB reads off ``method`` and what is left, else ``("", key)``.
 
-    TCKDB compares a route method under the keys of :func:`tckdb_schemas.method_keys.method_comparison_keys`, which
-    include the name minus a spin prefix exactly when TCKDB reads one (the rest is a method in its table and the name is
-    not one of ``NOT_SPIN_PREFIXED``). This is that key: ``ub3lyp`` gives ``b3lyp``, ``uhf`` and ``rohf`` give ``hf``,
-    ``ub2plypd3`` gives ``b2plypd3``, while ``rpbe``, ``r2scan`` and ``rocbs-qb3`` (a recipe of its own, not
-    ``cbs-qb3``) stay as written. Any other name, classified or not, is returned as written (lower case), never
-    changed. The rule is TCKDB's and is not decided here: the keys are asked for with no dispersion stated apart, so
-    a dispersion suffix, a core option and an ``RI`` form are left on the name.
+    TCKDB reads a prefix exactly when the name minus it is a key of
+    :func:`tckdb_schemas.method_keys.method_comparison_keys` (so ``rpbe``, ``r2scan`` and ``rocbs-qb3``, which
+    ``NOT_SPIN_PREFIXED`` lists, and a name its table lacks, read none). ``rest`` is the identity key of what is
+    left; with no prefix read it is the identity key of the whole name.
     """
     name = method.strip().lower()
     key = method_identity_key(name)
@@ -70,8 +67,23 @@ def level_method_name(method: str) -> str:
         if key.startswith(prefix):
             rest = method_identity_key(key[len(prefix):])
             if rest in keys:
-                return rest
-    return name
+                return prefix, rest
+    return "", key
+
+
+def level_method_name(method: str) -> str:
+    """The method as TCKDB's level reading names it: a ``ro``, ``r`` or ``u`` prefix read through, else as written.
+
+    TCKDB compares a route method under the keys of :func:`tckdb_schemas.method_keys.method_comparison_keys`, which
+    include the name minus a spin prefix exactly when TCKDB reads one (the rest is a method in its table and the name is
+    not one of ``NOT_SPIN_PREFIXED``). This is that key: ``ub3lyp`` gives ``b3lyp``, ``uhf`` and ``rohf`` give
+    ``hf``, ``ub2plypd3`` gives ``b2plypd3``, while ``rpbe``, ``r2scan`` and ``rocbs-qb3`` (a recipe of its own, not
+    ``cbs-qb3``) stay as written. Any other name, classified or not, is returned as written (lower case), never
+    changed. The rule is TCKDB's and is not decided here: the keys are asked for with no dispersion stated apart, so
+    a dispersion suffix, a core option and an ``RI`` form are left on the name.
+    """
+    prefix, rest = spin_prefix_read(method)
+    return rest if prefix else method.strip().lower()
 
 
 def spin_prefix_in_doubt(method: str) -> bool:
