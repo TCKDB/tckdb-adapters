@@ -27,15 +27,22 @@ Conventions, each a reading of what the files state:
   searched). ``au`` is bohr.
 * Frequencies. Sorted, they agree when every value differs by at most 0.01 cm-1. Otherwise they are the log's times one
   common factor when a least-squares factor leaves every value within 0.01 cm-1 (a finding, with the factor): only with
-  three or more values (one or two always fit some factor) and only for a factor between 0.8 and 1.1 (a scale factor of
+  three or more values (one or two always fit some factor, so a real scaling of a fragment with one or two
+  frequencies cannot be told from a coincidence and is refused as "differ") and only for a factor between 0.8 and 1.1 (a scale factor of
   a real level is near 1; another factor is refused as ``scale_factor_implausible``). A log that prints 3N-6 values where
-  a path point of MESS has 3N-7 was not projected, and so is a path point log whose route has no ``Freq=Projected``
-  (``freq(projected)`` and a ``projected`` among several options count, any case). The values a Gaussian log prints
+  a path point of MESS has 3N-7 was not projected, and so is a path point log where the step that printed the
+  frequencies has a route with no ``Freq=Projected`` (``freq(projected)`` and a ``projected`` among several options
+  count, any case; in an ``opt=modredundant freq=projected`` log the generated frequency step is the one that counts,
+  not the first). The values a Gaussian log prints
   are the harmonic ones unless the route scales them; the reader does not undo a ``Scale`` keyword.
-* Zero energy. In MESS the energy of a bimolecular is its ``GroundEnergy`` plus the ``ZeroEnergy`` of each fragment (an
-  ``Atom`` counts as 0, and so does a fragment that states none), and the ``ZeroEnergy`` of a well, and of a path point
-  of a ``Variational`` barrier, is on that same scale. So ``ZeroEnergy(W) - (GroundEnergy(P) + sum of the fragments'
-  ZeroEnergy)`` is compared with ``E(SCF) + ZPE`` of the well less the sum over the fragments, from the logs (the path
+* Zero energy. In MESS the energy of a bimolecular is its ``GroundEnergy`` plus the ground of each fragment, and the
+  ``ZeroEnergy`` of a well, and of a path point of a ``Variational`` barrier, is on that same scale. A fragment's ground
+  is its ``ZeroEnergy`` (an RRHO), or the energy of its lowest ``ElectronicLevels`` level (an ``Atom``; 0 when it lists
+  none). An RRHO fragment with an ``ElectronicEnergy`` and no ``ZeroEnergy`` has a ground this module does not
+  recompute (the electronic energy plus the lowest level, the zero-point energy and the core's ground): the comparison
+  is skipped (``mess_zero_energy_not_checked``, reason ``fragment_electronic_energy``). An RRHO fragment with neither
+  keyword is a model MESS refuses to run, and is refused here (``fragment_energy_not_stated``). So ``ZeroEnergy(W) -
+  (GroundEnergy(P) + sum of the fragments' grounds)`` is compared with ``E(SCF) + ZPE`` of the well less the sum over the fragments, from the logs (the path
   points likewise). ZPE is the log's ``Zero-point correction``, except for a path point, where it is half the sum of the
   projected frequencies (what Gaussian prints for a projected job is the same number), and for a single atom, which
   has none. The threshold is 0.05 kcal/mol.
@@ -649,14 +656,25 @@ def route_projects(route: str | None) -> bool | None:
     return False
 
 
+def _frequency_step_route(log: GaussianLog) -> tuple[bool, str | None]:
+    """``(found, route)``: the route of the last step that printed ``Frequencies --`` lines (what the log's frequencies
+    are), and whether there is such a step. A log with no job steps is read through its own route."""
+    steps = [step for step in log.job_steps if step.printed_frequencies]
+    if steps:
+        return True, steps[-1].route
+    return False, None
+
+
 def _log_projects(log: GaussianLog) -> bool | None:
-    """Whether any step's route of the log asks for projected frequencies; ``None`` when no step has a route."""
-    verdicts = [route_projects(step.route) for step in log.job_steps]
-    if not any(v is not None for v in verdicts):
-        verdicts = [route_projects(log.route)]
-    if verdicts == [None]:
-        return None
-    return any(verdicts)
+    """Whether the step that printed the log's frequencies asked for projected ones; ``None`` when no step printed
+    any or that step's route is unknown. In an ``opt=modredundant freq=projected`` log the route of step 1 says
+    ``projected`` but the generated frequency step (``Geom=AllCheck ... Freq``) does not, so only the latter counts."""
+    found, route = _frequency_step_route(log)
+    return route_projects(route) if found else None
+
+
+def _ascii(text: str | None) -> str:
+    return "" if text is None else text.encode("ascii", "replace").decode("ascii")
 
 
 def _check_points(deposit: Deposit, barrier: Barrier, well_name: str, well: Species, logs: DepositLogs,
@@ -679,10 +697,12 @@ def _check_points(deposit: Deposit, barrier: Barrier, well_name: str, well: Spec
                         ordinal=ordinal)
         _check_geometry(species, log, what, where, sink)
         if _log_projects(log) is False:
-            sink.reject(E.FREQUENCIES_DIFFER, f"{what}: the route of the log has no Freq=Projected, so its frequencies "
-                        "are not the projected ones MESS states (3N-7 values)", f"{where}.Frequencies", species=what,
-                        reason="log_not_projected", mess_count=len(species.frequencies.values) if species.frequencies else None,
-                        log_count=len(log.frequencies_cm1))
+            route = _ascii(_frequency_step_route(log)[1]).strip()
+            mess_count = len(species.frequencies.values) if species.frequencies else None
+            sink.reject(E.FREQUENCIES_DIFFER, f"{what}: the route of the step that printed the log's "
+                        f"{len(log.frequencies_cm1)} frequencies has no Freq=Projected ({route}), so they are not the "
+                        f"projected ones MESS states ({mess_count} values)", f"{where}.Frequencies", species=what,
+                        reason="log_not_projected", mess_count=mess_count, log_count=len(log.frequencies_cm1))
         else:
             _check_frequencies(species, log, what, where, sink, point=True)
         _check_degeneracy(species, log, what, where, sink)
@@ -771,6 +791,19 @@ def _check_zero_energy(logs: DepositLogs, barrier: Barrier, well_name: str, well
         sink.find(W.ZERO_ENERGY_NOT_CHECKED, f"{what}: ZeroEnergy not compared with the logs: {detail}", where,
                   species=what, reason=reason)
 
+    for fragment in product.fragments:
+        if fragment.species.kind == "Atom":
+            continue
+        if fragment.species.zero_energy is None and fragment.species.electronic_energy is None:
+            sink.reject(E.MODEL_INCONSISTENT, f"fragment {fragment.name} of {product.name} states neither ZeroEnergy nor "
+                        "ElectronicEnergy; MESS stops on it", f"bimolecular.{product.name}.{fragment.name}",
+                        reason="fragment_energy_not_stated", fragment=fragment.name)
+            return
+        if fragment.species.zero_energy is None:
+            skip(f"well {well_name}", f"species.{well_name}.ZeroEnergy", "fragment_electronic_energy",
+                 f"fragment {fragment.name} states an ElectronicEnergy and no ZeroEnergy, so its ground (the electronic "
+                 "energy plus the lowest level, the zero-point energy and the core's ground) is not recomputed here")
+            return
     fragments = 0.0
     for fragment in product.fragments:
         log = logs.species.get(fragment.name)
@@ -789,12 +822,10 @@ def _check_zero_energy(logs: DepositLogs, barrier: Barrier, well_name: str, well
         return
     fragment_zero = 0.0
     for fragment in product.fragments:
-        if fragment.species.kind == "Atom" or fragment.species.zero_energy is None:
-            continue  # an Atom counts as 0 in MESS, and so does a fragment that states none
-        value = _kcal(fragment.species.zero_energy.value, fragment.species.zero_energy.unit)
+        value = _fragment_ground_kcal(fragment.species)
         if value is None:
             skip(f"well {well_name}", f"species.{well_name}.ZeroEnergy", "energy_unit_unknown",
-                 f"ZeroEnergy unit {fragment.species.zero_energy.unit} of fragment {fragment.name} is unknown")
+                 f"an energy unit of fragment {fragment.name} is unknown")
             return
         fragment_zero += value
     reference = ground_kcal + fragment_zero  # MESS: the bimolecular's energy, on the scale of the wells' ZeroEnergy
@@ -806,10 +837,22 @@ def _check_zero_energy(logs: DepositLogs, barrier: Barrier, well_name: str, well
                             logs.points.get(ordinal), True, fragments, reference, sink, skip)
 
 
+def _fragment_ground_kcal(species: Species) -> float | None:
+    """What MESS adds to a bimolecular's ``GroundEnergy`` for one fragment, in kcal/mol: an RRHO's ``ZeroEnergy``; an
+    ``Atom``'s lowest ``ElectronicLevels`` energy (0 when it lists none; the levels' own unit, 1/cm when none is
+    written). ``None`` when a unit is unknown. The caller has dealt with an RRHO that states no ``ZeroEnergy``."""
+    if species.kind == "Atom":
+        levels = species.electronic_levels
+        if levels is None or not levels.levels:
+            return 0.0
+        return _kcal(min(level.energy for level in levels.levels), levels.unit or "1/cm")
+    return _kcal(species.zero_energy.value, species.zero_energy.unit)
+
+
 def _compare_energy(what, where, species: Species, log: GaussianLog | None, point: bool, fragments: float,
                     reference_kcal: float, sink: _Sink, skip) -> None:
-    """``reference_kcal`` is GroundEnergy plus the fragments' ZeroEnergy: the energy MESS gives the separated
-    fragments, which the logs' ``fragments`` sum (Hartree) stands for."""
+    """``reference_kcal`` is GroundEnergy plus the fragments' grounds (an RRHO's ZeroEnergy, an Atom's lowest level): the
+    energy MESS gives the separated fragments, which the logs' ``fragments`` sum (Hartree) stands for."""
     if log is None:
         return
     if species.zero_energy is None:

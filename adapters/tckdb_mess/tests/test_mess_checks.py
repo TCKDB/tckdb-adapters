@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tckdb_core.ess_logs import EssLogReadCode
+from tckdb_core.ess_logs import EssLogReadCode, read_gaussian_log
 from tckdb_mess import (
     DepositLogs,
     MessReadError,
@@ -437,14 +437,65 @@ def test_an_imaginary_frequency_on_a_species_is_refused(work):
 # --------------------------------------------------------------------------------------------- path points
 
 
-def test_a_path_point_whose_log_was_not_projected_is_refused(work):
-    """The constrained optimisation's own frequency step (3N-6 values, one imaginary) is not the projected job."""
+def test_a_constrained_opt_log_used_as_a_path_point_is_refused_by_its_frequency_step_route(work):
+    """The first step of an `opt=modredundant freq=projected` log says projected, the generated frequency step
+    (`Geom=AllCheck ... Freq`) does not: its 3N-6 frequencies are not the projected ones."""
     shutil.copy(work / "g16_ch4" / "ch4_path_R160.log", work / "g16_ch4" / "ch4_proj_R160.log")
     report = run_check(work, "variational_ch4")
     refusal = one(report, E.FREQUENCIES_DIFFER)
     assert refusal.context == {"species": "path point 1", "reason": "log_not_projected", "mess_count": 8, "log_count": 9}
-    assert "not projected" in refusal.message
+    assert "no Freq=Projected" in refusal.message and "Geom=AllCheck" in refusal.message and "9 frequencies" in refusal.message
+    assert "3N-7" not in refusal.message
     assert E.IMAGINARY_FREQUENCY not in [r.code for r in report.refusals]  # a path point may have one
+
+
+def test_a_constrained_opt_log_is_refused_even_when_mess_lists_3n_minus_6_values(work):
+    """The count agrees (9 and 9), so only the route can tell the log was not projected."""
+    log = read_gaussian_log(work / "g16_ch4" / "ch4_path_R160.log")
+    assert len(log.frequencies_cm1) == 9
+    shutil.copy(work / "g16_ch4" / "ch4_path_R160.log", work / "g16_ch4" / "ch4_proj_R160.log")
+    values = "\n".join("           " + "  ".join(f"{v:.4f}" for v in log.frequencies_cm1[i:i + 3]) for i in range(0, 9, 3))
+    inp = work / "variational_ch4" / "mess_var.inp"
+    text = inp.read_text(encoding="utf-8")
+    old = ("      Frequencies[1/cm]               8\n           1201.6506     1232.4940     1232.9431\n"
+           "           1488.3784     1489.1556     3124.6666\n           3258.2057     3258.9180\n")
+    assert old in text
+    inp.write_text(text.replace(old, "      Frequencies[1/cm]               9\n" + values + "\n", 1), encoding="utf-8")
+    refusal = one(run_check(work, "variational_ch4"), E.FREQUENCIES_DIFFER)
+    assert refusal.context["reason"] == "log_not_projected" and refusal.context["mess_count"] == 9 == refusal.context["log_count"]
+
+
+def test_a_path_point_log_with_3n_minus_6_values_and_a_projected_route_is_refused_by_count(work):
+    """A log whose frequency step does say projected but prints 3N-6 values against MESS's 3N-7."""
+    target = work / "g16_ch4" / "ch4_proj_R160.log"
+    shutil.copy(work / "g16_ch4" / "ch4_path_R160.log", target)
+    edit(target, "GenChk UB3LYP/6-31G(d) Freq", "GenChk UB3LYP/6-31G(d) Freq=Projected")
+    refusal = one(run_check(work, "variational_ch4"), E.FREQUENCIES_DIFFER)
+    assert refusal.context == {"species": "path point 1", "reason": "log_not_projected", "mess_count": 8, "log_count": 9}
+    assert "not projected" in refusal.message
+
+
+_REAL_RUNS = Path.home() / "code" / "tckdb-adapters.worktrees" / "_barrierless_notes" / "runs" / "g16_ch4"
+
+
+@pytest.mark.skipif(not (_REAL_RUNS / "ch4_path_R160.log").exists(), reason="the unsanitised run logs are not on this machine")
+def test_the_real_constrained_opt_logs_are_not_projected_and_the_real_projected_logs_are():
+    """Read in place, never copied: all seven path logs state `projected` in step 1 only."""
+    from tckdb_mess.checks import _log_projects
+
+    for name in ("R160", "R200", "R240", "R280", "R320", "R360", "R400"):
+        path = read_gaussian_log(_REAL_RUNS / f"ch4_path_{name}.log")
+        assert path.job_steps[0].route and "projected" in path.job_steps[0].route.lower()
+        assert _log_projects(path) is False, name
+        assert _log_projects(read_gaussian_log(_REAL_RUNS / f"ch4_proj_{name}.log")) is True, name
+
+
+def test_the_shipped_projected_logs_are_projected_and_the_path_logs_are_not(fx):
+    from tckdb_mess.checks import _log_projects
+
+    for name in ("R160", "R200", "R240", "R280", "R320", "R360", "R400"):
+        assert _log_projects(read_gaussian_log(fx / "g16_ch4" / f"ch4_proj_{name}.log")) is True, name
+    assert _log_projects(read_gaussian_log(fx / "g16_ch4" / "ch4_path_R160.log")) is False
 
 
 def test_a_path_point_log_whose_route_has_no_projected_option_is_refused(work):
@@ -589,6 +640,61 @@ def test_a_fragments_zero_energy_is_read_in_its_own_unit(work):
     edit(inp, _CH3_ZERO, _CH3_ZERO.replace("ZeroEnergy[kcal/mol]          0.0", "ZeroEnergy[kJ/mol]            20.92", 1))
     edit(inp, "GroundEnergy[kcal/mol]            0.0", "GroundEnergy[kcal/mol]            -5.0")
     assert not findings(run_check(work), W.ZERO_ENERGY_DIFFERS_FROM_LOGS)  # 20.92 kJ/mol = 5.0 kcal/mol
+
+
+_H_LEVELS = "        Mass[amu]                     1.007825\n        ElectronicLevels[1/cm]        1\n          0  2"
+
+
+def test_a_fragment_with_an_electronic_energy_and_no_zero_energy_is_not_checked(work):
+    """MESS's ground of such an RRHO is the electronic energy plus the lowest level, the ZPE and the core's ground; it
+    is not recomputed, so the comparison is skipped with a finding and not passed."""
+    edit(work / "vrctst_ch3_h" / "mess_rotd.inp", "        ZeroEnergy[kcal/mol]          0.0\n        ElectronicLevels[1/cm]        1\n          0  2",
+         "        ElectronicEnergy[kcal/mol]    0.0\n        ElectronicLevels[1/cm]        1\n          0  2")
+    report = run_check(work)
+    assert not report.refused and not findings(report, W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+    (finding,) = findings(report, W.ZERO_ENERGY_NOT_CHECKED)
+    assert finding.context == {"species": "well W1", "reason": "fragment_electronic_energy"}
+
+
+def test_a_variational_run_with_such_a_fragment_skips_the_well_and_every_point(work):
+    edit(work / "variational_ch4" / "mess_var.inp", "        ZeroEnergy[kcal/mol]          0.0\n        ElectronicLevels[1/cm]        1\n          0  2",
+         "        ElectronicEnergy[kcal/mol]    0.0\n        ElectronicLevels[1/cm]        1\n          0  2")
+    report = run_check(work, "variational_ch4")
+    assert not findings(report, W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+    assert [f.context["reason"] for f in findings(report, W.ZERO_ENERGY_NOT_CHECKED)] == ["fragment_electronic_energy"]
+
+
+def test_an_rrho_fragment_with_neither_energy_keyword_is_refused(work):
+    edit(work / "vrctst_ch3_h" / "mess_rotd.inp", "        ZeroEnergy[kcal/mol]          0.0\n        ElectronicLevels[1/cm]        1\n          0  2",
+         "        ElectronicLevels[1/cm]        1\n          0  2")
+    refusal = one(run_check(work), E.MODEL_INCONSISTENT)
+    assert refusal.context == {"reason": "fragment_energy_not_stated", "fragment": "CH3"}
+
+
+def test_an_atoms_ground_is_its_lowest_electronic_level(work):
+    """An H atom with its lowest level at 1748.8 cm-1 (5.0 kcal/mol) and GroundEnergy -5: the reference is 0, clean."""
+    inp = work / "vrctst_ch3_h" / "mess_rotd.inp"
+    edit(inp, _H_LEVELS, _H_LEVELS.replace("          0  2", "          1748.8  2"))
+    edit(inp, "GroundEnergy[kcal/mol]            0.0", "GroundEnergy[kcal/mol]            -5.0")
+    report = run_check(work)
+    assert not report.refused
+    assert not findings(report, W.ZERO_ENERGY_DIFFERS_FROM_LOGS) and not findings(report, W.ZERO_ENERGY_NOT_CHECKED)
+    assert report.finding_codes == run_check(work, "vrctst_ch3_h").finding_codes  # no finding that the fixture lacks
+
+
+def test_an_atoms_non_zero_lowest_level_alone_is_a_finding(work):
+    edit(work / "vrctst_ch3_h" / "mess_rotd.inp", _H_LEVELS, _H_LEVELS.replace("          0  2", "          1748.8  2"))
+    (finding,) = findings(run_check(work), W.ZERO_ENERGY_DIFFERS_FROM_LOGS)
+    assert finding.context["species"] == "well W1" and finding.context["difference_kcal_mol"] == pytest.approx(-5.0, abs=1e-2)
+
+
+def test_an_atoms_levels_are_read_in_their_own_unit_and_the_lowest_one_counts(work):
+    inp = work / "vrctst_ch3_h" / "mess_rotd.inp"
+    edit(inp, _H_LEVELS, _H_LEVELS.replace("ElectronicLevels[1/cm]        1\n          0  2",
+                                             "ElectronicLevels[kcal/mol]    2\n          7.0  2\n          5.0  2"))
+    edit(inp, "GroundEnergy[kcal/mol]            0.0", "GroundEnergy[kcal/mol]            -5.0")
+    report = run_check(work)
+    assert not findings(report, W.ZERO_ENERGY_DIFFERS_FROM_LOGS) and not findings(report, W.ZERO_ENERGY_NOT_CHECKED)
 
 
 def test_a_path_points_zero_energy_follows_the_same_convention(work):

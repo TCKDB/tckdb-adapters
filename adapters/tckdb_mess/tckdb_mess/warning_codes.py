@@ -180,8 +180,9 @@ class MessReadErrorCode(CodedEnum):
         "mess_frequencies_differ_from_log",
         "The frequencies in the MESS input differ from the log's: the counts differ, or the sorted values differ "
         "by more than 0.01 cm-1 and are not the log's values times one common factor. A path point whose log "
-        "prints 3N-6 values where MESS has 3N-7 is a log that was not projected (`context.reason` is "
-        "`log_not_projected`).",
+        "prints 3N-6 values where MESS has 3N-7, or whose frequency step has a route with no Freq=Projected, is a log "
+        "that was not projected (`context.reason` is `log_not_projected`). A common factor needs three or more values "
+        "and lies between 0.8 and 1.1 (`scale_factor_implausible`).",
     )
     IMAGINARY_FREQUENCY = (
         "mess_imaginary_frequency",
@@ -193,7 +194,9 @@ class MessReadErrorCode(CodedEnum):
         "The MESS input, the deposit map and the logs do not describe one model: the barrier is not named and the "
         "input has several, the barrier does not join one well and one bimolecular product, the map's `method` "
         "contradicts the barrier's core, the barrier's Stoichiometry, the fragments and the well disagree in "
-        "composition, or a PST exponent is not an integer. `context.reason` says which.",
+        "composition, a PST exponent is not an integer, a fragment states neither ZeroEnergy nor ElectronicEnergy, a path "
+        "point is of another composition than the well, or the path coordinate or a constrained optimisation log "
+        "contradicts the other. `context.reason` says which.",
     )
     NO_USABLE_RATE = (
         "mess_no_usable_rate",
@@ -273,16 +276,17 @@ class MessWarning(CodedEnum):
     )
     ZERO_ENERGY_DIFFERS_FROM_LOGS = (
         "mess_zero_energy_differs_from_logs",
-        "A MESS ZeroEnergy, less the bimolecular's GroundEnergy and its fragments' ZeroEnergy (the energy MESS gives "
-        "the separated fragments), differs from the logs' electronic energy plus zero-point energy, relative to the "
+        "A MESS ZeroEnergy, less the bimolecular's GroundEnergy and its fragments' grounds (an RRHO's ZeroEnergy, an "
+        "Atom's lowest ElectronicLevels energy; the energy MESS gives the separated fragments), differs from the logs' electronic energy plus zero-point energy, relative to the "
         "fragments, by more than 0.05 kcal/mol. A path point's zero-point energy is half the sum of its projected "
         "frequencies.",
     )
     ZERO_ENERGY_NOT_CHECKED = (
         "mess_zero_energy_not_checked",
         "A ZeroEnergy was not compared with the logs, because a log states no electronic energy (a correlated or "
-        "ONIOM log), a polyatomic log prints no zero-point correction, an energy unit is unknown, or an input "
-        "states no ZeroEnergy. `context.reason` says which.",
+        "ONIOM log), a polyatomic log prints no zero-point correction, an energy unit is unknown, an input "
+        "states no ZeroEnergy, or a fragment states an ElectronicEnergy and no ZeroEnergy (its ground is not "
+        "recomputed; reason `fragment_electronic_energy`). `context.reason` says which.",
     )
     SYMMETRY_NUMBER_DIFFERS_FROM_LOG = (
         "mess_symmetry_number_differs_from_log",

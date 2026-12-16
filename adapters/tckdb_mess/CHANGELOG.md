@@ -58,7 +58,9 @@ the upload step, and its TODO to feed the symmetry check is not a one-line impor
   lies beyond the adduct, a constrained log with no frozen bond or numbered like no point, no usable rate,
   `capture` and `inverse_laplace_transform` (`barrierless_method_not_supported`), and a species with no usable
   reused electronic energy. Findings: scaled frequencies, zero energy beyond 0.05 kcal/mol (or not comparable; MESS's bimolecular energy is
-  `GroundEnergy` plus the fragments' `ZeroEnergy`, and the check follows it), symmetry
+  `GroundEnergy` plus the ground of each fragment, an RRHO's `ZeroEnergy` or an `Atom`'s lowest `ElectronicLevels` energy,
+  and the check follows it; a fragment with an `ElectronicEnergy` and no `ZeroEnergy` is skipped, one with neither
+  keyword is refused as `fragment_energy_not_stated`), symmetry
   number (wells and fragments only: a path point's log is a nosymm C1 job), electronic degeneracy, identical fragments, `structure.inp` geometry, and `barrierless_field_not_stated`.
   The checks apply no TCKDB rule (the symmetry-factor check is the builder's).
 - `docs/contract/MESS_WARNING_CODES.md` now also lists the core's `EssLogReadCode`, after the core's own section.

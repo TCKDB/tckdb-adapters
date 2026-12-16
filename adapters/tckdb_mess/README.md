@@ -71,7 +71,8 @@ files and reads nothing. The result is a `CheckReport` of refusals and findings;
   (`ess_log_not_usable`, with the core reader's own code as `context.reader_code`); a geometry that differs from the
   log's (element sequence, or a pairwise distance beyond 1e-3 Angstrom); frequencies that differ (count, or
   values beyond 0.01 cm-1 that are not the log's times one common factor, which needs three or more values and a
-  factor between 0.8 and 1.1; a path point whose log prints 3N-6 values where MESS has 3N-7, or whose route has no
+  factor between 0.8 and 1.1 (so a fragment with one or two frequencies cannot be told from a scaled one, and a real scaling of
+  it is refused as "differ"); a path point whose log prints 3N-6 values where MESS has 3N-7, or whose frequency step's route has no
   `Freq=Projected`, was not projected); an imaginary frequency on a well or fragment; a stoichiometry, method or
   PST exponent that is inconsistent; a path point of another composition than the well; a `path_coordinate` that
   contradicts the frozen bond of the constrained optimisation logs or names an atom beyond the adduct's; a
@@ -79,8 +80,10 @@ files and reads nothing. The result is a `CheckReport` of refusals and findings;
   log states no reusable electronic energy (a correlated or double-hybrid log).
 - **Findings** (the deposit goes on): frequencies scaled from the log (with the factor); a zero energy that differs
   from the logs' E(SCF) + ZPE by more than 0.05 kcal/mol (MESS's bimolecular energy is its `GroundEnergy` plus the
-  `ZeroEnergy` of each fragment, an `Atom` counting as 0, and the wells' and path points' `ZeroEnergy` is on that scale),
-  and a zero energy that could not be compared; a
+  ground of each fragment, and the wells' and path points' `ZeroEnergy` is on that scale; a fragment's ground is its
+  `ZeroEnergy` for an RRHO, or its lowest `ElectronicLevels` energy for an `Atom`), and a zero energy that could not be
+  compared (including a fragment with an `ElectronicEnergy` and no `ZeroEnergy`, whose ground is not recomputed; an RRHO
+  fragment with neither keyword is a model MESS refuses, and is refused here as `fragment_energy_not_stated`); a
   symmetry number that differs from the log's; an electronic degeneracy that is not the log's multiplicity (a spin-orbit split or orbitally
   degenerate ground state, such as O 3P or a 2Pi radical, can differ without a real mismatch; nothing is inferred from
   it); identical fragments the map and the input disagree on; a `structure.inp` geometry that differs from the fragment
