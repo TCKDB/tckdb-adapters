@@ -162,7 +162,7 @@ def test_a_path_point_the_input_does_not_have_is_refused(work):
 def test_a_variational_barrier_with_no_variational_block_has_every_point_unmapped(work):
     deposit = load_deposit(work / "variational_ch4" / "deposit.yml")
     report = check_deposit_files(dataclasses.replace(deposit, variational_tst_scan=None, method=None))
-    assert codes(report).count("mess_species_not_mapped") == 7
+    assert codes(report).count("mess_species_not_mapped") == 14  # seven points and, for each, a constrained optimisation
     assert report.refused
 
 
@@ -1022,7 +1022,8 @@ def test_the_tst_level_line_of_a_mess_log():
 def test_the_path_coordinate_comes_from_the_logs_or_the_map(work):
     path = work / "variational_ch4" / "deposit.yml"
     assert not run_check(work, "variational_ch4").findings
-    edit(path, "  constrained_opt_logs:\n    1: ../g16_ch4/ch4_path_R160.log\n", "")
+    # a second constrained log that freezes another bond: the logs state no single agreed bond
+    edit(_log(work, "ch4_path_R200.log"), " B       1       5 F", " B       1       4 F")
     (finding,) = findings(run_check(work, "variational_ch4"), W.BARRIERLESS_FIELD_NOT_STATED)
     assert finding.context == {"field": "path_coordinate", "method": "variational_tst_scan",
                                "why": finding.context["why"]}
@@ -1077,16 +1078,49 @@ def test_a_constrained_log_that_is_not_a_point_of_the_barrier_is_refused(work):
 
 
 def test_a_path_coordinate_beyond_the_adducts_atoms_is_refused(work):
-    edit(work / "variational_ch4" / "deposit.yml", "  constrained_opt_logs:\n    1: ../g16_ch4/ch4_path_R160.log\n",
-         "  path_coordinate: [1, 6]\n")
+    edit(_log(work, "ch4_path_R200.log"), " B       1       5 F", " B       1       4 F")  # the logs no longer agree
+    edit(work / "variational_ch4" / "deposit.yml", "variational_tst_scan:\n", "variational_tst_scan:\n  path_coordinate: [1, 6]\n")
     refusal = one(run_check(work, "variational_ch4"), E.MODEL_INCONSISTENT)
     assert refusal.context == {"reason": "path_coordinate_out_of_range", "path_coordinate": [1, 6], "atoms": 5}
 
 
 def test_a_path_coordinate_inside_the_adduct_is_accepted(work):
-    edit(work / "variational_ch4" / "deposit.yml", "  constrained_opt_logs:\n    1: ../g16_ch4/ch4_path_R160.log\n",
-         "  path_coordinate: [1, 5]\n")
+    edit(_log(work, "ch4_path_R200.log"), " B       1       5 F", " B       1       4 F")
+    edit(work / "variational_ch4" / "deposit.yml", "variational_tst_scan:\n", "variational_tst_scan:\n  path_coordinate: [1, 5]\n")
     assert not run_check(work, "variational_ch4").refused
+
+
+def test_a_path_point_with_no_constrained_optimisation_log_is_refused_and_named(work):
+    edit(work / "variational_ch4" / "deposit.yml", "    4: ../g16_ch4/ch4_path_R280.log\n", "")
+    refusal = one(run_check(work, "variational_ch4"), E.SPECIES_NOT_MAPPED)
+    assert refusal.context == {"reason": "constrained_opt_not_in_map", "ordinal": 4}
+    assert "path point 4" in refusal.message and refusal.field == "variational_tst_scan.constrained_opt_logs.4"
+
+
+def test_a_point_whose_geometry_is_not_its_constrained_optimisations_is_refused(work):
+    """The frequency job reads its structure from the optimisation's checkpoint: another point's log cannot be it."""
+    shutil.copy(_log(work, "ch4_path_R240.log"), _log(work, "ch4_path_R200.log"))
+    refusal = one(run_check(work, "variational_ch4"), E.GEOMETRY_DIFFERS)
+    assert refusal.context["reason"] == "point_differs_from_constrained_opt" and refusal.context["ordinal"] == 2
+
+
+def test_a_constrained_log_of_another_molecule_is_refused(work):
+    shutil.copy(_log(work, "ch3_opt_freq.log"), _log(work, "ch4_path_R200.log"))
+    refusal = [r for r in run_check(work, "variational_ch4").refusals if r.context.get("reason") == "constrained_log_composition"]
+    assert [r.context["ordinal"] for r in refusal] == [2]
+
+
+def test_the_constrained_logs_imaginary_mode_is_not_a_refusal_but_a_projected_one_is(work):
+    """A constrained optimisation is a stationary point of the other degrees of freedom only: its own (unprojected)
+    frequency step has an imaginary mode along the frozen bond, and the minimum rule is not applied to it."""
+    constrained = read_gaussian_log(_log(work, "ch4_path_R160.log"))
+    assert min(constrained.frequencies_cm1) < -100
+    assert E.IMAGINARY_FREQUENCY not in codes(run_check(work, "variational_ch4"))
+    log = _log(work, "ch4_proj_R240.log")
+    first = next(line for line in log.read_text().splitlines() if line.startswith(" Frequencies --"))
+    edit(log, first, re.sub(r"(Frequencies --\s+)(\d)", r"\1-\2", first, count=1))
+    refusal = [r for r in run_check(work, "variational_ch4").refusals if r.code == E.IMAGINARY_FREQUENCY]
+    assert [r.context["reason"] for r in refusal] == ["path_point_imaginary_frequency"]
 
 
 # --------------------------------------------------------------------------------------------- the report

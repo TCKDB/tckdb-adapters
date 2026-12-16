@@ -565,13 +565,6 @@ def test_a_fragment_with_no_symmetry_number_leaves_out_the_factor_only(work):
 # --------------------------------------------------------------------------------------------- refusals
 
 
-def test_a_variational_deposit_is_not_built_yet(fx):
-    with pytest.raises(MessReadError) as raised:
-        build_barrierless_bundle(load_deposit(fx / "variational_ch4" / "deposit.yml"))
-    assert raised.value.code == E.METHOD_NOT_SUPPORTED
-    assert "variational_tst_scan" in raised.value.detail and "not built yet" in raised.value.detail
-
-
 def test_a_deposit_the_checks_refuse_is_not_built(work):
     run = work / "vrctst_ch3_h/rerun_sigma"
     edit(run / "deposit.yml", "  H:   {smiles: \"[H]\",   log: ../../g16_ch4/h_atom.log}\n", "")

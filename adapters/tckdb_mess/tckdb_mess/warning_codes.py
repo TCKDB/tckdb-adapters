@@ -195,8 +195,12 @@ class MessReadErrorCode(CodedEnum):
     )
     IMAGINARY_FREQUENCY = (
         "mess_imaginary_frequency",
-        "A species (a well or a fragment, not a path point) has an imaginary frequency in its log: it is not a "
-        "minimum. TCKDB's soft-mode tolerance is not copied here.",
+        "A species (a well or a fragment) has an imaginary frequency in its log: it is not a minimum. TCKDB's "
+        "soft-mode tolerance is not copied here. A path point is not a minimum and its constrained optimisation log "
+        "(whose own, unprojected frequency step has an imaginary mode along the frozen coordinate) is not read for "
+        "this; only an imaginary value among the projected frequencies of a point's frequency log is refused "
+        "(`context.reason` is `path_point_imaginary_frequency`), because that calculation is filed on the adduct, a "
+        "minimum, and the reaction coordinate is projected out of it.",
     )
     MODEL_INCONSISTENT = (
         "mess_model_inconsistent",
@@ -223,8 +227,7 @@ class MessReadErrorCode(CodedEnum):
         "barrierless_method_not_supported",
         "The barrierless method is not one this version deposits: `capture` and `inverse_laplace_transform` (no "
         "MESS file states their fields), or a barrier whose core is none of Rotd, PhaseSpaceTheory and "
-        "Variational. `variational_tst_scan` is read and checked, but its bundle is not built yet (a later part of "
-        "this package), so the bundle builder refuses it with this code.",
+        "Variational.",
     )
     SYMMETRY_NO_BIMOLECULAR_SIDE = (
         "mess_symmetry_no_bimolecular_side",
@@ -397,8 +400,19 @@ class MessWarning(CodedEnum):
         "accepted by TCKDB: it belongs to another method, or the symmetry parts do not make a group TCKDB takes "
         "(a factor without its parts, one facet count without the other, more facets sampled than exist, identical "
         "fragments with unequal symmetry numbers). Only the fields that would make the group invalid are left out. "
-        "`context.kind` is `field_not_for_method`, `symmetry_incomplete` or `symmetry_contradiction`, `context.fields` "
-        "names what was left out and `context.kept` the symmetry fields that stay.",
+        "`context.kind` is `field_not_for_method`, `symmetry_incomplete`, `symmetry_contradiction` or "
+        "`path_points_need_coordinate` (a `variational_tst_scan` deposit whose map and constrained optimisation logs "
+        "state no single bond the points are along: the path points cannot be given their coordinate, so no point "
+        "calculation or link is sent), `context.fields` names what was left out and `context.kept` the symmetry "
+        "fields that stay.",
+    )
+    PATH_POINT_FREQ_NOT_LINKED = (
+        "mess_path_point_freq_not_linked",
+        "The freq calculation of a path point is sent without a `freq_on` edge from the point's optimisation. The edge "
+        "is declared only where the projected frequency log states it: its first job step copies (`%oldchk=`) the "
+        "checkpoint that the constrained optimisation log wrote (`%chk=`). Here the two names differ or one is "
+        "missing, so the calculation stands on the point's geometry alone. `context.ordinal` is the point and "
+        "`context.old_checkpoint` and `context.checkpoint` are the two names the logs print.",
     )
     ENERGY_LEVEL_NOT_DECLARED = (
         "kinetics_energy_level_not_declared",

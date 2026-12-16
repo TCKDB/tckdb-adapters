@@ -9,8 +9,9 @@ high-pressure-limit rate and its ``barrierless`` treatment. It returns the paylo
 bundle is accepted) and the check report.
 
 Pure apart from reading the files the deposit names: no upload, no sidecar, no idempotency key (the upload step is a
-later part of this package). ``variational_tst_scan`` is read and checked but its bundle is not built yet, so it is
-refused with ``barrierless_method_not_supported``.
+later part of this package). A ``variational_tst_scan`` deposit adds each path point to the adduct (a conformer whose
+``opt`` is the point's constrained optimisation log, and a ``freq`` calculation of the projected frequencies; see
+:mod:`tckdb_mess.path_points`) and links each as a ``reaction_path_point`` with its ordinal and its coordinate.
 
 What goes where is ``docs/contract/MESS_MAPPING.md``. Two things are the adapter's interpretation, both marked in the
 payload and in the warnings: the rate's Arrhenius parameters when the depositor states no fit
@@ -21,6 +22,7 @@ only a file this package parses with a reader is attached.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -62,6 +64,7 @@ from .checks import CheckReport, DepositFiles, check_deposit_files, read_deposit
 from .deposit import Deposit, Level
 from .errors import MessReadError
 from .flux import read_flux_file
+from .path_points import PathPointLogs, build_path_points, frozen_bond_of_logs
 from .rate import (
     MAX_FIT_DEVIATION,
     TablePoints,
@@ -136,19 +139,13 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
     ``content_encoding`` is how an inline file is encoded (``zstd``, the client's default frame, or ``identity``).
 
     :raises MessReadError: the files are malformed, or the deposit is refused by the checks (the first refusal), or
-        it states a method this part does not build (``variational_tst_scan``), or a part of the bundle cannot be
-        built from what the files state (the error's code and detail say which).
+        a part of the bundle cannot be built from what the files state (the error's code and detail say which).
     """
     source = str(deposit.source)
     files = read_deposit_files(deposit)
     report = check_deposit_files(deposit, files)
     report.raise_if_refused()
     method = report.method
-    if method == RateTreatment.variational_tst_scan.value:
-        raise MessReadError(
-            E.METHOD_NOT_SUPPORTED,
-            "variational_tst_scan is read and checked but its bundle is not built yet (reaction path point links "
-            "are a later part of this package); no payload is built", path=source)
     mess, output = files.mess, files.output
     assert output is not None  # a MESS output that could not be used is a refusal of the report
     barrier = mess.barrier(report.barrier)
@@ -172,6 +169,11 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
     builds, key_of = _species(deposit, files, [*fragment_names, well_name], sink, content_encoding)
     reactant_keys = [key_of[name] for name in fragment_names]
     product_keys = [key_of[well_name]]
+    variational = method == RateTreatment.variational_tst_scan.value
+    coordinate: tuple[int, int] | None = None
+    point_links: tuple[tuple[str, int, float], ...] = ()
+    if variational:
+        coordinate, point_links = _path_points(deposit, files, well_name, builds, key_of, sink, content_encoding)
 
     table = table_points(mess, output, product_name, well_name)
     kinetics: dict[str, Any] = {
@@ -181,8 +183,8 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
         "pressure_context": PressureContext.high_p_limit.value}
     kinetics.update(_rate_fields(deposit, output.bimolecular_rate_unit, table, kinetics, sink))
 
-    symmetry = _symmetry(mess, barrier, files, method, sink)
-    facts = _facts(deposit, files, barrier, method, symmetry, fragment_names, key_of, sink, content_encoding)
+    symmetry = None if variational else _symmetry(mess, barrier, files, method, sink)
+    facts = _facts(deposit, files, barrier, method, symmetry, fragment_names, key_of, sink, content_encoding, coordinate)
     try:
         block: BarrierlessBlock = barrierless_block(facts)
         mismatches = symmetry_findings(block)
@@ -197,7 +199,7 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
     ordered = [builds[key] for key in dict.fromkeys([*reactant_keys, *product_keys])]
     kinetics["source_calculations"] = source_calculation_links(
         reactant_energy_keys=[builds[key].energy_key for key in reactant_keys],
-        product_energy_keys=[builds[key].energy_key for key in product_keys])
+        product_energy_keys=[builds[key].energy_key for key in product_keys], path_points=point_links)
     level = _energy_level(kinetics["source_calculations"], list(builds.values()), ordered, sink)
     if level is not None:
         kinetics["energy_level_of_theory"] = level
@@ -244,6 +246,44 @@ def _species(deposit: Deposit, files: DepositFiles, names: Sequence[str], sink: 
             builds[key] = build_species(key, name, entry.smiles, entry.log, files.logs.species[name], sink,
                                         content_encoding=content_encoding)
     return builds, key_of
+
+
+# ------------------------------------------------------------------------------------------------ path points
+
+
+def _path_points(deposit: Deposit, files: DepositFiles, well_name: str, builds: dict[str, SpeciesBuild],
+                 key_of: Mapping[str, str], sink: WarningSink, content_encoding: str
+                 ) -> tuple[tuple[int, int] | None, tuple[tuple[str, int, float], ...]]:
+    """Add the path points to the adduct's block (in ``builds``) and return the coordinate and the links.
+
+    The coordinate is the map's ``path_coordinate``, else the one bond every constrained optimisation log freezes,
+    else none: the points then have no coordinate value, so no point calculation or link is sent and a finding says
+    so. Nothing is inferred from a geometry.
+    """
+    block = deposit.variational_tst_scan
+    assert block is not None  # the checks refuse a variational barrier whose map has no points
+    coordinate = block.path_coordinate or frozen_bond_of_logs(files.logs.constrained)
+    if coordinate is None:
+        warn(sink, W.BARRIERLESS_FIELD_LEFT_OUT,
+             f"variational_tst_scan: the {len(block.points)} path points are not sent (no point calculation, no "
+             "reaction_path_point link): the map states no path_coordinate and the constrained optimisation logs state "
+             "no single agreed frozen bond, so a point has no coordinate value to link it with",
+             "path_coordinate, source_calculations", kind="path_points_need_coordinate",
+             fields=["path_coordinate", "source_calculations"], method="variational_tst_scan", kept=[])
+        return None, ()
+    constrained_paths = {entry.ordinal: entry.log for entry in block.constrained_opt_logs}
+    points = [PathPointLogs(entry.ordinal, entry.log, files.logs.points[entry.ordinal], constrained_paths[entry.ordinal],
+                            files.logs.constrained[entry.ordinal]) for entry in block.points]
+    adduct = key_of[well_name]
+    built = build_path_points(adduct, well_name, points, coordinate, sink, content_encoding=content_encoding)
+    species = builds[adduct]
+    species_block = dict(species.block)
+    species_block["conformers"] = [*species.block["conformers"], *built.conformers]
+    species_block["calculations"] = [*species.block["calculations"], *built.calculations]
+    builds[adduct] = dataclasses.replace(
+        species, block=species_block, calculations=(*species.calculations, *built.calculations_all),
+        artifact_plan=(*species.artifact_plan, *built.artifact_plan))
+    return coordinate, built.links
 
 
 # ------------------------------------------------------------------------------------------------ the rate
@@ -382,16 +422,19 @@ def _identical_fragments(deposit: Deposit, fragment_names: Sequence[str], key_of
     return None
 
 
-def _facts(deposit: Deposit, files: DepositFiles, barrier, method: str, symmetry: SymmetryInputs,
+def _facts(deposit: Deposit, files: DepositFiles, barrier, method: str, symmetry: SymmetryInputs | None,
            fragment_names: Sequence[str], key_of: Mapping[str, str], sink: WarningSink,
-           content_encoding: str) -> BarrierlessFacts:
+           content_encoding: str, coordinate: tuple[int, int] | None = None) -> BarrierlessFacts:
     """The facts of the ``barrierless`` block, as each file or the map states them, with the attached files."""
+    attachments = _attachments(deposit, files, barrier, method, sink, content_encoding)
+    if symmetry is None:  # a variational rate has no symmetry group of its own (the contract takes none for it)
+        return BarrierlessFacts(
+            method=RateTreatment.variational_tst_scan, path_coordinate_atom_indices=coordinate, files=attachments)
     numbers = [1 if f.kind == "Atom" else f.symmetry_factor for f in symmetry.fragments]
     common = dict(
         fragment_symmetry_numbers=None if any(n is None for n in numbers) else numbers,
         identical_fragments=_identical_fragments(deposit, fragment_names, key_of, symmetry, sink),
         master_equation_symmetry_factor=symmetry.master_equation_symmetry_factor)
-    attachments = _attachments(deposit, files, barrier, method, sink, content_encoding)
     if method == RateTreatment.vrc_tst.value:
         block = deposit.vrc_tst
         facts = BarrierlessFacts(

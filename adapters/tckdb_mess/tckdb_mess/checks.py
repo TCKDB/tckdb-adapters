@@ -54,6 +54,12 @@ Conventions, each a reading of what the files state:
   only, and nothing is inferred from it.
 * Reused energy. The reused single point is a log's ``electronic_energy_hartree``; a species whose log gives ``None``
   (a correlated method, a double hybrid, ONIOM) is refused, and ``CheckReport.energy_usable`` names those that pass.
+* Path points. Each point of a ``Variational`` barrier needs a projected-frequency log and a constrained optimisation
+  log in the map (``constrained_opt_not_in_map`` names the ordinal); the frequency log's geometry must be the
+  optimisation log's final geometry (the frequency job reads its structure from that job's checkpoint) and the
+  optimisation log must be of the adduct's composition. The minimum rule (no imaginary frequency) covers the well and the
+  fragments; a constrained optimisation log's own unprojected frequency step has an imaginary mode along the frozen bond
+  and is not read for it, and only an imaginary value among a point's projected frequencies is refused.
 * Not checked here: TCKDB's symmetry-factor rule (the core wraps it; the builder wires it), the sampling level against
   ``run.tml``, the rate fit against the k-infinity table.
 """
@@ -509,6 +515,14 @@ def _check_mapping(deposit: Deposit, barrier: Barrier, well_name: str, product, 
             sink.reject(E.SPECIES_NOT_MAPPED, f"the map gives a log for path point {ordinal}, but barrier {barrier.name} "
                         f"has {len(wanted)} points", f"variational_tst_scan.points.{ordinal}",
                         reason="path_point_not_in_input", ordinal=ordinal)
+        constrained = {point.ordinal for point in
+                       (deposit.variational_tst_scan.constrained_opt_logs if deposit.variational_tst_scan else ())}
+        for ordinal in wanted:
+            if ordinal not in constrained:
+                sink.reject(E.SPECIES_NOT_MAPPED, f"path point {ordinal} of barrier {barrier.name} has no constrained "
+                            "optimisation log in the map; the point's opt calculation is declared from its own log "
+                            "only", f"variational_tst_scan.constrained_opt_logs.{ordinal}",
+                            reason="constrained_opt_not_in_map", ordinal=ordinal)
 
 
 def _check_species_set(logs: DepositLogs, well_name: str, well: Species, product, sink: _Sink,
@@ -727,6 +741,14 @@ def _check_points(deposit: Deposit, barrier: Barrier, well_name: str, well: Spec
                         f"well {well_name} is {_formula(well_atoms)}", where, reason="path_point_composition",
                         ordinal=ordinal)
         _check_geometry(species, log, what, where, sink)
+        _check_point_against_constrained(log, logs.constrained.get(ordinal), well_atoms, what, where, ordinal, sink)
+        imaginary = [f for f in log.frequencies_cm1 if f < 0]
+        if imaginary and _log_projects(log) is not False:
+            sink.reject(E.IMAGINARY_FREQUENCY, f"{what}: the projected frequencies of the log include {len(imaginary)} "
+                        f"imaginary one(s) (lowest {min(imaginary):.1f} cm-1); the freq calculation of a point is filed "
+                        "on the adduct, a minimum, and the reaction coordinate is projected out of it", f"{where}.Frequencies",
+                        species=what, reason="path_point_imaginary_frequency",
+                        frequencies_cm1=[round(f, 4) for f in imaginary])
         if _log_projects(log) is False:
             route = _ascii(_frequency_step_route(log)[1]).strip()
             mess_count = len(species.frequencies.values) if species.frequencies else None
@@ -738,6 +760,26 @@ def _check_points(deposit: Deposit, barrier: Barrier, well_name: str, well: Spec
             _check_frequencies(species, log, what, where, sink, point=True)
         _check_degeneracy(species, log, what, where, sink)
     _check_path_coordinate(deposit, barrier, well_name, well_log, well, logs, sink)
+
+
+def _check_point_against_constrained(log: GaussianLog, constrained: GaussianLog | None, well_atoms: Counter | None,
+                                     what: str, where: str, ordinal: int, sink: _Sink) -> None:
+    """The point's constrained optimisation log is the adduct's and its final geometry is the point's (the projected
+    frequency job reads its structure from that job's checkpoint, so the two agree)."""
+    if constrained is None or constrained.geometry is None or log.geometry is None:
+        return
+    if well_atoms is not None and _composition(constrained.geometry.symbols) != well_atoms:
+        sink.reject(E.MODEL_INCONSISTENT, f"{what}: the constrained optimisation log is "
+                    f"{_formula(_composition(constrained.geometry.symbols))} but the well is {_formula(well_atoms)}",
+                    f"variational_tst_scan.constrained_opt_logs.{ordinal}", reason="constrained_log_composition",
+                    ordinal=ordinal)
+        return
+    why = _geometry_mismatch(log.geometry.symbols, log.geometry.coordinates_angstrom, constrained.geometry.symbols,
+                             constrained.geometry.coordinates_angstrom)
+    if why is not None:
+        sink.reject(E.GEOMETRY_DIFFERS, f"{what}: the geometry of the projected frequency log differs from the final "
+                    f"geometry of the constrained optimisation log: {why}", f"{where}.Geometry", species=what,
+                    reason="point_differs_from_constrained_opt", ordinal=ordinal, detail=why)
 
 
 def _bond(pair: Sequence[int]) -> tuple[int, int]:

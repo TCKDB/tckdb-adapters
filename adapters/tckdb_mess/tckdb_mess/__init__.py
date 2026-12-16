@@ -8,8 +8,8 @@ kept raw and reported as a coded warning.
 
 ``load_deposit`` reads the depositor's map (SMILES, ESS logs, method statements, a rate fit) and
 ``check_deposit_files`` compares it with the MESS files and the Gaussian logs, returning refusals and findings.
-``build_barrierless_bundle`` builds the computed-reaction payload of a ``vrc_tst`` or ``phase_space_theory`` rate from a
-checked deposit (``variational_tst_scan`` is refused: not built yet) and returns it with its warnings. Nothing is
+``build_barrierless_bundle`` builds the computed-reaction payload of a ``vrc_tst``, ``phase_space_theory`` or ``variational_tst_scan`` rate from a
+checked deposit and returns it with its warnings. Nothing is
 uploaded yet.
 """
 

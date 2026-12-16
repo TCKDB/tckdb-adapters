@@ -102,7 +102,8 @@ def test_pst_and_variational_maps(fx):
     var = load_deposit(fx / "variational_ch4" / "deposit.yml").variational_tst_scan
     assert [p.ordinal for p in var.points] == list(range(1, 8))
     assert var.points[6].log.name == "ch4_proj_R400.log" and var.path_coordinate is None
-    assert [(p.ordinal, p.log.name) for p in var.constrained_opt_logs] == [(1, "ch4_path_R160.log")]
+    assert [(p.ordinal, p.log.name) for p in var.constrained_opt_logs] == [
+        (k, f"ch4_path_R{r}.log") for k, r in enumerate((160, 200, 240, 280, 320, 360, 400), 1)]
 
 
 def test_the_deposit_is_frozen_all_the_way_down(fx):
