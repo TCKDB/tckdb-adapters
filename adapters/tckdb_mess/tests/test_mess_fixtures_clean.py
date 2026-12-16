@@ -107,3 +107,9 @@ def test_the_denylist_comes_from_the_environment_only(monkeypatch):
                                     "PID=   7654321.", "\\SOMEONE.P\\"])
 def test_the_synthetic_samples_are_still_caught(sample):
     assert [what for what, (pattern, _) in FORBIDDEN.items() if pattern.search(sample)], sample
+
+
+def test_no_run_has_left_a_payload_directory_in_the_fixtures(fx):
+    """``conftest.py`` fails the test that writes under the fixtures (a run with no ``payload_dir`` writes
+    ``tckdb_payloads/`` beside its deposit map); this is the same check on the tree as it stands."""
+    assert not [p for p in fx.rglob("*") if p.name in {"tckdb_payloads", "computed_reaction", "archive"}]

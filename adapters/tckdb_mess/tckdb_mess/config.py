@@ -40,6 +40,7 @@ from tckdb_core.config import (
     InputError,
     TCKDBConfig,
     parse_artifacts_config,
+    parse_flag,
     parse_rights,
 )
 
@@ -58,14 +59,6 @@ def _unknown(raw: Mapping[str, Any], known: frozenset[str], where: str) -> None:
     extra = sorted(str(key) for key in raw if key not in known)
     if extra:
         raise ValueError(f"{where} has unknown key(s) {extra}; the keys are {sorted(known)}.")
-
-
-def _flag(raw: Mapping[str, Any], key: str, default: bool) -> bool:
-    """A boolean key. A quoted ``"false"`` is a string, and a string is not false: it is refused."""
-    value = raw.get(key, default)
-    if not isinstance(value, bool):
-        raise ValueError(f"tckdb.{key} must be true or false; got {value!r}.")
-    return value
 
 
 def _text(raw: Mapping[str, Any], key: str, default: str | None = None) -> str | None:
@@ -105,7 +98,7 @@ def _parse(raw: Mapping[str, Any], require_base_url: bool) -> TCKDBConfig | None
     if not isinstance(raw, Mapping):
         raise ValueError("the tckdb block must be a mapping.")
     _unknown(raw, _KEYS, "tckdb")
-    if not _flag(raw, "enabled", True):
+    if not parse_flag(raw, "enabled", True):
         return None
     base_url = raw.get("base_url")
     if base_url is not None and (not isinstance(base_url, str) or not base_url):
@@ -128,10 +121,10 @@ def _parse(raw: Mapping[str, Any], require_base_url: bool) -> TCKDBConfig | None
         api_key_file=_text(raw, "api_key_file"),
         api_key_env_file=_text(raw, "api_key_env_file"),
         payload_dir=_text(raw, "payload_dir", DEFAULT_PAYLOAD_DIR) or DEFAULT_PAYLOAD_DIR,
-        upload=_flag(raw, "upload", True),
-        preflight=_flag(raw, "preflight", True),
-        strict=_flag(raw, "strict", False),
-        validate_before_upload=_flag(raw, "validate_before_upload", True),
+        upload=parse_flag(raw, "upload", True),
+        preflight=parse_flag(raw, "preflight", True),
+        strict=parse_flag(raw, "strict", False),
+        validate_before_upload=parse_flag(raw, "validate_before_upload", True),
         timeout_seconds=_seconds(raw, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
         # As written: the core's validation rejects a non-integer, a value below 1 or above the maximum.
         retry_max_attempts=raw.get("retry_max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),

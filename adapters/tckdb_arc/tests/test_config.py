@@ -36,6 +36,35 @@ class TestTCKDBConfig(unittest.TestCase):
             TCKDBConfig.from_dict({"enabled": False, "base_url": "http://x"})
         )
 
+    def test_a_boolean_key_must_be_a_real_boolean(self):
+        # ``bool("false")`` is true: a quoted ``enabled`` or ``strict`` must be refused, not read as on.
+        for key in ("enabled", "upload", "preflight", "strict", "validate_before_upload", "allow_partial_uploads"):
+            for value in ("false", "true", "no", "", 0, 1, None):
+                with self.subTest(key=key, value=value):
+                    with self.assertRaisesRegex(InputError, rf"tckdb\.{key} must be true or false"):
+                        TCKDBConfig.from_dict({"enabled": True, "base_url": "http://x", **{key: value}})
+
+    def test_a_quoted_enabled_false_does_not_start_an_upload(self):
+        with self.assertRaises(InputError):
+            TCKDBConfig.from_dict({"enabled": "false", "base_url": "http://x"})
+
+    def test_real_booleans_are_read_as_written(self):
+        cfg = TCKDBConfig.from_dict({
+            "enabled": True, "base_url": "http://x", "upload": False, "preflight": False, "strict": True,
+            "validate_before_upload": False, "allow_partial_uploads": False})
+        self.assertEqual((cfg.upload, cfg.preflight, cfg.strict, cfg.validate_before_upload, cfg.allow_partial_uploads),
+                         (False, False, True, False, False))
+
+    def test_a_quoted_artifacts_upload_is_refused(self):
+        with self.assertRaisesRegex(InputError, r"tckdb\.artifacts\.upload must be true or false"):
+            TCKDBConfig.from_dict({"enabled": True, "base_url": "http://x", "artifacts": {"upload": "false"}})
+
+    def test_a_size_that_is_not_a_whole_number_is_refused(self):
+        with self.assertRaisesRegex(InputError, r"max_size_mb must be an integer"):
+            TCKDBConfig.from_dict({"enabled": True, "base_url": "http://x", "artifacts": {"max_size_mb": 25.5}})
+        self.assertEqual(TCKDBConfig.from_dict(
+            {"enabled": True, "base_url": "http://x", "artifacts": {"max_size_mb": "25"}}).artifacts.max_size_mb, 25)
+
     def test_from_dict_requires_base_url_when_enabled(self):
         with self.assertRaises(ValueError):
             TCKDBConfig.from_dict({"enabled": True})

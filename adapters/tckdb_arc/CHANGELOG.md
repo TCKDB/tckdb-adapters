@@ -44,16 +44,6 @@ of tracked releases.
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
 
-## 0.15.27
-
-The `rights` and `artifacts` blocks of the `tckdb` configuration are read by the core's `parse_rights` and
-`parse_artifacts_config`, the pieces `tckdb-mess` reads its own blocks with; ARC's `TCKDBConfig.from_dict` stays here, and
-the payloads are unchanged. One difference: `tckdb.artifacts` now refuses a value of the wrong type instead of coercing it.
-A quoted `upload: "false"` was read as true (any non-empty string is); it is an error that names the key. A `max_size_mb`
-that is not a whole number (`25.5`) was cut to its integer part; it is an error. A whole number written as `25`, `25.0` or
-`"25"` is read as before. The top-level keys (`strict: "false"` and the other booleans) are still read with `bool(...)`;
-the same fix there is left to a separate change.
-
 ## 0.15.26
 
 `tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version the adapter reads,
@@ -482,6 +472,16 @@ TCKDB records a re-upload as a new deposit:
   `_get_ess_native_logs`), so a Gaussian, ORCA, Q-Chem or Molpro calculation is sent as before.
 - The conformer sweep (`conformer` mode) sorts the files the same way.
 Requires the core's `ancillary` artifact kind (`tckdb-adapters-core` 0.5.24).
+
+The `rights` and `artifacts` blocks of the `tckdb` configuration are read by the core's `parse_rights` and
+`parse_artifacts_config`, the pieces `tckdb-mess` reads its own blocks with; `TCKDBConfig.from_dict` stays here and the
+payloads are unchanged. A configuration that quotes a boolean is now refused. `enabled`, `upload`, `preflight`, `strict`,
+`validate_before_upload`, `allow_partial_uploads` and `artifacts.upload` must be `true` or `false`; the core's `parse_flag`
+raises an error that names the key (`tckdb.strict must be true or false; got 'false'.`) and `tckdb-arc-upload` exits 2 with it,
+like any invalid configuration. They were read with `bool(...)`, so `enabled: "false"` or `strict: "false"` (a non-empty
+string) was read as true, and `enabled: "false"` could start a real upload. A number or an empty value in their place is
+refused too. `artifacts.max_size_mb` must be a whole number (`25`, `25.0` or `"25"`; `25.5` was cut to 25 and is now an
+error), and `artifacts.kinds` a kind name or a list of names.
 
 ## 0.15.25
 

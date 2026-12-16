@@ -39,6 +39,7 @@ from tckdb_core.config import (  # noqa: F401  (re-exported for backward compati
     TCKDBArtifactConfig as _CoreArtifactConfig,
     TCKDBConfig as _CoreConfig,
     parse_artifacts_config,
+    parse_flag,
     parse_rights as _parse_rights,
     resolve_tckdb_api_key,
 )
@@ -89,7 +90,7 @@ class TCKDBConfig(_CoreConfig):
         """
         if not raw:
             return None
-        if not raw.get("enabled", False):
+        if not parse_flag(raw, "enabled", False):
             return None
         base_url = raw.get("base_url")
         if not isinstance(base_url, str) or not base_url:
@@ -113,10 +114,10 @@ class TCKDBConfig(_CoreConfig):
             api_key_file=api_key_file or None,
             api_key_env_file=api_key_env_file or None,
             payload_dir=str(raw.get("payload_dir", DEFAULT_PAYLOAD_DIR)),
-            upload=bool(raw.get("upload", True)),
-            preflight=bool(raw.get("preflight", True)),
-            strict=bool(raw.get("strict", False)),
-            validate_before_upload=bool(raw.get("validate_before_upload", True)),
+            upload=parse_flag(raw, "upload", True),
+            preflight=parse_flag(raw, "preflight", True),
+            strict=parse_flag(raw, "strict", False),
+            validate_before_upload=parse_flag(raw, "validate_before_upload", True),
             timeout_seconds=float(raw.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
             # Passed as written: the core's validation rejects a non-integer, a value below 1 or above the maximum.
             retry_max_attempts=raw.get("retry_max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),
@@ -124,6 +125,6 @@ class TCKDBConfig(_CoreConfig):
             project_label=raw.get("project_label"),
             upload_mode=upload_mode,
             artifacts=TCKDBArtifactConfig.from_dict(raw.get("artifacts")),
-            allow_partial_uploads=bool(raw.get("allow_partial_uploads", True)),
+            allow_partial_uploads=parse_flag(raw, "allow_partial_uploads", True),
             rights=_parse_rights(raw.get("rights")),
         )

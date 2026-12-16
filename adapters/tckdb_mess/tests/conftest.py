@@ -43,3 +43,28 @@ def _contract_checks_every_built_payload(monkeypatch):
 
     monkeypatch.setattr(bundle, "build_barrierless_request", checked)
     yield
+
+
+def _files_under(root: Path) -> set[str]:
+    return {str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() or p.is_dir()}
+
+
+@pytest.fixture(autouse=True)
+def _a_test_leaves_the_fixtures_as_it_found_them():
+    """Nothing a test runs may write into the shared fixtures: a run whose ``payload_dir`` is unset writes
+    ``tckdb_payloads/`` beside the deposit map it was given, so a test that uses a fixture map passes a ``payload_dir``
+    under ``tmp_path`` (or copies the fixtures first). Checked after every test, so the one that wrote is named."""
+    before = _files_under(FIXTURES)
+    yield
+    after = _files_under(FIXTURES)
+    if after != before:
+        written = sorted(after - before)
+        for name in written:  # leave the tree as it was, so one offender is not reported by every later test
+            target = FIXTURES / name
+            if target.is_file():
+                target.unlink()
+        for name in sorted(written, reverse=True):
+            target = FIXTURES / name
+            if target.is_dir():
+                target.rmdir()
+        pytest.fail(f"the test wrote under tests/fixtures: {written}; give the run a payload_dir under tmp_path", pytrace=False)

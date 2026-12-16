@@ -79,12 +79,14 @@ def test_without_a_server_address_a_real_upload_is_exit_2(fx, tmp_path, capsys):
 def test_an_invalid_config_is_exit_2(tmp_path, fx, capsys, text, message):
     config = tmp_path / "tckdb.yml"
     config.write_text(text, encoding="utf-8")
-    code, _, err = run_cli(capsys, fx / "pst_ch3_h/deposit.yml", "--config", config, "--offline")
+    code, _, err = run_cli(capsys, fx / "pst_ch3_h/deposit.yml", "--config", config, "--offline",
+                             "--payload-dir", tmp_path / "p")
     assert code == 2 and err.startswith("error: invalid tckdb config:") and message in err
 
 
 def test_a_missing_config_file_is_exit_2(tmp_path, fx, capsys):
-    code, _, err = run_cli(capsys, fx / "pst_ch3_h/deposit.yml", "--config", tmp_path / "none.yml", "--offline")
+    code, _, err = run_cli(capsys, fx / "pst_ch3_h/deposit.yml", "--config", tmp_path / "none.yml", "--offline",
+                             "--payload-dir", tmp_path / "p")
     assert code == 2 and "invalid tckdb config" in err
 
 
@@ -108,7 +110,8 @@ def test_a_map_that_fails_to_load_is_exit_1_with_the_refusal_sidecar(work, tmp_p
 
 def test_the_map_is_the_depositors_statement_of_the_files_there_is_no_output_file_option(fx, tmp_path, capsys):
     with pytest.raises(SystemExit) as stopped:
-        main([str(fx / "pst_ch3_h/deposit.yml"), "--offline", "--output-file", str(tmp_path / "x.out")])
+        main([str(fx / "pst_ch3_h/deposit.yml"), "--offline", "--output-file", str(tmp_path / "x.out"),
+              "--payload-dir", str(tmp_path / "p")])
     assert stopped.value.code == 2 and "unrecognized arguments: --output-file" in capsys.readouterr().err
 
 
@@ -137,7 +140,8 @@ def test_an_offline_run_needs_no_key(fx, tmp_path, capsys, monkeypatch):
 def test_a_value_of_the_wrong_type_in_the_config_is_exit_2_with_a_message(tmp_path, fx, capsys, block, message):
     config = tmp_path / "tckdb.yml"
     config.write_text(f"tckdb: {block}\n", encoding="utf-8")
-    code, _, err = run_cli(capsys, fx / "pst_ch3_h/deposit.yml", "--config", config)
+    code, _, err = run_cli(capsys, fx / "pst_ch3_h/deposit.yml", "--config", config,
+                             "--payload-dir", tmp_path / "p")
     assert code == 2 and err.startswith("error: invalid tckdb config:") and message in err and "Traceback" not in err
 
 
