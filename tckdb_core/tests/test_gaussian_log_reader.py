@@ -688,3 +688,70 @@ def test_an_oniom_log_has_no_level_and_no_electronic_energy():
     assert log.electronic_energy_hartree is None
     assert log.scf_energy_hartree == pytest.approx(-76.2)
     assert level_of_theory(log) is None
+
+
+# ------------------------------------------------------------------------------------------------ round three
+
+
+@pytest.mark.parametrize(
+    ("route", "multiplicity", "expected"),
+    [
+        ("#B3LYP/6-31G(D) Opt=(CalcFC,ModRedun,MaxCyc=16) NoSym", 1, ("b3lyp", "6-31G(D)", "restricted")),
+        ("#UB3LYP/6-31G(D) Opt NoSym", 2, ("b3lyp", "6-31G(D)", "unrestricted")),
+        ("#uhf/cc-pvdz", 2, ("hf", "cc-pvdz", "unrestricted")),
+        # A method that starts with p: only the # is dropped, never a #P. (deck_spin, left alone here, reads the
+        # leading #P off this route, so it states no reference; nothing is sent for the spin.)
+        ("#PBE1PBE/6-31G(d)", 1, ("pbe1pbe", "6-31G(d)", None)),
+        # The usual form, with the space, is unchanged.
+        ("#P B3LYP/6-31G(D) Opt", 1, ("b3lyp", "6-31G(D)", "restricted")),
+    ],
+)
+def test_a_route_with_no_space_after_the_hash_names_the_method_without_it(route, multiplicity, expected):
+    level = level_of_theory(_synthetic([" " + route], multiplicity=multiplicity))
+    assert (level.method, level.basis, level.spin_treatment) == expected
+
+
+def test_the_hash_is_dropped_in_the_step_comparison_too():
+    text = _two_steps("#UB3LYP/6-31G(D) Opt", "#P Geom=AllCheck UB3LYP/6-31G(D) Freq", None, None)
+    assert len(read_gaussian_log(text).job_steps) == 2
+    text = _two_steps("#B3LYP/6-31G(D) Opt", "#P Geom=AllCheck HF/6-31G(D) Freq", None, None)
+    with pytest.raises(EssLogReadError):
+        read_gaussian_log(text)
+
+
+def test_the_arc_hashed_route_log_is_read_when_at_hand():
+    path = Path.home() / "code" / "ARC" / "arc" / "testing" / "rotor_scans" / "scan_2D_relaxed_OCdOO.log"
+    if not path.is_file():
+        pytest.skip("the ARC test log is not on this machine")
+    # A multi-job scan log: its steps are not asserted here, only that the route's method is not read as '#b3lyp'.
+    text = "\n".join(path.read_text(encoding="utf-8", errors="replace").splitlines()[:600]) + "\n"
+    level = level_of_theory(read_gaussian_log(text))
+    assert level is not None and level.method == "b3lyp" and level.basis == "6-31G(D)"
+
+
+def test_a_correlated_step_with_no_charge_line_states_no_electronic_energy():
+    text = "\n".join([
+        " Entering Gaussian System, Link 0=<path>/g16",
+        " ----------", " #p b2plypd3/def2tzvp", " ----------",
+        " SCF Done:  E(RB2PLYPD3) =  -76.2000000000     A.U. after   10 cycles",
+        " E2(B2PLYPD3) =    -0.1234567890D+00 E(B2PLYPD3) =    -0.7632345679D+02",
+        " Normal termination of Gaussian 16 at Tue Dec 15 14:28:32 2026.", "",
+    ])
+    log = read_gaussian_log(text)
+    assert log.job_steps[-1].printed_correlation_energy
+    assert log.electronic_energy_hartree is None
+
+
+def test_a_plain_step_with_no_charge_line_keeps_its_energy_and_the_route_is_not_scanned():
+    text = "\n".join([
+        " Entering Gaussian System, Link 0=<path>/g16",
+        " ----------", " #p b3lyp/6-31g(d) ccsd=(t)", " ----------",
+        " CCSD(T)= a title that starts like an energy",
+        " SCF Done:  E(RB3LYP) =  -76.2000000000     A.U. after   10 cycles",
+        " Normal termination of Gaussian 16 at Tue Dec 15 14:28:32 2026.", "",
+    ])
+    # The line right after the route box is read (nothing separates it from the output); only the box itself is skipped.
+    log = read_gaussian_log(text)
+    assert log.electronic_energy_hartree is None
+    route_only = text.replace(" CCSD(T)= a title that starts like an energy\n", "")
+    assert read_gaussian_log(route_only).electronic_energy_hartree == pytest.approx(-76.2)

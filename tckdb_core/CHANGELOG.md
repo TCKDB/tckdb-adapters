@@ -276,11 +276,11 @@ routes otherwise; a step whose route states no `method/basis` (the generated `Ge
 same level. `require_normal_termination` means every step terminated normally.
 `electronic_energy_hartree` is the last step's `SCF Done` energy only when that step printed no correlation energy (MP2 to MP4,
 double hybrids, CC, QCI, CI, TD statements: a label then `=`, so the `E2`/`E2'` symmetry labels of a frequency row are not read; lines
-before the charge line, the route and title, are not read either) and the job is not ONIOM; it is `None` otherwise, because
+before the charge line, the route and title, are not read either; a step with no charge line is read from after its route box) and the job is not ONIOM; it is `None` otherwise, because
 `scf_energy_hartree` is the SCF energy and not the total of such a method, and an ONIOM `SCF Done` is a sub-calculation's (a
 correlated total is not parsed here). `level_of_theory(log)` gives the route's `method`/`basis` through
 `route_level.route_method_basis` and the `spin_treatment` through `deck_spin` (`UB3LYP` is `unrestricted`), or `None` where the route
-cannot say (an ONIOM route, or a spin prefix in doubt); the method is named as TCKDB's level reading names it
+cannot say (an ONIOM route, or a spin prefix in doubt; a route written `#B3LYP/6-31G(D)`, with no space after the `#`, names `b3lyp`, not `#b3lyp`); the method is named as TCKDB's level reading names it
 (`tckdb_core.method_families.strip_spin_prefix`, a replica of the `_method_keys` rule of TCKDB's
 `app/services/parameter_reconciliation.py`: a `u`/`r`/`ro` prefix is read through when the rest is a method in the table and the name is not
 one of its `_NOT_SPIN_PREFIXED` functionals, so `ub3lyp` gives `b3lyp`, `uhf` and `rohf` give `hf`, `ub2plypd3` gives `b2plypd3` and `rpbe`

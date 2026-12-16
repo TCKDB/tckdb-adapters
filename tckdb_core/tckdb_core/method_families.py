@@ -1,12 +1,16 @@
-"""Method-family classification, imported from TCKDB's shipped classifier.
+"""Method-family classification, imported from TCKDB's shipped classifier, and the spin-prefix rule of its level reading.
 
-Used for two rules. The first is TCKDB's one-electron Hartree-Fock exemption in the kinetics energy-level
-check applies only when the declared level's method is a ``wavefunction`` or ``multireference``
+Used for three rules. The first is TCKDB's one-electron Hartree-Fock exemption in the kinetics energy-level
+check, which applies only when the declared level's method is a ``wavefunction`` or ``multireference``
 method (so DFT, named composites and unclassified names get none). The second is the adapters' own: a PNO
 truncation is stated only on a level whose method it can act on (:func:`pno_truncation_applies`). The server
-decides the first with
-``classify_method``, which ships in ``tckdb_schemas.method_families`` since tckdb-schemas 0.174.
-The adapter-side replica (the stop-gap) is retired; this module is only the adapter-facing surface.
+decides the first with ``classify_method``, which ships in ``tckdb_schemas.method_families`` since tckdb-schemas 0.174;
+the adapter-side replica (the stop-gap) is retired and this part is only the adapter-facing surface.
+
+The third is :func:`strip_spin_prefix` (with :func:`spin_prefix_in_doubt`): how TCKDB's level reading names a route
+method that carries a ``u``, ``r`` or ``ro`` spin prefix. That rule exists only in the backend
+(``app/services/parameter_reconciliation.py``), so it is a replica here, with ``BACKEND_SPIN_PREFIXES`` and
+``BACKEND_NOT_SPIN_PREFIXED``, and ``tests/test_method_families.py`` compares it with the backend source.
 """
 
 from __future__ import annotations

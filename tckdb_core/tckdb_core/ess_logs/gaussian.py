@@ -255,7 +255,7 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
     The spin treatment is :func:`tckdb_core.deck_spin.spin_from_deck`'s reading of the route and the log's
     multiplicity (``UB3LYP`` is ``unrestricted``); this module adds no rule to it.
     """
-    pair = route_method_basis(log.route)
+    pair = _route_pair(log.route)
     if pair is None or _is_oniom(log.route):
         return None
     if spin_prefix_in_doubt(pair[0]):
@@ -266,6 +266,20 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
 
 
 # ------------------------------------------------------------------------------------------------ internals
+
+
+def _route_pair(route: str | None) -> tuple[str, str] | None:
+    """``route_method_basis`` of the route with a ``#`` written straight against the method taken off.
+
+    A route may read ``#B3LYP/6-31G(D) Opt`` (no space after the ``#``); the shared helper then names the method
+    ``#B3LYP``. Only the ``#`` is dropped: ``#P``, ``#N`` and ``#T`` are not, because a method can start with those
+    letters (``#PBE1PBE/6-31G``). A ``#p`` followed by a space is not a method token and is left to the helper.
+    """
+    if isinstance(route, str):
+        text = route.lstrip()
+        if len(text) > 1 and text[0] == "#" and not text[1].isspace():
+            route = text[1:]
+    return route_method_basis(route)
 
 
 def _is_oniom(route: str | None) -> bool:
@@ -295,7 +309,7 @@ def _levels_differ(a: GaussianStep, b: GaussianStep) -> str | None:
     own expansion: a route's ``CBSB7`` and the generated step's ``6-311G(2d,d,p)`` are the same basis), and through the
     route's basis token otherwise.
     """
-    pair_a, pair_b = route_method_basis(a.route), route_method_basis(b.route)
+    pair_a, pair_b = _route_pair(a.route), _route_pair(b.route)
     if pair_a and pair_b and not (_is_oniom(a.route) or _is_oniom(b.route)):
         method_a, method_b = (norm_method(strip_spin_prefix(p[0])) for p in (pair_a, pair_b))
         if method_a != method_b:
@@ -338,11 +352,27 @@ def _job_step(lines: list[str], start: int, stop: int) -> GaussianStep:
 
 
 def _prints_correlation(span: list[str]) -> bool:
-    """Whether a step prints a correlation energy line; the route, title and input echo before the charge line are not read."""
+    """Whether a step prints a correlation energy line.
+
+    The route, title and input echo are not read: the scan starts after the step's charge line, or, in a log with no
+    charge line, after the route box, or (no route either) at the step's first line.
+    """
+    start = 0
     for i, line in enumerate(span):
         if _CHARGE_MULT.match(line):
-            return any(_CORRELATION.match(later) for later in span[i + 1:])
-    return False
+            start = i + 1
+            break
+    else:
+        for i in range(len(span) - 1):
+            if _ROUTE_RULE.match(span[i]) and span[i + 1].lstrip().startswith("#"):
+                for j in range(i + 1, len(span)):
+                    if _ROUTE_RULE.match(span[j]):
+                        start = j + 1
+                        break
+                else:
+                    return False  # the step ends inside its route box: nothing after it
+                break
+    return any(_CORRELATION.match(line) for line in span[start:])
 
 
 def _electronic_energy(job_steps: tuple[GaussianStep, ...]) -> float | None:

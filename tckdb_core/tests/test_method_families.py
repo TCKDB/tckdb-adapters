@@ -85,14 +85,18 @@ def test_the_spin_prefix_rule_matches_the_backends_method_keys_over_a_corpus():
     method_keys, _ = backend_method_keys()
     from tckdb_schemas.method_names import method_identity_key
 
-    extra = ["rohf", "rhf", "uhf", "rpbe", "r2scan", "ub2plypd3", "uwb97xd", "uqwerty", "ro-b3lyp", "revpbe", "uff"]
+    extra = ["rohf", "rhf", "uhf", "rpbe", "r2scan", "ub2plypd3", "uwb97xd", "uqwerty", "ro-b3lyp", "revpbe", "uff",
+             "um06-2x", "rm06-2x", "rwb97x-d", "uwb97x-d", "um062x", "ub3lyp-d3", "ropbe", "uPBE1PBE", "ump2", "ccsd(t)"]
     for name in CORPUS + extra:
         if not name.strip():
             continue
         written = name.strip().lower()
         key = method_identity_key(written)
         keys = method_keys(name)
-        read_through = {k for k in keys if any(key == prefix + k for prefix in BACKEND_SPIN_PREFIXES)}
+        own = {key, method_identity_key(written)}
+        # The spelling the backend adds for a prefix is the identity key of the name minus that prefix.
+        read_through = {method_identity_key(key[len(prefix):]) for prefix in BACKEND_SPIN_PREFIXES
+                        if key.startswith(prefix)} & (keys - own)
         mine = strip_spin_prefix(name)
         assert bool(read_through) == (mine != written), (name, keys, mine)
         if read_through:
