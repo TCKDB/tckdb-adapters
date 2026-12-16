@@ -26,7 +26,9 @@ The program semantics read (``multiplicity`` is the species', never the deck's o
   whether the level writes it with the prefix (``ub3lyp``) or without (``b3lyp``), and a name TCKDB lists as not prefixed
   (``rpbe``, ``r2scan``, ``rocbs-qb3``) carries none. Where TCKDB's table does not know the name, the level anchors the
   reading (``upw6b95d3`` for the level method ``pw6b95d3`` is ``u`` and that method); a level method that itself starts
-  like a prefix TCKDB does not read states nothing. A route that does not hold the level's method states nothing. The
+  like a prefix TCKDB does not read states nothing. A route that does not hold the level's method states nothing.
+  ``Stable=Opt`` (or ``RepOpt``, without ``NoOpt``) states no restricted reference: the manual lets the wavefunction
+  become unrestricted there. A bare ``Stable`` only tests, and ``Stable=(RExt,NoOpt)`` (what ARC writes) changes nothing. The
   route's ``#`` head is read by :func:`tckdb_core.route_level.route_head`: ``#PBE1PBE/...`` is read both ways (the manual
   does not say whether a ``#P`` needs a blank) and the reading that holds the level's method is used.
 * ORCA 5 and 6: the ``RHF`` / ``RKS``, ``UHF`` / ``UKS`` and ``ROHF`` / ``ROKS`` keywords of the ``!`` lines and
@@ -66,6 +68,7 @@ from dataclasses import dataclass
 
 from tckdb_schemas.hessian_method_detection import orca_keyword_lines
 from tckdb_schemas.method_families import SPIN_PREFIXES
+from tckdb_schemas.method_keys import strip_core_option
 
 from tckdb_core.deck_qualifiers import (
     COMPOUND_DECK,
@@ -74,13 +77,15 @@ from tckdb_core.deck_qualifiers import (
     _LINK1,
     _NEW_JOB,
     _gaussian_method_part,
+    _gaussian_options,
+    _gaussian_split,
     _gaussian_tokens,
     _orca_blocks,
     _orca_drop_coordinates,
     _orca_pairs,
 )
 from tckdb_core.method_families import spin_prefix_in_doubt, spin_prefix_read
-from tckdb_core.route_level import route_head
+from tckdb_core.route_level import route_head, share_method_key
 
 #: The values of TCKDB's ``spin_treatment`` this module returns.
 RESTRICTED = "restricted"
@@ -250,34 +255,56 @@ def _gaussian_reference(candidate: str, method: str) -> str | None:
     without one; ``None`` if it is another method; :data:`_IN_DOUBT` if it is the method but whether its first letters are
     a reference is not known.
 
-    The prefix is TCKDB's reading of the name (:func:`tckdb_core.method_families.spin_prefix_read`), never a table of
-    this module: a ``u``, ``r`` or ``ro`` in front of a method TCKDB lists states a reference (``ub3lyp`` is ``b3lyp``
-    with ``u``, whether the level's method is written ``b3lyp`` or ``ub3lyp``); a name TCKDB lists as not prefixed
-    (``rpbe``, ``r2scan``, ``rscan``, ``rocbs-qb3``) is a method of its own and states none.
+    A core option on either name (``uccsd(t,full)``, ``ump2(full)``) is dropped first
+    (:func:`tckdb_schemas.method_keys.strip_core_option`). The prefix is TCKDB's reading of the name
+    (:func:`tckdb_core.method_families.spin_prefix_read`), never a table of this module: a ``u``, ``r`` or ``ro`` in front
+    of a method TCKDB lists states a reference (``ub3lyp`` is ``b3lyp`` with ``u``, whether the level's method is written
+    ``b3lyp`` or ``ub3lyp``); a name TCKDB lists as not prefixed (``rpbe``, ``r2scan``, ``rscan``, ``rocbs-qb3``) is a
+    method of its own and states none. The two stems are one method when they share a key, as the route comparison
+    asks (:func:`tckdb_core.route_level.share_method_key`: ``camb3lyp`` and ``ucam-b3lyp``, ``pbe0`` and ``upbe1pbe``).
     Where the level's method is the one without the letters and the route's has them (``upw6b95d3`` for ``pw6b95d3``)
     the level anchors the reading, as :func:`tckdb_core.route_level._same_method` treats a prefix in doubt: the letters
     are the prefix. Where the level's own name is the one that starts like a prefix TCKDB does not read (``upw6b95d3``
     for ``upw6b95d3``) nothing anchors it and nothing is stated.
     """
-    base = method.split("(")[0]
+    candidate, method = strip_core_option(candidate), strip_core_option(method)
+    own_prefix, _ = spin_prefix_read(candidate)
+    own_stem = candidate[len(own_prefix):] if own_prefix and candidate.startswith(own_prefix) else candidate
+    method_prefix = spin_prefix_read(method)[0]
+    method_stem = method[len(method_prefix):] if method_prefix and method.startswith(method_prefix) else method
+    if share_method_key(own_stem, method_stem):
+        if not own_prefix and spin_prefix_in_doubt(candidate):
+            return _IN_DOUBT
+        return own_prefix
     for prefix in SPIN_PREFIXES:
-        whole = prefix + method
-        stated = candidate == whole or ("(" in method and candidate.startswith(prefix + base + "("))
-        if not stated:
-            continue
         # The route is the level's method with the letters in front of it. TCKDB reads them as a prefix, or it does
         # not know the name and the level shows what they are in front of; a name it lists as not prefixed is another
         # method (``rpbe`` is not ``pbe``).
-        if spin_prefix_read(whole)[0] == prefix or spin_prefix_in_doubt(whole):
-            return prefix
-    if candidate != method and "(" in method and candidate.startswith(base + "("):
-        return ""        # options on a method whose own name has parentheses: ``ccsd(t,full)`` for ``ccsd(t)``
-    own_prefix, own_stem = spin_prefix_read(candidate)
-    if own_stem != spin_prefix_read(method)[1]:
-        return None
-    if not own_prefix and spin_prefix_in_doubt(candidate):
-        return _IN_DOUBT
-    return own_prefix
+        if candidate.startswith(prefix) and share_method_key(candidate[len(prefix):], method):
+            if spin_prefix_read(candidate)[0] == prefix or spin_prefix_in_doubt(candidate):
+                return prefix
+    return None
+
+
+#: ``Stable`` options that ask for the wavefunction to be re-optimized when an instability is found (``RepOpt`` is a
+#: synonym of ``Opt``); ``NoOpt`` prevents it and is the default of the keyword.
+_STABLE_REOPTIMIZES = frozenset({"opt", "repopt"})
+
+
+def _gaussian_stable_reoptimizes(route: str) -> bool:
+    """Whether the route asks ``Stable=Opt``: the G16 manual (Stable) says the wavefunction is then allowed to become
+    unrestricted when an instability is found, so a restricted method named in the route is not the reference the job
+    ends on. A bare ``Stable`` only tests (the manual: the default is not to re-optimize), ``Stable=(RExt,NoOpt)`` is the
+    form ARC writes, and an explicit ``NoOpt`` wins over ``Opt``."""
+    for reading in range(len(route_head(route).readings)):
+        for token in _gaussian_tokens(route, reading=reading):
+            split = _gaussian_split(token)
+            if split is None or split[0] != "stable":
+                continue
+            options = {option.lower().split("=")[0] for option in _gaussian_options(split[1])}
+            if options & _STABLE_REOPTIMIZES and "noopt" not in options:
+                return True
+    return False
 
 
 def _read_gaussian(lines: list[str], multiplicity: int | None, method: str | None) -> DeckSpin:
@@ -302,6 +329,9 @@ def _read_gaussian(lines: list[str], multiplicity: int | None, method: str | Non
                 stated.append((_R, candidate))
             continue
         stated.append((prefix, candidate))
+    if stated and _gaussian_stable_reoptimizes(route):
+        # Stable=Opt lets a restricted wavefunction become unrestricted: only an unrestricted method stays stated.
+        stated = [(kind, text) for kind, text in stated if kind == _U]
     return _settle(stated, multiplicity)
 
 

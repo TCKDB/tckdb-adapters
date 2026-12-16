@@ -118,7 +118,8 @@ def arrhenius_fields(
     ``ActivationEnergyUnits``), already resolved by the producer; ``None`` means the producer has no unit for the
     magnitude. The numbers are the producer's raw values: a value ``float()`` rejects with ``TypeError``,
     ``ValueError`` or ``OverflowError`` (a string that is not a number, a list, an integer too large for a float) is
-    left out and reported as ``MALFORMED``, not raised. A magnitude is never sent without its unit: ``a`` and ``a_units`` go together, as do
+    left out and reported as ``MALFORMED``, not raised; the exception is an integer too large for a float given as ``a``,
+    which refuses the record as an infinite ``a`` does. A magnitude is never sent without its unit: ``a`` and ``a_units`` go together, as do
     ``reported_ea`` and ``reported_ea_units``, and ``d_reported_ea`` only beside the unit it was stated in.
 
     * ``a`` follows the sign rule of TCKDB's own function (``arrhenius_a_refusal``): zero, a negative number or
@@ -143,7 +144,18 @@ def arrhenius_fields(
     if a is not None:
         try:
             a_value = float(a)
-        except (TypeError, ValueError, OverflowError) as exc:
+        except OverflowError:
+            # An integer too large for a float is a number, not a malformed one: it is not finite as a float, and
+            # TCKDB's own rule refuses a pre-exponential factor that is not finite, the sign of the integer given.
+            a_value = math.inf if a > 0 else -math.inf
+            refusal = arrhenius_a_refusal(a_value, field=f"{field}.a", alone=True)
+            if refusal is None:  # pragma: no cover - the rule refuses every non-finite factor
+                findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "a", a, "too large for a float"))
+            else:
+                findings.append(ArrheniusFinding(
+                    ArrheniusFindingKind.A_NOT_POSITIVE, "a", a_value, refusal.code, dict(refusal.context)))
+                return ArrheniusFields(None, tuple(findings))
+        except (TypeError, ValueError) as exc:
             findings.append(ArrheniusFinding(ArrheniusFindingKind.MALFORMED, "a", a, str(exc)))
         else:
             refusal = arrhenius_a_refusal(a_value, field=f"{field}.a", alone=True)

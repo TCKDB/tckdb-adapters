@@ -131,6 +131,14 @@ def _folded_keys(method: str) -> set[str]:
     return {norm_method(key) for key in method_comparison_keys(method)}
 
 
+def share_method_key(a: str, b: str) -> bool:
+    """Whether two method names share a spelling: they fold to one (:func:`norm_method`) or their TCKDB comparison keys,
+    folded the same way, intersect. A spin prefix is read only where TCKDB reads it (``method_comparison_keys``), so
+    ``camb3lyp`` and ``cam-b3lyp``, or ``pbe0`` and ``pbe1pbe``, share a key and ``ub3lyp`` and ``b3lyp`` do too, while
+    ``rpbe`` and ``pbe`` do not. :func:`_same_method` and ``deck_spin`` both ask this."""
+    return norm_method(a) == norm_method(b) or bool(_folded_keys(a) & _folded_keys(b))
+
+
 def _same_method(route_method: str, level_method: str) -> bool:
     """Whether a route's method and a level's method are one method, read as TCKDB reads two method names.
 
@@ -143,9 +151,7 @@ def _same_method(route_method: str, level_method: str) -> bool:
     TCKDB lists as not prefixed (``rpbe``, ``r2scan``, ``rscan``, ``rocbs-qb3``) is never in doubt, so it stays
     another method than the one after its first letters.
     """
-    if norm_method(route_method) == norm_method(level_method):
-        return True
-    if _folded_keys(route_method) & _folded_keys(level_method):
+    if share_method_key(route_method, level_method):
         return True
     if spin_prefix_in_doubt(route_method):
         name = route_method.strip().lower()

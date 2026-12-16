@@ -46,7 +46,7 @@ of tracked releases.
 
 ## 0.15.26
 
-Three defects of the core that reach this adapter are fixed (the core's 0.5.24 changelog has the detail; the adapter's code is unchanged).
+Three defects of the core that reach this adapter are fixed (with a review round, below) (the core's 0.5.24 changelog has the detail; the adapter's code is unchanged).
 A Gaussian route written with no space after the `#` (`#B3LYP/def2tzvp`) was read as method `#B3LYP`, so the calculation was left out with
 a false `level_contradicted_by_route`; it is now compared as `B3LYP`, and `#PBE1PBE/...` is read both ways (the Gaussian manual does not
 say whether a blank must follow a `#P`) and contradicts a level only when neither reading agrees with it. A Gaussian level whose method is
@@ -58,7 +58,12 @@ the field left out) where it used to abort the run with `OverflowError`. These c
 (`#P ... [u]<method>/<basis>`, with the level's method unprefixed) are read as before. Every ARC fixture and every local real ARC run, built to
 payloads, sidecars and idempotency keys in each upload mode, and every payload the test suite writes, are byte-identical before and after.
 A payload that does change (a prefixed level's `spin_treatment`) has a new hash and therefore a new idempotency key: TCKDB records a re-upload of
-such a run as a new deposit.
+such a run as a new deposit. The changed results are listed in the core's 0.5.24 changelog: `#P UM06-2X` and `#P UwB97X-D` (any `u` method) are
+`unrestricted`; a route and a level that are one method under two spellings (`cam-b3lyp`/`camb3lyp`, `pbe0`/`pbe1pbe`) state `restricted` for a
+singlet; `rpbe`, `r2scan`, `rscan` and `rocbs-qb3` against the levels `pbe`, `2scan`, `scan` and `cbs-qb3` state nothing; a core option on the
+route (`uccsd(t,full)`, `mp2(full)`) is read; `Stable=Opt` on a route states no restricted reference (ARC writes `stable=(rext,noopt)`, which is
+unchanged); and an integer too large for a float as `A` withholds the kinetics record with `kinetics_not_sent_a_not_positive`, as an infinite `A`
+does, where the other fields stay malformed numbers.
 
 `tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version the adapter reads,
 for example `output_completed.yml`) instead of `<project>/output/output.yml`, and `run_upload_sweep` takes an optional

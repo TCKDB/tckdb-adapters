@@ -36,6 +36,9 @@ def _build(tmp_path, **kinetics):
         (float("nan"), "not_finite", "nan"),
         (float("inf"), "not_finite", "inf"),
         (float("-inf"), "not_finite", "-inf"),
+        # An integer too large for a float (a YAML 10**400) is not finite either: it is refused as inf is.
+        (10 ** 400, "not_finite", "inf"),
+        (-(10 ** 400), "not_finite", "-inf"),
     ],
 )
 def test_a_not_above_zero_or_not_finite_withholds_the_kinetics_and_keeps_the_reaction(

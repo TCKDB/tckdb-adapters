@@ -2,7 +2,8 @@
 
 ``float()`` raises ``OverflowError`` on such an integer. ``tckdb_core.kinetics_block.arrhenius_fields`` reports it as
 the same ``MALFORMED`` finding as any other value that is not a number, so the one field is left out (and logged) and
-the rest of the reaction is built.
+the rest of the reaction is built. The exception is ``A``: an integer too large for a float is not finite, so the
+record is withheld as it is for an infinite ``A`` (``kinetics_arrhenius_a_not_positive``).
 """
 
 import logging
@@ -18,7 +19,7 @@ HUGE = 10 ** 400
 
 #: ARC's key for each quantity, and the keys of the block that go with it (a magnitude is never sent without its unit,
 #: ``dEa`` is sent only beside the Ea it is stated in, and the kind of ``dA`` with ``dA``).
-FIELDS = [("A", ("a", "a_units")), ("n", ("n",)), ("Tmin_k", ("tmin_k",)), ("Tmax_k", ("tmax_k",)),
+FIELDS = [("n", ("n",)), ("Tmin_k", ("tmin_k",)), ("Tmax_k", ("tmax_k",)),
           ("dn", ("n_uncertainty",)), ("dA", ("a_uncertainty", "a_uncertainty_kind")),
           ("Ea", ("reported_ea", "reported_ea_units", "d_reported_ea"))]
 
@@ -45,6 +46,11 @@ def test_a_huge_integer_leaves_out_its_field_and_keeps_the_rest(tmp_path, caplog
     assert {k: v for k, v in block.items() if k not in left} == {k: v for k, v in base_block.items() if k not in left}
 
 
-def test_a_huge_negative_integer_is_malformed_too(tmp_path):
-    (block,) = _build(tmp_path, A=-HUGE)["kinetics"]
-    assert "a" not in block and "a_units" not in block
+@pytest.mark.parametrize("a", [HUGE, -HUGE], ids=["huge", "huge_negative"])
+def test_a_huge_integer_a_withholds_the_record_as_an_infinite_a_does(tmp_path, a):
+    """The warning and its context are those of an infinite A (``test_kinetics_a_not_positive``)."""
+    warnings = []
+    payload = _reaction_payload(_adapter(tmp_path), _doc(A=a), warnings)
+    assert "kinetics" not in payload
+    (warning,) = [w for w in warnings if w["code"] == "kinetics_not_sent_a_not_positive"]
+    assert warning["context"]["server_code"] == "kinetics_arrhenius_a_not_positive"

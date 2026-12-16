@@ -168,6 +168,39 @@ def test_gaussian_needs_the_levels_method_to_find_the_prefix():
     ("#p roccsd(t)/cc-pvtz", 2, "ccsd(t)", RESTRICTED_OPEN),
     ("#p uccsd(t)/cc-pvtz", 2, "uccsd(t)", UNRESTRICTED),
     ("#p ccsd(t,full)/cc-pvtz", 1, "ccsd(t)", RESTRICTED),
+    # A core option on the route's method or on the level's, dropped before the prefix and the stem are compared.
+    ("#P uccsd(t,full)/cc-pvtz", 2, "uccsd(t)", UNRESTRICTED),
+    ("#P uccsd(t,full)/cc-pvtz", 2, "ccsd(t)", UNRESTRICTED),
+    ("#P ump2(full)/cc-pvtz", 2, "ump2", UNRESTRICTED),
+    ("#P ump2(full)/cc-pvtz", 2, "mp2", UNRESTRICTED),
+    ("#P ump2(fc)/cc-pvtz", 2, "mp2(full)", UNRESTRICTED),
+    ("#P mp2(full)/cc-pvtz", 1, "mp2", RESTRICTED),
+    ("#P mp2(full)/cc-pvtz", 2, "mp2", None),
+    # The two stems are one method when TCKDB's comparison keys share a spelling (the route comparison's rule).
+    ("#P ucam-b3lyp/6-31g(d)", 2, "camb3lyp", UNRESTRICTED),
+    ("#P ucamb3lyp/6-31g(d)", 2, "cam-b3lyp", UNRESTRICTED),
+    ("#P cam-b3lyp/6-31g(d)", 1, "camb3lyp", RESTRICTED),
+    ("#P upbe1pbe/6-31g(d)", 2, "pbe0", UNRESTRICTED),
+    ("#P pbe1pbe/6-31g(d)", 1, "pbe0", RESTRICTED),
+    ("#P upbe0/6-31g(d)", 2, "pbe1pbe", UNRESTRICTED),
+    ("#P rpbe/6-31g(d)", 1, "pbe0", None),
+    # Stable=Opt lets a restricted wavefunction become unrestricted (G16 manual, Stable): no restricted reference is stated.
+    ("#P b3lyp/6-31g(d) opt stable=opt", 1, "b3lyp", None),
+    ("#P rb3lyp/6-31g(d) opt stable=opt", 1, "b3lyp", None),
+    ("#P b3lyp/6-31g(d) opt Stable=Opt", 1, "b3lyp", None),
+    ("#P b3lyp/6-31g(d) opt STABLE = OPT", 1, "b3lyp", None),
+    ("#P b3lyp/6-31g(d) opt stable=(opt,rext)", 1, "b3lyp", None),
+    ("#P b3lyp/6-31g(d) opt stable(opt)", 1, "b3lyp", None),
+    ("#P b3lyp/6-31g(d) opt stable=repopt", 1, "b3lyp", None),
+    ("#P rohf/6-31g(d) opt stable=opt", 2, "hf", None),
+    ("#P ub3lyp/6-31g(d) opt stable=opt", 2, "b3lyp", UNRESTRICTED),
+    ("#P ub3lyp/6-31g(d) opt stable=opt", 1, "b3lyp", UNRESTRICTED),
+    # What ARC writes, an explicit NoOpt, and a bare Stable (which only tests, G16 manual) keep the reading.
+    ("#P b3lyp/6-31g(d) opt stable=(rext,noopt)", 1, "b3lyp", RESTRICTED),
+    ("#P b3lyp/6-31g(d) opt stable=(opt,noopt)", 1, "b3lyp", RESTRICTED),
+    ("#P b3lyp/6-31g(d) opt stable=noopt", 1, "b3lyp", RESTRICTED),
+    ("#P b3lyp/6-31g(d) opt stable", 1, "b3lyp", RESTRICTED),
+    ("#P b3lyp/6-31g(d) opt stable=rext", 1, "b3lyp", RESTRICTED),
 ])
 def test_gaussian_reads_the_reference_the_route_states(route, multiplicity, method, expected):
     assert _value("gaussian", route, multiplicity, method) == expected

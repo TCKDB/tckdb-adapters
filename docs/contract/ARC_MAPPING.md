@@ -125,7 +125,10 @@ Other per-calculation values:
   level (Gaussian manual, keyword `#`), a `#` followed by no such letter is taken off (`#B3LYP/6-31G(d)` names `B3LYP`), and a `#` followed by
   `N`, `P` or `T` and more text (`#PBE1PBE/6-31G(d)`) is read both ways, because the manual does not say whether Gaussian reads the letter as a
   print level. The route contradicts the level only when neither reading agrees with it, and the spin reader uses the reading that
-  holds the level's method.
+  holds the level's method. The Gaussian log reader (`ess_logs.gaussian.level_of_theory`, which the MESS adapter uses) has no
+  level to compare with, so for such a head it takes the reading whose method is the one Gaussian's own `SCF Done` label names
+  (`E(UB3LYP)`, read with and without its `R`, `U` or `RO`); with no label, or a label that names neither reading or both (an MP2 job prints the
+  Hartree-Fock label), it gives no level.
 - **Frequency scale factor.** The factor is sent; `scale_kind` is not, because ARC's table
   mixes fundamental and harmonic factors without saying which.
 - **Input geometries.** A freq or sp whose declared `input_geometries` are not its
@@ -205,7 +208,12 @@ contract defines the climbing-image flag for NEB.
     written without it (`b3lyp`, route `ub3lyp`) or with it (`ub3lyp`: `unrestricted` for a singlet too), and a name TCKDB lists as
     not prefixed (`rpbe`, `r2scan`, `rscan`, `rocbs-qb3`) is a method of its own and states none. A method TCKDB's table lacks is in
     doubt: the route `upw6b95d3` for the level method `pw6b95d3` is `u` and that method (ARC writes an open-shell route so), and for
-    the level method `upw6b95d3` states nothing.
+    the level method `upw6b95d3` states nothing. The route's method and the level's are the same when their stems share a
+    `method_comparison_keys` key (`cam-b3lyp` and `camb3lyp`, `pbe0` and `pbe1pbe`, `wb97x-d` and `wb97xd`), the same rule the route
+    comparison uses (`route_level.share_method_key`), and a core option on either side (`uccsd(t,full)`, `mp2(full)`) is dropped
+    first (`tckdb_schemas.method_keys.strip_core_option`). `Stable=Opt` (or `RepOpt`, without `NoOpt`) on the route states no
+    restricted reference, because the manual lets the wavefunction become unrestricted there (a `u` method stays `unrestricted`);
+    a bare `Stable` only tests, and `Stable=(RExt,NoOpt)`, which ARC writes, changes nothing.
   - ORCA: `RHF`/`RKS`, `UHF`/`UKS`, `ROHF`/`ROKS` and `%scf HFTyp`, with the manual's default when none. Known grey area:
     ORCA reads `!UHF` as the reference of a DLPNO or CASSCF method too, and a deck that says so is read as written;
     whether the correlated method's own reference is the one the keyword names is not checked.

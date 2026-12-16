@@ -81,7 +81,7 @@ def test_a_malformed_number_is_left_out_not_raised():
     assert all(f.detail for f in result.findings)
 
 
-@pytest.mark.parametrize("name", ["a", "n", "ea", "tmin_k", "tmax_k", "n_uncertainty", "d_ea", "a_uncertainty"])
+@pytest.mark.parametrize("name", ["n", "ea", "tmin_k", "tmax_k", "n_uncertainty", "d_ea", "a_uncertainty"])
 @pytest.mark.parametrize("huge", [10 ** 400, -(10 ** 400)], ids=["positive", "negative"])
 def test_an_integer_too_large_for_a_float_is_malformed_not_raised(name, huge):
     """A YAML integer such as 10**400 makes ``float()`` raise ``OverflowError``; it is reported like any other bad number."""
@@ -98,10 +98,18 @@ def test_an_integer_too_large_for_a_float_is_malformed_not_raised(name, huge):
     assert {k: v for k, v in result.fields.items()} == {k: v for k, v in clean.fields.items() if k not in gone}
 
 
-def test_a_huge_a_is_not_a_refusal_of_the_record():
-    result = _fields(a=10 ** 400)
-    assert result.fields is not None and "a" not in result.fields
-    assert _kinds(result) == [(KIND.MALFORMED, "a")]
+@pytest.mark.parametrize("huge", [10 ** 400, -(10 ** 400)], ids=["positive", "negative"])
+@pytest.mark.parametrize("a_units", ["m3_mol_s", None])
+def test_an_integer_too_large_for_a_float_as_a_refuses_the_record_as_an_infinite_a_does(huge, a_units):
+    result = _fields(a=huge, a_units=a_units)
+    reference = _fields(a=math.inf if huge > 0 else -math.inf, a_units=a_units)
+    assert result.fields is None
+    (finding,) = result.findings
+    (expected,) = reference.findings
+    assert finding.kind is KIND.A_NOT_POSITIVE and finding.quantity == "a"
+    assert finding.detail == expected.detail == "kinetics_arrhenius_a_not_positive"
+    assert finding.context == expected.context
+    assert finding.value == expected.value
 
 
 @pytest.mark.parametrize("t0,sent", [
