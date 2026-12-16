@@ -159,8 +159,8 @@ jobs:
       - name: Run the tckdb-qcschema test suite
         run: pytest -q
 
-  # tckdb-mess builds on tckdb-adapters-core (the warning registry and the sidecar shape); part 1 only reads
-  # files, so it needs no backend modules and no RDKit. It also runs in the root pytest run (its test modules
+  # tckdb-mess builds on tckdb-adapters-core (the warning registry and the sidecar shape); it reads
+  # files and builds payloads, so it needs no backend modules and no RDKit. It also runs in the root pytest run (its test modules
   # have names of their own), but this job is the one that installs it the way a user does.
   tckdb-mess:
     name: tckdb-mess

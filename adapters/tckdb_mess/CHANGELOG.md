@@ -2,13 +2,13 @@
 
 ## 0.1.0
 
-First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks. There is no upload
-step yet. Pinned to TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0; bounds
+First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, and the bundle builder
+for barrierless rates (`vrc_tst`, `phase_space_theory`). There is no upload step yet: the package builds payloads and
+contacts no server. Pinned to TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0; bounds
 `tckdb-client>=0.283,<0.284`, `tckdb-schemas>=0.219,<0.220`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
-change nothing here: the package reads files and uploads nothing, so it attaches no output log. Nor does the 0.219
-contract (the `barrierless` block, `RateTreatment`, `tckdb_schemas.barrierless_symmetry`): `symmetry_inputs` still waits for
-the upload step, and its TODO to feed the symmetry check is not a one-line import, so it is left as it is.
+change nothing here: the readers attach no output log (the bundle builder below does). The 0.219 contract (the `barrierless` block,
+`RateTreatment`, `tckdb_schemas.barrierless_symmetry`) is used by the bundle builder through the core's wrappers.
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,
@@ -67,4 +67,24 @@ the upload step, and its TODO to feed the symmetry check is not a one-line impor
 - Fixtures: a `deposit.yml` per run, the Gaussian 16 logs they name (sanitised: install and scratch paths, process
   ids, the archive host and user), the `structure.inp` of the two VRC-TST runs and the MESS log of the two PST runs.
 
-No payload change: the package does not upload yet.
+- `build_barrierless_bundle(deposit) -> (payload, WarningSink)` and `build_barrierless_request(deposit)` (the same with
+  the artifact plan, the check report and the method): one `ComputedReactionUploadRequest` for a `vrc_tst` or
+  `phase_space_theory` barrier. The fragments are the reactants and the well is the product; species, conformers and
+  `opt`/`freq`/`sp` calculations come from the Gaussian logs; one `modified_arrhenius` `high_p_limit` kinetics entry with
+  the `barrierless` block (core `BarrierlessFacts`/`barrierless_block`), its energy links and `energy_level_of_theory`
+  (core rule). Runs `check_deposit_files` and raises on a refusal; reads only the files the deposit names; no upload.
+  A `variational_tst_scan` deposit is refused with `barrierless_method_not_supported` (its bundle is a later part).
+- Two interpretations, both marked: the rate's Arrhenius fit made by the adapter when the map states none
+  (`kinetics_fit_by_adapter`, a closing sentence in the kinetics `note`, refused above 10% deviation from the table), and
+  the molecule `sp` calculation that reuses the opt+freq log's last SCF energy (`parameters_json.tckdb_origin`). A fit the
+  map states is sent as stated and compared with the table (`mess_rate_fit_deviates` above 10%, never refused).
+- The stated symmetry factor is checked by TCKDB's own rule (`barrierless_symmetry_factor_mismatch`; never a refusal, the
+  factor is sent as stated). Only a file the package parses with a reader is attached to the barrierless block, verbatim;
+  a raw flux file, a sampling template, `mc_flux.inp`, a MESS log and a Gaussian deck are named in
+  `mess_file_not_attached`.
+- New codes `kinetics_fit_by_adapter`, `mess_rate_fit_deviates`, `barrierless_symmetry_factor_mismatch`,
+  `mess_file_not_attached`, `barrierless_field_left_out`, `kinetics_energy_level_not_declared`;
+  `check_deposit_files` accepts files already read (`read_deposit_files`, `DepositFiles`).
+- `docs/contract/MESS_MAPPING.md`: what goes where, and the two interpretations.
+
+No payload has been sent anywhere: the package does not upload yet.
