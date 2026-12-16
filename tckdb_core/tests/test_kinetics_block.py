@@ -421,15 +421,35 @@ def test_the_fit_marks_nothing():
 
 # --- the fit is refused where it would be set by rounding, or would overflow ------------------------------------
 
+T0S = (1.0, 298.15, 300.0, 1000.0, 2000.0)
+
+
+@pytest.mark.parametrize("t0", T0S)
 @pytest.mark.parametrize("temps", [
+    [298.0, 299.0, 300.0],
     [300.0, 301.0, 302.0],
     [300.0, 300.0001, 300.0002],
     [500.0, 501.0, 502.0, 503.0],
 ])
-def test_temperatures_too_close_together_to_determine_three_parameters_are_refused(temps):
+def test_temperatures_too_close_together_to_determine_three_parameters_are_refused_at_every_t0(temps, t0):
     with pytest.raises(KineticsFitError) as exc:
-        fit_modified_arrhenius(temps, list(_modified_arrhenius(1e-10, 0.5, 3.0, temps)))
+        fit_modified_arrhenius(temps, list(_modified_arrhenius(1e-10, 0.5, 3.0, temps, t0_k=t0)), t0_k=t0)
     assert exc.value.code is KineticsFitErrorCode.FIT_ILL_CONDITIONED and str(exc.value).isascii()
+
+
+def test_the_conditioning_verdict_does_not_depend_on_t0_or_on_the_units_of_the_rate():
+    lists = [[298.0, 299.0, 300.0], [300.0, 301.0, 302.0], [290.0, 300.0, 310.0], [1000.0, 1025.0, 1050.0],
+             [200.0, 1000.0, 3000.0], list(np.linspace(300.0, 500.0, 5)), [300.0, 300.0001, 300.0002]]
+    for temps in lists:
+        verdicts = set()
+        for t0 in T0S:
+            for scale in (1.0, 1e-20):
+                try:
+                    fit_modified_arrhenius(temps, list(_modified_arrhenius(2e-11 * scale, 0.4, 6.0, temps, t0)), t0_k=t0)
+                    verdicts.add("fits")
+                except KineticsFitError as exc:
+                    verdicts.add(exc.code)
+        assert len(verdicts) == 1, (temps, verdicts)
 
 
 @pytest.mark.parametrize("temps", [
@@ -437,17 +457,35 @@ def test_temperatures_too_close_together_to_determine_three_parameters_are_refus
     [200.0, 500.0, 1000.0, 2000.0, 3000.0],
     [300.0, 400.0, 500.0, 700.0, 1000.0, 1500.0, 2000.0],
     list(np.linspace(200.0, 3000.0, 15)),
-    [300.0, 305.0, 310.0],           # a narrow range still fits where the parameters are determined
+    list(np.linspace(300.0, 500.0, 5)),
+    [290.0, 300.0, 310.0],
+    [300.0, 305.0, 310.0],
+    [1000.0, 1050.0, 1100.0],
+    [1000.0, 1025.0, 1050.0],
+    [1500.0, 1550.0, 1600.0],
+    [2000.0, 2100.0, 2200.0],
+    [298.15, 500.0, 1000.0, 1500.0],
+    [300.0, 500.0, 1000.0, 1500.0, 2000.0],      # the temperature list of the master-equation fixtures
 ])
-def test_a_realistic_table_still_fits(temps):
-    rates = _modified_arrhenius(2.0e-11, 0.4, 6.0, temps)
-    fit = fit_modified_arrhenius(temps, rates, t0_k=298.15)
+@pytest.mark.parametrize("t0", T0S)
+def test_a_realistic_table_still_fits_at_every_t0(temps, t0):
+    rates = _modified_arrhenius(2.0e-11, 0.4, 6.0, temps, t0_k=t0)
+    fit = fit_modified_arrhenius(temps, rates, t0_k=t0)
     assert fit.max_relative_deviation < 1e-6
-    assert np.allclose(_modified_arrhenius(fit.a, fit.n, fit.ea_kj_mol, temps, t0_k=298.15), rates, rtol=1e-6)
+    assert np.allclose(_modified_arrhenius(fit.a, fit.n, fit.ea_kj_mol, temps, t0_k=t0), rates, rtol=1e-6)
 
 
-def test_the_limit_sits_between_the_range_that_fits_and_the_one_that_does_not():
-    assert MAX_FIT_CONDITION_NUMBER == 1e6
+def test_the_limit_sits_between_the_narrowest_span_kept_and_the_widest_refused():
+    from tckdb_core.kinetics_block import _fit_condition_number
+
+    kept = max(_fit_condition_number(np.array(t)) for t in (
+        [290.0, 300.0, 310.0], [1000.0, 1025.0, 1050.0], [1500.0, 1550.0, 1600.0], [2000.0, 2100.0, 2200.0],
+        list(np.linspace(300.0, 500.0, 5)), [200.0, 1000.0, 3000.0], [300.0, 500.0, 1000.0, 1500.0, 2000.0]))
+    refused = min(_fit_condition_number(np.array(t)) for t in (
+        [298.0, 299.0, 300.0], [300.0, 301.0, 302.0], [300.0, 300.0001, 300.0002]))
+    assert kept < MAX_FIT_CONDITION_NUMBER < refused
+    assert (round(kept, -1), round(refused, -2)) == (280.0, 2100.0)
+    assert MAX_FIT_CONDITION_NUMBER == 1e3
 
 
 def test_a_fit_that_would_overflow_is_a_coded_error_not_an_overflow_error():

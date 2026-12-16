@@ -6,6 +6,7 @@ import hashlib
 import itertools
 import json
 import math
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -892,3 +893,28 @@ def test_the_two_encodings_the_configuration_allows_are_the_two_the_wire_takes(t
     path.write_text("x\n")
     for encoding in client_artifact.CONTENT_ENCODINGS:
         assert artifact_wire.file_entry(path, "mess_input", "a.inp", content_encoding=encoding)["kind"] == "mess_input"
+
+
+# --- a hand-built file entry holds plain values only -----------------------------------------------------------------
+
+@pytest.mark.parametrize("field,value", [
+    ("bytes", np.int64(8)),
+    ("sha256", b"abc"),
+    ("bytes", np.float64(8.0)),
+    ("filename", Path("rate.inp")),
+    ("mess_barrier_label", np.str_("B1")),
+    ("content_base64", ["a"]),
+])
+def test_a_hand_built_file_entry_with_a_value_json_cannot_hold_is_a_coded_error(files, field, value):
+    entry = {**_entry(files, "vrc_flux"), field: value}
+    with pytest.raises(BarrierlessError) as exc:
+        barrierless_block(BarrierlessFacts(method="vrc_tst", files=[entry]))
+    assert exc.value.code is Code.FILE_ENTRY_MALFORMED and str(exc.value).isascii()
+    assert field in str(exc.value)
+
+
+def test_an_entry_kinetics_artifact_built_is_plain_and_serialisable(files):
+    for kind in KineticsArtifactKind:
+        entry = _entry(files, kind)
+        assert all(type(v) in (str, int, float, bool, type(None)) for v in entry.values())
+        json.dumps(barrierless_block(BarrierlessFacts(method="vrc_tst", files=[entry])).block)

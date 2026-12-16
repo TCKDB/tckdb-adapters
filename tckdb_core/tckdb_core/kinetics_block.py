@@ -353,11 +353,15 @@ def reused_result_origin(calc_type: str, reason: str, producer: str) -> dict[str
     }
 
 
-#: The largest condition number of the fit's column-scaled design matrix. The three parameters of a modified
-#: Arrhenius form are only separated by a wide temperature range: over 300, 301 and 302 K the condition number is
-#: 6e6, so a rate rounded to three figures leaves n and Ea meaningless; 300 to 310 K (2e5) still fits. A realistic
-#: table (200 to 3000 K) is below 1e3.
-MAX_FIT_CONDITION_NUMBER = 1e6
+#: The largest condition number of the fit's design matrix, measured where it does not depend on ``t0_k`` or on the
+#: units: an intercept column and the ln T and 1/T columns, each centred and scaled to unit length (a different ``t0_k``
+#: only adds a multiple of the intercept to the ln(T/t0) column). The three parameters of a modified Arrhenius form are
+#: only separated by a temperature range wide enough that ln T and 1/T are not the same line. Measured: a table of
+#: 200 to 3000 K gives 6, seven points over 300 to 2000 K 8, five points over 300 to 500 K 27, three points over 290 to
+#: 310 K 208, over 1000 to 1050 K 284 and over 1500 to 1600 K 215; 298, 299 and 300 K give 2.1e3, 300, 301 and 302 K
+#: 2.1e3, and 300, 300.0001 and 300.0002 K 2e7. The limit sits between the narrowest span that is kept and the
+#: widest that is refused.
+MAX_FIT_CONDITION_NUMBER = 1e3
 
 #: ``ln`` of the largest float; ``exp`` of a larger ``ln a`` overflows.
 _MAX_LN_FLOAT = math.log(sys.float_info.max)
@@ -472,7 +476,7 @@ def fit_modified_arrhenius(
     # Columns scaled to unit length so the three very different magnitudes do not decide the rank.
     scale = np.linalg.norm(design, axis=0)
     scaled = design / scale
-    condition = float(np.linalg.cond(scaled))
+    condition = _fit_condition_number(temperatures)
     if not math.isfinite(condition) or condition > MAX_FIT_CONDITION_NUMBER:
         raise KineticsFitError(
             KineticsFitErrorCode.FIT_ILL_CONDITIONED,
@@ -495,6 +499,20 @@ def fit_modified_arrhenius(
         tmin_k=float(temperatures.min()), tmax_k=float(temperatures.max()),
         points=tuple((float(t), float(k)) for t, k in zip(temperatures, rates)),
         max_relative_deviation=deviation)
+
+
+def _fit_condition_number(temperatures: np.ndarray) -> float:
+    """The condition number of the fit's design for these temperatures, independent of ``t0_k``.
+
+    An intercept column and the centred, unit-length ln T and 1/T columns: the verdict is the same for every
+    reference temperature and every unit of the rate.
+    """
+    columns = [np.full(len(temperatures), 1.0 / math.sqrt(len(temperatures)))]
+    for column in (np.log(temperatures), -1.0 / (GAS_CONSTANT_KJ_MOL_K * temperatures)):
+        centred = column - column.mean()
+        norm = np.linalg.norm(centred)
+        columns.append(centred / norm if norm > 0 else centred)
+    return float(np.linalg.cond(np.column_stack(columns)))
 
 
 def _is_positive_finite(value: Any) -> bool:

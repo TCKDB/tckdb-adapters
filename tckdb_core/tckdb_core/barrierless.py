@@ -290,6 +290,13 @@ def _file_kind(entry: Mapping[str, Any]) -> KineticsArtifactKind:
     if not isinstance(entry, Mapping) or "kind" not in entry:
         raise BarrierlessError(
             BarrierlessErrorCode.FILE_ENTRY_MALFORMED, "An attached file is not a mapping with a kind.")
+    for key, value in entry.items():
+        # Exact types, not isinstance: a numpy integer or float, a bytes object or a Path is not JSON.
+        if type(key) is not str or type(value) not in (str, int, float, bool, type(None)):
+            raise BarrierlessError(
+                BarrierlessErrorCode.FILE_ENTRY_MALFORMED,
+                f"files[].{key} is a {type(value).__name__}; an attached file holds only plain strings, numbers and "
+                "bools (use kinetics_artifact to build it).", field=str(key))
     return _enum(KineticsArtifactKind, entry["kind"], "files[].kind")  # type: ignore[return-value]
 
 

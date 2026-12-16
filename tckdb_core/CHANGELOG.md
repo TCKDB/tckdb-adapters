@@ -302,8 +302,10 @@ never refuses. `fit_modified_arrhenius(temperatures_k,
 rate_values, *, t0_k=1.0)` is the unweighted linear least-squares fit of `ln k = ln a + n ln(T/t0) - ea/(R T)`, `R` =
 8.314462618e-3 kJ/(mol K), returning `a`, `n`, `ea_kj_mol`, `t0_k`, `tmin_k`, `tmax_k`, the points used and the largest
 `|k_fit/k - 1|`; it refuses fewer than three points, a non-finite or non-positive rate, fewer than three distinct
-temperatures, temperatures too close together (condition number of the column-scaled design matrix above
-`MAX_FIT_CONDITION_NUMBER`, 1e6: 300, 301 and 302 K give 6e6, 300 to 310 K 2e5, a 200 to 3000 K table under 1e2) and a fit whose
+temperatures, temperatures too close together (condition number of the design matrix above `MAX_FIT_CONDITION_NUMBER`, 1e3,
+measured on an intercept and the centred, unit-length ln T and 1/T columns, so the verdict does not depend on `t0_k`: 298, 299
+and 300 K and 300, 301 and 302 K give 2.1e3, three points over 290 to 310 K 208, over 1000 to 1050 K 284, a 200 to 3000 K table 6)
+and a fit whose
 parameters or rates are not finite, each with a coded `KineticsFitError`, and marks nothing (a producer that sends the fit says so itself). In
 `idempotency`, `mess_barrier_label` joins the fields that identify an attached file in a key (the contract's own field name, on
 `vrc_flux` files only); no existing artifact has it, so no existing key moves. The producer-agnostic guard also forbids a
