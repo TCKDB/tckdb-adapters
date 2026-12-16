@@ -8,8 +8,8 @@ high-pressure-limit rate and its ``barrierless`` treatment. It returns the paylo
 :func:`build_barrierless_request` returns the same and the artifact plan (the logs posted to the calculations after the
 bundle is accepted) and the check report.
 
-Pure apart from reading the files the deposit names: no upload, no sidecar, no idempotency key (the upload step is a
-later part of this package). A ``variational_tst_scan`` deposit adds each path point to the adduct (a conformer whose
+Pure apart from reading the files the deposit names: no upload, no sidecar, no idempotency key (those are
+:mod:`tckdb_mess.uploader`'s). A ``variational_tst_scan`` deposit adds each path point to the adduct (a conformer whose
 ``opt`` is the point's constrained optimisation log, and a ``freq`` calculation of the projected frequencies; see
 :mod:`tckdb_mess.path_points`) and links each as a ``reaction_path_point`` with its ordinal and its coordinate.
 
@@ -77,7 +77,7 @@ from .rate import (
     rate_unit_to_tckdb,
     table_points,
 )
-from .species import SpeciesBuild, build_species
+from .species import ArtifactGate, SpeciesBuild, build_species
 from .symmetry import SymmetryInputs, symmetry_inputs
 from .varecof import facets_covered
 from .warning_codes import MessReadErrorCode as E
@@ -133,10 +133,14 @@ def build_barrierless_bundle(deposit: Deposit) -> tuple[dict[str, Any], WarningS
     return built.payload, built.warnings
 
 
-def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artifact_wire.ZSTD) -> BarrierlessBundle:
+def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artifact_wire.ZSTD,
+                              artifact_gate: ArtifactGate | None = None) -> BarrierlessBundle:
     """Build the bundle of a deposit, its warnings and its artifact plan.
 
     ``content_encoding`` is how an inline file is encoded (``zstd``, the client's default frame, or ``identity``).
+    ``artifact_gate`` decides, for each Gaussian log a calculation would carry (inline or posted after the bundle),
+    whether it is attached (see :data:`tckdb_mess.species.ArtifactGate`); the uploader passes the configuration's
+    ``artifacts`` rules. ``None`` attaches every log, which is what the bundle of an unconfigured build holds.
 
     :raises MessReadError: the files are malformed, or the deposit is refused by the checks (the first refusal), or
         a part of the bundle cannot be built from what the files state (the error's code and detail say which).
@@ -166,14 +170,15 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
         for finding in reader_findings:
             sink.append(finding)
 
-    builds, key_of = _species(deposit, files, [*fragment_names, well_name], sink, content_encoding)
+    builds, key_of = _species(deposit, files, [*fragment_names, well_name], sink, content_encoding, artifact_gate)
     reactant_keys = [key_of[name] for name in fragment_names]
     product_keys = [key_of[well_name]]
     variational = method == RateTreatment.variational_tst_scan.value
     coordinate: tuple[int, int] | None = None
     point_links: tuple[tuple[str, int, float], ...] = ()
     if variational:
-        coordinate, point_links = _path_points(deposit, files, well_name, builds, key_of, sink, content_encoding)
+        coordinate, point_links = _path_points(
+            deposit, files, well_name, builds, key_of, sink, content_encoding, artifact_gate)
 
     table = table_points(mess, output, product_name, well_name)
     kinetics: dict[str, Any] = {
@@ -232,7 +237,7 @@ def build_barrierless_request(deposit: Deposit, *, content_encoding: str = artif
 
 
 def _species(deposit: Deposit, files: DepositFiles, names: Sequence[str], sink: WarningSink,
-             content_encoding: str) -> tuple[dict[str, SpeciesBuild], dict[str, str]]:
+             content_encoding: str, artifact_gate: ArtifactGate | None = None) -> tuple[dict[str, SpeciesBuild], dict[str, str]]:
     """One build per distinct (SMILES, log) among the mapped ``names``, and the bundle key of each name."""
     by_identity: dict[tuple[str, Path], str] = {}
     key_of: dict[str, str] = {}
@@ -244,7 +249,7 @@ def _species(deposit: Deposit, files: DepositFiles, names: Sequence[str], sink: 
         key_of[name] = key
         if key == name:
             builds[key] = build_species(key, name, entry.smiles, entry.log, files.logs.species[name], sink,
-                                        content_encoding=content_encoding)
+                                        content_encoding=content_encoding, artifact_gate=artifact_gate)
     return builds, key_of
 
 
@@ -252,8 +257,8 @@ def _species(deposit: Deposit, files: DepositFiles, names: Sequence[str], sink: 
 
 
 def _path_points(deposit: Deposit, files: DepositFiles, well_name: str, builds: dict[str, SpeciesBuild],
-                 key_of: Mapping[str, str], sink: WarningSink, content_encoding: str
-                 ) -> tuple[tuple[int, int] | None, tuple[tuple[str, int, float], ...]]:
+                 key_of: Mapping[str, str], sink: WarningSink, content_encoding: str,
+                 artifact_gate: ArtifactGate | None = None) -> tuple[tuple[int, int] | None, tuple[tuple[str, int, float], ...]]:
     """Add the path points to the adduct's block (in ``builds``) and return the coordinate and the links.
 
     The coordinate is the map's ``path_coordinate``, else the one bond every constrained optimisation log freezes,
@@ -275,7 +280,8 @@ def _path_points(deposit: Deposit, files: DepositFiles, well_name: str, builds: 
     points = [PathPointLogs(entry.ordinal, entry.log, files.logs.points[entry.ordinal], constrained_paths[entry.ordinal],
                             files.logs.constrained[entry.ordinal]) for entry in block.points]
     adduct = key_of[well_name]
-    built = build_path_points(adduct, well_name, points, coordinate, sink, content_encoding=content_encoding)
+    built = build_path_points(adduct, well_name, points, coordinate, sink, content_encoding=content_encoding,
+                              artifact_gate=artifact_gate)
     species = builds[adduct]
     species_block = dict(species.block)
     species_block["conformers"] = [*species.block["conformers"], *built.conformers]

@@ -17,7 +17,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from tckdb_client.builders import artifact as client_artifact
 
 from tckdb_arc._logging import get_logger
 from tckdb_core.config import (  # noqa: F401  (re-exported for backward compatibility)
@@ -39,23 +38,13 @@ from tckdb_core.config import (  # noqa: F401  (re-exported for backward compati
     InputError,
     TCKDBArtifactConfig as _CoreArtifactConfig,
     TCKDBConfig as _CoreConfig,
+    parse_artifacts_config,
+    parse_flag,
+    parse_rights as _parse_rights,
     resolve_tckdb_api_key,
 )
 
 logger = get_logger()
-
-
-def _parse_rights(raw: Any) -> dict[str, Any] | None:
-    """The ``rights`` block as the upload's ``rights`` fragment, validated against ``tckdb_schemas.rights``."""
-    if raw is None:
-        return None
-    from tckdb_schemas.rights import DepositRights
-
-    try:
-        rights = DepositRights.model_validate(raw)
-    except ValueError as exc:
-        raise ValueError(f"tckdb.rights is not a valid rights fragment: {exc}") from exc
-    return rights.model_dump(mode="json", exclude_none=True)
 
 
 @dataclass(frozen=True)
@@ -66,16 +55,8 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
     def from_dict(cls, raw: Mapping[str, Any] | None) -> "TCKDBArtifactConfig":
         if not raw:
             return cls()
-        kinds_raw = raw.get("kinds", DEFAULT_ARTIFACT_KINDS)
-        if isinstance(kinds_raw, str):
-            kinds_raw = (kinds_raw,)
-        kinds = tuple(str(k) for k in kinds_raw)
-        unknown = [k for k in kinds if k not in VALID_ARTIFACT_KINDS]
-        if unknown:
-            raise ValueError(
-                f"tckdb.artifacts.kinds contains unknown kind(s): {unknown}. "
-                f"Valid kinds: {sorted(VALID_ARTIFACT_KINDS)}."
-            )
+        parsed = parse_artifacts_config(raw)
+        kinds = parsed.kinds
         not_implemented = [k for k in kinds if k not in IMPLEMENTED_ARTIFACT_KINDS]
         if not_implemented:
             logger.warning(
@@ -90,23 +71,8 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
                 "output.yml ARC handed a job's results over in or a .yml input deck, found through the job's log "
                 "or input field that 'output_log' or 'input' asks for, so nothing is sent for it alone. Add "
                 "'output_log' or 'input' to send it.")
-        max_size_mb = int(raw.get("max_size_mb", DEFAULT_ARTIFACT_MAX_SIZE_MB))
-        if max_size_mb <= 0:
-            raise ValueError(
-                f"tckdb.artifacts.max_size_mb must be > 0; got {max_size_mb}."
-            )
-        content_encoding = raw.get("content_encoding", DEFAULT_ARTIFACT_CONTENT_ENCODING)
-        if content_encoding not in client_artifact.CONTENT_ENCODINGS:
-            raise ValueError(
-                f"tckdb.artifacts.content_encoding must be one of {sorted(client_artifact.CONTENT_ENCODINGS)}; "
-                f"got {content_encoding!r}."
-            )
-        return cls(
-            upload=bool(raw.get("upload", True)),
-            kinds=kinds,
-            max_size_mb=max_size_mb,
-            content_encoding=content_encoding,
-        )
+        return cls(upload=parsed.upload, kinds=kinds, max_size_mb=parsed.max_size_mb,
+                   content_encoding=parsed.content_encoding)
 
 
 @dataclass(frozen=True)
@@ -124,7 +90,7 @@ class TCKDBConfig(_CoreConfig):
         """
         if not raw:
             return None
-        if not raw.get("enabled", False):
+        if not parse_flag(raw, "enabled", False):
             return None
         base_url = raw.get("base_url")
         if not isinstance(base_url, str) or not base_url:
@@ -148,10 +114,10 @@ class TCKDBConfig(_CoreConfig):
             api_key_file=api_key_file or None,
             api_key_env_file=api_key_env_file or None,
             payload_dir=str(raw.get("payload_dir", DEFAULT_PAYLOAD_DIR)),
-            upload=bool(raw.get("upload", True)),
-            preflight=bool(raw.get("preflight", True)),
-            strict=bool(raw.get("strict", False)),
-            validate_before_upload=bool(raw.get("validate_before_upload", True)),
+            upload=parse_flag(raw, "upload", True),
+            preflight=parse_flag(raw, "preflight", True),
+            strict=parse_flag(raw, "strict", False),
+            validate_before_upload=parse_flag(raw, "validate_before_upload", True),
             timeout_seconds=float(raw.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
             # Passed as written: the core's validation rejects a non-integer, a value below 1 or above the maximum.
             retry_max_attempts=raw.get("retry_max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),
@@ -159,6 +125,6 @@ class TCKDBConfig(_CoreConfig):
             project_label=raw.get("project_label"),
             upload_mode=upload_mode,
             artifacts=TCKDBArtifactConfig.from_dict(raw.get("artifacts")),
-            allow_partial_uploads=bool(raw.get("allow_partial_uploads", True)),
+            allow_partial_uploads=parse_flag(raw, "allow_partial_uploads", True),
             rights=_parse_rights(raw.get("rights")),
         )

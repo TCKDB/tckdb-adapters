@@ -3,6 +3,7 @@
 [![ci](https://github.com/TCKDB/tckdb-adapters/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/TCKDB/tckdb-adapters/actions/workflows/ci.yml)
 [![tckdb-adapters-core](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FTCKDB%2Ftckdb-adapters%2Fmain%2Ftckdb_core%2Fpyproject.toml&query=%24.project.version&label=tckdb-adapters-core)](tckdb_core/CHANGELOG.md)
 [![tckdb-arc](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FTCKDB%2Ftckdb-adapters%2Fmain%2Fadapters%2Ftckdb_arc%2Fpyproject.toml&query=%24.project.version&label=tckdb-arc)](adapters/tckdb_arc/CHANGELOG.md)
+[![tckdb-mess](https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2FTCKDB%2Ftckdb-adapters%2Fmain%2Fadapters%2Ftckdb_mess%2Fpyproject.toml&query=%24.project.version&label=tckdb-mess)](adapters/tckdb_mess/CHANGELOG.md)
 [![python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)](.github/workflows/ci.yml)
 [![licence](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 [![docs](https://img.shields.io/badge/docs-mkdocs-blue)](https://tckdb.github.io/tckdb-adapters/)
@@ -11,8 +12,8 @@ Producer adapters for [TCKDB](https://github.com/TCKDB/TCKDB), a database of com
 thermochemistry and kinetics. An adapter reads the output of one tool and turns it into
 TCKDB upload payloads. There is one for
 [ARC](https://github.com/ReactionMechanismGenerator/ARC) with a shared core that the next
-producer adapter builds on, readers for MESS and VaReCoF files (the upload step follows TCKDB's
-barrierless contract), and two file-format adapters: CHEMKIN mechanisms and MolSSI QCSchema
+producer adapter builds on, a MESS adapter that uploads barrierless rates (VRC-TST, phase space
+theory and variational scans) through TCKDB's barrierless contract, and two file-format adapters: CHEMKIN mechanisms and MolSSI QCSchema
 documents.
 
 TCKDB publishes its upload contract in two packages, and this repository depends on both:
@@ -36,7 +37,7 @@ The shared core is `tckdb_core/` at the repository root; the adapters are the pa
 | `tckdb-adapters-core` | [`tckdb_core/`](tckdb_core/README.md) | Everything an adapter needs after it has built a payload, and every helper two adapters would write the same way: the payload writer, the upload pipeline with its sidecar files, idempotency keys, configuration, shared numerics, pre-checks of TCKDB's rules, the warning-code registry and a test kit. It reads no tool's output format. |
 | `tckdb-arc` | [`adapters/tckdb_arc/`](adapters/tckdb_arc/README.md) | The ARC adapter. It reads an ARC project's `output.yml` and builds species, reaction and transition-state uploads. Its command is `tckdb-arc-upload`. Needs RDKit (through `tckdb-schemas[chem]`). |
 | `tckdb-chemkin` | [`adapters/tckdb_chemkin/`](adapters/tckdb_chemkin/README.md) | Reads a CHEMKIN mechanism (`chem.inp`, with `therm.dat` and `tran.dat`) and builds thermo, transport and kinetics uploads. Its command is `tckdb-chemkin-import`. Needs RDKit. |
-| `tckdb-mess` | [`adapters/tckdb_mess/`](adapters/tckdb_mess/README.md) | Readers for MESS inputs and outputs, the VaReCoF `tst.inp`, `divsur.inp`, `mc_flux.inp` and `structure.inp`, and the flux file a MESS `Core Rotd` names; the deposit map and its checks against Gaussian logs; and the bundle builder for VRC-TST and phase-space-theory barrierless rates. It builds payloads and does not upload yet. Does not need RDKit. |
+| `tckdb-mess` | [`adapters/tckdb_mess/`](adapters/tckdb_mess/README.md) | Readers for MESS inputs and outputs, the VaReCoF `tst.inp`, `divsur.inp`, `mc_flux.inp` and `structure.inp`, and the flux file a MESS `Core Rotd` names; the deposit map and its checks against Gaussian logs; and the builder and uploader of VRC-TST, phase-space-theory and variational barrierless rates. Its command is `tckdb-mess-upload`. Does not need RDKit. |
 | `tckdb-qcschema` | [`adapters/tckdb_qcschema/`](adapters/tckdb_qcschema/README.md) | Imports MolSSI QCSchema documents (QCEngine, Psi4, QCArchive) as conformer deposits and exports TCKDB calculations as QCSchema. Its command is `tckdb-qcschema`. |
 
 Dependencies point one way: `tckdb_arc` and `tckdb_mess` import `tckdb_core`, and `tckdb_core` imports

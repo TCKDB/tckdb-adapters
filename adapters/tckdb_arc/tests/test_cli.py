@@ -248,6 +248,21 @@ class TestCLIDispatch(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn('invalid tckdb config', stderr)
 
+    def test_a_quoted_boolean_in_the_tckdb_block_exits_2_with_the_key_named(self):
+        for key, value in (('enabled', 'false'), ('strict', 'false'), ('allow_partial_uploads', 'no'),
+                           ('upload', 'false')):
+            with self.subTest(key=key):
+                proj, input_path = _make_project(tempfile.mkdtemp(dir=self.tmp))
+                with open(input_path) as fh:
+                    body = yaml.safe_load(fh)
+                body['tckdb'][key] = value
+                with open(input_path, 'w') as fh:
+                    yaml.safe_dump(body, fh)
+                rc, _, stderr, adapter = self._run([input_path])
+                self.assertEqual(rc, 2)
+                self.assertIn('invalid tckdb config', stderr)
+                self.assertIn(f'tckdb.{key} must be true or false', stderr)
+
     # ---------------- 6: missing output.yml is a soft skip, not an error
     def test_missing_output_yml_is_soft_skip(self):
         proj, input_path = _make_project(self.tmp, with_output=False)

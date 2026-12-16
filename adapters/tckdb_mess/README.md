@@ -3,10 +3,10 @@
 Readers for [MESS](https://github.com/Auto-Mech/MESS) and
 [VaReCoF](https://github.com/Auto-Mech/VaReCoF) files: the master-equation input and output, the
 VaReCoF `tst.inp`, `divsur.inp`, `mc_flux.inp` and `structure.inp`, and the flux file a MESS `Core Rotd`
-names; the deposit map, with its checks against the Gaussian logs the map names; and the bundle builder that turns
-a `vrc_tst`, `phase_space_theory` or `variational_tst_scan` barrierless rate into a TCKDB computed-reaction payload. **The package builds
-payloads and does not upload yet:** there is no uploader, no command line and no idempotency key; nothing here
-contacts a server. The uploader follows.
+names; the deposit map, with its checks against the Gaussian logs the map names; the bundle builder that turns
+a `vrc_tst`, `phase_space_theory` or `variational_tst_scan` barrierless rate into a TCKDB computed-reaction payload; and
+the uploader and the `tckdb-mess-upload` command that write and post it. **Do not upload a `variational_tst_scan`
+deposit yet** (see "Variational deposits are on hold" below).
 
 Version 0.1.0 is unreleased.
 
@@ -14,7 +14,7 @@ Version 0.1.0 is unreleased.
 pip install -e tckdb_core -e adapters/tckdb_mess      # from a checkout of tckdb-adapters
 ```
 
-It depends on `tckdb-adapters-core` (the warning-code registry, the sidecar warning shape and the Gaussian log
+It depends on `tckdb-adapters-core` (the upload pipeline and sidecars, the warning-code registry and the Gaussian log
 reader), on `tckdb-client` and `tckdb-schemas`, and on PyYAML (the deposit map). It does not need RDKit.
 
 ## What it reads
@@ -148,7 +148,54 @@ the deposit names. Fields, sources and what is left out are in
   comparison with the table. A fit whose range holds no table temperature is sent and reported
   (`mess_rate_fit_not_compared`).
 
+## Uploading
+
+```
+tckdb-mess-upload deposit.yml --config tckdb.yml          # build, write and post
+tckdb-mess-upload deposit.yml --offline                   # write the payload, sidecar and plan; contact nothing
+tckdb-mess-upload deposit.yml --config tckdb.yml --strict # raise where the core's strict mode does
+```
+
+The options are `--config PATH` (a YAML file with a `tckdb:` block), `--offline`, `--strict`, `--base-url`,
+`--api-key-env`, `--api-key-file`,
+`--api-key-env-file`, `--payload-dir` and `--project-label`. An API key is read only from the environment or a key
+file the configuration names, never from the configuration's own text. Exit codes: 0 uploaded or (offline) written; 1
+the deposit was refused, the upload failed, or strict mode raised; 2 an input or configuration error. The page
+[Uploading a deposit](../../docs/adapters/mess/upload.md) has the configuration file, the files written, the
+idempotency key and strict mode in full.
+
+`TCKDBMessUploader` (a subclass of the core's `TCKDBUploaderBase`; `PRODUCER_TAG` `tckdb_mess`, `PRODUCER_NAME`
+`tckdb-mess`, `IDEMPOTENCY_NAMESPACE` `mess`, `LOGGER_NAME` `tckdb_mess`) has one submit method:
+
+```python
+from tckdb_mess import TCKDBMessUploader, parse_tckdb_config
+
+config = parse_tckdb_config({"base_url": "http://localhost:8000/api/v1"})
+outcome = TCKDBMessUploader(config, project_directory=".").submit_barrierless("deposit.yml")
+```
+
+It builds the request with `build_barrierless_request`, runs the geometry-anchor, input-geometry and inline-log
+pre-checks on the finished payload, and ends in the core's `_write_and_upload`: `config.rights` is attached, the
+idempotency key is built from the finished payload in the `mess` namespace (it hashes every attached file by its raw
+content, so the `zstd` or `identity` transport does not change it, and the barrier's `mess_barrier_label` is part of the
+file's identity), the payload and the sidecar (with the bundle's findings as warnings) are written before any request,
+and the `opt` and `sp` logs are posted to their calculations after the bundle. Next to the payload it writes
+`<label>.artifact_plan.json`, the logs that are posted after the bundle and what the checks decided. A refused deposit
+posts nothing, writes `<label>.refused.meta.json` (every refusal and finding the checks reported) and raises the
+first refusal as a `MessReadError`. The label is the map's file name without its extension.
+
+**Variational deposits are on hold.** Do not upload a `variational_tst_scan` deposit until the TCKDB release that
+carries its constrained-conformer fix ships (the version is to be stated here when it does). Until then TCKDB counts the
+constrained optimisation of every path point as a defining calculation of the adduct's conformer group, with the
+effect on the conformer basin that `docs/contract/MESS_MAPPING.md` ("The path points") describes. No code stops the
+upload; `--offline` shows what would be sent. `vrc_tst` and `phase_space_theory` deposits are not affected.
+
+There is no live integration gate for this package: its tests run against the core's client stubs and contact no server.
+
 ## What it does not do
+
+- It does not post k(T,P): the upload carries the high-pressure-limit rate of the barrier only (one record per
+  channel).
 
 - The checks do not decide a barrier's `SymmetryFactor`. The rule is TCKDB's; `symmetry_inputs` exposes
   the numbers it needs and the bundle builder feeds TCKDB's own check (`tckdb_schemas.barrierless_symmetry`) through

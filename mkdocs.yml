@@ -78,7 +78,9 @@ nav:
           - Warning codes: contract/CHEMKIN_WARNING_CODES.md
           - tckdb-chemkin changelog: adapters/chemkin/changelog.md
       - MESS:
-          - Reading MESS and VaReCoF files: adapters/mess/index.md
+          - Overview and readers: adapters/mess/index.md
+          - The deposit map: adapters/mess/deposit-map.md
+          - Uploading a deposit: adapters/mess/upload.md
           - What goes where: contract/MESS_MAPPING.md
           - Warning codes: contract/MESS_WARNING_CODES.md
           - tckdb-mess changelog: adapters/mess/changelog.md

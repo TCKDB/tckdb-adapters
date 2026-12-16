@@ -492,6 +492,16 @@ TCKDB records a re-upload as a new deposit:
 - The conformer sweep (`conformer` mode) sorts the files the same way.
 Requires the core's `ancillary` artifact kind (`tckdb-adapters-core` 0.5.24).
 
+The `rights` and `artifacts` blocks of the `tckdb` configuration are read by the core's `parse_rights` and
+`parse_artifacts_config`, the pieces `tckdb-mess` reads its own blocks with; `TCKDBConfig.from_dict` stays here and the
+payloads are unchanged. A configuration that quotes a boolean is now refused. `enabled`, `upload`, `preflight`, `strict`,
+`validate_before_upload`, `allow_partial_uploads` and `artifacts.upload` must be `true` or `false`; the core's `parse_flag`
+raises an error that names the key (`tckdb.strict must be true or false; got 'false'.`) and `tckdb-arc-upload` exits 2 with it,
+like any invalid configuration. They were read with `bool(...)`, so `enabled: "false"` or `strict: "false"` (a non-empty
+string) was read as true, and `enabled: "false"` could start a real upload. A number or an empty value in their place is
+refused too. `artifacts.max_size_mb` must be a whole number (`25`, `25.0` or `"25"`; `25.5` was cut to 25 and is now an
+error), and `artifacts.kinds` a kind name or a list of names.
+
 ## 0.15.25
 
 Payload change: a calculation no longer carries `quality: "raw"`. TCKDB removes the calculation

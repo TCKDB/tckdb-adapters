@@ -1,14 +1,20 @@
 # MESS adapter: what goes where
 
-`tckdb_mess.bundle.build_barrierless_bundle(deposit)` turns a MESS deposit (a depositor's map, the MESS input and
-output, the VaReCoF files and the Gaussian logs the map names) into one `ComputedReactionUploadRequest` for the
-`/uploads/computed-reaction` route. This page says where each field comes from, what is left out and why, and which two
+`tckdb_mess.bundle.build_barrierless_request(deposit)` (`build_barrierless_bundle` returns its payload and warnings)
+turns a MESS deposit (a depositor's map, the MESS input and output, the VaReCoF files and the Gaussian logs the map
+names) into one `ComputedReactionUploadRequest` for the `/uploads/computed-reaction` route. This page says where each field comes from, what is left out and why, and which two
 things are the adapter's interpretation.
 
-**This version builds payloads and does not upload.** There is no uploader, no command line, no idempotency key and no
-sidecar file yet; the function is pure apart from reading the files the deposit names. The contract is TCKDB's
-(tckdb-schemas 0.219.0): the barrierless block exists only on a computed-reaction bundle's kinetics entry
-(`BundleKineticsIn.barrierless`).
+`tckdb_mess.uploader.TCKDBMessUploader.submit_barrierless` (the `tckdb-mess-upload` command) builds that request, runs
+the pre-checks, writes the payload and its sidecar and posts it; [Uploading a deposit](../adapters/mess/upload.md) says
+how. The contract is TCKDB's (tckdb-schemas 0.223.0): the barrierless block exists only on a computed-reaction bundle's
+kinetics entry (`BundleKineticsIn.barrierless`).
+
+**Variational deposits are on hold.** Do not upload a `variational_tst_scan` deposit until the TCKDB release that carries
+its constrained-conformer fix ships (the version is to be stated here when it does). Until then TCKDB counts each path
+point's constrained `opt` as a defining calculation of the adduct's conformer group; "The path points" below describes
+the effect on the conformer basin. The adapter builds and writes such a deposit (`--offline` is the way to look at it);
+no code stops an upload.
 
 Methods built: `vrc_tst` (MESS `Core Rotd`), `phase_space_theory` (MESS `Core PhaseSpaceTheory`) and
 `variational_tst_scan` (a MESS `Variational` barrier: "The path points" below). `capture` and `inverse_laplace_transform`
@@ -50,7 +56,7 @@ Never sent: `reaction_family` (and its flags), `reversible`, `direction`, `deter
 | `freq` | The log's frequencies (`freq_frequencies_cm1`), the zero-point correction (`freq_zpe_hartree`), `freq_n_imag` 0 (a log with an imaginary frequency on a well or fragment is refused by the checks). Depends on the `opt` (`freq_on`). The log is attached inline as an `output_log` (zstd frame). |
 | `sp` | The log's last SCF energy (`sp_electronic_energy_hartree`), depending on the `opt` (`single_point_on`). **An interpretation: see "The reused single point".** |
 | a single atom | No `opt` and no `freq`. Its one calculation is its own `sp`, which is the conformer's primary calculation (the contract requires that for a monatomic conformer), carrying the log's energy. It carries no reuse marker, because no other calculation of the log exists to reuse. |
-| artifact plan | Every calculation that does not carry its log inline (the `opt`, the `sp`, an atom's `sp`) is listed in `BarrierlessBundle.artifact_plan` (calculation key, label, `output_log`, path). The upload step posts these after the bundle is accepted. A log whose first bytes carry no program banner TCKDB recognises is planned as `ancillary` instead, with `output_log_signature_unrecognized`. |
+| artifact plan | Every calculation that does not carry its log inline (the `opt`, the `sp`, an atom's `sp`) is listed in `BarrierlessBundle.artifact_plan` (calculation key, label, `output_log`, path). The uploader posts these after the bundle is accepted (and lists them in `<label>.artifact_plan.json`). A log whose first bytes carry no program banner TCKDB recognises is planned as `ancillary` instead, with `output_log_signature_unrecognized`. |
 
 ## The kinetics entry
 

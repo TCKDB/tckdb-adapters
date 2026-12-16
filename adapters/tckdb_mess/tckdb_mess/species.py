@@ -18,6 +18,7 @@ Nothing here reads a MESS file or decides a rate; a log that cannot support the 
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,7 +44,13 @@ from tckdb_schemas.enums import (
 from .errors import MessReadError
 from .warning_codes import MessReadErrorCode as E
 
-__all__ = ["PRODUCER", "SpeciesBuild", "build_species", "classify_log", "log_level", "software_release"]
+__all__ = ["ArtifactGate", "PRODUCER", "SpeciesBuild", "build_species", "classify_log", "log_level", "software_release"]
+
+#: Decides whether a log is attached to a calculation: ``gate(path, kind=..., calc_role=..., label=..., warnings=sink)``
+#: returns ``False`` for a log that must not be attached (the upload is configured off, its kind is not asked for, the
+#: file is missing or over the size cap) and puts the reason, where there is one worth reporting, into ``warnings``.
+#: ``None`` attaches every log (the default of the builders: nothing is configured).
+ArtifactGate = Callable[..., bool]
 
 #: The name the reused-result marker gives as its producer.
 PRODUCER = "tckdb-mess"
@@ -145,6 +152,7 @@ def build_species(
     sink: WarningSink,
     *,
     content_encoding: str = artifact_wire.ZSTD,
+    artifact_gate: ArtifactGate | None = None,
 ) -> SpeciesBuild:
     """The ``BundleSpeciesIn`` block of one species from its log.
 
@@ -213,6 +221,9 @@ def build_species(
     # energy roles, which TCKDB files as reference tier without an output log).
     recognised, kind = classify_log(log_path, label, f"species.{key}.artifacts", sink)
     for calc_key, built in owners:
+        if artifact_gate is not None and not artifact_gate(
+                log_path, kind=kind, calc_role=built["type"], label=label, warnings=sink):
+            continue  # not attached, inline or after the bundle
         if recognised and built["type"] == CalculationType.freq.value:
             built["artifacts"] = [artifact_wire.file_entry(
                 log_path, kind, coerce_artifact_filename(log_path.name, kind), content_encoding=content_encoding)]

@@ -443,7 +443,7 @@ def render_markdown() -> str:
         "part. The deposit checks (`tckdb_mess.checks`) return their refusals with a code from the same registry. A",
         "successful read or check returns its findings in `warnings`, each in the sidecar's shape `{code, message, field,",
         "context}` with `context.source` set to `tckdb_mess_self_check`, with a code from `MessWarning`",
-        "(`tckdb_mess/warning_codes.py`). The bundle builder (`tckdb_mess.bundle`) returns them in a `WarningSink`; the upload step is not built yet, so no sidecar is written by this version.",
+        "(`tckdb_mess/warning_codes.py`). The bundle builder (`tckdb_mess.bundle`) returns them in a `WarningSink`; the uploader (`tckdb_mess.uploader`) writes them to the `warnings` of the sidecar, and a refused deposit's refusal sidecar (`<label>.refused.meta.json`) lists its refusals with their codes.",
         "The codes the shared upload code emits (`CoreWarning`, source `tckdb_core_self_check`) are listed next because",
         "every adapter inherits them. The checks read Gaussian logs through the core's reader, and a refusal for an",
         "unusable log carries the reader's own code (`EssLogReadCode`) as `context.reader_code`; those codes are listed",
