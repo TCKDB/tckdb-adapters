@@ -36,6 +36,8 @@ the values below may come from different steps of it. They are taken as follows:
 * ``s_squared_before_annihilation`` and ``s_squared_after_annihilation``: the last ``S**2 before annihilation`` line.
 * ``frozen_bonds``: the ``B i j F`` lines of the ``ModRedundant input section`` the log echoes, in order, once each
   (1-based atom numbers). Angle, dihedral and Cartesian freezes, and scans (``S``), are not read.
+* ``checkpoint`` and ``old_checkpoint``: the ``%chk=`` and ``%oldchk=`` Link 0 lines of the first step, as written (the
+  file name of the checkpoint the job writes, and of the one it copies from). ``None`` when the log prints none.
 * ``normal_terminations``: the count of ``Normal termination of Gaussian`` lines, over all steps.
   ``require_normal_termination`` demands that every step terminated normally.
 
@@ -92,6 +94,7 @@ _SYMMETRY_NUMBER = re.compile(r"^\s*Rotational symmetry number\s+(\d+)\.?\s*$")
 _POINT_GROUP = re.compile(r"^\s*Full point group\s+(\S+)\s+NOp\s+\d+")
 _S_SQUARED = re.compile(rf"^\s*S\*\*2 before annihilation\s+({_FLOAT}),\s+after\s+({_FLOAT})")
 _MODREDUNDANT_HEADER = re.compile(r"^\s*The following ModRedundant input section has been read:")
+_CHECKPOINT = re.compile(r"^\s*%(chk|oldchk)\s*=\s*(\S+)\s*$", re.IGNORECASE)
 _FROZEN_BOND = re.compile(r"^\s*B\s+(\d+)\s+(\d+)\s+F\s*$", re.IGNORECASE)
 
 
@@ -160,6 +163,9 @@ class GaussianLog:
     frozen_bonds: tuple[tuple[int, int], ...]
     #: Every job step, in order; one for a single-step log.
     job_steps: tuple[GaussianStep, ...]
+    #: The first step's ``%chk=`` and ``%oldchk=`` Link 0 lines (the file names as written); ``None`` when absent.
+    checkpoint: str | None = None
+    old_checkpoint: str | None = None
 
 
 @dataclass(frozen=True)
@@ -220,6 +226,7 @@ def read_gaussian_log(
     zpe = _last_match(lines, _ZPE)
     symmetry = _last_match(lines, _SYMMETRY_NUMBER)
     group = _last_match(lines, _POINT_GROUP)
+    checkpoints = _checkpoints(lines[steps[0][0]:steps[0][1]])
     return GaussianLog(
         banner=banner,
         version=release.get("version"),
@@ -240,6 +247,8 @@ def read_gaussian_log(
         s_squared_after_annihilation=float(s_squared.group(2)) if s_squared else None,
         frozen_bonds=_frozen_bonds(lines),
         job_steps=job_steps,
+        checkpoint=checkpoints.get("chk"),
+        old_checkpoint=checkpoints.get("oldchk"),
     )
 
 
@@ -349,6 +358,16 @@ def _job_step(lines: list[str], start: int, stop: int) -> GaussianStep:
         standard_basis=next((m.group(1) for line in span if (m := _STANDARD_BASIS.match(line))), None),
         printed_correlation_energy=_prints_correlation(span),
     )
+
+
+def _checkpoints(span: list[str]) -> dict[str, str]:
+    """The first ``%chk=`` and ``%oldchk=`` line of a step, by lower-case keyword."""
+    found: dict[str, str] = {}
+    for line in span:
+        match = _CHECKPOINT.match(line)
+        if match:
+            found.setdefault(match.group(1).lower(), match.group(2))
+    return found
 
 
 def _prints_correlation(span: list[str]) -> bool:

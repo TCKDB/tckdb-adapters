@@ -60,8 +60,8 @@ def test_the_fixtures_are_there():
     assert len(DATA_FILES) >= 50
     assert {p.suffix for p in DATA_FILES} == {".inp", ".out", ".flux", ".dat", ".log", ".yml"}
     logs = [p for p in DATA_FILES if p.suffix == ".log"]
-    assert len([p for p in logs if p.parent.name.startswith("g16_")]) == 12  # the Gaussian logs
-    assert len(logs) == 14  # and the two MESS logs of the PST runs
+    assert len([p for p in logs if p.parent.name.startswith("g16_")]) == 18  # the Gaussian logs
+    assert len(logs) == 20  # and the two MESS logs of the PST runs
     assert max(p.stat().st_size for p in logs) < 300_000
     assert len([p for p in DATA_FILES if p.name == "deposit.yml"]) == 7
     assert PROVENANCE <= set(FILES)

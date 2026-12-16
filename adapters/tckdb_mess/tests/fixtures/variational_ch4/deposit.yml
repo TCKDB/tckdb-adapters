@@ -1,4 +1,4 @@
-# Deposit map of the CH3 + H variational run (MESS Variational): seven RRHO points, one projected-frequency log each.
+# Deposit map of the CH3 + H variational run (MESS Variational): seven RRHO points, one projected-frequency log and one constrained optimisation log each.
 mess_input: mess_var.inp
 mess_output: mess_var.out
 barrier: B1
@@ -18,3 +18,9 @@ variational_tst_scan:
     7: ../g16_ch4/ch4_proj_R400.log
   constrained_opt_logs:
     1: ../g16_ch4/ch4_path_R160.log
+    2: ../g16_ch4/ch4_path_R200.log
+    3: ../g16_ch4/ch4_path_R240.log
+    4: ../g16_ch4/ch4_path_R280.log
+    5: ../g16_ch4/ch4_path_R320.log
+    6: ../g16_ch4/ch4_path_R360.log
+    7: ../g16_ch4/ch4_path_R400.log

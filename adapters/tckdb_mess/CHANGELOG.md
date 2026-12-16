@@ -78,7 +78,27 @@ steps for one level; every other level it reads is named as before, and the six 
   `opt`/`freq`/`sp` calculations come from the Gaussian logs; one `modified_arrhenius` `high_p_limit` kinetics entry with
   the `barrierless` block (core `BarrierlessFacts`/`barrierless_block`), its energy links and `energy_level_of_theory`
   (core rule). Runs `check_deposit_files` and raises on a refusal; reads only the files the deposit names; no upload.
-  A `variational_tst_scan` deposit is refused with `barrierless_method_not_supported` (its bundle is a later part).
+  `capture` and `inverse_laplace_transform` are refused with `barrierless_method_not_supported`.
+- The `variational_tst_scan` bundle (`tckdb_mess/path_points.py`). Each point of the MESS `Variational` barrier is a conformer
+  of the adduct (`<adduct>_point_<k>`) whose primary `opt` is built from the point's constrained optimisation log (its final
+  geometry, the frozen bond as a `bond` constraint, the log posted after the bundle) and a `freq` calculation
+  (`<adduct>_point_<k>_freq`) on that geometry with the projected frequencies as the log prints them and the log inline.
+  The `freq_on` edge is sent only where the frequency log's `%oldchk` is the optimisation log's `%chk` (compared by
+  basename, a missing `.chk` normalised; the geometry match is the evidence, the name only decides whether the edge is
+  stated; `mess_path_point_freq_not_linked` otherwise, naming ASCII basenames only). Each point is linked as `reaction_path_point` with its ordinal (the
+  order in the MESS block) and the distance of the `path_coordinate` atoms in its geometry; `path_coordinate` is the
+  map's or the one bond every constrained log freezes, and when neither states it no point is sent
+  (`barrierless_field_left_out`, `path_points_need_coordinate`) and nothing is inferred. The map must give a constrained
+  optimisation log for every point (`constrained_opt_not_in_map` otherwise), and a point's frequency log must end at the
+  geometry of its constrained optimisation. No symmetry group is read for this method (the contract takes none). The
+  `variational_ch4` fixture gains the six other constrained optimisation logs (`g16_ch4/ch4_path_R200` to `R400`,
+  sanitised like the first). TCKDB warns `freq_list_incomplete_for_geometry` on each point: expected (projected
+  frequencies). Until TCKDB's fix lands (version to be stated when it ships), TCKDB counts every point's constrained
+  `opt` as defining, so the points form one conformer group with the CH4 minimum, a stretched point becomes the adduct's
+  representative geometry and `conformer_basin_wide` is emitted per member; the adapter cannot prevent it within the
+  contract (`MESS_MAPPING.md`, "What TCKDB will say"). An imaginary projected frequency stays refused whatever its
+  size (TCKDB refuses one at or above its soft-mode tolerance and accepts a smaller one with a warning; the tolerance is
+  not copied).
 - Two interpretations, both marked: the rate's Arrhenius fit made by the adapter when the map states none
   (`kinetics_fit_by_adapter`, a closing sentence in the kinetics `note`, refused above 10% deviation from the table), and
   the molecule `sp` calculation that reuses the opt+freq log's last SCF energy (`parameters_json.tckdb_origin`). A fit the

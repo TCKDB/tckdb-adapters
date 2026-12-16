@@ -133,6 +133,22 @@ def test_projected_frequency_job_has_eight_values_and_its_own_zpe():
     assert (log.charge, log.multiplicity) == (0, 1)
 
 
+def test_the_checkpoint_link_0_lines_of_the_first_step_are_read():
+    """The projected job copies (``%oldchk=``) the checkpoint the constrained optimisation wrote (``%chk=``)."""
+    path, proj = _log("ch4_path_R160.log"), _log("ch4_proj_R160.log")
+    assert (path.checkpoint, path.old_checkpoint) == ("ch4_path_R160.chk", None)
+    assert (proj.checkpoint, proj.old_checkpoint) == ("ch4_proj_R160.chk", "ch4_path_R160.chk")
+    assert proj.old_checkpoint == path.checkpoint
+    assert (_log("ch4_opt_freq.log").checkpoint, _log("ch4_opt_freq.log").old_checkpoint) == ("ch4_opt_freq.chk", None)
+
+
+def test_a_log_with_no_checkpoint_lines_has_none():
+    text = _text("ch4_proj_R160.log")
+    text = "\n".join(line for line in text.splitlines() if not line.strip().lower().startswith(("%chk", "%oldchk")))
+    log = read_gaussian_log(text)
+    assert (log.checkpoint, log.old_checkpoint) == (None, None)
+
+
 def test_the_proj_and_path_logs_end_at_the_same_geometry():
     path, proj = _log("ch4_path_R160.log").geometry, _log("ch4_proj_R160.log").geometry
     assert path.symbols == proj.symbols

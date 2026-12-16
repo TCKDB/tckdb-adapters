@@ -43,7 +43,7 @@ from tckdb_schemas.enums import (
 from .errors import MessReadError
 from .warning_codes import MessReadErrorCode as E
 
-__all__ = ["PRODUCER", "SpeciesBuild", "build_species", "software_release"]
+__all__ = ["PRODUCER", "SpeciesBuild", "build_species", "classify_log", "log_level", "software_release"]
 
 #: The name the reused-result marker gives as its producer.
 PRODUCER = "tckdb-mess"
@@ -93,6 +93,49 @@ def _refuse(path: Path, detail: str) -> MessReadError:
     return MessReadError(E.LOG_NOT_USABLE, detail, path=str(path))
 
 
+def log_level(log: GaussianLog, log_path: Path, label: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The ``LevelOfTheoryRef`` and the ``SoftwareReleaseRef`` a log states.
+
+    :raises MessReadError: ``ess_log_not_usable``: the route states no single method/basis token (or is an ONIOM one),
+        or a job step's route states a dispersion correction or a solvent model, which this version does not read.
+    """
+    level = level_of_theory(log)
+    if level is None:
+        raise _refuse(log_path, f"{label}: the route states no single method/basis token (or is an ONIOM route), so "
+                      "the log states no level of theory")
+    for step_number, step in enumerate(log.job_steps, 1):
+        if not step.route:
+            continue
+        solvent = any(not (step_number > 1 and _SCRF_CHECK.match(step.route, m.start()))
+                      for m in _SCRF.finditer(step.route))
+        if solvent or _UNREAD_ROUTE_PART.search(step.route):
+            raise _refuse(log_path, f"{label}: the route of job step {step_number} states a dispersion correction or "
+                          "a solvent model, which this version does not read into a level of theory")
+    level_ref: dict[str, Any] = {"method": level.method, "basis": level.basis}
+    if level.spin_treatment is not None:
+        level_ref["spin_treatment"] = level.spin_treatment
+    return level_ref, software_release(log)
+
+
+def classify_log(log_path: Path, label: str, field: str, sink: WarningSink) -> tuple[bool, str]:
+    """Whether TCKDB takes the log as an ``output_log`` (its banner check) and the artifact kind to send it as.
+
+    A log TCKDB would refuse is sent as ``ancillary`` (its content unchanged), with the core's warning on ``field``.
+    """
+    recognised = output_log_program_of_file(log_path) is not None
+    kind = ArtifactKind.output_log.value if recognised else ArtifactKind.ancillary.value
+    if not recognised:
+        message = (f"The log {log_path.name} of {label} does not open with a program banner TCKDB recognises in its "
+                   "first bytes, so TCKDB would refuse it as an output_log. It is sent as an ancillary artifact "
+                   "instead, its content unchanged; the calculations get no output_log from it, and a record that "
+                   "cites them for an energy role is reference tier.")
+        sink.append(AdapterWarning(
+            str(CoreWarning.OUTPUT_LOG_SIGNATURE_UNRECOGNIZED), message, field,
+            {"action": "sent_as_ancillary", "label": label, "filename": log_path.name,
+             "sent_as": coerce_artifact_filename(log_path.name, "ancillary"), "kind": kind}).to_dict(CHECK_SOURCE))
+    return recognised, kind
+
+
 def build_species(
     key: str,
     label: str,
@@ -120,22 +163,7 @@ def build_species(
     if log.electronic_energy_hartree is None:
         raise MessReadError(E.LOG_ENERGY_NOT_USABLE, f"{label}: the log states no usable electronic energy",
                             path=str(log_path))
-    level = level_of_theory(log)
-    if level is None:
-        raise _refuse(log_path, f"{label}: the route states no single method/basis token (or is an ONIOM route), so "
-                      "the log states no level of theory")
-    for step_number, step in enumerate(log.job_steps, 1):
-        if not step.route:
-            continue
-        solvent = any(not (step_number > 1 and _SCRF_CHECK.match(step.route, m.start()))
-                      for m in _SCRF.finditer(step.route))
-        if solvent or _UNREAD_ROUTE_PART.search(step.route):
-            raise _refuse(log_path, f"{label}: the route of job step {step_number} states a dispersion correction or "
-                          "a solvent model, which this version does not read into a level of theory")
-    level_ref: dict[str, Any] = {"method": level.method, "basis": level.basis}
-    if level.spin_treatment is not None:
-        level_ref["spin_treatment"] = level.spin_treatment
-    release = software_release(log)
+    level_ref, release = log_level(log, log_path, label)
 
     geometry = log.geometry
     xyz_text = normalize_xyz_text(
@@ -183,17 +211,7 @@ def build_species(
     # The log: inline on the freq calculation when TCKDB recognises it as an output log (it reads the recorded
     # frequencies against it), posted after the bundle to every other calculation (the sp is cited for the rate's
     # energy roles, which TCKDB files as reference tier without an output log).
-    recognised = output_log_program_of_file(log_path) is not None
-    kind = ArtifactKind.output_log.value if recognised else ArtifactKind.ancillary.value
-    if not recognised:
-        message = (f"The log {log_path.name} of {label} does not open with a program banner TCKDB recognises in its "
-                   "first bytes, so TCKDB would refuse it as an output_log. It is sent as an ancillary artifact "
-                   "instead, its content unchanged; the calculations get no output_log from it, and a record that "
-                   "cites them for an energy role is reference tier.")
-        sink.append(AdapterWarning(
-            str(CoreWarning.OUTPUT_LOG_SIGNATURE_UNRECOGNIZED), message, f"species.{key}.artifacts",
-            {"action": "sent_as_ancillary", "label": label, "filename": log_path.name,
-             "sent_as": coerce_artifact_filename(log_path.name, "ancillary"), "kind": kind}).to_dict(CHECK_SOURCE))
+    recognised, kind = classify_log(log_path, label, f"species.{key}.artifacts", sink)
     for calc_key, built in owners:
         if recognised and built["type"] == CalculationType.freq.value:
             built["artifacts"] = [artifact_wire.file_entry(
