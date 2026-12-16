@@ -61,6 +61,7 @@ Three rules shape every adapter here.
 | Bundle-local keys | `tckdb_core.keys` |
 | Pre-checks of TCKDB rules, run on your facts before upload | `tckdb_core.rules`, `ts_evidence`, `ts_evidence_rules`, `route_level` |
 | Software banners split the way TCKDB splits them | `tckdb_core.software_release` |
+| Values from a Gaussian log (geometry, SCF energy, frequencies, ZPE, symmetry number, route) | `tckdb_core.ess_logs` |
 | Posting a request you built to a standalone record route (thermo, kinetics, statmech, transport, reaction, network) | `TCKDBUploaderBase.submit_standalone`, `tckdb_core.standalone` |
 | Tests: contract validation, the pin, client stubs, the live gate | `tckdb_core.testing` |
 
