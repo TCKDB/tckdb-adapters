@@ -45,3 +45,55 @@ def test_families_match_the_backend_over_a_corpus():
     backend = backend_method_families()
     for name in CORPUS:
         assert method_family(name).value == backend.classify_method(name).family.value, name
+
+
+# ------------------------------------------------------------------------------------------------ the spin prefix
+
+from tckdb_core.method_families import (  # noqa: E402
+    BACKEND_NOT_SPIN_PREFIXED,
+    BACKEND_SPIN_PREFIXES,
+    spin_prefix_in_doubt,
+    strip_spin_prefix,
+)
+from tckdb_core.testing.backend_import import backend_method_keys  # noqa: E402
+
+
+@pytest.mark.parametrize("name,stripped", [
+    ("ub3lyp", "b3lyp"), ("rb3lyp", "b3lyp"), ("b3lyp", "b3lyp"), ("uhf", "hf"), ("rhf", "hf"), ("rohf", "hf"),
+    ("hf", "hf"), ("ub2plypd3", "b2plypd3"), ("uwb97xd", "wb97xd"), ("UB3LYP", "b3lyp"), (" ump2 ", "mp2"),
+    ("uccsd(t)", "ccsd(t)"), ("rpbe", "rpbe"), ("r2scan", "r2scan"), ("rscan", "rscan"), ("revpbe", "revpbe"),
+    ("uff", "uff"), ("qwertyzz", "qwertyzz"), ("uqwerty", "uqwerty")])
+def test_the_spin_prefix_is_read_through_as_tckdb_reads_it(name, stripped):
+    assert strip_spin_prefix(name) == stripped
+
+
+@pytest.mark.parametrize("name,doubt", [("uqwerty", True), ("rqwerty", True), ("qwertyzz", False), ("ub3lyp", False),
+                                        ("rpbe", False), ("uff", False), ("b3lyp", False)])
+def test_a_prefix_is_in_doubt_only_for_an_unknown_name_that_starts_like_one(name, doubt):
+    assert spin_prefix_in_doubt(name) is doubt
+
+
+def test_the_replica_constants_match_the_backend_source():
+    _, constants = backend_method_keys()
+    assert tuple(constants["_SPIN_PREFIXES"]) == BACKEND_SPIN_PREFIXES
+    assert frozenset(constants["_NOT_SPIN_PREFIXED"]) == BACKEND_NOT_SPIN_PREFIXED
+
+
+def test_the_spin_prefix_rule_matches_the_backends_method_keys_over_a_corpus():
+    """Run the backend's own ``_method_keys``: it adds a spelling that is the name minus a spin prefix exactly when
+    the replica strips one, and that spelling is the replica's answer."""
+    method_keys, _ = backend_method_keys()
+    from tckdb_schemas.method_names import method_identity_key
+
+    extra = ["rohf", "rhf", "uhf", "rpbe", "r2scan", "ub2plypd3", "uwb97xd", "uqwerty", "ro-b3lyp", "revpbe", "uff"]
+    for name in CORPUS + extra:
+        if not name.strip():
+            continue
+        written = name.strip().lower()
+        key = method_identity_key(written)
+        keys = method_keys(name)
+        read_through = {k for k in keys if any(key == prefix + k for prefix in BACKEND_SPIN_PREFIXES)}
+        mine = strip_spin_prefix(name)
+        assert bool(read_through) == (mine != written), (name, keys, mine)
+        if read_through:
+            assert method_identity_key(mine) in read_through, (name, keys, mine)

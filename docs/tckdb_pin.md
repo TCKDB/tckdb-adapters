@@ -62,7 +62,7 @@ branch of the TCKDB repository named in `tckdb-pin.toml`. On a newer line it:
 3. fetches TCKDB's `backend/app/chemistry` and the ORCA and Gaussian deck parsers
    (`backend/app/services/orca_parameter_parser.py`, `gaussian_parameter_parser.py` and the few modules
    they import) and the source of `backend/app/services/calculation_levels.py` (read as text for the
-   constants of the one-electron Hartree-Fock rule, never imported) at that new commit (`tools/fetch_tckdb_backend.sh`,
+   constants of the one-electron Hartree-Fock rule, never imported) and of `parameter_reconciliation.py` (its method-key rule is parsed and run, never imported) at that new commit (`tools/fetch_tckdb_backend.sh`,
    the script `ci.yml` uses at the old one), and exports `TCKDB_BACKEND_PATH` and
    `TCKDB_REQUIRE_BACKEND=1` to the suites, so the comparisons with TCKDB's own code (the
    level-of-theory hash, the energy-level declaration, the method families) run, and fail rather
@@ -100,7 +100,7 @@ look at every one: the cause may be in this repository's pins, in the job, or in
   move up (`--bump --allow-downgrade` moves every package to the target). Any other failure of
   the bump is reported with the tool's error text alone.
 - `--list-packages` failed or printed nothing.
-- TCKDB's `backend/app/chemistry`, its deck parser modules, `calculation_levels.py` or `evidence_basis.py`
+- TCKDB's `backend/app/chemistry`, its deck parser modules, `calculation_levels.py`, `evidence_basis.py` or `parameter_reconciliation.py`
   (`tools/fetch_tckdb_backend.sh` names them)
   could not be fetched at the new commit. If TCKDB moved or removed them, the adapter's comparisons with
   TCKDB's identity rules and deck parsers have to follow.

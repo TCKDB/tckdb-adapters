@@ -10,7 +10,9 @@
 # Hartree-Fock rule (HF_OMISSIBLE_FIELDS, CORRELATION_ONLY_QUALIFIERS) from its source. So is
 # app/services/evidence_basis.py (it imports sqlalchemy): the ARC adapter compares the link roles it
 # expects an output log for (REQUIRED_LOG_ROLES) with the two SQL statements that decide
-# calculations_with_outputs.
+# calculations_with_outputs. And app/services/parameter_reconciliation.py (it imports sqlalchemy and the models): the
+# constants and the three small functions of its method-key rule are taken from the parsed source and run, never
+# imported, so the core's replica of the spin-prefix rule can be compared with them.
 #
 # The species identity key and the SMILES reading are not fetched: tckdb-schemas ships them
 # (tckdb_schemas.chemistry, 0.215 on), and no suite compares them with the backend.
@@ -49,7 +51,8 @@ git -C "$dest" sparse-checkout set --no-cone \
   /backend/app/__init__.py /backend/app/parser_registry.py /backend/app/versioning.py \
   /backend/app/services/__init__.py /backend/app/services/parameter_closed_values.py \
   /backend/app/services/orca_parameter_parser.py /backend/app/services/gaussian_parameter_parser.py \
-  /backend/app/services/calculation_levels.py /backend/app/services/evidence_basis.py >&2
+  /backend/app/services/calculation_levels.py /backend/app/services/evidence_basis.py \
+  /backend/app/services/parameter_reconciliation.py >&2
 git -C "$dest" checkout --quiet "$sha" >&2
 if [ ! -d "$dest/backend/app/chemistry" ]; then
   echo "fetch_tckdb_backend.sh: $repo at $sha has no backend/app/chemistry" >&2
@@ -58,7 +61,7 @@ fi
 for file in app/__init__.py app/parser_registry.py app/versioning.py app/services/__init__.py \
     app/services/parameter_closed_values.py app/services/orca_parameter_parser.py \
     app/services/gaussian_parameter_parser.py app/services/calculation_levels.py \
-    app/services/evidence_basis.py; do
+    app/services/evidence_basis.py app/services/parameter_reconciliation.py; do
   if [ ! -f "$dest/backend/$file" ]; then
     echo "fetch_tckdb_backend.sh: $repo at $sha has no backend/$file (a deck parser or the level rules the comparison tests read)" >&2
     exit 1

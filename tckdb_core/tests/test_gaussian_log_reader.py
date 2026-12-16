@@ -149,13 +149,13 @@ def test_a_path_gives_the_same_log_as_its_text(name):
 
 def test_level_of_theory_on_the_opt_freq_route():
     level = level_of_theory(_log("ch4_opt_freq.log"))
-    assert (level.method, level.basis, level.spin_treatment) == ("ub3lyp", "6-31g(d)", "unrestricted")
+    assert (level.method, level.basis, level.spin_treatment) == ("b3lyp", "6-31g(d)", "unrestricted")
 
 
-def test_level_of_theory_of_every_fixture_is_unrestricted_ub3lyp():
+def test_level_of_theory_of_every_fixture_is_unrestricted_b3lyp():
     for path in sorted(FIXTURES.glob("*.log")):
         level = level_of_theory(read_gaussian_log(path))
-        assert (level.method, level.basis, level.spin_treatment) == ("ub3lyp", "6-31g(d)", "unrestricted"), path.name
+        assert (level.method, level.basis, level.spin_treatment) == ("b3lyp", "6-31g(d)", "unrestricted"), path.name
 
 
 def _synthetic(route_lines: list[str], *, multiplicity: int = 1) -> GaussianLog:
@@ -174,22 +174,21 @@ def _synthetic(route_lines: list[str], *, multiplicity: int = 1) -> GaussianLog:
     ("route", "multiplicity", "expected"),
     [
         ("#p b3lyp/6-31g(d) opt", 1, ("b3lyp", "6-31g(d)", "restricted")),
-        # TCKDB lists ub3lyp, rb3lyp, uhf and rohf as entries of their own: the method stays as written, and the
-        # reference is read from the prefix.
-        ("#p rb3lyp/6-31g(d) opt", 1, ("rb3lyp", "6-31g(d)", "restricted")),
-        ("#p ub3lyp/6-31g(d) opt", 1, ("ub3lyp", "6-31g(d)", "unrestricted")),
-        ("#p uhf/cc-pvdz", 2, ("uhf", "cc-pvdz", "unrestricted")),
-        ("#p rohf/cc-pvdz", 2, ("rohf", "cc-pvdz", "restricted_open")),
-        # Not an entry (the table holds b2plypd3 and not ub2plypd3): TCKDB reads the u through.
+        # TCKDB's level reading strips the u/r/ro prefix when the rest is a known method; the reference is still read
+        # from the route's prefix.
+        ("#p rb3lyp/6-31g(d) opt", 1, ("b3lyp", "6-31g(d)", "restricted")),
+        ("#p ub3lyp/6-31g(d) opt", 1, ("b3lyp", "6-31g(d)", "unrestricted")),
+        ("#p uhf/cc-pvdz", 2, ("hf", "cc-pvdz", "unrestricted")),
+        ("#p rohf/cc-pvdz", 2, ("hf", "cc-pvdz", "restricted_open")),
         ("#p ub2plypd3/def2tzvp", 1, ("b2plypd3", "def2tzvp", "unrestricted")),
-        # rpbe is its own entry; its leading r is not read through.
+        ("#p uwb97xd/6-31g(d)", 2, ("wb97xd", "6-31g(d)", "unrestricted")),
+        # rpbe and r2scan are functionals that merely start with r: not read through.
         ("#p rpbe/6-31g(d)", 1, ("rpbe", "6-31g(d)", "restricted")),
+        ("#p r2scan/def2tzvp", 1, ("r2scan", "def2tzvp", "restricted")),
         # A name TCKDB does not classify and that carries no prefix is returned as written.
         ("#p Qwertyzz/6-31g(d) opt", 1, ("qwertyzz", "6-31g(d)", "restricted")),
         # An open shell with no prefix: the program's default is not stated, so nothing is sent.
         ("#p b3lyp/6-31g(d) opt", 2, ("b3lyp", "6-31g(d)", None)),
-        # r2scan is a method; its leading r is not a prefix.
-        ("#p r2scan/def2tzvp", 1, ("r2scan", "def2tzvp", "restricted")),
     ],
 )
 def test_level_of_theory_spin_follows_the_core_rule(route, multiplicity, expected):
@@ -203,6 +202,7 @@ def test_level_of_theory_spin_follows_the_core_rule(route, multiplicity, expecte
         "#p opt freq",                                # no method/basis token
         "#p b3lyp/6-31g(d) def2/j opt",               # two slash tokens: ambiguous
         "#p uqwerty/6-31g(d) opt",                    # a prefix in doubt: unknown name that starts with u
+        "#p oniom(b3lyp/6-31g(d):pm6) opt",           # a layer list, not a method
     ],
 )
 def test_level_of_theory_is_none_where_the_route_cannot_say(route):
@@ -570,3 +570,121 @@ def test_the_codes_are_unique():
     values = [code.value for code in EssLogReadCode]
     assert len(values) == len(set(values))
     assert len({code.description for code in EssLogReadCode}) == len(values)
+
+
+# ------------------------------------------------------------------------------------------------ round two
+
+
+@pytest.mark.parametrize("labels", ["E2 E2 A1", "E2' E2' A1'", 'E2" E2" A1"', "E3 E3 E4", "E1 E2G E3U"])
+def test_symmetry_labels_of_a_frequency_row_are_not_a_correlation_energy(labels):
+    """The row above each ``Frequencies --`` line holds the modes' irreps; in C5v, D5h, D6d ... they read ``E2``."""
+    lines = _text("ch4_opt_freq.log").splitlines()
+    rows = [i for i, line in enumerate(lines) if line.lstrip().startswith("Frequencies --")]
+    for i in rows:
+        lines[i - 1] = "                     " + labels
+    log = read_gaussian_log("\n".join(lines) + "\n")
+    assert not log.job_steps[-1].printed_correlation_energy
+    assert log.electronic_energy_hartree == pytest.approx(-40.5183833138, abs=1e-10)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        " E2 =    -0.2000000000D+00 EUMP2 =   -0.7640000000D+02",
+        " E2=      -0.2000000000D+00 EUMP2=     -0.7640000000D+02",
+        " E2(CBS)=       -0.1D+00",
+        " E2(B2PLYPD3) =    -0.1234567890D+00 E(B2PLYPD3) =    -0.7632345679D+02",
+        " E3=       -0.1D-01        EUMP3=      -0.7641D+02",
+        " E4(DQ)=       -0.1D-02        UMP4(DQ)=   -0.7641D+02",
+        " E4(SDTQ)=     -0.1D-02        UMP4(SDTQ)= -0.7641D+02",
+        " DE(Corr)= -0.2 E(CORR)=     -76.4 Delta=-1.0D-09",
+        " E(CORR)=     -76.4",
+        " CCSD(T)= -0.76400000D+02",
+        " QCISD(T)= -0.76400000D+02",
+        " Total Energy, E(TD-HF/TD-DFT) =  -76.3000000",
+    ],
+)
+def test_every_real_correlation_statement_is_seen(line):
+    log = _with_energy_lines("#p b2plypd3/def2tzvp", line)
+    assert log.electronic_energy_hartree is None
+
+
+def test_a_correlation_word_in_the_route_or_title_before_the_charge_line_is_not_read():
+    text = "\n".join([
+        " Entering Gaussian System, Link 0=<path>/g16",
+        " ----------", " #p b3lyp/6-31g(d)", " ----------",
+        " E2 = a title that starts like a correlation line", " CCSD(T)= still the title",
+        " Charge =  0 Multiplicity = 1",
+        " SCF Done:  E(RB3LYP) =  -76.2000000000     A.U. after   10 cycles",
+        " Normal termination of Gaussian 16 at Tue Dec 15 14:28:32 2026.", "",
+    ])
+    assert read_gaussian_log(text).electronic_energy_hartree == pytest.approx(-76.2)
+
+
+def _two_steps(first_route, second_route, first_basis, second_basis, *, method_label="UB3LYP") -> str:
+    def step(route, basis):
+        rule = " " + "-" * max(len(route) - 1, 2)
+        return [rule, f" {route}", rule, " Charge =  0 Multiplicity = 1"] + (
+            [f" Standard basis: {basis}"] if basis else [])
+    lines = [" Entering Gaussian System, Link 0=<path>/g16"] + step(first_route, first_basis)
+    lines += [f" SCF Done:  E({method_label}) =  -76.2000000000     A.U. after   10 cycles",
+              " Normal termination of Gaussian 16 at Tue Dec 15 14:28:32 2026.",
+              " Link1:  Proceeding to internal job step number  2."] + step(second_route, second_basis)
+    lines += [f" SCF Done:  E({method_label}) =  -76.2000000000     A.U. after    1 cycles",
+              " Normal termination of Gaussian 16 at Tue Dec 15 14:28:40 2026.", ""]
+    return "\n".join(lines)
+
+
+def test_a_route_basis_alias_expanded_in_the_generated_step_is_one_level():
+    """An ``opt freq`` at ``CBSB7``: the generated freq step names the basis Gaussian expanded it to."""
+    text = _two_steps(
+        "#p opt freq uB3LYP/CBSB7",
+        "#P Geom=AllCheck Guess=TCheck SCRF=Check GenChk UB3LYP/6-311G(2d,d,p) Freq",
+        "6-311G(2d,d,p) (5D, 7F)", "6-311G(2d,d,p) (5D, 7F)",
+    )
+    log = read_gaussian_log(text)
+    assert [step.standard_basis for step in log.job_steps] == ["6-311G(2d,d,p) (5D, 7F)"] * 2
+
+
+def test_a_real_basis_change_is_still_refused_through_the_standard_basis_lines():
+    text = _two_steps(
+        "#p opt ub3lyp/6-31g(d)", "#P Geom=AllCheck Guess=TCheck ub3lyp/6-31g(d) Freq",
+        "6-31G(d) (6D, 7F)", "6-311G(2d,d,p) (5D, 7F)",
+    )
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(text)
+    assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
+    assert "standard basis" in err.value.detail
+
+
+def test_without_standard_basis_lines_the_route_bases_are_compared():
+    text = _two_steps("#p opt ub3lyp/6-31g(d)", "#P ub3lyp/6-311g(d,p) Freq", None, None)
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(text)
+    assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
+    same = _two_steps("#p opt ub3lyp/6-31g(d)", "#P rb3lyp/6-31G(D) Freq", None, None)
+    assert len(read_gaussian_log(same).job_steps) == 2
+
+
+def test_the_arc_dual_frequency_log_shape_is_read():
+    """A real opt+freq whose route says CBSB7 and whose generated step says 6-311G(2d,d,p), when ARC's log is at hand."""
+    path = Path.home() / "code" / "ARC" / "arc" / "testing" / "freq" / "dual_freq_output.out"
+    if not path.is_file():
+        pytest.skip("the ARC test log is not on this machine")
+    log = read_gaussian_log(path)
+    assert [step.standard_basis for step in log.job_steps] == ["6-311G(2d,d,p) (5D, 7F)"] * 2
+    assert "CBSB7" in log.route
+
+
+def test_an_oniom_log_has_no_level_and_no_electronic_energy():
+    text = "\n".join([
+        " Entering Gaussian System, Link 0=<path>/g16",
+        " ----------", " #p oniom(b3lyp/6-31g(d):pm6) opt", " ----------",
+        " Charge =  0 Multiplicity = 1",
+        " SCF Done:  E(RB3LYP) =  -76.2000000000     A.U. after   10 cycles",
+        " Normal termination of Gaussian 16 at Tue Dec 15 14:28:32 2026.", "",
+    ])
+    log = read_gaussian_log(text)
+    assert log.electronic_energy_hartree is None
+    assert log.scf_energy_hartree == pytest.approx(-76.2)
+    assert level_of_theory(log) is None

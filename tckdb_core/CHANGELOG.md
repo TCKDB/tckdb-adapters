@@ -269,16 +269,24 @@ last step that prints one; atomic numbers, symbols, Angstrom), the last `SCF Don
 `Full point group`, the last `S**2 before annihilation` pair and the `B i j F` bond freezes of the echoed ModRedundant section. A
 value the log does not print is `None` or an empty tuple, never a default. `job_steps` lists every step of the log (its route, whether
 it terminated normally, its last `SCF Done`, whether it printed frequencies or a correlation energy). A log whose steps state
-different `method/basis` pairs in their routes (a composite such as CBS-QB3, or a `--Link1--` job that changes the level) is refused,
-because its values would belong to different levels; a step whose route states no `method/basis` (the generated `Geom=AllCheck
-Guess=Read ... Freq` step) counts as the same level. `require_normal_termination` means every step terminated normally.
+levels (a composite such as CBS-QB3, or a `--Link1--` job that changes the method or basis) is refused, because its values would
+belong to different levels. Methods are compared through the routes' `method/basis` tokens, bases through the steps' `Standard
+basis:` lines when both print one (a route's `CBSB7` and the generated step's `6-311G(2d,d,p)` are one basis) and through the
+routes otherwise; a step whose route states no `method/basis` (the generated `Geom=AllCheck Guess=Read ... Freq` step) counts as the
+same level. `require_normal_termination` means every step terminated normally.
 `electronic_energy_hartree` is the last step's `SCF Done` energy only when that step printed no correlation energy (MP2 to MP4,
-double hybrids, CC, QCI, CI, TD lines); it is `None` otherwise, because `scf_energy_hartree` is the SCF energy and not the total of
-such a method (a correlated total is not parsed here). `level_of_theory(log)` gives the route's `method`/`basis` through
+double hybrids, CC, QCI, CI, TD statements: a label then `=`, so the `E2`/`E2'` symmetry labels of a frequency row are not read; lines
+before the charge line, the route and title, are not read either) and the job is not ONIOM; it is `None` otherwise, because
+`scf_energy_hartree` is the SCF energy and not the total of such a method, and an ONIOM `SCF Done` is a sub-calculation's (a
+correlated total is not parsed here). `level_of_theory(log)` gives the route's `method`/`basis` through
 `route_level.route_method_basis` and the `spin_treatment` through `deck_spin` (`UB3LYP` is `unrestricted`), or `None` where the route
-cannot say; the method is read as TCKDB reads it (`tckdb_schemas.method_families`: a `u`/`r`/`ro` prefix is read through only
-where the prefixed name is not a table entry, so `ub3lyp` stays `ub3lyp` and `ub2plypd3` gives `b2plypd3`; a name TCKDB does not
-classify is returned as written, and only a prefix in doubt gives `None`). It adds no rule. Errors are one `EssLogReadError` with an
+cannot say (an ONIOM route, or a spin prefix in doubt); the method is named as TCKDB's level reading names it
+(`tckdb_core.method_families.strip_spin_prefix`, a replica of the `_method_keys` rule of TCKDB's
+`app/services/parameter_reconciliation.py`: a `u`/`r`/`ro` prefix is read through when the rest is a method in the table and the name is not
+one of its `_NOT_SPIN_PREFIXED` functionals, so `ub3lyp` gives `b3lyp`, `uhf` and `rohf` give `hf`, `ub2plypd3` gives `b2plypd3` and `rpbe`
+and `r2scan` stay; any other name is returned as written). The replica's constants are compared with the backend source and the rule
+runs against the backend's own `_method_keys` over a corpus (`tests/test_method_families.py`; `tools/fetch_tckdb_backend.sh` now fetches
+that module, which is parsed and never imported). It adds no rule to `deck_spin`. Errors are one `EssLogReadError` with an
 `EssLogReadCode` (`not_a_gaussian_log`, `ess_log_file_unreadable`, `log_steps_at_different_levels`, `geometry_malformed`, and, only
 when the caller passes `require_normal_termination` or `require_geometry`, `no_normal_termination` and `geometry_not_found`). The
 codes are not on a documentation page yet; they are listed on the adapter pages when the barrierless upload step (PR4) surfaces
