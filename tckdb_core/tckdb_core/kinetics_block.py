@@ -96,7 +96,7 @@ def arrhenius_fields(
     a: Any = None,
     a_units: str | None = None,
     n: Any = None,
-    t0_k: Any = T0_NOT_STATED,
+    t0_k: Any,
     ea: Any = None,
     ea_units: str | None = None,
     tmin_k: Any = None,
@@ -111,15 +111,18 @@ def arrhenius_fields(
 
     ``a_units``, ``ea_units`` and ``d_ea_units`` are TCKDB enum values (``ArrheniusAUnits``,
     ``ActivationEnergyUnits``), already resolved by the producer; ``None`` means the producer has no unit for the
-    magnitude. The numbers are the producer's raw values: a value that is not a number is left out and reported,
-    never raised. A magnitude is never sent without its unit: ``a`` and ``a_units`` go together, as do
+    magnitude. The numbers are the producer's raw values: a value ``float()`` rejects with ``TypeError`` or
+    ``ValueError`` (a string that is not a number, a list) is left out and reported, not raised. An integer too large
+    for a float raises ``OverflowError`` (only ``t0_k`` reports it as a finding). A magnitude is never sent without its unit: ``a`` and ``a_units`` go together, as do
     ``reported_ea`` and ``reported_ea_units``, and ``d_reported_ea`` only beside the unit it was stated in.
 
     * ``a`` follows the sign rule of TCKDB's own function (``arrhenius_a_refusal``): zero, a negative number or
       one that is not finite refuses the whole record (``fields`` is ``None``), whether or not ``a`` would be sent.
-    * ``t0_k`` is the reference temperature of ``k = a (T/t0_k)**n exp(-ea/RT)``; ``a`` is sent unnormalised. 1 K
-      is sent as nothing (TCKDB's default). :data:`T0_NOT_STATED` is read as 1 K; ``None`` or a value outside
-      (0, 10000] drops ``a`` and ``a_units``.
+    * ``t0_k`` is required, so that no default applies to a producer that did not choose one: it is the reference
+      temperature of ``k = a (T/t0_k)**n exp(-ea/RT)``, and ``a`` is sent unnormalised. 1 K is sent as nothing
+      (TCKDB's default). :data:`T0_NOT_STATED`, which a producer passes when its source has no reference
+      temperature at all, reads as 1 K (a producer decides that reading for its own source); ``None`` or a value
+      outside (0, 10000] drops ``a`` and ``a_units``.
     * ``d_ea`` is sent only when ``d_ea_units`` equals ``ea_units`` and the Ea pair is sent (TCKDB has one Ea unit
       per record).
     * ``a_uncertainty`` is a multiplicative factor (the true A lies in [A/f, A*f]) and is sent verbatim with
@@ -246,8 +249,9 @@ def source_calculation_links(
     not linked twice (a species on both sides keeps both its links; the schema refuses a repeated pair). The
     transition state contributes ``ts_energy``, ``freq`` (the TS frequency, in the kinetics roles) and ``irc``.
     ``path_points`` is a sequence of ``(calculation_key, path_ordinal, path_coordinate_angstrom)``, each a
-    ``reaction_path_point`` link (``path_ordinal`` from 1, the coordinate in angstrom); a point's pair is
-    refused as a repeat the same way, and the values are the producer's own to get right (the schema checks them).
+    ``reaction_path_point`` link (``path_ordinal`` from 1, the coordinate in angstrom). A repeated reactant or product
+    key is skipped, but a calculation given as a path point twice raises ``ValueError`` (one calculation is one point,
+    and the contract refuses a repeated pair); the values are the producer's own to get right (the schema checks them).
     Order: reactants, products, ``ts_energy``, ``freq``, ``irc``, then the path points. Anything missing is omitted,
     never invented.
     """
@@ -288,8 +292,13 @@ def mark_interpretation(
     visibly an interpretation only if the payload says so. This appends ``sentence`` to the block's ``note``
     on a new line (never altering what is there) and, when ``sink`` is given, reports ``code`` with the same
     sentence as its message on ``field``, with ``context`` as the warning's context. The producer owns the
-    sentence, the code and the context.
+    sentence, the code and the context. ``sink`` must be a :class:`WarningSink` (a plain list has no producer tag to
+    render the warning with) or ``None``; anything else raises ``TypeError`` before the note is touched.
     """
+    if sink is not None and not isinstance(sink, WarningSink):
+        raise TypeError(
+            f"sink must be a WarningSink or None, not {type(sink).__name__}: only a sink knows the producer tag "
+            "the warning is rendered with")
     existing = block.get("note")
     block["note"] = f"{existing}\n{sentence}" if existing else sentence
     if sink is not None:

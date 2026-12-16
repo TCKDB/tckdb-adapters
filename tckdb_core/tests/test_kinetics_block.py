@@ -23,7 +23,7 @@ KIND = ArrheniusFindingKind
 
 
 def _fields(**overrides):
-    values = {"a": 4.2e12, "a_units": "per_s", "n": 1.5, "ea": 40.0, "ea_units": "kj_mol"}
+    values = {"a": 4.2e12, "a_units": "per_s", "n": 1.5, "ea": 40.0, "ea_units": "kj_mol", "t0_k": T0_NOT_STATED}
     values.update(overrides)
     return arrhenius_fields(**values)
 
@@ -93,6 +93,11 @@ def test_a_stated_but_unusable_t0_drops_a_and_its_unit_not_the_record(t0):
     assert _kinds(result) == [(KIND.T0_UNUSABLE, "t0_k")]
 
 
+def test_t0_k_has_no_default_so_no_producer_gets_the_1_k_reading_unasked():
+    with pytest.raises(TypeError, match="t0_k"):
+        arrhenius_fields(a=4.2e12, a_units="per_s")
+
+
 def test_t0_is_not_judged_when_a_is_not_sent():
     assert _fields(a=None, t0_k="x").findings == ()
     assert "t0_k" not in _fields(a=None, t0_k=300).fields
@@ -133,7 +138,7 @@ def test_a_multiplicative_factor_below_one_is_left_out_and_one_is_kept():
 
 
 def test_nothing_stated_gives_no_fields_and_no_findings():
-    result = arrhenius_fields()
+    result = arrhenius_fields(t0_k=T0_NOT_STATED)
     assert result.fields == {} and result.findings == ()
 
 
@@ -229,6 +234,14 @@ def test_mark_interpretation_appends_the_sentence_to_the_note_and_reports_it():
         "code": "example_code", "message": "The direction is the adapter's interpretation.", "field": "kinetics[0]",
         "context": {"source": "tckdb_example_self_check", "action": "sent_as_interpretation",
                     "direction": "forward"}}]
+
+
+@pytest.mark.parametrize("sink", [[], {}, "sink"])
+def test_mark_interpretation_takes_a_warning_sink_or_none_and_leaves_the_note_alone_otherwise(sink):
+    block = {"note": "Existing."}
+    with pytest.raises(TypeError, match="WarningSink"):
+        mark_interpretation(block, "Sentence.", "example_code", sink, {})
+    assert block == {"note": "Existing."}
 
 
 def test_mark_interpretation_starts_the_note_when_there_is_none_and_needs_no_sink():

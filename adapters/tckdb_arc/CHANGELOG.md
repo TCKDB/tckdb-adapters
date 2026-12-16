@@ -403,6 +403,17 @@ Code tidy-ups, no payload change. The xyz text normaliser, the kcal/mol to kJ/mo
 check come from `tckdb_core` (`xyz.normalize_xyz_text`, `physical_constants.KCAL_MOL_TO_KJ_MOL`,
 `xyz.packed_lower_triangle_length`); the values and results are the same.
 
+Kinetics block builders moved into the core, no payload change. The producer-agnostic parts of the kinetics block moved into
+`tckdb_core.kinetics_block` (core 0.5.24): the Arrhenius and modified-Arrhenius fields (`arrhenius_fields`: the A sign rule, the
+T0 bound, the Ea pair, the dEa and dA policies), the `source_calculations` links, the interpretation mark on the note,
+`calculation_multiplicities` and the reused-result `tckdb_origin`. ARC keeps reading `output.yml`, the unit aliases, the Arkane
+note parts, the declarations and their sentence, reversibility, tunneling and solvation, and words what the core leaves out.
+Every payload, sidecar, warning and idempotency key is byte-identical (checked over the fixtures and an 80,000-record grid of
+kinetics records), and so are the warning codes, their messages and the WARNING log lines, with two exceptions that are log
+lines only: the DEBUG lines of the unit-alias lookup are now made before the core is called (one can appear for a record that is
+refused, or in another order), and when an integer too large for a float raises `OverflowError` (as before), the unit WARNING lines
+that were logged before it are no longer logged, because the findings are logged after the core returns.
+
 PySCF provenance (output 1.4, ARC PR #1059; `tckdb_arc/native_logs.py`). ARC runs a PySCF job (and ASE and TorchANI jobs)
 in its own process and writes an `output.yml` for it; the `<job>_log` fields name that hand-over file, and for PySCF it
 sits beside PySCF's own `pyscf.log`. Output 1.4 states `ess_software.<job>` as `pyscf`, the banner `PySCF 2.13.1` in
@@ -442,14 +453,6 @@ TCKDB records a re-upload as a new deposit:
   `_get_ess_native_logs`), so a Gaussian, ORCA, Q-Chem or Molpro calculation is sent as before.
 - The conformer sweep (`conformer` mode) sorts the files the same way.
 Requires the core's `ancillary` artifact kind (`tckdb-adapters-core` 0.5.24).
-- The producer-agnostic parts of the kinetics block moved into `tckdb_core.kinetics_block` (core 0.5.24): the Arrhenius and
-  modified-Arrhenius fields (`arrhenius_fields`: the A sign rule, the T0 bound, the Ea pair, the dEa and dA policies), the
-  `source_calculations` links, the interpretation mark on the note, `calculation_multiplicities` and the reused-result
-  `tckdb_origin`. ARC keeps reading `output.yml`, the unit aliases, the Arkane note parts, the declarations and their
-  sentence, reversibility, tunneling and solvation, and words what the core leaves out (every warning code, message and log line
-  is as before, except two debug lines of the unit-alias lookup, which are now made before the core is called). No payload
-  change: every payload, sidecar, warning and idempotency key is byte-identical (checked over the fixtures and an 80,000-record
-  grid of kinetics records).
 
 ## 0.15.25
 

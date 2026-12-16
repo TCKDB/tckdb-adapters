@@ -72,7 +72,7 @@ def test_the_kinetics_blocks_the_adapter_builds_from_its_fixtures_are_unchanged(
     current = _current(tmp_path)
     # the fixtures must carry rates, or the snapshot pins nothing
     assert sum(len(r["kinetics"] or []) for doc in current.values() for r in doc.values()) == 3
-    if os.environ.get("TCKDB_UPDATE_SNAPSHOT"):
+    if os.environ.get("TCKDB_UPDATE_SNAPSHOT") == "1":
         SNAPSHOT.write_text(json.dumps(current, indent=1, sort_keys=False) + "\n")
         pytest.skip("snapshot regenerated")
     assert current == json.loads(SNAPSHOT.read_text())

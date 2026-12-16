@@ -23,16 +23,6 @@ from tckdb_core.kinetics_block import (  # noqa: F401  (``_calculation_multiplic
     calculation_multiplicities as _calculation_multiplicities, mark_interpretation, source_calculation_links)
 
 
-# Roles defined by TCKDB's ``KineticsCalculationRole`` enum; mirrored
-# here so the adapter stays loud about unknown roles instead of
-# bouncing through a 422 at upload time.
-_KINETICS_ROLE_REACTANT_ENERGY = "reactant_energy"
-_KINETICS_ROLE_PRODUCT_ENERGY = "product_energy"
-_KINETICS_ROLE_TS_ENERGY = "ts_energy"
-_KINETICS_ROLE_TS_FREQ = "freq"
-_KINETICS_ROLE_TS_IRC = "irc"
-
-
 def _coerce_optional_float(value: object) -> float | None:
     """Return value as float when possible, otherwise None."""
     if value is None:

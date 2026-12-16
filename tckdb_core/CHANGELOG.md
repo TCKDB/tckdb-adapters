@@ -264,8 +264,9 @@ second producer builds the same rate fields, source links and interpretation mar
 warning and idempotency key the ARC adapter builds is byte-identical. `arrhenius_fields(a=, a_units=, n=, t0_k=, ea=, ea_units=,
 tmin_k=, tmax_k=, n_uncertainty=, d_ea=, d_ea_units=, a_uncertainty=, field=)` turns a rate's plain values and TCKDB unit enums
 into the Arrhenius and modified-Arrhenius fields of `BundleKineticsIn` and returns `ArrheniusFields(fields, findings)`: the A sign
-rule is TCKDB's own `arrhenius_a_refusal` (`fields` is `None` and the last finding is `a_not_positive`), `t0_k` is bounded to
-(0, 10000] K with `T0_NOT_STATED` read as 1 K, the Ea pair and a magnitude with no unit are left out together, `d_ea` is sent only in
+rule is TCKDB's own `arrhenius_a_refusal` (`fields` is `None` and the last finding is `a_not_positive`), `t0_k` is a required argument
+with no default, bounded to (0, 10000] K, and `T0_NOT_STATED`, which a producer passes for a source with no reference
+temperature, reads as 1 K, the Ea pair and a magnitude with no unit are left out together, `d_ea` is sent only in
 the unit of the Ea sent, and `a_uncertainty` is a multiplicative factor of at least 1. What it leaves out comes back as
 `ArrheniusFinding` values (kind `ArrheniusFindingKind`, the quantity in the contract's own names) that the producer words and
 reports; they are not warning codes, so no code is added and no warning page changes. `source_calculation_links(reactant_energy_keys=,
