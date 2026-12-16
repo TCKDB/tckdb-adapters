@@ -228,9 +228,10 @@ def compare_frequencies(mess: Sequence[float], log: Sequence[float], *,
     if denominator > 0:
         factor = sum(a * b for a, b in zip(ours, theirs)) / denominator
         if len(ours) >= _MIN_VALUES_FOR_SCALE and all(abs(a - factor * b) <= tolerance for a, b in zip(ours, theirs)):
+            factor = round(factor, 6)  # so a factor written as exactly 1.1 or 0.8 is inside the range, whatever the rounding
             if SCALE_FACTOR_RANGE[0] <= factor <= SCALE_FACTOR_RANGE[1]:
-                return "scaled", round(factor, 6)
-            return "implausible", round(factor, 6)
+                return "scaled", factor
+            return "implausible", factor
     return "differ", None
 
 
