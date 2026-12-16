@@ -3,15 +3,15 @@
 The kinetics block of a reaction and the energy level its source calculations ran at.
 """
 
-import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from tckdb_schemas.fragments.kinetics_arrhenius import arrhenius_a_refusal
 from tckdb_schemas.utils import normalize_tunneling_model
 from tckdb_arc.warning_codes import ArcWarning
 from tckdb_core.level_rules import HF_OMISSIBLE_FIELDS, hf_omitted_fields as _hf_omitted_fields, method_identity_key
 from tckdb_core import rules as _rules
+from tckdb_core.kinetics_block import (
+    MAX_ARRHENIUS_T0_K, T0_NOT_STATED, ArrheniusFinding, ArrheniusFindingKind, arrhenius_fields)
 from tckdb_arc.self_check import _self_check
 from tckdb_arc.levels import _thermo_energy_level
 from tckdb_arc.kinetics import (
@@ -27,8 +27,64 @@ from tckdb_arc.level_payloads import _arc_level_to_tckdb_lot, _one_electron_hf_e
 logger = get_logger()
 
 
-# ``BundleKineticsIn.t0_k``: 0 < t0_k <= 10000 K (tckdb-schemas 0.63).
-_MAX_ARRHENIUS_T0_K = 10000.0
+# ``BundleKineticsIn.t0_k``: 0 < t0_k <= 10000 K (tckdb-schemas 0.63); the bound is the core's.
+_MAX_ARRHENIUS_T0_K = MAX_ARRHENIUS_T0_K
+
+#: The key ARC's kinetics record uses for each quantity ``arrhenius_fields`` names in the contract's terms.
+_ARC_KEY_BY_QUANTITY = {
+    "a": "A", "n": "n", "t0_k": "T0_k", "ea": "Ea", "tmin_k": "Tmin_k", "tmax_k": "Tmax_k",
+    "n_uncertainty": "dn", "d_ea": "dEa", "a_uncertainty": "dA"}
+
+
+def _log_arrhenius_finding(finding: ArrheniusFinding, kinetics_record: Mapping[str, Any]) -> None:
+    """Log what ``arrhenius_fields`` left out, in ARC's own terms (its keys, its unit strings)."""
+    kind = finding.kind
+    key = _ARC_KEY_BY_QUANTITY[finding.quantity]
+    if kind is ArrheniusFindingKind.MALFORMED:
+        logger.warning("TCKDB kinetics: malformed %s=%r (%s)", key, finding.value, finding.detail)
+    elif kind is ArrheniusFindingKind.UNIT_NOT_RECOGNIZED and finding.quantity == "a":
+        logger.warning(
+            "TCKDB kinetics: A=%r has no recognized TCKDB unit "
+            "(A_units=%r); omitting a/a_units rather than "
+            "depositing a pre-exponential factor with no unit. "
+            "Add the ARC string to _ARC_TO_TCKDB_A_UNITS if it is "
+            "a legitimate unit, or fix the producer. The rest of "
+            "the kinetics block is still built.",
+            finding.value, kinetics_record.get("A_units"),
+        )
+    elif kind is ArrheniusFindingKind.UNIT_NOT_RECOGNIZED:
+        logger.warning(
+            "TCKDB kinetics: Ea=%r has no recognized TCKDB unit "
+            "(Ea_units=%r); omitting reported_ea/reported_ea_units "
+            "rather than depositing an activation energy with no "
+            "unit. The rest of the kinetics block is still built.",
+            finding.value, kinetics_record.get("Ea_units"),
+        )
+    elif kind is ArrheniusFindingKind.T0_UNUSABLE:
+        logger.warning(
+            "TCKDB kinetics: cannot state T0_k=%r (%s); omitting a/a_units.",
+            finding.value, finding.detail,
+        )
+    elif kind is ArrheniusFindingKind.NON_POSITIVE:
+        logger.warning(
+            "TCKDB kinetics: %s=%r is non-positive; field will be omitted "
+            "(server requires gt 0).", key, finding.value,
+        )
+    elif kind is ArrheniusFindingKind.D_EA_UNIT_AMBIGUOUS:
+        logger.warning(
+            "TCKDB kinetics: dEa=%r has no unambiguous unit to ship "
+            "with (dEa_units=%r, Ea_units=%r, reported_ea_units on "
+            "wire=%s); omitting d_reported_ea rather than depositing "
+            "an uncertainty with no unit or a mismatched one.",
+            finding.value, kinetics_record.get("dEa_units"), kinetics_record.get("Ea_units"),
+            finding.context["reported_ea_units_sent"],
+        )
+    elif kind is ArrheniusFindingKind.A_UNCERTAINTY_BELOW_ONE:
+        logger.debug(
+            "TCKDB kinetics: dA=%r is below 1.0; multiplicative factors "
+            "must be >= 1, so a_uncertainty will be omitted.",
+            finding.value,
+        )
 
 
 def _build_kinetics_block(
@@ -117,220 +173,46 @@ def _build_kinetics_block(
         "model_kind": "modified_arrhenius",
     }
 
-    # A rate coefficient's pre-exponential factor is meaningless without
-    # its unit. ``arc_to_tckdb_a_units`` returns None both when A_units is
-    # absent and when it's a string the map doesn't recognize; either way,
-    # depositing ``a`` alone would ship a unitless number that reads as
-    # correct and silently isn't. Note this is a routine, *valid* ARC
-    # shape, not just a hand-written/third-party edge case: ARC's own
-    # ``output.yml`` schema requires ``A_units`` to be present but allows
-    # it to be ``null`` (``arc/schemas/output_yml_schema.json``:
-    # ``"A_units": {"type": ["string", "null"]}``, in ``required``), and
-    # ``arc/output.py`` deliberately emits ``null`` whenever ``A`` isn't a
-    # ``(value, unit)`` tuple. So omit ``a``/``a_units`` and log a WARNING
-    # rather than raise — a single unresolvable unit on an optional field
-    # must not abort the whole reaction bundle (species, TS, geometries,
-    # IRC, path-search) via the unguarded call site in
-    # ``_build_computed_reaction_payload``. ``a_units`` has no coupling
-    # validator on ``BundleKineticsIn`` (unlike ``reported_ea``/
-    # ``reported_ea_units`` — see the Ea handling below), so omitting both
-    # is guaranteed to still validate.
-    a = kinetics_record.get("A")
-    if a is not None:
-        try:
-            a_value = float(a)
-        except (TypeError, ValueError) as exc:
-            logger.warning("TCKDB kinetics: malformed A=%r (%s)", a, exc)
-        else:
-            # The sign rule judges the A ARC states, whether or not ``a`` is sent in the end (a
-            # missing unit or an unusable T0_k below drop it): a fit whose A is zero, negative or
-            # not finite is a failed fit or a unit or sign slip, so the whole record is withheld, not
-            # only ``a`` (its n and Ea are not a rate either). The rule is TCKDB's own function
-            # (``kinetics_arrhenius_a_not_positive``), not a copy.
-            refusal = arrhenius_a_refusal(a_value, field=f"{field}.a", alone=True)
-            if refusal is not None:
-                message = (
-                    f"The kinetics record is not sent: its pre-exponential factor A is {a_value!r}, "
-                    "and TCKDB refuses a lone Arrhenius expression whose A is not a finite number above "
-                    f"zero ({refusal.code}). The reaction's other records are sent.")
-                logger.warning("TCKDB kinetics: %s", message)
-                if warnings is not None:
-                    warnings.append(_self_check(
-                        ArcWarning.KINETICS_NOT_SENT_A_NOT_POSITIVE.value, message, f"{field}.a",
-                        {"action": "kinetics_not_sent", "server_code": refusal.code, **refusal.context}))
-                return None
-            a_units = arc_to_tckdb_a_units(kinetics_record.get("A_units"))
-            if a_units is None:
-                logger.warning(
-                    "TCKDB kinetics: A=%r has no recognized TCKDB unit "
-                    "(A_units=%r); omitting a/a_units rather than "
-                    "depositing a pre-exponential factor with no unit. "
-                    "Add the ARC string to _ARC_TO_TCKDB_A_UNITS if it is "
-                    "a legitimate unit, or fix the producer. The rest of "
-                    "the kinetics block is still built.",
-                    a_value, kinetics_record.get("A_units"),
-                )
-            else:
-                block["a"] = a_value
-                block["a_units"] = a_units
-
-    n = kinetics_record.get("n")
-    if n is not None:
-        try:
-            block["n"] = float(n)
-        except (TypeError, ValueError) as exc:
-            logger.warning("TCKDB kinetics: malformed n=%r (%s)", n, exc)
-
-    # RMG/Arkane fits k = A * (T/T0)**n * exp(-Ea/RT). TCKDB (tckdb-schemas
-    # 0.63) states the same law: ``t0_k`` is "the reference temperature T0 of the
-    # Arrhenius expression, in K, meaning k = A * (T / T0)**n * exp(-Ea / (R * T))",
-    # it defaults to 1 K ("the plain A T^n form and what every record deposited
-    # before this release meant") and "the server stores ``a`` as sent (it is A at
-    # T0, not A rescaled)". So ARC's A is sent unnormalised beside ARC's own T0_k
-    # (the adapter used to send A / T0**n and lose the T0 it was fitted with).
-    # Older exports omitted T0 entirely and used the 1 K convention: their rates
-    # come from Arkane's ``Arrhenius().fit_to_data(...)`` (RMG-Py
-    # arkane/kinetics.py), called without T0, whose default is T0=1 K
-    # (rmgpy/kinetics/arrhenius.pyx ``fit_to_data(..., double T0=1)``, stored as
-    # ``self.T0 = (T0, "K")``; ``Arrhenius.__init__`` also defaults T0=(1.0, "K")).
-    # Current output always writes ``T0_k``. A record with no T0_k key at all is
-    # kept as 1 K by maintainer decision (adapter 0.6.0) for pre-contract output
-    # only (no ``t0_k`` sent: 1 K is TCKDB's default); an explicit null or invalid
-    # T0 is unknown, not evidence for 1 K, and so is one the contract refuses
-    # (``0 < t0_k <= 10000``): ``a`` is then not sent, since A at an unstated
-    # reference temperature would be read as A at 1 K.
-    if "a" in block and "T0_k" in kinetics_record:
-        raw_t0 = kinetics_record.get("T0_k")
-        try:
-            if isinstance(raw_t0, bool):
-                raise ValueError("T0_k must be a number")
-            t0 = float(raw_t0)
-            if not math.isfinite(t0) or not 0 < t0 <= _MAX_ARRHENIUS_T0_K:
-                raise ValueError(
-                    f"T0_k must satisfy 0 < t0_k <= {_MAX_ARRHENIUS_T0_K:g} K (tckdb-schemas 0.63)")
-            if t0 != 1.0:
-                block["t0_k"] = t0
-        except (TypeError, ValueError, OverflowError) as exc:
-            logger.warning(
-                "TCKDB kinetics: cannot state T0_k=%r (%s); omitting a/a_units.",
-                raw_t0, exc,
-            )
-            block.pop("a", None)
-            block.pop("a_units", None)
-
-    # Same policy as A/A_units above, and for the same reason: an
-    # activation energy with no unit is not a smaller version of the
-    # right answer, it's an unrecoverable one. But same fix as above too
-    # — omit the pair and warn rather than raise. TCKDB's own
-    # ``validate_ea_pair`` (``BundleKineticsIn`` model validator) already
-    # requires ``reported_ea``/``reported_ea_units`` to be both provided
-    # or both omitted, so omitting both here is exactly what the schema
-    # wants when only one half is resolvable, and it costs nothing extra
-    # server-side (no failed round trip) since the adapter never sends
-    # the broken half. ``ea_units`` is computed unconditionally because
-    # the dEa fallback below reuses it.
-    ea = kinetics_record.get("Ea")
+    # The rate's numbers and units become the Arrhenius fields in ``tckdb_core.kinetics_block``; this
+    # function resolves ARC's unit strings to TCKDB's enums (a unit ARC states that the map does not
+    # recognise leaves the magnitude out, never sent without its unit), hands over ARC's values, and words
+    # what the core reports it left out. ``A_units`` is null in a routine, valid ARC document (ARC's own
+    # schema allows it), so a missing unit omits ``a``/``a_units`` and logs a WARNING rather than raising: a
+    # single unresolvable unit on an optional field must not abort the whole reaction bundle.
     ea_units = arc_to_tckdb_ea_units(kinetics_record.get("Ea_units"))
-    if ea is not None:
-        try:
-            ea_value = float(ea)
-        except (TypeError, ValueError) as exc:
-            logger.warning("TCKDB kinetics: malformed Ea=%r (%s)", ea, exc)
-        else:
-            if ea_units is None:
-                logger.warning(
-                    "TCKDB kinetics: Ea=%r has no recognized TCKDB unit "
-                    "(Ea_units=%r); omitting reported_ea/reported_ea_units "
-                    "rather than depositing an activation energy with no "
-                    "unit. The rest of the kinetics block is still built.",
-                    ea_value, kinetics_record.get("Ea_units"),
-                )
-            else:
-                block["reported_ea"] = ea_value
-                block["reported_ea_units"] = ea_units
-
-    for arc_key, payload_key in (("Tmin_k", "tmin_k"), ("Tmax_k", "tmax_k")):
-        v = kinetics_record.get(arc_key)
-        if v is None:
-            continue
-        try:
-            f = float(v)
-        except (TypeError, ValueError) as exc:
-            logger.warning("TCKDB kinetics: malformed %s=%r (%s)", arc_key, v, exc)
-            continue
-        if f <= 0:
-            logger.warning(
-                "TCKDB kinetics: %s=%r is non-positive; field will be omitted "
-                "(server requires gt 0).", arc_key, v,
-            )
-            continue
-        block[payload_key] = f
-
-    dn = kinetics_record.get("dn")
-    if dn is not None:
-        try:
-            block["n_uncertainty"] = float(dn)
-        except (TypeError, ValueError) as exc:
-            logger.warning("TCKDB kinetics: malformed dn=%r (%s)", dn, exc)
-
-    # dEa policy: ARC's dEa_units may differ from Ea_units. TCKDB has
-    # only one Ea unit per kinetics row (no separate d_reported_ea_units
-    # column today), so we can only safely emit d_reported_ea when the
-    # producer reported it in the same units as Ea *and* that unit is
-    # actually on the wire as ``reported_ea_units`` — otherwise the
-    # number would be silently misinterpreted as the wrong unit, or (the
-    # "both unitless" case — same defect C-4 exists to prevent, applied
-    # here too) shipped with no unit anywhere in the record at all.
-    # ``ea_units is not None`` alone is not enough: it only proves the
-    # string *resolved*, not that ``reported_ea``/``reported_ea_units``
-    # actually made it into ``block`` (Ea itself may be absent or
-    # malformed even when Ea_units resolves).
     dea = kinetics_record.get("dEa")
-    if dea is not None:
-        dea_units_raw = kinetics_record.get("dEa_units")
-        dea_units = arc_to_tckdb_ea_units(dea_units_raw) if dea_units_raw else ea_units
-        if (
-            dea_units is not None
-            and dea_units == ea_units
-            and "reported_ea_units" in block
-        ):
-            try:
-                block["d_reported_ea"] = float(dea)
-            except (TypeError, ValueError) as exc:
-                logger.warning("TCKDB kinetics: malformed dEa=%r (%s)", dea, exc)
-        else:
-            logger.warning(
-                "TCKDB kinetics: dEa=%r has no unambiguous unit to ship "
-                "with (dEa_units=%r, Ea_units=%r, reported_ea_units on "
-                "wire=%s); omitting d_reported_ea rather than depositing "
-                "an uncertainty with no unit or a mismatched one.",
-                dea, dea_units_raw, kinetics_record.get("Ea_units"),
-                "reported_ea_units" in block,
-            )
-
-    # dA policy: Arkane/ARC dA is a multiplicative uncertainty factor
-    # (true A in [A/f, A*f]). TCKDB's ``KineticsUncertaintyKind.multiplicative``
-    # encodes exactly that, so we forward dA verbatim — never re-derive
-    # it as A*(dA-1) or fold it into an additive band. Pair the value
-    # with ``a_uncertainty_kind="multiplicative"`` (the schema requires
-    # both fields to appear together, and rejects multiplicative factors
-    # below 1.0).
-    da = kinetics_record.get("dA")
-    if da is not None:
-        try:
-            da_f = float(da)
-        except (TypeError, ValueError) as exc:
-            logger.warning("TCKDB kinetics: malformed dA=%r (%s)", da, exc)
-        else:
-            if da_f < 1.0:
-                logger.debug(
-                    "TCKDB kinetics: dA=%r is below 1.0; multiplicative factors "
-                    "must be >= 1, so a_uncertainty will be omitted.",
-                    da,
-                )
-            else:
-                block["a_uncertainty"] = da_f
-                block["a_uncertainty_kind"] = "multiplicative"
+    dea_units_raw = kinetics_record.get("dEa_units")
+    result = arrhenius_fields(
+        a=kinetics_record.get("A"),
+        a_units=arc_to_tckdb_a_units(kinetics_record.get("A_units")),
+        n=kinetics_record.get("n"),
+        t0_k=kinetics_record["T0_k"] if "T0_k" in kinetics_record else T0_NOT_STATED,
+        ea=kinetics_record.get("Ea"),
+        ea_units=ea_units,
+        tmin_k=kinetics_record.get("Tmin_k"),
+        tmax_k=kinetics_record.get("Tmax_k"),
+        n_uncertainty=kinetics_record.get("dn"),
+        d_ea=dea,
+        # TCKDB has one Ea unit per kinetics row: ARC's dEa_units, when it states one, must be that unit.
+        d_ea_units=arc_to_tckdb_ea_units(dea_units_raw) if dea is not None and dea_units_raw else ea_units,
+        a_uncertainty=kinetics_record.get("dA"),
+        field=field,
+    )
+    for finding in result.findings:
+        _log_arrhenius_finding(finding, kinetics_record)
+        if finding.kind is ArrheniusFindingKind.A_NOT_POSITIVE:
+            message = (
+                f"The kinetics record is not sent: its pre-exponential factor A is {finding.value!r}, "
+                "and TCKDB refuses a lone Arrhenius expression whose A is not a finite number above "
+                f"zero ({finding.detail}). The reaction's other records are sent.")
+            logger.warning("TCKDB kinetics: %s", message)
+            if warnings is not None:
+                warnings.append(_self_check(
+                    ArcWarning.KINETICS_NOT_SENT_A_NOT_POSITIVE.value, message, f"{field}.a",
+                    {"action": "kinetics_not_sent", "server_code": finding.detail, **finding.context}))
+    if result.fields is None:
+        return None
+    block.update(result.fields)
 
     # Tunneling method ARC applied to the fit (currently always Eckart;
     # surfaced through output.yml so the adapter doesn't have to hardcode

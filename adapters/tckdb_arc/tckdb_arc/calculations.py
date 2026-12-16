@@ -15,6 +15,7 @@ from typing import Any
 from tckdb_arc import arc13
 from tckdb_arc.levels import _restart_levels
 from tckdb_core import rules as _rules
+from tckdb_core.kinetics_block import reused_result_origin
 
 
 # Local calculation-key namespace within a computed-species bundle.
@@ -242,27 +243,17 @@ def _reused_origin(reused_from_calc_type: str) -> dict[str, Any]:
     computed — so downstream consumers can tell aggregate-from-opt SP
     rows apart from independently executed SP jobs.
     """
-    # TCKDB has no composite calculation type: a composite job is filed as the
-    # record's ``opt`` calculation (it produced the geometry), so the energy is
-    # reused from that ``opt`` row and ``source_job`` names the ARC job.
-    reused_from = (
-        {"calculation_type": "opt", "source_job": "composite"}
-        if reused_from_calc_type == "composite"
-        else {"calculation_type": reused_from_calc_type}
-    )
-    return {
-        "origin_kind": "reused_result",
-        "reused_from": reused_from,
-        "reason": (
+    return reused_result_origin(
+        reused_from_calc_type,
+        (
             f"sp_level equals {reused_from_calc_type}_level; "
             f"{reused_from_calc_type} electronic energy reused as SP energy"
             if reused_from_calc_type == "opt" else
             f"the {reused_from_calc_type} job's electronic energy is the SP energy "
             "(ARC read it from that job's log)"
         ),
-        "independent_ess_job": False,
-        "producer": "ARC",
-    }
+        "ARC",
+    )
 
 
 # Per-calc-role mapping to the ``<role>_final_settings`` field name on the
