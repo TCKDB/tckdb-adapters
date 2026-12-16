@@ -5,6 +5,9 @@ own changelog.
 
 ## 0.5.24
 
+The Gaussian log reader (`ess_logs.gaussian`) reads the `%chk=` and `%oldchk=` Link 0 lines of the first job step into
+`GaussianLog.checkpoint` and `.old_checkpoint` (new fields with a default of `None`, so no existing construction changes).
+
 Tracks TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0). Requires
 `tckdb-client>=0.285,<0.286` and `tckdb-schemas>=0.221,<0.222` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.221.
