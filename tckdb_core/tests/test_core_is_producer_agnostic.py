@@ -95,6 +95,25 @@ def test_no_source_names_the_mess_adapter():
     assert not offenders, "\n".join(offenders)
 
 
+#: File names and keywords of the MESS and VaReCoF inputs. A producer's own formats are read in that producer's package.
+MESS_FORMAT_STRINGS = ("tst.inp", "divsur", "mc_flux", "Core Rotd")
+
+
+def test_no_source_names_a_mess_or_varecof_file_or_keyword():
+    offenders = []
+    for path in SOURCES:
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            for text in MESS_FORMAT_STRINGS:
+                if text in line:
+                    offenders.append(f"{path.name}:{number}: {text!r}: {line.strip()}")
+    assert not offenders, "\n".join(offenders)
+
+
+def test_the_mess_format_scan_catches_what_it_claims(tmp_path):
+    sample = "see tst.inp, divsur.inp, mc_flux.out and `Core Rotd`"
+    assert [t for t in MESS_FORMAT_STRINGS if t in sample] == list(MESS_FORMAT_STRINGS)
+
+
 def test_no_source_mentions_tckdb_arc():
     offenders = []
     for path in SOURCES:

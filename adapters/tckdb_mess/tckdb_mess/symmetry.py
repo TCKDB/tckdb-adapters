@@ -10,8 +10,9 @@ This module reads those inputs and exposes them as plain values. It does **not**
 the barrier's value: the rule is TCKDB's, and the repository imports TCKDB's own check rather than copying it
 once it ships one.
 
-TODO: when TCKDB ships the symmetry check in ``tckdb_schemas``, import it here and feed it a
-:class:`SymmetryInputs` (the expected import is not published yet; do not write a replica).
+TODO (the builder, not the deposit checks): feed a :class:`SymmetryInputs` to TCKDB's own check,
+``tckdb_schemas.barrierless_symmetry.barrierless_symmetry_warnings``, through the core's wrapper of it, once every
+part is present. The deposit checks (:mod:`tckdb_mess.checks`) do not call it and write no replica of it.
 """
 
 from __future__ import annotations

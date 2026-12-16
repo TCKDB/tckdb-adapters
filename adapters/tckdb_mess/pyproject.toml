@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tckdb-mess"
 version = "0.1.0"
-description = "MESS adapter for TCKDB, part 1: readers for MESS and VaReCoF input and output files (no upload step yet)."
+description = "MESS adapter for TCKDB, parts 1 and 2: readers for MESS and VaReCoF files, the deposit map and its checks against Gaussian logs (no upload step yet)."
 requires-python = ">=3.11"
 readme = "README.md"
 license = { text = "MIT" }
@@ -23,6 +23,7 @@ dependencies = [
     "tckdb-adapters-core>=0.5.24,<0.6",  # the warning registry and the sidecar warning shape
     "tckdb-client>=0.283,<0.284",   # tested transport + replay contract
     "tckdb-schemas>=0.219,<0.220", # the producer contract module ships from 0.52
+    "PyYAML>=6",                   # the deposit map
 ]
 
 [project.urls]

@@ -2,12 +2,17 @@
 
 Two registries, both :class:`tckdb_core.warning_codes.CodedEnum`:
 
-* :class:`MessReadErrorCode`: the code of a :class:`~tckdb_mess.errors.MessReadError`. A reader
-  raises one when a file is malformed, naming the file and the line; it never returns a partial
-  read of such a file.
-* :class:`MessWarning`: a finding a reader returns beside a successful read, in the sidecar
+* :class:`MessReadErrorCode`: the code of a :class:`~tckdb_mess.errors.MessReadError`, and of a refusal the
+  deposit checks return (:class:`tckdb_mess.checks.Refusal`). A reader raises one when a file is malformed,
+  naming the file and the line; it never returns a partial read of such a file. A check refuses a deposit
+  whose map, MESS files and ESS logs do not agree.
+* :class:`MessWarning`: a finding a reader or a check returns beside a successful result, in the sidecar
   shape (:class:`tckdb_core.adapter_warnings.AdapterWarning`). An unknown or unread keyword is
   kept raw and reported here.
+
+The checks read Gaussian logs through the core's reader, so a refusal for an unusable log carries the core's
+own :class:`tckdb_core.ess_logs.EssLogReadCode` as ``context.reader_code``; the page lists those codes after
+the core's.
 
 ``docs/contract/MESS_WARNING_CODES.md`` is generated from these registries and the core's:
 ``python tools/gen_warning_codes.py`` regenerates it, and a test fails when it is stale.
@@ -15,6 +20,7 @@ Two registries, both :class:`tckdb_core.warning_codes.CodedEnum`:
 
 from __future__ import annotations
 
+from tckdb_core.ess_logs import EssLogReadCode
 from tckdb_core.warning_codes import CodedEnum, CoreWarning, registry
 
 __all__ = ["CodedEnum", "MessReadErrorCode", "MessWarning", "DOC_RELATIVE_PATH", "render_markdown"]
@@ -108,6 +114,99 @@ class MessReadErrorCode(CodedEnum):
         "mess_barrier_not_found",
         "A barrier name was asked for that the MESS input does not define.",
     )
+    STRUCTURE_INPUT_MALFORMED = (
+        "varecof_structure_input_malformed",
+        "A VaReCoF structure.inp does not follow the layout the sampler reads: a block that is not Nonlinear, Linear "
+        "or Monoatomic, an atom count that the lines after it do not match, an atom line that is not "
+        "`symbol mass x y z`, a block with no End, or text outside a block.",
+    )
+    DEPOSIT_SYNTAX = (
+        "mess_deposit_syntax",
+        "A deposit map is not YAML this reader accepts: the text does not parse, a key is given twice in one "
+        "mapping, the top level is not a mapping, or a value is of the wrong kind (a list where a mapping goes).",
+    )
+    DEPOSIT_KEY_UNKNOWN = (
+        "mess_deposit_key_unknown",
+        "A deposit map has a key this reader does not know, at the top level or inside one of its blocks. It is "
+        "refused, not ignored, so that a misspelled key cannot silently drop a statement.",
+    )
+    DEPOSIT_KEY_MISSING = (
+        "mess_deposit_key_missing",
+        "A deposit map lacks a key that is required: `mess_input`, `mess_output` or `species` at the top level, "
+        "or a required key of a rate fit, a level or a path point list.",
+    )
+    DEPOSIT_VALUE_INVALID = (
+        "mess_deposit_value_invalid",
+        "A value in a deposit map is out of range or of the wrong type: a path that is not text, a number that is "
+        "not finite or not positive where it must be, a method name that is not one of the five, a prefactor "
+        "source TCKDB does not list, or a species name YAML read as a boolean or a number (quote it).",
+    )
+    DEPOSIT_SPECIES_INVALID = (
+        "mess_deposit_species_invalid",
+        "A species entry of a deposit map is not usable: it states neither `smiles` with `log` nor `same_as`, "
+        "mixes `same_as` with `smiles` or `log`, or its `same_as` names an entry that is missing, is itself a "
+        "`same_as` or is the entry itself.",
+    )
+    DEPOSIT_METHOD_CONTRADICTS = (
+        "mess_deposit_method_contradicts",
+        "A deposit map gives a method block that contradicts its `method` (a `vrc_tst` block with `method: "
+        "phase_space_theory`, any block with `capture` or `inverse_laplace_transform`), or gives two method blocks.",
+    )
+    SPECIES_NOT_MAPPED = (
+        "mess_species_not_mapped",
+        "The deposit map and the MESS input do not line up: the well, a fragment of the barrier's bimolecular "
+        "product or a path point of the barrier has no entry in the map, or the map names a species or a path "
+        "point that is not one of the barrier's. `context.reason` says which.",
+    )
+    LOG_NOT_USABLE = (
+        "ess_log_not_usable",
+        "An ESS log the map names cannot be used: it cannot be read, is not a Gaussian log (the only reader in "
+        "this version), has a job step with no normal termination, runs its steps at different levels, or has no "
+        "geometry. `context.reader_code` is the core reader's own code (`EssLogReadCode`).",
+    )
+    LOG_ENERGY_NOT_USABLE = (
+        "mess_log_energy_not_usable",
+        "A species' log states no usable electronic energy: the last step printed a correlation energy line "
+        "(a double hybrid or a correlated method), is an ONIOM job, or printed no SCF Done line, so the "
+        "reader gives no total electronic energy and the species has no energy to reuse as a single point.",
+    )
+    GEOMETRY_DIFFERS = (
+        "mess_geometry_differs_from_log",
+        "A geometry in the MESS input (a species, a PST FragmentGeometry or a path point) differs from the final "
+        "geometry of the species' log: the element sequence differs, or a pairwise distance differs by more than "
+        "1e-3 Angstrom. Atom order is not searched.",
+    )
+    FREQUENCIES_DIFFER = (
+        "mess_frequencies_differ_from_log",
+        "The frequencies in the MESS input differ from the log's: the counts differ, or the sorted values differ "
+        "by more than 0.01 cm-1 and are not the log's values times one common factor. A path point whose log "
+        "prints 3N-6 values where MESS has 3N-7 is a log that was not projected (`context.reason` is "
+        "`log_not_projected`).",
+    )
+    IMAGINARY_FREQUENCY = (
+        "mess_imaginary_frequency",
+        "A species (a well or a fragment, not a path point) has an imaginary frequency in its log: it is not a "
+        "minimum. TCKDB's soft-mode tolerance is not copied here.",
+    )
+    MODEL_INCONSISTENT = (
+        "mess_model_inconsistent",
+        "The MESS input, the deposit map and the logs do not describe one model: the barrier is not named and the "
+        "input has several, the barrier does not join one well and one bimolecular product, the map's `method` "
+        "contradicts the barrier's core, the barrier's Stoichiometry, the fragments and the well disagree in "
+        "composition, or a PST exponent is not an integer. `context.reason` says which.",
+    )
+    NO_USABLE_RATE = (
+        "mess_no_usable_rate",
+        "The MESS output holds no rate to deposit: it does not belong to the input (conditions mismatch), has no "
+        "high-pressure table for the barrier's bimolecular product and well, prints `***` at every temperature, or "
+        "states its bimolecular rate in a unit other than cm^3/sec.",
+    )
+    METHOD_NOT_SUPPORTED = (
+        "barrierless_method_not_supported",
+        "The barrierless method is not one this version deposits: `capture` and `inverse_laplace_transform` (no "
+        "MESS file states their fields), or a barrier whose core is none of Rotd, PhaseSpaceTheory and "
+        "Variational.",
+    )
     SYMMETRY_NO_BIMOLECULAR_SIDE = (
         "mess_symmetry_no_bimolecular_side",
         "The symmetry inputs were asked for a barrier that has no bimolecular partner (a well-to-well barrier), so "
@@ -167,7 +266,51 @@ class MessWarning(CodedEnum):
         "A block the symmetry inputs read states no SymmetryFactor (the barrier's core, or a fragment's core or "
         "RRHO). MESS then uses its default of 1, but the file states nothing, so the value is left unset.",
     )
-
+    FREQUENCIES_SCALED_FROM_LOG = (
+        "mess_frequencies_scaled_from_log",
+        "The frequencies in the MESS input are the log's times one factor other than 1 (the sorted values agree "
+        "within 0.01 cm-1 after scaling). The factor is in `context.factor`. It is stated here, not applied.",
+    )
+    ZERO_ENERGY_DIFFERS_FROM_LOGS = (
+        "mess_zero_energy_differs_from_logs",
+        "A MESS ZeroEnergy relative to the bimolecular's GroundEnergy differs from the logs' electronic energy plus "
+        "zero-point energy, relative to the fragments, by more than 0.05 kcal/mol. A path point's zero-point "
+        "energy is half the sum of its projected frequencies.",
+    )
+    ZERO_ENERGY_NOT_CHECKED = (
+        "mess_zero_energy_not_checked",
+        "A ZeroEnergy was not compared with the logs, because a log states no electronic energy (a correlated or "
+        "ONIOM log), a polyatomic log prints no zero-point correction, an energy unit is unknown, or an input "
+        "states no ZeroEnergy. `context.reason` says which.",
+    )
+    SYMMETRY_NUMBER_DIFFERS_FROM_LOG = (
+        "mess_symmetry_number_differs_from_log",
+        "A well's or fragment's SymmetryFactor in the MESS input differs from the `Rotational symmetry number` of "
+        "its log. The two can legitimately differ (MESS may fold in optical isomers or the log may sit at a lower "
+        "symmetry); the finding states both numbers and decides nothing.",
+    )
+    ELECTRONIC_DEGENERACY_DIFFERS_FROM_LOG = (
+        "mess_electronic_degeneracy_differs_from_log",
+        "The degeneracy of the lowest ElectronicLevels entry of a well, fragment or path point differs from the "
+        "multiplicity its log states.",
+    )
+    IDENTICAL_FRAGMENTS_DISAGREE = (
+        "mess_identical_fragments_disagree",
+        "The deposit map and the MESS input disagree on which fragments of the bimolecular are identical: the "
+        "map points two fragments at one species and log (`same_as`) while their MESS blocks differ, or the MESS "
+        "blocks are equal in content while the map gives them different species or logs.",
+    )
+    STRUCTURE_GEOMETRY_DIFFERS_FROM_LOG = (
+        "varecof_structure_geometry_differs_from_log",
+        "A fragment geometry of the VaReCoF structure.inp differs from the log of the fragment at the same "
+        "position (element sequence, or a pairwise distance by more than 1e-3 Angstrom), or structure.inp does "
+        "not hold one block per fragment, so the sampled fragments are not the ones the logs describe.",
+    )
+    BARRIERLESS_FIELD_NOT_STATED = (
+        "barrierless_field_not_stated",
+        "A field of the barrierless block that no file or map entry states, so it will be left out and TCKDB will "
+        "record an evidence gap. `context.field` names it and `context.method` the barrierless method.",
+    )
 
 DOC_RELATIVE_PATH = "docs/contract/MESS_WARNING_CODES.md"
 
@@ -179,18 +322,22 @@ def render_markdown() -> str:
         "",
         "<!-- generated by `python tools/gen_warning_codes.py`; do not edit by hand -->",
         "",
-        "The MESS adapter's readers (`tckdb_mess`) report two kinds of code. A `MessReadError` carries a code from",
-        "`MessReadErrorCode` and names the file and the line: a malformed file is refused, never read in part. A",
-        "successful read returns its findings in `warnings`, each in the sidecar's shape `{code, message, field,",
+        "The MESS adapter (`tckdb_mess`) reports two kinds of code. A `MessReadError` carries a code from",
+        "`MessReadErrorCode` and names the file and the line: a malformed file or deposit map is refused, never read in",
+        "part. The deposit checks (`tckdb_mess.checks`) return their refusals with a code from the same registry. A",
+        "successful read or check returns its findings in `warnings`, each in the sidecar's shape `{code, message, field,",
         "context}` with `context.source` set to `tckdb_mess_self_check`, with a code from `MessWarning`",
-        "(`tckdb_mess/warning_codes.py`). The upload step is not built yet, so no sidecar is written by this version;",
-        "the codes the shared upload code emits (`CoreWarning`, source `tckdb_core_self_check`) are listed last because",
-        "every adapter inherits them.",
+        "(`tckdb_mess/warning_codes.py`). The upload step is not built yet, so no sidecar is written by this version.",
+        "The codes the shared upload code emits (`CoreWarning`, source `tckdb_core_self_check`) are listed next because",
+        "every adapter inherits them. The checks read Gaussian logs through the core's reader, and a refusal for an",
+        "unusable log carries the reader's own code (`EssLogReadCode`) as `context.reader_code`; those codes are listed",
+        "last.",
         "",
     ]
     for title, enum_cls in (("Read errors (`MessReadErrorCode`)", MessReadErrorCode),
                             ("Read findings (`MessWarning`)", MessWarning),
-                            ("Shared upload code (`CoreWarning`)", CoreWarning)):
+                            ("Shared upload code (`CoreWarning`)", CoreWarning),
+                            ("ESS log read codes (`EssLogReadCode`)", EssLogReadCode)):
         lines += [f"## {title}", "", "| Code | Meaning |", "|------|---------|"]
         lines += [f"| `{code}` | {description} |" for code, description, _ in registry(enum_cls)]
         lines.append("")

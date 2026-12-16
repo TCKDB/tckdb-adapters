@@ -1,0 +1,16 @@
+# Deposit map of the CH3 + CH3 VRC-TST run (MESS Core Rotd). The two CH3 fragments are one species and one log.
+# The well's SymmetryFactor (18) is the run's own; the rerun_sigma map uses the corrected one (6).
+mess_input: mess_rotd.inp
+mess_output: mess_rotd.out
+barrier: B1
+method: vrc_tst
+species:
+  W1:    {smiles: "CC",    log: ../g16_c2h6/c2h6_opt_freq.log}
+  CH3_1: {smiles: "[CH3]", log: ../g16_ch4/ch3_opt_freq.log}
+  CH3_2: {same_as: CH3_1}
+vrc_tst:
+  flux_file: ch3_ch3_rotd.flux
+  tst_input: tst.inp
+  mc_flux_input: mc_flux.inp
+  dividing_surfaces: divsur.inp
+  structure_input: structure.inp
