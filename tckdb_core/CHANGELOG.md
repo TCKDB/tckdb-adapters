@@ -10,7 +10,7 @@ Tracks TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0). Requires
 `>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.219. The 0.219 contract (the `barrierless` block of a computed-reaction kinetics fit, the
 `reaction_path_point` and `reaction_path_scan` kinetics source roles, the `RateTreatment` names on a network channel
 treatment and `tckdb_schemas.barrierless_symmetry`) is additive and changes nothing the core sends or checks: the
-core builds no kinetics fit and no barrierless payload.
+core builds no barrierless payload.
 
 An `output_log` is checked with TCKDB's own banner function before it is sent. The 0.216 contract ships
 `tckdb_schemas.output_log_signature` (`OUTPUT_LOG_SIGNATURES`, `OUTPUT_LOG_SIGNATURE_WINDOW` = 4096, `output_log_program`):
@@ -258,6 +258,24 @@ role, `calculation.artifacts`). `submit_standalone` runs every inline `output_lo
 (`artifact_signature.inline_output_log_findings`; a network request's `calculations[].artifacts`) through TCKDB's banner check and
 raises `StandalonePayloadError` naming the entry before anything is written, because TCKDB refuses the whole deposit for one and a
 finished request is not rebuilt (nothing is diverted).
+
+New module `tckdb_core.kinetics_block`: the producer-agnostic pieces of a kinetics block, moved out of the ARC adapter, so a
+second producer builds the same rate fields, source links and interpretation marks. No payload change: every payload, sidecar,
+warning and idempotency key the ARC adapter builds is byte-identical. `arrhenius_fields(a=, a_units=, n=, t0_k=, ea=, ea_units=,
+tmin_k=, tmax_k=, n_uncertainty=, d_ea=, d_ea_units=, a_uncertainty=, field=)` turns a rate's plain values and TCKDB unit enums
+into the Arrhenius and modified-Arrhenius fields of `BundleKineticsIn` and returns `ArrheniusFields(fields, findings)`: the A sign
+rule is TCKDB's own `arrhenius_a_refusal` (`fields` is `None` and the last finding is `a_not_positive`), `t0_k` is a required argument
+with no default, bounded to (0, 10000] K, and `T0_NOT_STATED`, which a producer passes for a source with no reference
+temperature, reads as 1 K, the Ea pair and a magnitude with no unit are left out together, `d_ea` is sent only in
+the unit of the Ea sent, and `a_uncertainty` is a multiplicative factor of at least 1. What it leaves out comes back as
+`ArrheniusFinding` values (kind `ArrheniusFindingKind`, the quantity in the contract's own names) that the producer words and
+reports; they are not warning codes, so no code is added and no warning page changes. `source_calculation_links(reactant_energy_keys=,
+product_energy_keys=, ts_energy_key=, ts_freq_key=, ts_irc_key=, path_points=)` builds `source_calculations` from calculation keys,
+with the role names taken from `tckdb_schemas.enums.KineticsCalculationRole`; the new `path_points` parameter takes
+`(calculation_key, path_ordinal, path_coordinate_angstrom)` and emits `reaction_path_point` links (a role and fields shipped in
+tckdb-schemas 0.219). `mark_interpretation(block, sentence, code, sink, context, field=)` appends the producer's closing sentence to
+the block's `note` and reports it through a `WarningSink`. `calculation_multiplicities(species_blocks, ts_block)` and
+`reused_result_origin(calc_type, reason, producer)` complete the module.
 
 ## 0.5.23
 

@@ -337,11 +337,6 @@ from tckdb_arc.kinetics import (  # noqa: F401
     _KINETICS_FIT_KEYS,
     _kinetics_interpretation_sentence,
     _kinetics_reversible,
-    _KINETICS_ROLE_PRODUCT_ENERGY,
-    _KINETICS_ROLE_REACTANT_ENERGY,
-    _KINETICS_ROLE_TS_ENERGY,
-    _KINETICS_ROLE_TS_FREQ,
-    _KINETICS_ROLE_TS_IRC,
     _level_states_solvation,
     _note_kinetics_declarations_interpreted,
     _participant_electron_count,
@@ -499,8 +494,10 @@ from tckdb_arc.statmech_payloads import (  # noqa: F401
     _W_TS_STATMECH_NOT_SENT,
 )
 from tckdb_arc.kinetics_payloads import (  # noqa: F401
+    _ARC_KEY_BY_QUANTITY,
     _build_kinetics_block,
     _kinetics_energy_level,
+    _log_arrhenius_finding,
     _MAX_ARRHENIUS_T0_K,
 )
 from tckdb_arc.path_payloads import (  # noqa: F401

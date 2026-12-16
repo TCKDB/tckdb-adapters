@@ -43,6 +43,7 @@ TCKDB contract, and **nothing that reads a producer's output format**.
 | `isotopes` | The isotope rule for geometries (`species_geometry_isotope_mismatch`): substitutions, SMILES multisets, reconciliation error, the geometry block. |
 | `route_level` | Route line vs level comparison (`route_method_basis`, `route_contradicts_level`). |
 | `software_release` | `split_version_banner`: an ESS banner split into version, revision and build as TCKDB would. |
+| `kinetics_block` | `arrhenius_fields(...)` (a rate's plain values and TCKDB unit enums to the Arrhenius fields, with structured findings for what it leaves out), `source_calculation_links(...)` (the kinetics `source_calculations`, with optional `reaction_path_point` links), `mark_interpretation(...)` (a producer's interpretation sentence on the block's `note` and in the sidecar), `calculation_multiplicities` and `reused_result_origin`. |
 | `rules` | TCKDB rule pre-checks with the producer's facts as arguments: `energy_level_declaration` (`assert_role_consistency`), `kinetics_energy_level_assessment` (per-participant kinetics spin), `designate_reaction_coordinate_index` (the window rule), `designate_by_tau` (the tau rule), `describe_level`. |
 | `ts_evidence` | Transition-state `validation_evidence` record shapes (`irc_record`, `energy_ordering_record`, `imaginary_mode_record`) and the numeric rule that a pass its own energies contradict is not sent. |
 | `ts_evidence_rules` | `offline_evidence_errors`: an offline replica of the server's evidence rules, to run on any built request. |

@@ -1,0 +1,292 @@
+{
+ "arc_1_3_samples/reaction_kinetics.output.yml": {
+  "nC3H7-iC3H7": {
+   "kinetics": [
+    {
+     "a": 3100000000.0,
+     "a_uncertainty": 1.48,
+     "a_uncertainty_kind": "multiplicative",
+     "a_units": "per_s",
+     "applicability": {
+      "claim_origin": "depositor_interpretation",
+      "coefficient_basis": "elementary_coefficient",
+      "observable": "rate_coefficient",
+      "phase": "gas",
+      "pressure_dependence": "high_pressure_limit",
+      "version": 1
+     },
+     "d_reported_ea": 0.29,
+     "determination": {
+      "key": "arkane_kinetics:reaction_kinetics:TS0:ab8fbbfac743",
+      "representation_role": "complete",
+      "target_kind": "whole_reaction"
+     },
+     "direction": "forward",
+     "energy_level_of_theory": {
+      "basis": "3-21g",
+      "method": "uhf",
+      "spin_treatment": "unrestricted"
+     },
+     "model_kind": "modified_arrhenius",
+     "n": 1.2,
+     "n_uncertainty": 0.05,
+     "note": "Fitted by Arkane over 300-2000 K.\nFitted to 50 data points; dA = *|/ 1.48\nArkane kinetics run atom energy corrections: applied.\nDirection (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them.",
+     "product_keys": [
+      "p0_iC3H7"
+     ],
+     "reactant_keys": [
+      "r0_nC3H7"
+     ],
+     "reported_ea": 142.0,
+     "reported_ea_units": "kj_mol",
+     "source_calculations": [
+      {
+       "calculation_key": "r0_sp",
+       "role": "reactant_energy"
+      },
+      {
+       "calculation_key": "p0_sp",
+       "role": "product_energy"
+      },
+      {
+       "calculation_key": "ts_sp",
+       "role": "ts_energy"
+      },
+      {
+       "calculation_key": "ts_freq",
+       "role": "freq"
+      }
+     ],
+     "tmax_k": 2000.0,
+     "tmin_k": 300.0,
+     "tunneling_model": "eckart"
+    }
+   ],
+   "kinetics_warnings": [
+    {
+     "code": "kinetics_reversible_not_stated",
+     "context": {
+      "action": "kinetics_reversible_omitted",
+      "reason": "arkane_output_not_found",
+      "source": "tckdb_arc_self_check",
+      "source_file": "calcs/statmech/kinetics/output.py"
+     },
+     "field": "kinetics[0]",
+     "message": "The kinetics record states no reversible: the run's Arkane kinetics output.py was not found."
+    },
+    {
+     "code": "kinetics_declarations_interpreted",
+     "context": {
+      "action": "kinetics_declarations_sent_as_interpretation",
+      "determination_key": "arkane_kinetics:reaction_kinetics:TS0:ab8fbbfac743",
+      "direction": "forward",
+      "phase": "gas",
+      "pressure_dependence": "high_pressure_limit",
+      "source": "tckdb_arc_self_check"
+     },
+     "field": "kinetics[0]",
+     "message": "Direction (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them."
+    }
+   ],
+   "idempotency_key": "arc:snapshot:nC3H7-iC3H7:TS0:computed_reaction:1a117c54aa5fe6c2"
+  }
+ },
+ "arc_1_3_samples_ebc88ec8/reaction_kinetics.output.yml": {
+  "nC3H7-iC3H7": {
+   "kinetics": [
+    {
+     "a": 3100000000.0,
+     "a_uncertainty": 1.48,
+     "a_uncertainty_kind": "multiplicative",
+     "a_units": "per_s",
+     "applicability": {
+      "claim_origin": "depositor_interpretation",
+      "coefficient_basis": "elementary_coefficient",
+      "observable": "rate_coefficient",
+      "phase": "gas",
+      "pressure_dependence": "high_pressure_limit",
+      "version": 1
+     },
+     "d_reported_ea": 0.29,
+     "determination": {
+      "key": "arkane_kinetics:reaction_kinetics:TS0:ab8fbbfac743",
+      "representation_role": "complete",
+      "target_kind": "whole_reaction"
+     },
+     "direction": "forward",
+     "energy_level_of_theory": {
+      "basis": "3-21g",
+      "method": "uhf",
+      "spin_treatment": "unrestricted"
+     },
+     "model_kind": "modified_arrhenius",
+     "n": 1.2,
+     "n_uncertainty": 0.05,
+     "note": "Fitted by Arkane over 300-2000 K.\nFitted to 50 data points; dA = *|/ 1.48\nArkane kinetics run atom energy corrections: applied.\nDirection (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them.",
+     "product_keys": [
+      "p0_iC3H7"
+     ],
+     "reactant_keys": [
+      "r0_nC3H7"
+     ],
+     "reported_ea": 142.0,
+     "reported_ea_units": "kj_mol",
+     "source_calculations": [
+      {
+       "calculation_key": "r0_sp",
+       "role": "reactant_energy"
+      },
+      {
+       "calculation_key": "p0_sp",
+       "role": "product_energy"
+      },
+      {
+       "calculation_key": "ts_sp",
+       "role": "ts_energy"
+      },
+      {
+       "calculation_key": "ts_freq",
+       "role": "freq"
+      }
+     ],
+     "tmax_k": 2000.0,
+     "tmin_k": 300.0,
+     "tunneling_model": "eckart"
+    }
+   ],
+   "kinetics_warnings": [
+    {
+     "code": "kinetics_reversible_not_stated",
+     "context": {
+      "action": "kinetics_reversible_omitted",
+      "reason": "arkane_output_not_found",
+      "source": "tckdb_arc_self_check",
+      "source_file": "calcs/statmech/kinetics/output.py"
+     },
+     "field": "kinetics[0]",
+     "message": "The kinetics record states no reversible: the run's Arkane kinetics output.py was not found."
+    },
+    {
+     "code": "kinetics_declarations_interpreted",
+     "context": {
+      "action": "kinetics_declarations_sent_as_interpretation",
+      "determination_key": "arkane_kinetics:reaction_kinetics:TS0:ab8fbbfac743",
+      "direction": "forward",
+      "phase": "gas",
+      "pressure_dependence": "high_pressure_limit",
+      "source": "tckdb_arc_self_check"
+     },
+     "field": "kinetics[0]",
+     "message": "Direction (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them."
+    }
+   ],
+   "idempotency_key": "arc:snapshot:nC3H7-iC3H7:TS0:computed_reaction:3bd3098d264a251e"
+  }
+ },
+ "arc_1_4_qchem_spin/output.yml": {
+  "CH3OH-H-CH2OH-H2": {
+   "kinetics": [
+    {
+     "a": 8707.68,
+     "a_uncertainty": 1.32732,
+     "a_uncertainty_kind": "multiplicative",
+     "a_units": "cm3_mol_s",
+     "applicability": {
+      "claim_origin": "depositor_interpretation",
+      "coefficient_basis": "elementary_coefficient",
+      "observable": "rate_coefficient",
+      "phase": "gas",
+      "pressure_dependence": "high_pressure_limit",
+      "version": 1
+     },
+     "d_reported_ea": 0.210921,
+     "determination": {
+      "key": "arkane_kinetics:qc_ch3oh_h:TS0:6506f70ed207",
+      "representation_role": "complete",
+      "target_kind": "whole_reaction"
+     },
+     "direction": "forward",
+     "energy_level_of_theory": {
+      "basis": "def2-tzvpd",
+      "method": "wb97m-v",
+      "spin_treatment": "unrestricted"
+     },
+     "model_kind": "modified_arrhenius",
+     "n": 2.99303,
+     "n_uncertainty": 0.0368825,
+     "note": "Fitted to 50 data points; dA = *|/ 1.32732, dn = +|- 0.0368825, dEa = +|- 0.210921 kJ/mol\nArkane kinetics run atom energy corrections: applied.\nDirection (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them.",
+     "product_keys": [
+      "p0_CH2OH",
+      "p1_H2"
+     ],
+     "reactant_keys": [
+      "r0_CH3OH",
+      "r1_H"
+     ],
+     "reported_ea": 13.6052,
+     "reported_ea_units": "kj_mol",
+     "source_calculations": [
+      {
+       "calculation_key": "r0_sp",
+       "role": "reactant_energy"
+      },
+      {
+       "calculation_key": "r1_sp",
+       "role": "reactant_energy"
+      },
+      {
+       "calculation_key": "p0_sp",
+       "role": "product_energy"
+      },
+      {
+       "calculation_key": "p1_sp",
+       "role": "product_energy"
+      },
+      {
+       "calculation_key": "ts_sp",
+       "role": "ts_energy"
+      },
+      {
+       "calculation_key": "ts_freq",
+       "role": "freq"
+      },
+      {
+       "calculation_key": "ts_irc",
+       "role": "irc"
+      }
+     ],
+     "tmax_k": 3000.0,
+     "tmin_k": 300.0,
+     "tunneling_model": "eckart"
+    }
+   ],
+   "kinetics_warnings": [
+    {
+     "code": "kinetics_reversible_not_stated",
+     "context": {
+      "action": "kinetics_reversible_omitted",
+      "reason": "arkane_output_not_found",
+      "source": "tckdb_arc_self_check",
+      "source_file": "calcs/statmech/kinetics/output.py"
+     },
+     "field": "kinetics[0]",
+     "message": "The kinetics record states no reversible: the run's Arkane kinetics output.py was not found."
+    },
+    {
+     "code": "kinetics_declarations_interpreted",
+     "context": {
+      "action": "kinetics_declarations_sent_as_interpretation",
+      "determination_key": "arkane_kinetics:qc_ch3oh_h:TS0:6506f70ed207",
+      "direction": "forward",
+      "phase": "gas",
+      "pressure_dependence": "high_pressure_limit",
+      "source": "tckdb_arc_self_check"
+     },
+     "field": "kinetics[0]",
+     "message": "Direction (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them."
+    }
+   ],
+   "idempotency_key": "arc:snapshot:CH3OH-H-CH2OH-H2:TS0:computed_reaction:5a5331302ddd942b"
+  }
+ }
+}

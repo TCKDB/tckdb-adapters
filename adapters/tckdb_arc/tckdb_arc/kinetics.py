@@ -15,19 +15,12 @@ from tckdb_arc import arc13
 from tckdb_arc.arkane_kinetics import ARKANE_KINETICS_OUTPUT, ReverseRate
 from tckdb_arc.calculations import _CALC_KEY_FREQ, _CALC_KEY_IRC, _CALC_KEY_SP
 from tckdb_arc.geometry import _species_element_symbols
-from tckdb_arc.self_check import _self_check
+from tckdb_arc.self_check import _PRODUCER_TAG, _self_check
 from tckdb_arc.warning_codes import ArcWarning
 from tckdb_core import composition as _composition
-
-
-# Roles defined by TCKDB's ``KineticsCalculationRole`` enum; mirrored
-# here so the adapter stays loud about unknown roles instead of
-# bouncing through a 422 at upload time.
-_KINETICS_ROLE_REACTANT_ENERGY = "reactant_energy"
-_KINETICS_ROLE_PRODUCT_ENERGY = "product_energy"
-_KINETICS_ROLE_TS_ENERGY = "ts_energy"
-_KINETICS_ROLE_TS_FREQ = "freq"
-_KINETICS_ROLE_TS_IRC = "irc"
+from tckdb_core.adapter_warnings import WarningSink
+from tckdb_core.kinetics_block import (  # noqa: F401  (``_calculation_multiplicities`` is the core's, used by the adapter)
+    calculation_multiplicities as _calculation_multiplicities, mark_interpretation, source_calculation_links)
 
 
 def _coerce_optional_float(value: object) -> float | None:
@@ -371,40 +364,23 @@ def _note_kinetics_declarations_interpreted(
     sentence = _kinetics_interpretation_sentence(declarations)
     if sentence is None:
         return
-    existing = kinetics_block.get("note")
-    kinetics_block["note"] = f"{existing}\n{sentence}" if existing else sentence
-    if warnings is not None:
-        applicability = declarations.get("applicability") or {}
-        context: dict[str, Any] = {
-            "action": "kinetics_declarations_sent_as_interpretation",
-            "direction": declarations["direction"],
-            "pressure_dependence": applicability.get("pressure_dependence")}
-        if applicability.get("phase") is not None:
-            context["phase"] = applicability["phase"]
-        key = (declarations.get("determination") or {}).get("key")
-        if key:
-            context["determination_key"] = key
-        warnings.append(_self_check(
-            ArcWarning.KINETICS_DECLARATIONS_INTERPRETED.value, sentence, field, context))
-
-
-def _calculation_multiplicities(
-    species_blocks: Sequence[Mapping[str, Any]], ts_block: Mapping[str, Any] | None,
-) -> dict[str, int]:
-    """``{calculation key: multiplicity of the participant that owns it}`` for a reaction bundle."""
-    out: dict[str, int] = {}
-    for block in species_blocks:
-        multiplicity = (block.get("species_entry") or {}).get("multiplicity")
-        if multiplicity is None:
-            continue
-        for calc in [block["conformers"][0]["calculation"], *block.get("calculations", ())]:
-            if calc.get("key"):
-                out[calc["key"]] = multiplicity
-    if ts_block is not None and ts_block.get("multiplicity") is not None:
-        for calc in ts_block.get("calculations") or ():
-            if calc.get("key"):
-                out[calc["key"]] = ts_block["multiplicity"]
-    return out
+    applicability = declarations.get("applicability") or {}
+    context: dict[str, Any] = {
+        "action": "kinetics_declarations_sent_as_interpretation",
+        "direction": declarations["direction"],
+        "pressure_dependence": applicability.get("pressure_dependence")}
+    if applicability.get("phase") is not None:
+        context["phase"] = applicability["phase"]
+    key = (declarations.get("determination") or {}).get("key")
+    if key:
+        context["determination_key"] = key
+    # The core appends the sentence to the note and reports it through a ``WarningSink``; a plain list has no
+    # producer tag of its own, so it is given a sink with this adapter's and receives what the sink rendered.
+    sink = warnings if warnings is None or isinstance(warnings, WarningSink) else WarningSink(_PRODUCER_TAG)
+    mark_interpretation(
+        kinetics_block, sentence, ArcWarning.KINETICS_DECLARATIONS_INTERPRETED.value, sink, context, field=field)
+    if sink is not warnings:
+        warnings.extend(sink)
 
 
 def _participant_electron_count(record: Mapping[str, Any] | None) -> int | None:
@@ -465,28 +441,12 @@ def _build_kinetics_source_calculations(
     Anything missing is omitted — the spec is explicit that a missing
     source link is preferable to a fabricated one.
     """
-    links: list[dict[str, Any]] = []
-    # A species may fill several slots (H + H, or one species on both
-    # sides); its sp is linked once per role because the schema refuses a
-    # repeated (calculation_key, role) pair. Reactant and product roles
-    # differ, so a species on both sides keeps both links.
-    seen_links: set[tuple[str, str]] = set()
-    for role, keys in (
-        (_KINETICS_ROLE_REACTANT_ENERGY, reactant_keys),
-        (_KINETICS_ROLE_PRODUCT_ENERGY, product_keys),
-    ):
-        for actor_key in keys:
-            sp_key = actor_calc_keys.get(actor_key, {}).get(_CALC_KEY_SP)
-            if sp_key and (sp_key, role) not in seen_links:
-                seen_links.add((sp_key, role))
-                links.append({"calculation_key": sp_key, "role": role})
-    ts_sp = ts_calc_keys.get(_CALC_KEY_SP)
-    if ts_sp:
-        links.append({"calculation_key": ts_sp, "role": _KINETICS_ROLE_TS_ENERGY})
-    ts_freq = ts_calc_keys.get(_CALC_KEY_FREQ)
-    if ts_freq:
-        links.append({"calculation_key": ts_freq, "role": _KINETICS_ROLE_TS_FREQ})
-    ts_irc = ts_calc_keys.get(_CALC_KEY_IRC)
-    if ts_irc:
-        links.append({"calculation_key": ts_irc, "role": _KINETICS_ROLE_TS_IRC})
-    return links
+    def sp_key(actor_key: str) -> str | None:
+        return actor_calc_keys.get(actor_key, {}).get(_CALC_KEY_SP)
+
+    return source_calculation_links(
+        reactant_energy_keys=[sp_key(key) for key in reactant_keys],
+        product_energy_keys=[sp_key(key) for key in product_keys],
+        ts_energy_key=ts_calc_keys.get(_CALC_KEY_SP),
+        ts_freq_key=ts_calc_keys.get(_CALC_KEY_FREQ),
+        ts_irc_key=ts_calc_keys.get(_CALC_KEY_IRC))
