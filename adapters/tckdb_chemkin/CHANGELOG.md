@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0). Requires
-`tckdb-client>=0.285,<0.286` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.221,<0.222` (now a direct
+Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
+`tckdb-client>=0.287,<0.288` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.223,<0.224` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`, and, from
 0.215, the species identity key and the SMILES reading are TCKDB's `tckdb_schemas.chemistry`, which needs the `chem`
 extra, that is RDKit; the package already depended on RDKit). The 0.216 and 0.218 contracts (the program banner an `output_log`
@@ -272,6 +272,9 @@ Tests. The comparisons with the backend's own functions (`test_identity_key_matc
 no replica left to compare, and TCKDB tests its own functions against a corpus of its own. The tests that remain are of
 what this adapter does with them (grouping, the key basis, which species have no key, what is refused and what is sent,
 the idempotency keys).
+
+The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. This adapter uses neither, and `TCKDBClient.export_chemkin`, the call its README shows, has the same signature at client
+0.287 as at 0.285, so no output changes.
 
 ## 0.7.22
 

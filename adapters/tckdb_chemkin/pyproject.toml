@@ -37,10 +37,10 @@ dependencies = [
     # tckdb-client and tckdb-schemas are 0.x and a minor may break, so each
     # window holds the line this release was tested with. Move them, and bump
     # this package, before releasing against newer ones.
-    "tckdb-client>=0.285,<0.286",
+    "tckdb-client>=0.287,<0.288",
     # [chem] is RDKit: every import resolves species identity, and the identity key and the SMILES reading come from
     # tckdb_schemas.chemistry (0.215 on), which needs it.
-    "tckdb-schemas[chem]>=0.221,<0.222",
+    "tckdb-schemas[chem]>=0.223,<0.224",
     "rdkit>=2024.3",
 ]
 
