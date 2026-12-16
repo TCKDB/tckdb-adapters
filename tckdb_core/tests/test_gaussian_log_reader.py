@@ -727,9 +727,9 @@ def test_an_oniom_log_has_no_level_and_no_electronic_energy():
         ("#B3LYP/6-31G(D) Opt=(CalcFC,ModRedun,MaxCyc=16) NoSym", 1, ("b3lyp", "6-31G(D)", "restricted")),
         ("#UB3LYP/6-31G(D) Opt NoSym", 2, ("b3lyp", "6-31G(D)", "unrestricted")),
         ("#uhf/cc-pvdz", 2, ("hf", "cc-pvdz", "unrestricted")),
-        # A method that starts with p: only the # is dropped, never a #P. (deck_spin, left alone here, reads the
-        # leading #P off this route, so it states no reference; nothing is sent for the spin.)
-        ("#PBE1PBE/6-31G(d)", 1, ("pbe1pbe", "6-31G(d)", None)),
+        # A method that starts with p: the head is read both ways (tckdb_core.route_level.route_head) and the one whose
+        # method is the level's is kept, so the P is a letter of pbe1pbe and the singlet is restricted.
+        ("#PBE1PBE/6-31G(d)", 1, ("pbe1pbe", "6-31G(d)", "restricted")),
         # The usual form, with the space, is unchanged.
         ("#P B3LYP/6-31G(D) Opt", 1, ("b3lyp", "6-31G(D)", "restricted")),
     ],

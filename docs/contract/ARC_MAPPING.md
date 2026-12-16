@@ -120,7 +120,12 @@ Other per-calculation values:
   on the route's method is read through only where TCKDB reads it (`ub3lyp` is `b3lyp`; `rpbe` is not `pbe`, and
   `rocbs-qb3` is not `cbs-qb3`). A prefix on a method TCKDB's table lacks (`upw6b95d3` for the level method `pw6b95d3`, as ARC
   writes an open-shell route) is in doubt, not a contradiction. ORCA keyword lines are not compared, because their
-  auxiliary-basis tokens look like a `method/basis` pair.
+  auxiliary-basis tokens look like a `method/basis` pair. The route's head is read by `tckdb_core.route_level.route_head`, the one
+  reading the route comparison, the spin reader and the qualifier reader share: a `#` followed by `N`, `P` or `T` and a blank is a print
+  level (Gaussian manual, keyword `#`), a `#` followed by no such letter is taken off (`#B3LYP/6-31G(d)` names `B3LYP`), and a `#` followed by
+  `N`, `P` or `T` and more text (`#PBE1PBE/6-31G(d)`) is read both ways, because the manual does not say whether Gaussian reads the letter as a
+  print level. The route contradicts the level only when neither reading agrees with it, and the spin reader uses the reading that
+  holds the level's method.
 - **Frequency scale factor.** The factor is sent; `scale_kind` is not, because ARC's table
   mixes fundamental and harmonic factors without saying which.
 - **Input geometries.** A freq or sp whose declared `input_geometries` are not its
@@ -196,7 +201,11 @@ contract defines the climbing-image flag for NEB.
     above it. A block of a multi-job deck with no keyword takes the manual's default (restricted for a singlet,
     unrestricted above), and the blocks must agree.
   - Gaussian: the route method's prefix (`u`; `ro`; `r` or none for a singlet; an `r` or no prefix on an open shell is not
-    stated).
+    stated). The prefix is TCKDB's reading of the name (`method_comparison_keys`), so it is found whether the level's method is
+    written without it (`b3lyp`, route `ub3lyp`) or with it (`ub3lyp`: `unrestricted` for a singlet too), and a name TCKDB lists as
+    not prefixed (`rpbe`, `r2scan`, `rscan`, `rocbs-qb3`) is a method of its own and states none. A method TCKDB's table lacks is in
+    doubt: the route `upw6b95d3` for the level method `pw6b95d3` is `u` and that method (ARC writes an open-shell route so), and for
+    the level method `upw6b95d3` states nothing.
   - ORCA: `RHF`/`RKS`, `UHF`/`UKS`, `ROHF`/`ROKS` and `%scf HFTyp`, with the manual's default when none. Known grey area:
     ORCA reads `!UHF` as the reference of a DLPNO or CASSCF method too, and a deck that says so is read as written;
     whether the correlated method's own reference is the one the keyword names is not checked.

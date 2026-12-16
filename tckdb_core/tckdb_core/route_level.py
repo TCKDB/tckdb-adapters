@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
 
 from tckdb_schemas.method_families import SPIN_PREFIXES
@@ -35,24 +36,93 @@ def norm_basis(text: str) -> str:
     return out.replace("-", "").replace("_", "").replace(" ", "")
 
 
+#: The print-level letters a Gaussian route may carry after the ``#`` (``#N`` normal, ``#P`` additional, ``#T``
+#: terse; the Gaussian manual, keyword "#", "Alternate Forms").
+_PRINT_LEVELS = "PNTpnt"
+
+
+@dataclass(frozen=True)
+class RouteHead:
+    """A Gaussian route with its ``#`` and print-level letter taken off, in every way the manual lets it be read.
+
+    The manual gives ``#N``, ``#P`` and ``#T`` as print levels and the route as free-field text after the ``#``; it
+    does not say whether a blank must follow the letter. So a ``#`` followed by one of those letters and a blank (or
+    nothing) is a print level, and a ``#`` followed by no letter, or by a blank, has none. A ``#`` followed by one of
+    those letters and then more text (``#PBE1PBE/6-31G(d)``, ``#TPSSTPSS/def2tzvp``, ``#NoSymm``) is read both ways:
+    the letter is part of the first token, or the letter is a print level and the first token is what follows it.
+    The manual does not settle which Gaussian reads, and this class does not pick one: it holds both.
+
+    ``print_level`` is the letter (upper case) when a blank follows it, else ``None``. ``readings`` are the route
+    texts left after the head, the one that keeps the letter first (``#PBE1PBE`` reads ``PBE1PBE``), then, only when
+    the head is ambiguous, the one that takes the letter off (``BE1PBE``). A caller that has a method to compare
+    with (the level's) uses the reading whose first token is that method; one that has none uses ``readings[0]``.
+    """
+
+    print_level: str | None
+    readings: tuple[str, ...]
+
+    @property
+    def ambiguous(self) -> bool:
+        return len(self.readings) > 1
+
+    @property
+    def text(self) -> str:
+        """The reading that keeps a letter written against the first token."""
+        return self.readings[0]
+
+
+def route_head(route: Any) -> RouteHead:
+    """Split the route's ``#`` head off (see :class:`RouteHead`). A text with no ``#`` is returned as it is."""
+    text = route.strip() if isinstance(route, str) else ""
+    if not text.startswith("#"):
+        return RouteHead(None, (text,))
+    rest = text[1:]
+    if rest[:1] and rest[0] in _PRINT_LEVELS:
+        if len(rest) == 1 or rest[1].isspace():
+            return RouteHead(rest[0].upper(), (rest[1:].lstrip(),))
+        return RouteHead(None, (rest, rest[1:]))
+    return RouteHead(None, (rest.lstrip(),))
+
+
+def _pairs(text: str) -> list[tuple[str, str]]:
+    pairs = []
+    for token in text.split():
+        match = ROUTE_PAIR_RE.match(token)
+        if match:
+            pairs.append(match.groups())
+    return pairs
+
+
+def route_method_basis_readings(route: Any) -> list[tuple[str, str]]:
+    """The ``method/basis`` pair of each reading of the route head (:class:`RouteHead`) that has exactly one."""
+    if not isinstance(route, str):
+        return []
+    found = []
+    for reading in route_head(route).readings:
+        pairs = _pairs(reading)
+        if len(pairs) == 1:
+            found.append(pairs[0])
+    return found
+
+
 def route_method_basis(route: Any) -> tuple[str, str] | None:
     """The one ``method/basis`` token of a Gaussian-style route line, or ``None``.
 
     Only an unambiguous line counts: exactly one whitespace-delimited token of
     the form ``a/b`` with no ``=``, and the line is not a composite route
-    (``#CBS-QB3 opt freq``). An Orca line is not supported: its auxiliary basis sets
-    carry a slash (``def2/J``), so the caller must not pass one. A Gaussian
+    (``#CBS-QB3 opt freq``). The ``#`` and a print-level letter are taken off first, the way
+    :func:`route_head` reads the head: ``#B3LYP/6-31G(d)`` names ``B3LYP``, ``#P B3LYP/6-31G(d)`` names ``B3LYP``.
+    A ``#`` followed by ``N``, ``P`` or ``T`` and more text is read with the letter in the method
+    (``#PBE1PBE/6-31G(d)`` names ``PBE1PBE``): without a level to compare with there is nothing that shows the letter
+    is a print level, and :func:`route_contradicts_level` does try the other reading. An Orca line is not supported: its
+    auxiliary basis sets carry a slash (``def2/J``), so the caller must not pass one. A Gaussian
     density-fitting set written as a second ``a/b`` token (``b3lyp/def2tzvp def2tzvp/auto``)
     makes the line ambiguous, and ``b3lyp/def2tzvp/auto`` is one token with two slashes that
     the pair pattern does not match; both give ``None`` (no contradiction is reported).
     """
     if not isinstance(route, str):
         return None
-    pairs = []
-    for token in route.split():
-        match = ROUTE_PAIR_RE.match(token)
-        if match:
-            pairs.append(match.groups())
+    pairs = _pairs(route_head(route).text)
     return pairs[0] if len(pairs) == 1 else None
 
 
@@ -100,7 +170,10 @@ def route_contradicts_level(route: Any, level: Mapping[str, Any] | None) -> str 
     method, basis = level.get("method"), level.get("basis")
     if not method or not basis:
         return None
-    r_basis, l_basis = norm_basis(pair[1]), norm_basis(str(basis))
-    if not _same_method(pair[0], str(method)) or r_basis != l_basis:
-        return f"route {pair[0]}/{pair[1]} vs level {method}/{basis}"
-    return None
+    l_basis = norm_basis(str(basis))
+    # A head that is ambiguous (``#PBE1PBE``) is read both ways, and the route contradicts the level only when
+    # neither reading agrees with it.
+    for r_method, r_basis in route_method_basis_readings(route):
+        if _same_method(r_method, str(method)) and norm_basis(r_basis) == l_basis:
+            return None
+    return f"route {pair[0]}/{pair[1]} vs level {method}/{basis}"

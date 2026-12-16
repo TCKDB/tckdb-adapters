@@ -112,6 +112,80 @@ def test_gaussian_needs_the_levels_method_to_find_the_prefix():
     assert _value("gaussian", "#P opt ub3lyp/def2tzvp", 2, "wb97xd") is None      # the route does not hold that method
 
 
+@pytest.mark.parametrize("route,multiplicity,method,expected", [
+    # Defect: a level whose method is itself written with the prefix. The route states what its prefix says.
+    ("#p ub3lyp/6-31g(d) opt", 1, "ub3lyp", UNRESTRICTED),          # was restricted: the u was not read
+    ("#p ub3lyp/6-31g(d) opt", 2, "ub3lyp", UNRESTRICTED),          # was nothing
+    ("#P UB3LYP/6-31G(d) opt", 2, "ub3lyp", UNRESTRICTED),
+    ("#p rb3lyp/6-31g(d) opt", 1, "rb3lyp", RESTRICTED),
+    ("#p rob3lyp/6-31g(d) opt", 2, "rob3lyp", RESTRICTED_OPEN),
+    ("#p uhf/6-31g", 2, "uhf", UNRESTRICTED),
+    ("#p rohf/6-31g", 2, "rohf", RESTRICTED_OPEN),
+    ("#p uwb97xd/def2tzvp", 2, "uwb97xd", UNRESTRICTED),
+    # ... and the level without it, as before.
+    ("#p ub3lyp/6-31g(d) opt", 1, "b3lyp", UNRESTRICTED),
+    ("#p ub3lyp/6-31g(d) opt", 2, "b3lyp", UNRESTRICTED),
+    ("#P UB3LYP/6-31G(d) opt", 2, "b3lyp", UNRESTRICTED),
+    ("#p b3lyp/6-31g(d) opt", 1, "ub3lyp", RESTRICTED),               # the route has no prefix: a singlet is restricted
+    ("#p b3lyp/6-31g(d) opt", 2, "ub3lyp", None),                    # ... and an open shell with none states nothing
+    # The print level and its absence: no space after the #, any letter, any case.
+    ("# b3lyp/6-31g(d)", 1, "b3lyp", RESTRICTED),
+    ("#b3lyp/6-31g(d)", 1, "b3lyp", RESTRICTED),
+    ("#ub3lyp/6-31g(d)", 2, "ub3lyp", UNRESTRICTED),
+    ("#n rb3lyp/6-31g(d)", 1, "b3lyp", RESTRICTED),
+    ("#N RB3LYP/6-31G(d)", 1, "rb3lyp", RESTRICTED),
+    ("#t b3lyp/6-31g(d)", 1, "b3lyp", RESTRICTED),
+    ("#T ub3lyp/6-31g(d)", 2, "ub3lyp", UNRESTRICTED),
+    ("#p rob3lyp/6-31g(d)", 2, "b3lyp", RESTRICTED_OPEN),
+    # Defect: #PBE1PBE has no print level, and the letter is part of the method (the level's method shows it).
+    ("#PBE1PBE/6-31G(d) opt", 1, "pbe1pbe", RESTRICTED),             # was nothing: #P was read off
+    ("#pbe1pbe/6-31g(d) opt", 1, "pbe1pbe", RESTRICTED),
+    ("#PBE1PBE/6-31G(d) opt", 2, "pbe1pbe", None),
+    ("#UPBE1PBE/6-31G(d) opt", 2, "pbe1pbe", UNRESTRICTED),
+    ("#P PBE1PBE/6-31G(d) opt", 1, "pbe1pbe", RESTRICTED),
+    ("#p pbe1pbe/6-31g(d) opt", 1, "pbe1pbe", RESTRICTED),
+    ("#PB3LYP/6-31G(d) opt", 1, "b3lyp", RESTRICTED),                # the other reading: #P, then B3LYP
+    ("#TPSSTPSS/def2tzvp", 1, "tpsstpss", RESTRICTED),
+    # Names TCKDB lists as not prefixed are methods of their own: their first letters are no reference.
+    ("#p rpbe/6-31g(d)", 1, "rpbe", RESTRICTED),
+    ("#p rpbe/6-31g(d)", 2, "rpbe", None),
+    ("#p r2scan/def2tzvp", 1, "r2scan", RESTRICTED),
+    ("#p r2scan/def2tzvp", 2, "r2scan", None),
+    ("#p rscan/def2tzvp", 2, "rscan", None),
+    ("#p rpbe/6-31g(d)", 1, "pbe", None),                            # was restricted: rpbe is not r + pbe
+    ("#p r2scan/def2tzvp", 1, "2scan", None),
+    ("#p rocbs-qb3/6-31g(d)", 2, "rocbs-qb3", None),
+    ("#p rocbs-qb3/6-31g(d)", 2, "cbs-qb3", None),                   # was restricted_open: rocbs-qb3 is a recipe of its own
+    # A prefix in doubt (TCKDB's table lacks the name): the level's own method decides.
+    ("#p upw6b95d3/6-31g(d)", 2, "pw6b95d3", UNRESTRICTED),         # the level says what the u is in front of
+    ("#p upw6b95d3/6-31g(d)", 2, "upw6b95d3", None),                # nothing says whether the u is a reference
+    ("#p upw6b95d3/6-31g(d)", 1, "upw6b95d3", None),
+    ("#p uqwerty/6-31g(d)", 2, "qwerty", UNRESTRICTED),
+    ("#p uqwerty/6-31g(d)", 2, "uqwerty", None),
+    ("#p ub3lyp-d3/6-31g(d)", 2, "ub3lyp-d3", None),
+    # Options on a method with parentheses, with and without a prefix.
+    ("#p uccsd(t,full)/cc-pvtz", 2, "ccsd(t)", UNRESTRICTED),
+    ("#p roccsd(t)/cc-pvtz", 2, "ccsd(t)", RESTRICTED_OPEN),
+    ("#p uccsd(t)/cc-pvtz", 2, "uccsd(t)", UNRESTRICTED),
+    ("#p ccsd(t,full)/cc-pvtz", 1, "ccsd(t)", RESTRICTED),
+])
+def test_gaussian_reads_the_reference_the_route_states(route, multiplicity, method, expected):
+    assert _value("gaussian", route, multiplicity, method) == expected
+
+
+def test_gaussian_a_route_prefix_in_doubt_is_neither_a_conflict_nor_a_statement():
+    result = spin_from_deck("gaussian", "#p upw6b95d3/6-31g(d)", multiplicity=2, method="upw6b95d3")
+    assert result == NOT_STATED
+
+
+def test_gaussian_a_route_whose_head_is_ambiguous_states_only_the_reading_of_the_levels_method():
+    # ``#PBE1PBE`` is a print level and ``BE1PBE``, or ``PBE1PBE``; the level's method names the second.
+    assert _value("gaussian", "#PBE1PBE/6-31G(d)", 1, "pbe1pbe") == RESTRICTED
+    # With another level method, neither reading holds it, so nothing is stated.
+    assert _value("gaussian", "#PBE1PBE/6-31G(d)", 1, "b3lyp") is None
+    assert _value("gaussian", "#PBE1PBE/6-31G(d)", 1, None) is None
+
+
 def test_gaussian_comment_and_compound_decks_are_not_read():
     assert spin_from_deck("gaussian", "#P ub3lyp/6-31g ! note", multiplicity=2, method="b3lyp").not_read == ROUTE_COMMENT
     compound = "#P ub3lyp/6-31g\n\n--Link1--\n#P ub3lyp/6-31g freq"

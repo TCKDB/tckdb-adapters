@@ -51,8 +51,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from tckdb_schemas.method_families import CLASSIFICATION, SPIN_PREFIXES, method_stem_key
-
 from tckdb_core.deck_spin import spin_from_deck
 from tckdb_core.ess_logs.errors import EssLogReadCode, EssLogReadError
 from tckdb_core.method_families import level_method_name, spin_prefix_in_doubt
@@ -264,50 +262,21 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
     The spin treatment is :func:`tckdb_core.deck_spin.spin_from_deck`'s reading of the route and the log's
     multiplicity (``UB3LYP`` is ``unrestricted``); this module adds no rule to it.
     """
-    pair = _route_pair(log.route)
+    pair = route_method_basis(log.route)
     if pair is None or _is_oniom(log.route):
         return None
     if spin_prefix_in_doubt(pair[0]):
         return None
     method = level_method_name(pair[0])
-    spin = spin_from_deck("gaussian", log.route, multiplicity=log.multiplicity, method=_spin_base(method))
+    spin = spin_from_deck("gaussian", log.route, multiplicity=log.multiplicity, method=method)
     return GaussianLevel(method=method, basis=pair[1], spin_treatment=spin.value)
 
 
 # ------------------------------------------------------------------------------------------------ internals
 
 
-def _route_pair(route: str | None) -> tuple[str, str] | None:
-    """``route_method_basis`` of the route with a ``#`` written straight against the method taken off.
-
-    A route may read ``#B3LYP/6-31G(D) Opt`` (no space after the ``#``); the shared helper then names the method
-    ``#B3LYP``. Only the ``#`` is dropped: ``#P``, ``#N`` and ``#T`` are not, because a method can start with those
-    letters (``#PBE1PBE/6-31G``). A ``#p`` followed by a space is not a method token and is left to the helper.
-    """
-    if isinstance(route, str):
-        text = route.lstrip()
-        if len(text) > 1 and text[0] == "#" and not text[1].isspace():
-            route = text[1:]
-    return route_method_basis(route)
-
-
 def _is_oniom(route: str | None) -> bool:
     return isinstance(route, str) and "oniom(" in route.lower()
-
-
-def _spin_base(name: str) -> str:
-    """The method ``deck_spin`` is given to find the route's reference prefix.
-
-    ``deck_spin`` reads a Gaussian reference by comparing ``<prefix><method>`` with the route's token. After
-    :func:`level_method_name` the method has no prefix, except where TCKDB's rule leaves one (a dispersion-suffixed
-    name such as ``ub3lyp-d3``, which is not a table entry; ``rpbe``, which is a different functional). For those
-    ``name`` loses a leading ``ro``/``r``/``u`` only when what is left is a method TCKDB's table classifies, so
-    the reference is still read.
-    """
-    for prefix in SPIN_PREFIXES:
-        if name.startswith(prefix) and method_stem_key(name[len(prefix):]) in CLASSIFICATION:
-            return name[len(prefix):]
-    return name
 
 
 def _levels_differ(a: GaussianStep, b: GaussianStep) -> str | None:
@@ -318,7 +287,7 @@ def _levels_differ(a: GaussianStep, b: GaussianStep) -> str | None:
     own expansion: a route's ``CBSB7`` and the generated step's ``6-311G(2d,d,p)`` are the same basis), and through the
     route's basis token otherwise.
     """
-    pair_a, pair_b = _route_pair(a.route), _route_pair(b.route)
+    pair_a, pair_b = route_method_basis(a.route), route_method_basis(b.route)
     if pair_a and pair_b and not (_is_oniom(a.route) or _is_oniom(b.route)):
         method_a, method_b = (norm_method(level_method_name(p[0])) for p in (pair_a, pair_b))
         if method_a != method_b:

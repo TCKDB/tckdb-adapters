@@ -21,8 +21,14 @@ The program semantics read (``multiplicity`` is the species', never the deck's o
   ``ro`` -> ``restricted_open`` above multiplicity 1; ``r`` and no prefix -> ``restricted`` for a singlet (the
   default for a closed-shell singlet is the restricted method). An ``r`` prefix on an open shell is a restricted
   reference of an open-shell molecule, which is not stated. No prefix on an open shell is not stated either (the
-  program's default there is a method-dependent choice). The prefix is found by comparing the route's method with the
-  level's ``method``; a route that does not hold that method states nothing.
+  program's default there is a method-dependent choice). The prefix is TCKDB's reading of the name
+  (:func:`tckdb_core.method_families.spin_prefix_read`): the route's method is compared with the level's ``method``
+  whether the level writes it with the prefix (``ub3lyp``) or without (``b3lyp``), and a name TCKDB lists as not prefixed
+  (``rpbe``, ``r2scan``, ``rocbs-qb3``) carries none. Where TCKDB's table does not know the name, the level anchors the
+  reading (``upw6b95d3`` for the level method ``pw6b95d3`` is ``u`` and that method); a level method that itself starts
+  like a prefix TCKDB does not read states nothing. A route that does not hold the level's method states nothing. The
+  route's ``#`` head is read by :func:`tckdb_core.route_level.route_head`: ``#PBE1PBE/...`` is read both ways (the manual
+  does not say whether a ``#P`` needs a blank) and the reading that holds the level's method is used.
 * ORCA 5 and 6: the ``RHF`` / ``RKS``, ``UHF`` / ``UKS`` and ``ROHF`` / ``ROKS`` keywords of the ``!`` lines and
   ``HFTyp`` of the ``%scf`` block. The manual (Wavefunction Types: RHF/RKS, UHF/UKS, ROKS) says RKS, UKS and ROKS are
   synonyms of RHF, UHF and ROHF, and that with nothing given for ``HFTyp`` the program assumes RHF/RKS for
@@ -59,6 +65,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from tckdb_schemas.hessian_method_detection import orca_keyword_lines
+from tckdb_schemas.method_families import SPIN_PREFIXES
 
 from tckdb_core.deck_qualifiers import (
     COMPOUND_DECK,
@@ -72,6 +79,8 @@ from tckdb_core.deck_qualifiers import (
     _orca_drop_coordinates,
     _orca_pairs,
 )
+from tckdb_core.method_families import spin_prefix_in_doubt, spin_prefix_read
+from tckdb_core.route_level import route_head
 
 #: The values of TCKDB's ``spin_treatment`` this module returns.
 RESTRICTED = "restricted"
@@ -218,39 +227,57 @@ def _read_orca(lines: list[str], multiplicity: int | None) -> DeckSpin:
 
 # ------------------------------------------------------------------------------------------------ Gaussian
 
-#: Method names that carry their own reference (the level's method itself reads as one).
-_GAUSSIAN_NAMED_REFERENCES = {"hf": None, "rhf": _R, "uhf": _U, "rohf": _RO}
-
-
 def _gaussian_candidates(route: str) -> list[str]:
-    """The lower-case method of each ``method/basis`` token of the route and each bare keyword."""
+    """The lower-case method of each ``method/basis`` token of the route and each bare keyword.
+
+    A head that is ambiguous (``#PBE1PBE``, see :class:`tckdb_core.route_level.RouteHead`) contributes the tokens of
+    each reading; the caller keeps the one whose method is the level's.
+    """
     found: list[str] = []
-    for token in _gaussian_tokens(route):
-        method = _gaussian_method_part(token)
-        found.append((method if method is not None else token).lower())
-    return found
+    for reading in range(len(route_head(route).readings)):
+        for token in _gaussian_tokens(route, reading=reading):
+            method = _gaussian_method_part(token)
+            found.append((method if method is not None else token).lower())
+    return list(dict.fromkeys(found))
+
+
+#: What :func:`_gaussian_reference` returns for a route method whose prefix is in doubt: nothing is stated.
+_IN_DOUBT = "in doubt"
 
 
 def _gaussian_reference(candidate: str, method: str) -> str | None:
-    """``r``, ``ro``, ``u`` or ``""`` (no prefix) when ``candidate`` is ``<prefix><method>``; ``None`` if it is not."""
+    """``r``, ``ro``, ``u`` or ``""`` (no prefix) when ``candidate`` is the level's ``method``, with a reference prefix or
+    without one; ``None`` if it is another method; :data:`_IN_DOUBT` if it is the method but whether its first letters are
+    a reference is not known.
+
+    The prefix is TCKDB's reading of the name (:func:`tckdb_core.method_families.spin_prefix_read`), never a table of
+    this module: a ``u``, ``r`` or ``ro`` in front of a method TCKDB lists states a reference (``ub3lyp`` is ``b3lyp``
+    with ``u``, whether the level's method is written ``b3lyp`` or ``ub3lyp``); a name TCKDB lists as not prefixed
+    (``rpbe``, ``r2scan``, ``rscan``, ``rocbs-qb3``) is a method of its own and states none.
+    Where the level's method is the one without the letters and the route's has them (``upw6b95d3`` for ``pw6b95d3``)
+    the level anchors the reading, as :func:`tckdb_core.route_level._same_method` treats a prefix in doubt: the letters
+    are the prefix. Where the level's own name is the one that starts like a prefix TCKDB does not read (``upw6b95d3``
+    for ``upw6b95d3``) nothing anchors it and nothing is stated.
+    """
     base = method.split("(")[0]
-
-    def named(prefix: str) -> bool:
+    for prefix in SPIN_PREFIXES:
         whole = prefix + method
-        if candidate == whole:
-            return True
-        # Options on a method whose own name has parentheses: ``uccsd(t,full)`` for ``ccsd(t)``.
-        return "(" in method and candidate.startswith(prefix + base + "(")
-
-    own = _GAUSSIAN_NAMED_REFERENCES.get(method)
-    if method in _GAUSSIAN_NAMED_REFERENCES and candidate == method:
-        return own if own is not None else ""
-    for prefix in (_RO, _U, _R):
-        if named(prefix):
+        stated = candidate == whole or ("(" in method and candidate.startswith(prefix + base + "("))
+        if not stated:
+            continue
+        # The route is the level's method with the letters in front of it. TCKDB reads them as a prefix, or it does
+        # not know the name and the level shows what they are in front of; a name it lists as not prefixed is another
+        # method (``rpbe`` is not ``pbe``).
+        if spin_prefix_read(whole)[0] == prefix or spin_prefix_in_doubt(whole):
             return prefix
-    if named(""):
-        return ""
-    return None
+    if candidate != method and "(" in method and candidate.startswith(base + "("):
+        return ""        # options on a method whose own name has parentheses: ``ccsd(t,full)`` for ``ccsd(t)``
+    own_prefix, own_stem = spin_prefix_read(candidate)
+    if own_stem != spin_prefix_read(method)[1]:
+        return None
+    if not own_prefix and spin_prefix_in_doubt(candidate):
+        return _IN_DOUBT
+    return own_prefix
 
 
 def _read_gaussian(lines: list[str], multiplicity: int | None, method: str | None) -> DeckSpin:
@@ -267,7 +294,7 @@ def _read_gaussian(lines: list[str], multiplicity: int | None, method: str | Non
     stated: list[tuple[str, str]] = []
     for candidate in _gaussian_candidates(route):
         prefix = _gaussian_reference(candidate, name)
-        if prefix is None:
+        if prefix is None or prefix == _IN_DOUBT:
             continue
         if prefix == "":
             # No prefix: the program's restricted method, stated for a singlet only.

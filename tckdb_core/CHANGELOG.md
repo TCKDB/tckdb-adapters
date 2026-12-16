@@ -5,6 +5,37 @@ own changelog.
 
 ## 0.5.24
 
+Three defects of the shared core are fixed (they reach the ARC adapter and the Gaussian log reader; nothing else changes).
+
+* `route_level`: a Gaussian route written with no space after the `#` (`#B3LYP/6-31G(d) Opt`) named its method `#B3LYP`, so
+  `route_contradicts_level` reported a contradiction with the job's own level (the ARC adapter then left the calculation out with
+  `level_contradicted_by_route`). The route's head is now read by one function, `route_level.route_head`, shared by
+  `route_method_basis`, `route_contradicts_level`, `deck_spin` and `deck_qualifiers`: a `#` followed by `N`, `P` or `T` and a blank
+  (or the end of the line) is a print level (the Gaussian manual, keyword `#`, "Alternate Forms"), a `#` with no print-level letter is taken off, and a `#` followed by `N`, `P` or `T` and more text (`#PBE1PBE/6-31G(d)`, `#TPSSTPSS/def2tzvp`) is read both ways, because the
+  manual does not say whether Gaussian reads the letter as a print level or as the first letter of the method. Neither reading is
+  chosen: `route_contradicts_level` reports a contradiction only when neither reading agrees with the level, `deck_spin` uses the
+  reading whose method is the level's, and `route_method_basis`, which has no level, keeps the letter in the method (as the log reader
+  always did). The text of a contradiction no longer carries the `#` of such a route.
+* `deck_spin`: the Gaussian reference prefix is now TCKDB's own reading of the route method (`method_families.spin_prefix_read`, built
+  on `method_comparison_keys`), so a level whose method is itself written with the prefix gets the reference its route states.
+  `spin_from_deck('gaussian', '#p ub3lyp/...', method='ub3lyp')` gave `restricted` for a singlet and nothing for a doublet; it gives
+  `unrestricted` for both (`rob3lyp` gives `restricted_open` for a doublet, `rb3lyp` `restricted` for a singlet). A name TCKDB lists as
+  not prefixed (`rpbe`, `r2scan`, `rscan`, `rocbs-qb3`) is a method of its own, so a level `pbe` no longer reads `rpbe` as `r` and
+  `pbe` (a route `rpbe` states nothing for it), and a level's own method that starts like a prefix TCKDB does not read (`upw6b95d3`
+  for the level method `upw6b95d3`) states nothing; for the level method `pw6b95d3` the route `upw6b95d3` is still `u` and the method, as ARC writes an open-shell route.
+  `#PBE1PBE/...` (no space) is no longer read as a print level and `BE1PBE`: it states `restricted` for a singlet.
+  The log reader's own workaround (`ess_logs.gaussian._spin_base`, `_route_pair`) is removed: `level_of_theory` gives the level's method
+  as it names it and the reader of `deck_spin` does the rest.
+* `kinetics_block.arrhenius_fields`: an integer too large for a float in `a`, `n`, `ea`, `tmin_k`, `tmax_k`, `n_uncertainty`, `d_ea` or
+  `a_uncertainty` (a YAML `10**400`) raised `OverflowError` and aborted the bundle. It is reported as the same `MALFORMED` finding as
+  any other value that is not a number: the field is left out (an `a` also loses its unit; a record is not refused for it).
+
+These change a payload only for a Gaussian level of theory written with a `u`, `r` or `ro` method prefix (its `spin_treatment`), a route
+written with no space after the `#` that the adapter used to leave out, and a record with such an integer (which used to abort the run):
+the payload hash is part of the idempotency key, so TCKDB records a re-upload of such a run as a new deposit. Every ARC fixture and every
+local real ARC run, built to payloads, sidecars and idempotency keys in each upload mode, and every payload the test suite writes, are
+byte-identical before and after; the seven `tckdb-mess` fixture bundles are too.
+
 The Gaussian log reader (`ess_logs.gaussian`) reads the `%chk=` and `%oldchk=` Link 0 lines of the first job step into
 `GaussianLog.checkpoint` and `.old_checkpoint` (new fields with a default of `None`, so no existing construction changes).
 

@@ -67,6 +67,7 @@ from dataclasses import dataclass, field
 from tckdb_schemas.hessian_method_detection import orca_keyword_lines
 
 from tckdb_core.method_families import pno_truncation_applies
+from tckdb_core.route_level import route_head
 
 #: The four typed qualifier fields of a level of theory.
 QUALIFIER_FIELDS = ("pno_truncation", "ri_approximation", "relativistic_hamiltonian", "core_treatment")
@@ -341,15 +342,16 @@ _GAUSSIAN_KEYWORD = re.compile(r"^([A-Za-z][A-Za-z0-9]*)(?:=(.*)|(\(.*\)))?$", r
 _LINK1 = re.compile(r"^--link1--$", re.IGNORECASE)
 
 
-def _gaussian_tokens(route: str) -> list[str]:
+def _gaussian_tokens(route: str, *, reading: int = -1) -> list[str]:
     """Route tokens, split as TCKDB splits them: on a space at parenthesis depth 0 and nowhere else.
 
-    The ``#P`` prefix and ``IOp(...)`` are removed first, and space around ``=`` and before ``(`` does not
-    separate tokens. A tab, or a space after an unbalanced ``)``, does not separate tokens either.
+    The ``#`` head (:func:`tckdb_core.route_level.route_head`) and ``IOp(...)`` are removed first, and space around
+    ``=`` and before ``(`` does not separate tokens. A tab, or a space after an unbalanced ``)``, does not separate
+    tokens either. A head that is ambiguous (``#PBE1PBE``: a print level and ``BE1PBE``, or ``PBE1PBE``) has two
+    readings; ``reading`` picks one of ``RouteHead.readings``, the last (print level taken off, as TCKDB's own parser
+    reads it) by default.
     """
-    route = route.strip()
-    prefix = re.match(r"#([PNTpnt])?\s*", route)
-    route = route[prefix.end():] if prefix else route
+    route = route_head(route).readings[reading]
     route = _GAUSSIAN_IOP.sub("", route).strip()
     route = re.sub(r"\s*=\s*", "=", route)
     route = re.sub(r"(?<=[\w)])\s+\(", "(", route)
