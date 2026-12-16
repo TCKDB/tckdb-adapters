@@ -8,8 +8,8 @@ high-pressure-limit rate and its ``barrierless`` treatment. It returns the paylo
 :func:`build_barrierless_request` returns the same and the artifact plan (the logs posted to the calculations after the
 bundle is accepted) and the check report.
 
-Pure apart from reading the files the deposit names: no upload, no sidecar, no idempotency key (the upload step is a
-later part of this package). A ``variational_tst_scan`` deposit adds each path point to the adduct (a conformer whose
+Pure apart from reading the files the deposit names: no upload, no sidecar, no idempotency key (those are
+:mod:`tckdb_mess.uploader`'s). A ``variational_tst_scan`` deposit adds each path point to the adduct (a conformer whose
 ``opt`` is the point's constrained optimisation log, and a ``freq`` calculation of the projected frequencies; see
 :mod:`tckdb_mess.path_points`) and links each as a ``reaction_path_point`` with its ordinal and its coordinate.
 
