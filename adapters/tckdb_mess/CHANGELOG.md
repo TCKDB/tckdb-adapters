@@ -2,9 +2,9 @@
 
 ## 0.1.0
 
-First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, and the bundle builder
-for barrierless rates (`vrc_tst`, `phase_space_theory`). There is no upload step yet: the package builds payloads and
-contacts no server. Pinned to TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0; bounds
+First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, the bundle builder for
+barrierless rates (`vrc_tst`, `phase_space_theory`, `variational_tst_scan`), and the uploader and `tckdb-mess-upload`
+command that post it. Pinned to TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0; bounds
 `tckdb-client>=0.287,<0.288`, `tckdb-schemas>=0.223,<0.224`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
 change nothing here: the readers attach no output log (the bundle builder below does). The 0.219 contract (the `barrierless` block,
@@ -77,7 +77,7 @@ steps for one level; every other level it reads is named as before, and the six 
   `phase_space_theory` barrier. The fragments are the reactants and the well is the product; species, conformers and
   `opt`/`freq`/`sp` calculations come from the Gaussian logs; one `modified_arrhenius` `high_p_limit` kinetics entry with
   the `barrierless` block (core `BarrierlessFacts`/`barrierless_block`), its energy links and `energy_level_of_theory`
-  (core rule). Runs `check_deposit_files` and raises on a refusal; reads only the files the deposit names; no upload.
+  (core rule). Runs `check_deposit_files` and raises on a refusal; reads only the files the deposit names.
   `capture` and `inverse_laplace_transform` are refused with `barrierless_method_not_supported`.
 - The `variational_tst_scan` bundle (`tckdb_mess/path_points.py`). Each point of the MESS `Variational` barrier is a conformer
   of the adduct (`<adduct>_point_<k>`) whose primary `opt` is built from the point's constrained optimisation log (its final
@@ -120,4 +120,29 @@ steps for one level; every other level it reads is named as before, and the six 
   it left out; the deposit map reads `1e-10` and `9.69e3` as numbers; an attached file with an absolute-path-like line is
   named in `mess_file_contains_absolute_path` and sent unchanged.
 
-No payload has been sent anywhere: the package does not upload yet.
+- The upload step. `TCKDBMessUploader(TCKDBUploaderBase)` (`PRODUCER_TAG` `tckdb_mess`, `PRODUCER_NAME` `tckdb-mess`,
+  `IDEMPOTENCY_NAMESPACE` `mess`, `LOGGER_NAME` `tckdb_mess`) has one submit method, `submit_barrierless(deposit)`, for the
+  computed-reaction route. It builds with `build_barrierless_request` (the encoding of an inline file follows
+  `artifacts.content_encoding`), runs the geometry-anchor, input-geometry and inline-output-log pre-checks on the
+  finished payload and ends in the core's `_write_and_upload`: `config.rights` is attached, the key is built from the
+  finished payload (`mess:[<project>:]<reactants>_to_<products>:<barrier>:computed_reaction:<hash>`, over the raw
+  content of every attached file and its `mess_barrier_label`, so the transport does not change it), the payload and
+  sidecar are written before any request (the sidecar carries the bundle's findings), and the `opt` and `sp` logs are
+  posted to their calculations after the bundle through the core's artifact plan. Strict mode, the readiness probe, the
+  retries and the local contract check are the core's, unchanged. Beside the payload it writes
+  `<label>.artifact_plan.json` (the logs posted after the bundle, the barrier, the method and the finding codes); a
+  refused deposit (a check, the builder or a pre-check) writes `<label>.refused.meta.json` instead (every refusal and
+  finding, no payload), raises its first refusal as `MessReadError` and posts nothing. The file label is the map's
+  name without its extension.
+- `parse_tckdb_config`, `load_tckdb_block` and `load_tckdb_config`: the `tckdb:` block of a configuration file
+  (`base_url`, the API-key sources, `payload_dir`, `upload`, `strict`, `preflight`, `validate_before_upload`, the timeout
+  and retry fields, `project_label`, `artifacts`, `rights`) as the core's `TCKDBConfig`. An unknown key is refused.
+- `tckdb-mess-upload deposit.yml [--config PATH] [--offline] [--strict] [--output-file PATH] [--base-url URL]
+  [--api-key-env NAME] [--api-key-file PATH] [--api-key-env-file PATH] [--payload-dir DIR] [--project-label LABEL]`.
+  `--offline` writes the payload, the sidecar and the plan and contacts nothing; `--output-file` reads another MESS
+  output in place of the map's `mess_output`. Exit 0 uploaded or written, 1 refused, failed or raised in strict mode, 2
+  input or configuration error.
+- Variational deposits are not to be uploaded until TCKDB's constrained-conformer fix ships (version to be stated);
+  no code gate stops one (`MESS_MAPPING.md`, "The path points").
+- Docs: `docs/adapters/mess/` gains "The deposit map" and "Uploading a deposit".
+- No core change.
