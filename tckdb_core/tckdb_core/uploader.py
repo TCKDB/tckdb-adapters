@@ -10,7 +10,6 @@ objects. :class:`TCKDBUploaderBase` is the class a producer adapter inherits.
 Nothing in this module reads a producer's output format.
 """
 
-import base64
 import dataclasses
 import hashlib
 import os
@@ -983,18 +982,9 @@ class TCKDBUploaderBase(StandaloneSubmitMixin, PreUploadValidationMixin):
 
     def _encode_artifact_file(self, resolved: Path, kind: str) -> dict[str, Any]:
         """The inline ``artifacts`` entry of a file already resolved (present, under the cap)."""
-        content = resolved.read_bytes()
-        entry = {"kind": kind, "filename": coerce_artifact_filename(resolved.name, kind)}
-        if self._config.artifacts.content_encoding == artifact_wire.ZSTD:
-            # One frame of the file, with the raw file's digest and size beside it.
-            entry.update(client_artifact.zstd_wire_fields(content, client_artifact.DEFAULT_ZSTD_LEVEL))
-            return entry
-        entry.update({
-            "content_base64": base64.b64encode(content).decode("ascii"),
-            "sha256": hashlib.sha256(content).hexdigest(),
-            "bytes": len(content),
-        })
-        return entry
+        return artifact_wire.file_entry(
+            resolved, kind, coerce_artifact_filename(resolved.name, kind),
+            content_encoding=self._config.artifacts.content_encoding)
 
     # ------------------------------------------------------------------
     # Upload + sidecar finalization

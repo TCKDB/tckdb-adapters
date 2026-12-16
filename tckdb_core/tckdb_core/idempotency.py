@@ -16,8 +16,10 @@ from typing import Any
 from tckdb_client import make_idempotency_key
 
 
-#: What a file attached to a request is identified by in a key: not how it travels.
-_ARTIFACT_IDENTITY_FIELDS = ("kind", "filename", "sha256", "bytes")
+#: What a file attached to a request is identified by in a key: not how it travels. ``mess_barrier_label`` is the
+#: barrier a ``vrc_flux`` file of a barrierless rate belongs to (the contract's own field, which no other attached
+#: file carries): a file under another label is another deposit.
+_ARTIFACT_IDENTITY_FIELDS = ("kind", "filename", "sha256", "bytes", "mess_barrier_label")
 
 
 def _raw_artifact(entry: dict[str, Any]) -> dict[str, Any]:

@@ -10,6 +10,8 @@ The three places that build an artifact body (the uploader, the pre-POST check a
 share it, so they cannot disagree about a frame.
 """
 
+import base64
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -69,8 +71,6 @@ def artifact_body(item: Any, fields: dict[str, Any] | None = None) -> dict[str, 
     A zstd item takes ``fields`` (from :func:`item_zstd_fields`, when the caller already has them) or
     makes them; an identity item is the file base64-encoded with the declared ``sha256`` and ``bytes``.
     """
-    import base64
-
     filename = getattr(item, "filename", None) or Path(item.path).name
     body: dict[str, Any] = {"kind": item.kind, "filename": filename}
     if is_zstd(item):
@@ -84,10 +84,32 @@ def artifact_body(item: Any, fields: dict[str, Any] | None = None) -> dict[str, 
     return body
 
 
+def file_entry(path: str | Path, kind: str, filename: str, *, content_encoding: str = ZSTD) -> dict[str, Any]:
+    """The inline ``ArtifactIn`` dict for the file at ``path``, read now: ``kind``, ``filename`` and the content.
+
+    With ``content_encoding`` ``zstd`` the content is one frame of the file at the client's default level and the
+    fields are the client's ``zstd_wire_fields``; with ``identity`` it is the file base64-encoded as it is. The
+    ``sha256`` and ``bytes`` are the raw file's either way. The uploader's inline artifacts and a producer's own
+    attached files (a barrierless rate's) are encoded here, so they cannot disagree about a frame.
+    """
+    content = Path(path).read_bytes()
+    entry: dict[str, Any] = {"kind": kind, "filename": filename}
+    if content_encoding == ZSTD:
+        entry.update(client_artifact.zstd_wire_fields(content, client_artifact.DEFAULT_ZSTD_LEVEL))
+        return entry
+    entry.update({
+        "content_base64": base64.b64encode(content).decode("ascii"),
+        "sha256": hashlib.sha256(content).hexdigest(),
+        "bytes": len(content),
+    })
+    return entry
+
+
 __all__ = [
     "IDENTITY",
     "ZSTD",
     "artifact_body",
+    "file_entry",
     "frame_bytes",
     "is_zstd",
     "item_zstd_fields",
