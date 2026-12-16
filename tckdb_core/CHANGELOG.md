@@ -8,9 +8,12 @@ own changelog.
 The Gaussian log reader (`ess_logs.gaussian`) reads the `%chk=` and `%oldchk=` Link 0 lines of the first job step into
 `GaussianLog.checkpoint` and `.old_checkpoint` (new fields with a default of `None`, so no existing construction changes).
 
-Tracks TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0). Requires
-`tckdb-client>=0.285,<0.286` and `tckdb-schemas>=0.221,<0.222` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.221.
+Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
+`tckdb-client>=0.287,<0.288` and `tckdb-schemas>=0.223,<0.224` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.223.
+
+The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. The core imports neither `ess_software_detection` nor the deposit-warning vocabularies (its output-log
+screen reads `tckdb_schemas.output_log_signature`, which is unchanged), so no payload, sidecar or key changes.
 
 The 0.221 contract ships `tckdb_schemas.method_keys` (`method_comparison_keys`, the rule for when two spellings of a method
 name are one method, which TCKDB's method warning and job binding also use), and the backend's private `_method_keys`
