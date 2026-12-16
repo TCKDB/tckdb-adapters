@@ -53,7 +53,7 @@ from tckdb_schemas.method_families import CLASSIFICATION, SPIN_PREFIXES, method_
 
 from tckdb_core.deck_spin import spin_from_deck
 from tckdb_core.ess_logs.errors import EssLogReadCode, EssLogReadError
-from tckdb_core.method_families import spin_prefix_in_doubt, strip_spin_prefix
+from tckdb_core.method_families import level_method_name, spin_prefix_in_doubt
 from tckdb_core.route_level import norm_basis, norm_method, route_method_basis
 from tckdb_core.software_release import split_version_banner
 from tckdb_core.xyz import SYMBOL_BY_NUMBER
@@ -166,7 +166,7 @@ class GaussianLog:
 class GaussianLevel:
     """The level of theory a route states, through the core's own helpers (no rule of its own)."""
 
-    #: The route's method as TCKDB's level reading names it (:func:`tckdb_core.method_families.strip_spin_prefix`): a
+    #: The route's method as TCKDB's level reading names it (:func:`tckdb_core.method_families.level_method_name`): a
     #: ``u``, ``r`` or ``ro`` prefix is read through when the rest is a method in TCKDB's table and the name is not a
     #: functional that merely starts so (``ub3lyp`` -> ``b3lyp``, ``uhf`` -> ``hf``; ``rpbe`` and ``r2scan`` stay).
     method: str
@@ -250,7 +250,7 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
     (:func:`tckdb_core.route_level.route_method_basis`), or the route is an ONIOM one (its method token is a layer
     list, not a method), or a reference prefix on the method is in doubt
     (:func:`tckdb_core.method_families.spin_prefix_in_doubt`). ``method`` is the route's method as TCKDB's level
-    reading names it (:func:`tckdb_core.method_families.strip_spin_prefix`): ``ub3lyp`` gives ``b3lyp``, ``uhf`` and
+    reading names it (:func:`tckdb_core.method_families.level_method_name`): ``ub3lyp`` gives ``b3lyp``, ``uhf`` and
     ``rohf`` give ``hf``, ``ub2plypd3`` gives ``b2plypd3``, while ``rpbe`` and ``r2scan`` stay as written.
     The spin treatment is :func:`tckdb_core.deck_spin.spin_from_deck`'s reading of the route and the log's
     multiplicity (``UB3LYP`` is ``unrestricted``); this module adds no rule to it.
@@ -260,7 +260,7 @@ def level_of_theory(log: GaussianLog) -> GaussianLevel | None:
         return None
     if spin_prefix_in_doubt(pair[0]):
         return None
-    method = strip_spin_prefix(pair[0])
+    method = level_method_name(pair[0])
     spin = spin_from_deck("gaussian", log.route, multiplicity=log.multiplicity, method=_spin_base(method))
     return GaussianLevel(method=method, basis=pair[1], spin_treatment=spin.value)
 
@@ -290,7 +290,7 @@ def _spin_base(name: str) -> str:
     """The method ``deck_spin`` is given to find the route's reference prefix.
 
     ``deck_spin`` reads a Gaussian reference by comparing ``<prefix><method>`` with the route's token. After
-    :func:`strip_spin_prefix` the method has no prefix, except where TCKDB's rule leaves one (a dispersion-suffixed
+    :func:`level_method_name` the method has no prefix, except where TCKDB's rule leaves one (a dispersion-suffixed
     name such as ``ub3lyp-d3``, which is not a table entry; ``rpbe``, which is a different functional). For those
     ``name`` loses a leading ``ro``/``r``/``u`` only when what is left is a method TCKDB's table classifies, so
     the reference is still read.
@@ -311,7 +311,7 @@ def _levels_differ(a: GaussianStep, b: GaussianStep) -> str | None:
     """
     pair_a, pair_b = _route_pair(a.route), _route_pair(b.route)
     if pair_a and pair_b and not (_is_oniom(a.route) or _is_oniom(b.route)):
-        method_a, method_b = (norm_method(strip_spin_prefix(p[0])) for p in (pair_a, pair_b))
+        method_a, method_b = (norm_method(level_method_name(p[0])) for p in (pair_a, pair_b))
         if method_a != method_b:
             return f"method {method_a} against {method_b}"
         if a.standard_basis is None or b.standard_basis is None:

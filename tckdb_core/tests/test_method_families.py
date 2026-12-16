@@ -1,10 +1,13 @@
-"""The adapter surface agrees with TCKDB's shipped ``classify_method`` and the backend's dispatching one."""
+"""The adapter surface agrees with TCKDB's shipped ``classify_method`` and the backend's dispatching one, and the spin
+prefix is read off TCKDB's shipped method keys."""
 
 import pytest
 
-from tckdb_schemas.method_families import CLASSIFICATION, classify_method
+from tckdb_schemas.method_families import CLASSIFICATION, SPIN_PREFIXES, classify_method
+from tckdb_schemas.method_keys import NOT_SPIN_PREFIXED, method_comparison_keys
+from tckdb_schemas.method_names import method_identity_key
 
-from tckdb_core.method_families import Family, method_family
+from tckdb_core.method_families import Family, level_method_name, method_family, spin_prefix_in_doubt
 from tckdb_core.testing.backend_import import backend_method_families
 
 NAMED = ["b3lyp", "b2plyp", "g4", "cbs-qb3", "ccsd(t)-f12/ri", "dlpno-ccsd(t)-f12", "ccsd(t)-f12a",
@@ -49,55 +52,32 @@ def test_families_match_the_backend_over_a_corpus():
 
 # ------------------------------------------------------------------------------------------------ the spin prefix
 
-from tckdb_core.method_families import (  # noqa: E402
-    BACKEND_NOT_SPIN_PREFIXED,
-    BACKEND_SPIN_PREFIXES,
-    spin_prefix_in_doubt,
-    strip_spin_prefix,
-)
-from tckdb_core.testing.backend_import import backend_method_keys  # noqa: E402
-
-
 @pytest.mark.parametrize("name,stripped", [
     ("ub3lyp", "b3lyp"), ("rb3lyp", "b3lyp"), ("b3lyp", "b3lyp"), ("uhf", "hf"), ("rhf", "hf"), ("rohf", "hf"),
     ("hf", "hf"), ("ub2plypd3", "b2plypd3"), ("uwb97xd", "wb97xd"), ("UB3LYP", "b3lyp"), (" ump2 ", "mp2"),
     ("uccsd(t)", "ccsd(t)"), ("rpbe", "rpbe"), ("r2scan", "r2scan"), ("rscan", "rscan"), ("revpbe", "revpbe"),
-    ("uff", "uff"), ("qwertyzz", "qwertyzz"), ("uqwerty", "uqwerty")])
+    ("uff", "uff"), ("qwertyzz", "qwertyzz"), ("uqwerty", "uqwerty"), ("um06-2x", "m062x"),
+    # tckdb-schemas 0.221: a different recipe, not CBS-QB3 under a prefix.
+    ("rocbs-qb3", "rocbs-qb3"), ("ROCBS-QB3", "rocbs-qb3")])
 def test_the_spin_prefix_is_read_through_as_tckdb_reads_it(name, stripped):
-    assert strip_spin_prefix(name) == stripped
+    assert level_method_name(name) == stripped
 
 
 @pytest.mark.parametrize("name,doubt", [("uqwerty", True), ("rqwerty", True), ("qwertyzz", False), ("ub3lyp", False),
-                                        ("rpbe", False), ("uff", False), ("b3lyp", False)])
+                                        ("rpbe", False), ("uff", False), ("b3lyp", False), ("rocbs-qb3", False)])
 def test_a_prefix_is_in_doubt_only_for_an_unknown_name_that_starts_like_one(name, doubt):
     assert spin_prefix_in_doubt(name) is doubt
 
 
-def test_the_replica_constants_match_the_backend_source():
-    _, constants = backend_method_keys()
-    assert tuple(constants["_SPIN_PREFIXES"]) == BACKEND_SPIN_PREFIXES
-    assert frozenset(constants["_NOT_SPIN_PREFIXED"]) == BACKEND_NOT_SPIN_PREFIXED
-
-
-def test_the_spin_prefix_rule_matches_the_backends_method_keys_over_a_corpus():
-    """Run the backend's own ``_method_keys``: it adds a spelling that is the name minus a spin prefix exactly when
-    the replica strips one, and that spelling is the replica's answer."""
-    method_keys, _ = backend_method_keys()
-    from tckdb_schemas.method_names import method_identity_key
-
-    extra = ["rohf", "rhf", "uhf", "rpbe", "r2scan", "ub2plypd3", "uwb97xd", "uqwerty", "ro-b3lyp", "revpbe", "uff",
-             "um06-2x", "rm06-2x", "rwb97x-d", "uwb97x-d", "um062x", "ub3lyp-d3", "ropbe", "uPBE1PBE", "ump2", "ccsd(t)"]
-    for name in CORPUS + extra:
-        if not name.strip():
-            continue
-        written = name.strip().lower()
-        key = method_identity_key(written)
-        keys = method_keys(name)
-        own = {key, method_identity_key(written)}
-        # The spelling the backend adds for a prefix is the identity key of the name minus that prefix.
-        read_through = {method_identity_key(key[len(prefix):]) for prefix in BACKEND_SPIN_PREFIXES
-                        if key.startswith(prefix)} & (keys - own)
-        mine = strip_spin_prefix(name)
-        assert bool(read_through) == (mine != written), (name, keys, mine)
-        if read_through:
-            assert method_identity_key(mine) in read_through, (name, keys, mine)
+def test_every_method_of_the_table_loses_a_spin_prefix_unless_tckdb_lists_the_name_as_not_prefixed():
+    """The rule the docstring states, over TCKDB's whole table: ``<prefix><method>`` is named ``<method>``, except a
+    name of ``NOT_SPIN_PREFIXED`` (``rpbe``, ``r2scan``, ``rocbs-qb3``), which stays as written. Independent of how
+    the function finds it."""
+    checked = 0
+    for method in CLASSIFICATION:
+        for prefix in SPIN_PREFIXES:
+            name = prefix + method
+            expected = name if method_identity_key(name) in NOT_SPIN_PREFIXED else method_identity_key(method)
+            assert level_method_name(name) == expected, (name, level_method_name(name), expected)
+            checked += 1
+    assert checked > 600

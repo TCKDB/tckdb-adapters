@@ -185,6 +185,8 @@ def _synthetic(route_lines: list[str], *, multiplicity: int = 1) -> GaussianLog:
         # rpbe and r2scan are functionals that merely start with r: not read through.
         ("#p rpbe/6-31g(d)", 1, ("rpbe", "6-31g(d)", "restricted")),
         ("#p r2scan/def2tzvp", 1, ("r2scan", "def2tzvp", "restricted")),
+        # tckdb-schemas 0.221: ROCBS-QB3 is a recipe of its own, so its method is not named CBS-QB3.
+        ("#p rocbs-qb3/6-31g(d)", 1, ("rocbs-qb3", "6-31g(d)", "restricted")),
         # A name TCKDB does not classify and that carries no prefix is returned as written.
         ("#p Qwertyzz/6-31g(d) opt", 1, ("qwertyzz", "6-31g(d)", "restricted")),
         # An open shell with no prefix: the program's default is not stated, so nothing is sent.
@@ -664,6 +666,16 @@ def test_without_standard_basis_lines_the_route_bases_are_compared():
     assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
     same = _two_steps("#p opt ub3lyp/6-31g(d)", "#P rb3lyp/6-31G(D) Freq", None, None)
     assert len(read_gaussian_log(same).job_steps) == 2
+
+
+def test_steps_at_rocbs_qb3_and_cbs_qb3_are_two_levels():
+    """tckdb-schemas 0.221 no longer compares ROCBS-QB3 as CBS-QB3, so the reader does not read them as one level."""
+    text = _two_steps("#p opt rocbs-qb3/6-31g(d)", "#P rocbs-qb3/6-31G(D) Freq", None, None)
+    assert len(read_gaussian_log(text).job_steps) == 2
+    text = _two_steps("#p opt rocbs-qb3/6-31g(d)", "#P cbs-qb3/6-31G(D) Freq", None, None)
+    with pytest.raises(EssLogReadError) as err:
+        read_gaussian_log(text)
+    assert err.value.code == EssLogReadCode.LOG_STEPS_AT_DIFFERENT_LEVELS
 
 
 def test_the_arc_dual_frequency_log_shape_is_read():

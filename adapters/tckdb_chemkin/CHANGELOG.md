@@ -5,12 +5,14 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0). Requires
-`tckdb-client>=0.283,<0.284` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.219,<0.220` (now a direct
+Tracks TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0). Requires
+`tckdb-client>=0.285,<0.286` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.221,<0.222` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`, and, from
 0.215, the species identity key and the SMILES reading are TCKDB's `tckdb_schemas.chemistry`, which needs the `chem`
 extra, that is RDKit; the package already depended on RDKit). The 0.216 and 0.218 contracts (the program banner an `output_log`
-must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings) change nothing here: the adapter attaches no output log. The 0.219 contract
+must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings) change nothing here: the adapter attaches no output log. The 0.220 contract (the optional calculation field `output_log_absence`, and its refusal beside an `output_log`) and the 0.221 one
+(`tckdb_schemas.method_keys`, the rule for when two method names are one method) change nothing here: this adapter builds no calculation and
+compares no method names. The 0.219 contract
 (the optional `barrierless` block of a computed-reaction kinetics fit, the `reaction_path_point` and `reaction_path_scan`
 kinetics source roles, the `RateTreatment` names on a network channel treatment) is additive and changes no payload of
 this adapter: it sends no computed-reaction bundle, no kinetics source link and no network.

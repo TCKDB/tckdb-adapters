@@ -111,6 +111,31 @@ def test_a_gaussian_sp_route_naming_another_basis_is_skipped_with_the_contradict
     assert [(label, kind) for label, kind, _ in _contradicted(marked, adapter)] == [(record["label"], "sp")]
 
 
+def test_an_open_shell_route_at_a_method_tckdbs_table_lacks_is_not_a_contradiction(tmp_path):
+    """ARC writes the route as ``u`` + the level's method. TCKDB's table does not list ``pw6b95d3``, so TCKDB's
+    method keys do not read that ``u`` as a prefix; the prefix is in doubt, and a prefix in doubt is no contradiction."""
+    doc = _doc13()
+    record = doc["species"][0]
+    record["multiplicity"] = 2
+    for job in ("opt", "freq", "sp"):
+        record["levels"][job] = {"method": "pw6b95d3", "basis": "def2tzvp"}
+        record["ess_software"][job] = "gaussian"
+        record["ess_versions"][job] = "Gaussian 16, Revision A.03"
+    record["opt_route"] = "#P opt upw6b95d3/def2tzvp"
+    record["freq_route"] = "#P freq upw6b95d3/def2tzvp"
+    record["sp_route"] = "#P upw6b95d3/def2tzvp"
+    warnings = []
+    calcs = _calcs(_species_payload(_adapter(tmp_path), doc, record["label"], warnings))
+    assert {"opt", "freq", "sp"} <= set(calcs), set(calcs)
+    assert calcs["opt"]["level_of_theory"]["method"] == "pw6b95d3"
+    assert "level_contradicted_by_route" not in _codes(warnings)
+    # ... while a name TCKDB lists as not prefixed is still another method.
+    record["levels"]["opt"] = {"method": "pbe", "basis": "def2tzvp"}
+    record["opt_route"] = "#P opt rpbe/def2tzvp"
+    with pytest.raises(ValueError, match="level_contradicted_by_route"):
+        _species_payload(_adapter(tmp_path), doc, record["label"])
+
+
 def test_a_second_slash_token_on_a_gaussian_line_is_not_a_contradiction():
     level = {"method": "b3lyp", "basis": "def2tzvp"}
     assert route_level.route_contradicts_level("#P b3lyp/def2tzvp/auto", level) is None

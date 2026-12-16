@@ -115,7 +115,11 @@ Other per-calculation values:
 - **Route lines.** The observed `*_route` lines (output 1.3) become calculation
   `parameters`. For jobs that ran in Gaussian the route is compared with the stated level;
   a calculation whose route names another method or basis is omitted
-  (`level_contradicted_by_route`). ORCA keyword lines are not compared, because their
+  (`level_contradicted_by_route`). Two method names are one method when their spellings fold to one or
+  TCKDB's `tckdb_schemas.method_keys.method_comparison_keys` (0.221) share a key, so a `u`, `ro` or `r` prefix
+  on the route's method is read through only where TCKDB reads it (`ub3lyp` is `b3lyp`; `rpbe` is not `pbe`, and
+  `rocbs-qb3` is not `cbs-qb3`). A prefix on a method TCKDB's table lacks (`upw6b95d3` for the level method `pw6b95d3`, as ARC
+  writes an open-shell route) is in doubt, not a contradiction. ORCA keyword lines are not compared, because their
   auxiliary-basis tokens look like a `method/basis` pair.
 - **Frequency scale factor.** The factor is sent; `scale_kind` is not, because ARC's table
   mixes fundamental and harmonic factors without saying which.

@@ -222,6 +222,25 @@ def test_route_vs_level():
     assert route_level.route_contradicts_level("#p b3lyp/def2tzvp", {"method": "x"}) is None
 
 
+@pytest.mark.parametrize("route,method,contradicts", [
+    ("#p ub3lyp/6-31g(d)", "b3lyp", False), ("#p rohf/6-31g(d)", "hf", False), ("#p b3lyp/6-31g(d)", "ub3lyp", False),
+    ("#p wb97xd/6-31g(d)", "wb97x-d", False), ("#p pbe1pbe/6-31g(d)", "pbe0", False),
+    ("#p ccsd(t,full)/6-31g(d)", "ccsd(t)", False), ("#p uccsd(t)/6-31g(d)", "ccsd(t)", False),
+    ("#p ub2gpplyp/6-31g(d)", "b2gp-plyp", False),
+    # tckdb-schemas 0.221 (method_comparison_keys): a name that merely starts with r or u, or a recipe, is its own method
+    ("#p rpbe/6-31g(d)", "pbe", True), ("#p r2scan/6-31g(d)", "2scan", True), ("#p rocbs-qb3/6-31g(d)", "cbs-qb3", True),
+    ("#p rscan/6-31g(d)", "scan", True), ("#p b3lyp/6-31g(d)", "pbe", True),
+    # A prefix on a method TCKDB's table lacks is in doubt, not a contradiction (ARC writes the route as u + the level's method).
+    ("#p uqwerty/6-31g(d)", "qwerty", False), ("#p upw6b95d3/6-31g(d)", "pw6b95d3", False),
+    ("#p udsdpbep86/6-31g(d)", "dsdpbep86", False), ("#p uohse2pbe/6-31g(d)", "ohse2pbe", False),
+    ("#p uthcth/6-31g(d)", "thcth", False), ("#p ump4sdq/6-31g(d)", "mp4sdq", False), ("#p rocis/6-31g(d)", "cis", False),
+    # ... but only for that prefix: another method after it is still another method.
+    ("#p uqwerty/6-31g(d)", "other", True), ("#p upw6b95d3/6-31g(d)", "b3lyp", True)])
+def test_route_vs_level_reads_a_spin_prefix_as_tckdb_does(route, method, contradicts):
+    found = route_level.route_contradicts_level(route, {"method": method, "basis": "6-31G(d)"})
+    assert (found is not None) is contradicts
+
+
 # --- software_release ----------------------------------------------------------------
 
 @pytest.mark.parametrize("name,banner,expected", [

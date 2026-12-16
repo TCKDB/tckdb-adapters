@@ -158,8 +158,6 @@ PARSER_FILES = (
     "app/services/calculation_levels.py",
     # Read as text for the roles the evidence basis checks for an output log, never imported.
     "app/services/evidence_basis.py",
-    # Parsed and run for its method-key rule (the core's spin-prefix replica), never imported.
-    "app/services/parameter_reconciliation.py",
 )
 
 
