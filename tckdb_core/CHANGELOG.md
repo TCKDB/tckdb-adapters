@@ -256,6 +256,21 @@ role, `calculation.artifacts`). `submit_standalone` runs every inline `output_lo
 raises `StandalonePayloadError` naming the entry before anything is written, because TCKDB refuses the whole deposit for one and a
 finished request is not rebuilt (nothing is diverted).
 
+New module `tckdb_core.ess_logs` (Gaussian log reader, part 1 of the barrierless upload step). `read_gaussian_log(path_or_text)`
+returns a frozen `GaussianLog`: the banner as Gaussian cites itself (`Gaussian 16, Revision C.01`) with its `version` and
+`revision` from `software_release.split_version_banner`, the first step's route and charge/multiplicity, the count of `Normal
+termination` lines, the final geometry (the last `Standard orientation` block, else the last `Input orientation` block, of the
+last step that prints one; atomic numbers, symbols, Angstrom), the last `SCF Done` energy and its method label, every
+`Frequencies --` value of the last step that prints any, `Zero-point correction=`, `Rotational symmetry number`, `Full point
+group`, the last `S**2 before annihilation` pair and the `B i j F` bond freezes of the echoed ModRedundant section. A value the
+log does not print is `None` or an empty tuple, never a default. `level_of_theory(log)` gives the route's `method`/`basis` through
+`route_level.route_method_basis` and the `spin_treatment` through `deck_spin` (`UB3LYP` is `unrestricted`), or `None` where the
+route cannot say; it adds no rule. Errors are one `EssLogReadError` with an `EssLogReadCode` (`not_a_gaussian_log`,
+`ess_log_file_unreadable`, `geometry_malformed`, and, only when the caller passes `require_normal_termination` or
+`require_geometry`, `no_normal_termination` and `geometry_not_found`). The reader emits no warnings and nothing in the package
+calls it yet, so no payload changes and no idempotency key moves. Six sanitised Gaussian 16 logs are the test fixtures
+(`tests/fixtures/gaussian/`, guarded by `tests/test_gaussian_fixtures_clean.py`).
+
 ## 0.5.23
 
 The one-electron Hartree-Fock exemption in `kinetics_energy_level_assessment` now ignores
