@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 84a41f3 (schemas 0.223.0, client 0.287.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 243a713 (schemas 0.231.0, client 0.297.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -72,8 +72,8 @@ missing file, or one that is not a supported ARC output document, is an error wi
 path. Paths inside the document (logs, `restart.yml`, the Arkane files, `parser_evidence.json`) still resolve against the
 project directory. No payload or sidecar records the document's name or path, so no payload changes. The command logged when
 the server is not ready names the file (`--output-file <abs path>`), so re-running it reads the same document.
-The pin is TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0; the bounds are `tckdb-client>=0.287,<0.288` and
-`tckdb-schemas[chem]>=0.223,<0.224`), and the adapter's code needs nothing of the 0.220, 0.221 and 0.223 contracts. The 0.220 contract adds the
+The pin is TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0; the bounds are `tckdb-client>=0.297,<0.298` and
+`tckdb-schemas[chem]>=0.231,<0.232`), and the adapter's code needs nothing of the 0.220, 0.221, 0.223, 0.226, 0.229, 0.230 and 0.231 contracts. The 0.220 contract adds the
 optional calculation field `output_log_absence` and the refusal `calculation_output_log_contradiction` for it beside an `output_log`
 artifact; the adapter states no `output_log_absence` (whether to state it for a program that writes no log is not decided), so no
 payload carries it and none can raise the refusal. The 0.221 contract ships `tckdb_schemas.method_keys`; the adapter's one method
@@ -90,7 +90,8 @@ against `CBS-QB3`, refitted dispersion functionals against their base) change no
 level identity (`method_identity_key` and the level hash, both unchanged and compared with TCKDB's own code by the suite), not by these keys.
 The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. The adapter imports none of them (it decides whether TCKDB takes a log as an `output_log` from
 `tckdb_schemas.output_log_signature`, unchanged, which has recognised the PySCF banner since 0.216). Every ARC fixture, built to payloads, sidecars and idempotency keys
-in each upload mode, is byte-identical on 0.221 and on 0.223, so no payload changes.
+in each upload mode, is byte-identical on 0.221 and on 0.223, and again on 0.223 and on 0.231, so no payload changes.
+The 0.226 contract changes the contract text only (repeated table text is printed once; nothing it lists is dropped). The 0.229 contract exports from `tckdb_schemas.chemistry` the rotor-bond and delocalised-scan helpers (`structural_rotor_bonds`, `resonance_multiple_bonds`, `geometry_atom_map`, `delocalised_pivots`), the 0.230 one adds `tckdb_schemas.symmetry_number` (the advisory warning `statmech_external_symmetry_disagrees_with_output_log`, never a refusal; `OUTPUT_LOG_NOT_READ` gains `point_group`), and the 0.231 one isolates a conformer whose primary `opt` states `constraints` in a conformer group of its own and skips the species-minimum imaginary-mode rule for a `freq` on it (new in `tckdb_schemas.bundle_source_rules`: `is_constrained_primary`, `anchored_calculations_by_conformer_key`, `minimum_rule_exempt_conformer_keys`, `minimum_rule_exempt_calculation_keys`); no schema shape, refusal code or warning code changed in any of them. The adapter adopts none of the 0.229 helpers: it still counts the delocalised scans from ARC's per-entry `delocalised` mark, and whether it should count them with TCKDB's rule is not decided. Where an ARC fixture states a mark and a geometry the two counts agree (a document with no mark passes its used rotors alone, as scans of their own), so the `thermodynamic_target` of no fixture species would change. The 0.230 check needs an `output_log` of Gaussian or Q-Chem: no ARC fixture ships such a log, so none attaches one and TCKDB has nothing to compare; the statmech `external_symmetry` and `point_group` the fixtures state agree with each other wherever both are stated and the group is a finite one TCKDB tabulates.
 A document ARC's upgrader wrote (schema 1.4, `upgraded_from: "1.3"`) keeps the `parser_evidence` descriptor of the 1.3 run,
 whose sidecar states `output_schema_version` 1.3: the evidence is now accepted when the sidecar states the document's version
 or its `upgraded_from`, with the `document_id` still binding sidecar to document (before, the Hessians and the IRC result of

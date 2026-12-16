@@ -4,8 +4,8 @@
 
 First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, the bundle builder for
 barrierless rates (`vrc_tst`, `phase_space_theory`, `variational_tst_scan`), and the uploader and `tckdb-mess-upload`
-command that post it. Pinned to TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0; bounds
-`tckdb-client>=0.287,<0.288`, `tckdb-schemas>=0.223,<0.224`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
+command that post it. Pinned to TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0; bounds
+`tckdb-client>=0.297,<0.298`, `tckdb-schemas>=0.231,<0.232`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
 change nothing here: the readers attach no output log (the bundle builder below does). The 0.219 contract (the `barrierless` block,
 `RateTreatment`, `tckdb_schemas.barrierless_symmetry`) is used by the bundle builder through the core's wrappers. The 0.220 contract
@@ -13,7 +13,7 @@ change nothing here: the readers attach no output log (the bundle builder below 
 (`tckdb_schemas.method_keys`, the rule for when two method names are one method) reaches the package through the core's Gaussian log
 reader (`species.py` names the level with `level_of_theory`; `checks.py` reads each log with `read_gaussian_log`, which refuses steps at
 different levels): the reader now names a `ROCBS-QB3` route `rocbs-qb3` (it was `cbs-qb3`) and does not take `ROCBS-QB3` and `CBS-QB3`
-steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical. The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` and to the deposit-warning software vocabularies; the package uses neither, and the six bundles are byte-identical on 0.221 and on 0.223.
+steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical. The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` and to the deposit-warning software vocabularies; the package uses neither, and the six bundles are byte-identical on 0.221 and on 0.223. The 0.226, 0.229 and 0.230 contracts change nothing here (contract text; chemistry helpers the package does not import; the advisory `statmech_external_symmetry_disagrees_with_output_log`, for a statmech the package does not send). The 0.231 contract changes what TCKDB does with a variational deposit (`MESS_MAPPING.md`, "The path points") and nothing the package sends: the seven fixture runs (bundle, sidecar, artifact plan and idempotency key) are byte-identical on 0.223 and on 0.231.
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,
@@ -93,12 +93,14 @@ steps for one level; every other level it reads is named as before, and the six 
   geometry of its constrained optimisation. No symmetry group is read for this method (the contract takes none). The
   `variational_ch4` fixture gains the six other constrained optimisation logs (`g16_ch4/ch4_path_R200` to `R400`,
   sanitised like the first). TCKDB warns `freq_list_incomplete_for_geometry` on each point: expected (projected
-  frequencies). Until TCKDB's fix lands (version to be stated when it ships), TCKDB counts every point's constrained
-  `opt` as defining, so the points form one conformer group with the CH4 minimum, a stretched point becomes the adduct's
-  representative geometry and `conformer_basin_wide` is emitted per member; the adapter cannot prevent it within the
-  contract (`MESS_MAPPING.md`, "What TCKDB will say"). An imaginary projected frequency stays refused whatever its
-  size (TCKDB refuses one at or above its soft-mode tolerance and accepts a smaller one with a warning; the tolerance is
-  not copied).
+  frequencies). From TCKDB 0.231.0 a conformer whose primary `opt` states `constraints` (each point's does) is isolated
+  in a conformer group of its own, with no basin, no representative geometry and no `conformer_basin_wide`, and its `freq`
+  skips the species-minimum imaginary-mode rule; a server below 0.231.0 chains the points to the CH4 minimum, makes a
+  stretched point the adduct's representative geometry and emits `conformer_basin_wide` per member
+  (`MESS_MAPPING.md`, "The path points"). The point groups still appear as extra conformers in the adduct's conformer list
+  on 0.231.0 (a TCKDB follow-up). An imaginary projected frequency stays refused whatever its
+  size (a TCKDB server below 0.231.0 refused one at or above its soft-mode tolerance and accepted a smaller one with a
+  warning, from 0.231.0 it judges none on a calculation of a constrained conformer; the tolerance is not copied).
 - Two interpretations, both marked: the rate's Arrhenius fit made by the adapter when the map states none
   (`kinetics_fit_by_adapter`, a closing sentence in the kinetics `note`, refused above 10% deviation from the table), and
   the molecule `sp` calculation that reuses the opt+freq log's last SCF energy (`parameters_json.tckdb_origin`). A fit the
@@ -151,7 +153,8 @@ steps for one level; every other level it reads is named as before, and the six 
 - A value of the wrong type in the `tckdb:` block (a quoted `"false"`, a `kinds` that is not a list of names) is an input
   error naming the key, and the shared `rights` and `artifacts` blocks are read by the core's `parse_rights` and
   `parse_artifacts_config`.
-- Variational deposits are not to be uploaded until TCKDB's constrained-conformer fix ships (version to be stated);
-  no code gate stops one (`MESS_MAPPING.md`, "The path points").
+- A variational deposit needs a TCKDB server at 0.231.0 or later (its constrained-conformer fix, TCKDB #1194), and its
+  upload waits for the depositor's own judgement on the extra path-point conformers TCKDB still lists on the adduct; no
+  code gate stops one (`MESS_MAPPING.md`, "The path points").
 - Docs: `docs/adapters/mess/` gains "The deposit map" and "Uploading a deposit".
 - No core change.

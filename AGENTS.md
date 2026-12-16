@@ -7,8 +7,8 @@ adapter is a package under `adapters/`. `adapters/tckdb_arc/` is the ARC adapter
 file-format adapters for CHEMKIN mechanisms and MolSSI QCSchema documents; they import
 `tckdb-client` and `tckdb-schemas` directly and do not use the core. `adapters/tckdb_mess/`
 (`tckdb-mess`) reads MESS and VaReCoF files (readers, the deposit map and its log checks), builds the barrierless
-bundle and uploads it (`TCKDBMessUploader`, the `tckdb-mess-upload` command; variational deposits stay on hold until
-TCKDB's constrained-conformer fix ships). It subclasses the core's uploader and uses its warning registry and sidecar
+bundle and uploads it (`TCKDBMessUploader`, the `tckdb-mess-upload` command; variational deposits need TCKDB 0.231.0 or later and wait
+for the depositor's own judgement on the extra path-point conformers TCKDB lists). It subclasses the core's uploader and uses its warning registry and sidecar
 shape. A new producer adapter is a
 sibling package `adapters/tckdb_<producer>/`. (`adapters/` is the directory of adapter source
 packages; `docs/adapters/` is the documentation site's section about them and holds no code.)

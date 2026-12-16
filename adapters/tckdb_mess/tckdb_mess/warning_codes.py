@@ -201,8 +201,9 @@ class MessReadErrorCode(CodedEnum):
         "this; only an imaginary value among the projected frequencies of a point's frequency log is refused "
         "(`context.reason` is `path_point_imaginary_frequency`), because that calculation is filed on the adduct, a "
         "minimum, and the reaction coordinate is projected out of it. Every such value is refused whatever its size: "
-        "TCKDB refuses one at or above its soft-mode tolerance (`n_imag_contradicts_minimum`) and accepts a smaller "
-        "one with `minimum_imaginary_modes_below_tau`, and that tolerance is not copied here.",
+        "a TCKDB server below 0.231.0 refused one at or above its soft-mode tolerance (`n_imag_contradicts_minimum`) "
+        "and accepted a smaller one with `minimum_imaginary_modes_below_tau`, and from 0.231.0 it judges none on a "
+        "calculation of a constrained conformer; that tolerance is not copied here.",
     )
     MODEL_INCONSISTENT = (
         "mess_model_inconsistent",
