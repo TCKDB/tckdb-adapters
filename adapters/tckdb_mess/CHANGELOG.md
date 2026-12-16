@@ -86,5 +86,13 @@ change nothing here: the readers attach no output log (the bundle builder below 
   `mess_file_not_attached`, `barrierless_field_left_out`, `kinetics_energy_level_not_declared`;
   `check_deposit_files` accepts files already read (`read_deposit_files`, `DepositFiles`).
 - `docs/contract/MESS_MAPPING.md`: what goes where, and the two interpretations.
+- Review fixes: `identical_fragments` is sent only when the map and the MESS input agree and the SMILES allow it, else it
+  and the factor are left out (`mess_identical_fragments_undecided`); the `flux_file` of the map is compared with the file
+  MESS reads by resolved path; a stated fit in a per-mole bimolecular unit is accepted (converted only for the
+  comparison), only a molecularity mismatch refuses; a stated fit whose range holds no table temperature is sent with
+  `mess_rate_fit_not_compared` instead of refused; `mess_analysis_release_not_stated` for a missing `mess_version`; any
+  `SCRF` in a route refuses the log (the `SCRF=Check` of a generated step excepted); the fit note names the temperatures
+  it left out; the deposit map reads `1e-10` and `9.69e3` as numbers; an attached file with an absolute-path-like line is
+  named in `mess_file_contains_absolute_path` and sent unchanged.
 
 No payload has been sent anywhere: the package does not upload yet.

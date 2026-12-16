@@ -117,6 +117,12 @@ the deposit names. Fields, sources and what is left out are in
   `barrierless_method_not_supported` until its builder exists;
 - a field that no file or map entry states is left out and reported (`barrierless_field_not_stated`); nothing is defaulted,
   and no `reversible`, `reaction_family` or tunneling field is sent;
+- a symmetry part TCKDB would refuse is left out with the fewest others and reported (`barrierless_field_left_out`, its
+  `fields` and `kept`): one facet count without the other drops that count and the factor; more facets sampled than exist
+  drops both counts and the factor; identical fragments with unequal symmetry numbers drops the numbers,
+  `identical_fragments` and the factor; a factor without a part it needs drops the factor. `identical_fragments` is stated
+  only when the map and the MESS input agree (`mess_identical_fragments_undecided` otherwise: it and the factor are left
+  out; nothing is refused);
 - **two interpretations**, both marked in the payload and in the warnings: the rate's `a`, `n` and `reported_ea` when the
   map states no fit (the adapter's modified Arrhenius fit of the MESS k-infinity table, refused above 10% deviation,
   with a closing sentence in the kinetics `note` and `kinetics_fit_by_adapter`), and the molecule `sp` calculation that
@@ -126,6 +132,11 @@ the deposit names. Fields, sources and what is left out are in
 - **every attached file is sent verbatim.** Only a file the adapter parses with a reader is attached to the barrierless
   block (the MESS input and output, the flux file, `tst.inp`, `divsur.inp`, `structure.inp`); a raw flux file, a sampling
   template, `mc_flux.inp`, a MESS log and a Gaussian input deck are named with `mess_file_not_attached` and not sent.
+  Each attached file is also scanned for text that looks like an absolute path; `mess_file_contains_absolute_path` names
+  the file and its line numbers (not the text) so the depositor can check it before upload. The file is not altered.
+- a stated fit may use a per-mole or per-molecule bimolecular unit; it is sent as stated and converted only for the
+  comparison with the table. A fit whose range holds no table temperature is sent and reported
+  (`mess_rate_fit_not_compared`).
 
 ## What it does not do
 
