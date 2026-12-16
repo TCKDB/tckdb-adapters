@@ -415,3 +415,105 @@ def test_every_fixture_deposit_uploads_through_the_stub_with_every_log_attached(
     assert len(server.posts()) == len({i["calculation_key"] for i in plan["artifacts"]})
     codes = {w["code"] for w in sidecar_of(outcome)["warnings"]}
     assert CoreWarning.ARTIFACT_NOT_ATTACHED.value not in codes
+
+
+# ------------------------------------------------------------------------------------------------ artifact settings
+
+
+def inline_logs(payload) -> list[str]:
+    """The keys of the calculations that carry a file inside the bundle."""
+    found: list[str] = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("artifacts") and node.get("type") in ("opt", "freq", "sp", "irc", "scan"):
+                found.append(node["key"])
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(payload)
+    return found
+
+
+def plan_of(tmp_path) -> dict:
+    return json.loads((bucket(tmp_path) / ("deposit" + PLAN_SUFFIX)).read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("run", ["pst_ch3_h", "variational_ch4"])
+def test_a_log_over_the_size_cap_is_attached_nowhere_and_reported_once_per_file(tmp_path, fx, run):
+    settings = TCKDBArtifactConfig(max_size_mb=0)  # every log is over the cap
+    default = TCKDBMessUploader(make_config(tmp_path / "d")).submit_barrierless(fx / run / "deposit.yml")
+    assert inline_logs(json.loads(default.payload_path.read_text())) and plan_of(tmp_path / "d")["artifacts"]
+
+    outcome = TCKDBMessUploader(make_config(tmp_path / "o", artifacts=settings)).submit_barrierless(
+        fx / run / "deposit.yml")
+    payload = json.loads(outcome.payload_path.read_text(encoding="utf-8"))
+    assert inline_logs(payload) == [] and plan_of(tmp_path / "o")["artifacts"] == []
+    capped = [w for w in sidecar_of(outcome)["warnings"] if w["code"] == CoreWarning.ARTIFACT_OVER_SIZE_CAP.value]
+    logs = {c["context"]["filename"] for c in capped}
+    assert capped and len(capped) == len(logs)  # each file is reported once, not once per calculation
+    assert all(w["context"]["action"] == "artifact_omitted" for w in capped)
+
+    server = Server()
+    uploaded = TCKDBMessUploader(make_config(tmp_path / "u", upload=True, artifacts=settings),
+                                 client_factory=lambda *a, **k: server).submit_barrierless(fx / run / "deposit.yml")
+    assert uploaded.status == "uploaded" and server.posts() == [] and uploaded.artifact_outcomes == []
+    [bundle_call] = [c for c in server.calls if c["path"] == COMPUTED_REACTION_ENDPOINT]
+    assert inline_logs(bundle_call["json"]) == []
+
+
+@pytest.mark.parametrize("run", ["pst_ch3_h", "variational_ch4"])
+@pytest.mark.parametrize("settings", [TCKDBArtifactConfig(upload=False), TCKDBArtifactConfig(kinds=("input",))])
+def test_no_log_is_attached_when_the_artifact_settings_do_not_ask_for_logs(tmp_path, fx, run, settings):
+    server = Server()
+    outcome = TCKDBMessUploader(make_config(tmp_path, upload=True, strict=True, artifacts=settings),
+                                client_factory=lambda *a, **k: server).submit_barrierless(fx / run / "deposit.yml")
+    assert outcome.status == "uploaded" and server.posts() == []
+    [bundle_call] = [c for c in server.calls if c["path"] == COMPUTED_REACTION_ENDPOINT]
+    assert inline_logs(bundle_call["json"]) == [] and plan_of(tmp_path)["artifacts"] == []
+    codes = {w["code"] for w in sidecar_of(outcome)["warnings"]}
+    assert CoreWarning.ARTIFACT_OVER_SIZE_CAP.value not in codes and CoreWarning.ARTIFACT_NOT_ATTACHED.value not in codes
+
+
+def test_a_log_that_is_not_on_disk_is_left_out_with_the_cores_finding(tmp_path, work):
+    # The checks read the log first, so a log that vanishes between the build and the gate is simulated at the gate.
+    uploader = TCKDBMessUploader(make_config(tmp_path))
+    gate = uploader._artifact_gate()
+    sink: list = []
+    assert gate(work / "nope.log", kind="output_log", calc_role="opt", label="X", warnings=sink) is False
+    assert [w["code"] for w in sink] == [CoreWarning.ARTIFACT_FILE_MISSING.value]
+
+
+def test_the_default_build_is_the_one_with_no_gate(fx):
+    deposit = load_deposit(fx / "pst_ch3_h/deposit.yml")
+    plain = bundle_module.build_barrierless_request(deposit)
+    gated = bundle_module.build_barrierless_request(deposit, artifact_gate=lambda *a, **k: True)
+    assert plain.payload == gated.payload and plain.artifact_plan == gated.artifact_plan
+
+
+# ------------------------------------------------------------------------------------------------ files and refusals
+
+
+def test_a_key_the_core_refuses_is_a_refusal_and_leaves_no_plan_file(tmp_path, fx):
+    uploader = TCKDBMessUploader(make_config(tmp_path, project_label="p" * 400))
+    with pytest.raises(MessReadError) as raised:
+        uploader.submit_barrierless(fx / "pst_ch3_h/deposit.yml")
+    assert raised.value.code == E.DEPOSIT_VALUE_INVALID and "idempotency key" in str(raised.value)
+    assert sorted(p.name for p in bucket(tmp_path).iterdir()) == ["deposit" + REFUSED_SUFFIX]
+
+
+def test_a_refusal_file_of_an_earlier_run_is_removed_once_a_payload_is_written(tmp_path, work):
+    deposit = work / "vrctst_ch3_h/deposit.yml"
+    good = deposit.read_text(encoding="utf-8")
+    deposit.write_text("mess_input: [unclosed\n", encoding="utf-8")
+    uploader = TCKDBMessUploader(make_config(tmp_path))
+    with pytest.raises(MessReadError):
+        uploader.submit_barrierless(deposit)
+    refused = bucket(tmp_path) / ("deposit" + REFUSED_SUFFIX)
+    assert refused.is_file()
+    deposit.write_text(good, encoding="utf-8")
+    assert uploader.submit_barrierless(deposit).status == "skipped"
+    assert not refused.exists() and (bucket(tmp_path) / "deposit.payload.json").is_file()

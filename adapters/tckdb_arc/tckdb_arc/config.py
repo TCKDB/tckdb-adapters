@@ -17,7 +17,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from tckdb_client.builders import artifact as client_artifact
 
 from tckdb_arc._logging import get_logger
 from tckdb_core.config import (  # noqa: F401  (re-exported for backward compatibility)
@@ -39,23 +38,12 @@ from tckdb_core.config import (  # noqa: F401  (re-exported for backward compati
     InputError,
     TCKDBArtifactConfig as _CoreArtifactConfig,
     TCKDBConfig as _CoreConfig,
+    parse_artifacts_config,
+    parse_rights as _parse_rights,
     resolve_tckdb_api_key,
 )
 
 logger = get_logger()
-
-
-def _parse_rights(raw: Any) -> dict[str, Any] | None:
-    """The ``rights`` block as the upload's ``rights`` fragment, validated against ``tckdb_schemas.rights``."""
-    if raw is None:
-        return None
-    from tckdb_schemas.rights import DepositRights
-
-    try:
-        rights = DepositRights.model_validate(raw)
-    except ValueError as exc:
-        raise ValueError(f"tckdb.rights is not a valid rights fragment: {exc}") from exc
-    return rights.model_dump(mode="json", exclude_none=True)
 
 
 @dataclass(frozen=True)
@@ -66,16 +54,8 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
     def from_dict(cls, raw: Mapping[str, Any] | None) -> "TCKDBArtifactConfig":
         if not raw:
             return cls()
-        kinds_raw = raw.get("kinds", DEFAULT_ARTIFACT_KINDS)
-        if isinstance(kinds_raw, str):
-            kinds_raw = (kinds_raw,)
-        kinds = tuple(str(k) for k in kinds_raw)
-        unknown = [k for k in kinds if k not in VALID_ARTIFACT_KINDS]
-        if unknown:
-            raise ValueError(
-                f"tckdb.artifacts.kinds contains unknown kind(s): {unknown}. "
-                f"Valid kinds: {sorted(VALID_ARTIFACT_KINDS)}."
-            )
+        parsed = parse_artifacts_config(raw)
+        kinds = parsed.kinds
         not_implemented = [k for k in kinds if k not in IMPLEMENTED_ARTIFACT_KINDS]
         if not_implemented:
             logger.warning(
@@ -90,23 +70,8 @@ class TCKDBArtifactConfig(_CoreArtifactConfig):
                 "output.yml ARC handed a job's results over in or a .yml input deck, found through the job's log "
                 "or input field that 'output_log' or 'input' asks for, so nothing is sent for it alone. Add "
                 "'output_log' or 'input' to send it.")
-        max_size_mb = int(raw.get("max_size_mb", DEFAULT_ARTIFACT_MAX_SIZE_MB))
-        if max_size_mb <= 0:
-            raise ValueError(
-                f"tckdb.artifacts.max_size_mb must be > 0; got {max_size_mb}."
-            )
-        content_encoding = raw.get("content_encoding", DEFAULT_ARTIFACT_CONTENT_ENCODING)
-        if content_encoding not in client_artifact.CONTENT_ENCODINGS:
-            raise ValueError(
-                f"tckdb.artifacts.content_encoding must be one of {sorted(client_artifact.CONTENT_ENCODINGS)}; "
-                f"got {content_encoding!r}."
-            )
-        return cls(
-            upload=bool(raw.get("upload", True)),
-            kinds=kinds,
-            max_size_mb=max_size_mb,
-            content_encoding=content_encoding,
-        )
+        return cls(upload=parsed.upload, kinds=kinds, max_size_mb=parsed.max_size_mb,
+                   content_encoding=parsed.content_encoding)
 
 
 @dataclass(frozen=True)

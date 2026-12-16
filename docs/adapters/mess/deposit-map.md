@@ -32,16 +32,24 @@ species:                           # every MESS name on the barrier's two sides
   CH3: {smiles: "[CH3]", log: ../g16_ch4/ch3_opt_freq.log}
   H:   {smiles: "[H]",   log: ../g16_ch4/h_atom.log}
   # for CH3 + CH3:  CH3_2: {same_as: CH3_1}
+inputs:                            # optional: a species' Gaussian input deck (named, not attached)
+  CH3: ../g16_ch4/ch3_opt_freq.gjf
 vrc_tst:
   flux_file: ch3_h_rotd.flux
   tst_input: tst.inp
   mc_flux_input: mc_flux.inp
   dividing_surfaces: divsur.inp
   structure_input: structure.inp
+  sampling_template: sampling.template   # optional: named, not attached
+  raw_flux: [flux_raw_1.out]             # optional, a list: named, not attached
   sampling_level: {method: casscf, basis: cc-pvdz}
   correction_level: none
 rate: {fit: null}                  # or {fit: {a: ..., a_units: ..., n: ..., ea: ..., ea_units: ..., t0_k: ..., tmin_k: ..., tmax_k: ...}}
 ```
+
+`inputs`, `vrc_tst.sampling_template` and `vrc_tst.raw_flux` are named in the request's findings
+(`mess_file_not_attached`) and not attached: TCKDB has a kind for a sampling template and a raw flux file, but this
+package has no reader for either, and it attaches only a file it parses. A Gaussian input deck is the same.
 
 Only one method block is allowed, the one the barrier's core names. A `phase_space_theory` map has
 `phase_space_theory: {prefactor_source: estimated}`, and a `variational_tst_scan` map gives the projected-frequency log

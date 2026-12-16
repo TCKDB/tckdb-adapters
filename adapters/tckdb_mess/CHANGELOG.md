@@ -137,11 +137,20 @@ steps for one level; every other level it reads is named as before, and the six 
 - `parse_tckdb_config`, `load_tckdb_block` and `load_tckdb_config`: the `tckdb:` block of a configuration file
   (`base_url`, the API-key sources, `payload_dir`, `upload`, `strict`, `preflight`, `validate_before_upload`, the timeout
   and retry fields, `project_label`, `artifacts`, `rights`) as the core's `TCKDBConfig`. An unknown key is refused.
-- `tckdb-mess-upload deposit.yml [--config PATH] [--offline] [--strict] [--output-file PATH] [--base-url URL]
+- `tckdb-mess-upload deposit.yml [--config PATH] [--offline] [--strict] [--base-url URL]
   [--api-key-env NAME] [--api-key-file PATH] [--api-key-env-file PATH] [--payload-dir DIR] [--project-label LABEL]`.
-  `--offline` writes the payload, the sidecar and the plan and contacts nothing; `--output-file` reads another MESS
-  output in place of the map's `mess_output`. Exit 0 uploaded or written, 1 refused, failed or raised in strict mode, 2
-  input or configuration error.
+  `--offline` writes the payload, the sidecar and the plan and contacts nothing. Exit 0 uploaded or written, 1 refused, failed or raised in strict mode, 2
+  input or configuration error (a value of the wrong type, an unreadable API key file). A log not attached after the bundle
+  is exit 0 when lax (as `tckdb-arc-upload`) and each one is named on stderr; strict says the bundle was uploaded.
+- The `artifacts` settings apply to every Gaussian log of the request, inline or posted after it
+  (`build_barrierless_request(..., artifact_gate=)`, which the uploader passes): `upload: false`, a `kinds` without
+  `output_log`, a file not on disk or over `max_size_mb` (`artifact_file_missing`, `artifact_over_size_cap`, once per file)
+  leave the log out of the bundle and the artifact plan. Without a gate every log is attached, as before.
+- An idempotency key the core refuses (a long `--project-label`) is a refusal (`mess_deposit_value_invalid`) and writes no plan
+  file; a payload written for a map removes that map's refusal file from an earlier run.
+- A value of the wrong type in the `tckdb:` block (a quoted `"false"`, a `kinds` that is not a list of names) is an input
+  error naming the key, and the shared `rights` and `artifacts` blocks are read by the core's `parse_rights` and
+  `parse_artifacts_config`.
 - Variational deposits are not to be uploaded until TCKDB's constrained-conformer fix ships (version to be stated);
   no code gate stops one (`MESS_MAPPING.md`, "The path points").
 - Docs: `docs/adapters/mess/` gains "The deposit map" and "Uploading a deposit".

@@ -28,22 +28,19 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-from tckdb_client.builders import artifact as client_artifact
 
 from tckdb_core.config import (
     DEFAULT_API_KEY_ENV,
-    DEFAULT_ARTIFACT_CONTENT_ENCODING,
-    DEFAULT_ARTIFACT_KINDS,
-    DEFAULT_ARTIFACT_MAX_SIZE_MB,
     DEFAULT_PAYLOAD_DIR,
     DEFAULT_RETRY_BACKOFF_SECONDS,
     DEFAULT_RETRY_MAX_ATTEMPTS,
     DEFAULT_TIMEOUT_SECONDS,
     IMPLEMENTED_ARTIFACT_KINDS,
     UPLOAD_MODE_COMPUTED_REACTION,
-    VALID_ARTIFACT_KINDS,
-    TCKDBArtifactConfig,
+    InputError,
     TCKDBConfig,
+    parse_artifacts_config,
+    parse_rights,
 )
 
 __all__ = ["load_tckdb_block", "load_tckdb_config", "parse_tckdb_config"]
@@ -63,52 +60,26 @@ def _unknown(raw: Mapping[str, Any], known: frozenset[str], where: str) -> None:
         raise ValueError(f"{where} has unknown key(s) {extra}; the keys are {sorted(known)}.")
 
 
-def _parse_rights(raw: Any) -> dict[str, Any] | None:
-    """The ``rights`` block as the upload's ``rights`` fragment, validated against ``tckdb_schemas.rights``."""
-    if raw is None:
-        return None
-    from tckdb_schemas.rights import DepositRights
-
-    try:
-        rights = DepositRights.model_validate(raw)
-    except ValueError as exc:
-        raise ValueError(f"tckdb.rights is not a valid rights fragment: {exc}") from exc
-    return rights.model_dump(mode="json", exclude_none=True)
+def _flag(raw: Mapping[str, Any], key: str, default: bool) -> bool:
+    """A boolean key. A quoted ``"false"`` is a string, and a string is not false: it is refused."""
+    value = raw.get(key, default)
+    if not isinstance(value, bool):
+        raise ValueError(f"tckdb.{key} must be true or false; got {value!r}.")
+    return value
 
 
-def _parse_artifacts(raw: Any) -> TCKDBArtifactConfig:
-    if raw is None:
-        return TCKDBArtifactConfig()
-    if not isinstance(raw, Mapping):
-        raise ValueError("tckdb.artifacts must be a mapping.")
-    _unknown(raw, _ARTIFACT_KEYS, "tckdb.artifacts")
-    kinds_raw = raw.get("kinds", DEFAULT_ARTIFACT_KINDS)
-    kinds = (kinds_raw,) if isinstance(kinds_raw, str) else tuple(str(kind) for kind in kinds_raw)
-    unknown = [kind for kind in kinds if kind not in VALID_ARTIFACT_KINDS]
-    if unknown:
-        raise ValueError(f"tckdb.artifacts.kinds contains unknown kind(s): {unknown}. Valid kinds: "
-                         f"{sorted(VALID_ARTIFACT_KINDS)}.")
-    not_implemented = [kind for kind in kinds if kind not in IMPLEMENTED_ARTIFACT_KINDS]
-    if not_implemented:
-        _LOG.warning("tckdb.artifacts.kinds includes kind(s) the TCKDB server accepts but this adapter does not "
-                     "post: %s (implemented: %s); nothing is sent for them.", not_implemented,
-                     sorted(IMPLEMENTED_ARTIFACT_KINDS))
-    max_size_mb = raw.get("max_size_mb", DEFAULT_ARTIFACT_MAX_SIZE_MB)
-    if isinstance(max_size_mb, bool) or not isinstance(max_size_mb, int) or max_size_mb <= 0:
-        raise ValueError(f"tckdb.artifacts.max_size_mb must be an integer > 0; got {max_size_mb!r}.")
-    encoding = raw.get("content_encoding", DEFAULT_ARTIFACT_CONTENT_ENCODING)
-    if encoding not in client_artifact.CONTENT_ENCODINGS:
-        raise ValueError(f"tckdb.artifacts.content_encoding must be one of {sorted(client_artifact.CONTENT_ENCODINGS)}; "
-                         f"got {encoding!r}.")
-    return TCKDBArtifactConfig(upload=bool(raw.get("upload", True)), kinds=kinds, max_size_mb=max_size_mb,
-                               content_encoding=encoding)
-
-
-def _text_or_none(raw: Mapping[str, Any], key: str) -> str | None:
-    value = raw.get(key)
+def _text(raw: Mapping[str, Any], key: str, default: str | None = None) -> str | None:
+    value = raw.get(key, default)
     if value is not None and not isinstance(value, str):
-        raise ValueError(f"tckdb.{key} must be a string or unset.")
+        raise ValueError(f"tckdb.{key} must be a string or unset; got {value!r}.")
     return value or None
+
+
+def _seconds(raw: Mapping[str, Any], key: str, default: float) -> float:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"tckdb.{key} must be a number; got {value!r}.")
+    return float(value)
 
 
 def parse_tckdb_config(raw: Mapping[str, Any] | None, *, require_base_url: bool = True) -> TCKDBConfig | None:
@@ -116,40 +87,59 @@ def parse_tckdb_config(raw: Mapping[str, Any] | None, *, require_base_url: bool 
 
     ``require_base_url`` is ``False`` for an offline run, which contacts nothing: the server's address is then optional.
 
-    :raises ValueError: an unknown key, a wrong type, a missing ``base_url`` (when required), an unknown artifact kind,
-        or a ``rights`` fragment that is not valid.
+    :raises ValueError: an unknown key, a value of the wrong type (a quoted ``"false"`` is not a boolean), a missing
+        ``base_url`` (when required), an unknown artifact kind, or a ``rights`` fragment that is not valid. Every
+        failure is a :class:`~tckdb_core.config.InputError`.
     """
     if not raw:
         return None
+    try:
+        return _parse(raw, require_base_url)
+    except InputError:
+        raise
+    except (TypeError, ValueError) as exc:
+        raise InputError(str(exc)) from exc
+
+
+def _parse(raw: Mapping[str, Any], require_base_url: bool) -> TCKDBConfig | None:
     if not isinstance(raw, Mapping):
         raise ValueError("the tckdb block must be a mapping.")
     _unknown(raw, _KEYS, "tckdb")
-    if not raw.get("enabled", True):
+    if not _flag(raw, "enabled", True):
         return None
     base_url = raw.get("base_url")
     if base_url is not None and (not isinstance(base_url, str) or not base_url):
         raise ValueError("tckdb.base_url must be a non-empty string.")
     if base_url is None and require_base_url:
         raise ValueError("tckdb.base_url is required (an offline run, --offline, needs none).")
+    artifacts_raw = raw.get("artifacts")
+    if isinstance(artifacts_raw, Mapping):
+        _unknown(artifacts_raw, _ARTIFACT_KEYS, "tckdb.artifacts")
+    artifacts = parse_artifacts_config(artifacts_raw)
+    not_implemented = [kind for kind in artifacts.kinds if kind not in IMPLEMENTED_ARTIFACT_KINDS]
+    if not_implemented:
+        _LOG.warning("tckdb.artifacts.kinds includes kind(s) the TCKDB server accepts but this adapter does not "
+                     "post: %s (implemented: %s); nothing is sent for them.", not_implemented,
+                     sorted(IMPLEMENTED_ARTIFACT_KINDS))
     return TCKDBConfig(
         enabled=True,
         base_url=base_url,
-        api_key_env=str(raw.get("api_key_env", DEFAULT_API_KEY_ENV)),
-        api_key_file=_text_or_none(raw, "api_key_file"),
-        api_key_env_file=_text_or_none(raw, "api_key_env_file"),
-        payload_dir=str(raw.get("payload_dir", DEFAULT_PAYLOAD_DIR)),
-        upload=bool(raw.get("upload", True)),
-        preflight=bool(raw.get("preflight", True)),
-        strict=bool(raw.get("strict", False)),
-        validate_before_upload=bool(raw.get("validate_before_upload", True)),
-        timeout_seconds=float(raw.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
+        api_key_env=_text(raw, "api_key_env", DEFAULT_API_KEY_ENV) or DEFAULT_API_KEY_ENV,
+        api_key_file=_text(raw, "api_key_file"),
+        api_key_env_file=_text(raw, "api_key_env_file"),
+        payload_dir=_text(raw, "payload_dir", DEFAULT_PAYLOAD_DIR) or DEFAULT_PAYLOAD_DIR,
+        upload=_flag(raw, "upload", True),
+        preflight=_flag(raw, "preflight", True),
+        strict=_flag(raw, "strict", False),
+        validate_before_upload=_flag(raw, "validate_before_upload", True),
+        timeout_seconds=_seconds(raw, "timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
         # As written: the core's validation rejects a non-integer, a value below 1 or above the maximum.
         retry_max_attempts=raw.get("retry_max_attempts", DEFAULT_RETRY_MAX_ATTEMPTS),
         retry_backoff_seconds=raw.get("retry_backoff_seconds", DEFAULT_RETRY_BACKOFF_SECONDS),
-        project_label=_text_or_none(raw, "project_label"),
+        project_label=_text(raw, "project_label"),
         upload_mode=UPLOAD_MODE_COMPUTED_REACTION,
-        artifacts=_parse_artifacts(raw.get("artifacts")),
-        rights=_parse_rights(raw.get("rights")),
+        artifacts=artifacts,
+        rights=parse_rights(raw.get("rights")),
     )
 
 

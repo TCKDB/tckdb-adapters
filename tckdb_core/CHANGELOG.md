@@ -8,6 +8,12 @@ own changelog.
 The Gaussian log reader (`ess_logs.gaussian`) reads the `%chk=` and `%oldchk=` Link 0 lines of the first job step into
 `GaussianLog.checkpoint` and `.old_checkpoint` (new fields with a default of `None`, so no existing construction changes).
 
+`config.parse_rights` and `config.parse_artifacts_config` are the `rights` and `artifacts` blocks of a producer's `tckdb`
+block, read the same way by every producer (the top-level parser stays in the producer). `parse_artifacts_config` refuses a
+value of the wrong type with a `ValueError` naming the key: a quoted `"false"` for `upload` (a non-empty string is not
+false), a `kinds` that is not a kind name or a list of names, a `max_size_mb` that is not a whole number, a
+`content_encoding` that is not a string. Not an addition to the payload: nothing a producer sends changes.
+
 Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
 `tckdb-client>=0.287,<0.288` and `tckdb-schemas>=0.223,<0.224` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.223.

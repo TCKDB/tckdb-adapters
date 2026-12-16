@@ -245,6 +245,64 @@ class TCKDBConfig:
         return ", ".join(sources)
 
 
+def parse_rights(raw: Any) -> dict[str, Any] | None:
+    """A producer's ``rights`` block as the upload's ``rights`` fragment, validated against ``tckdb_schemas.rights``.
+
+    ``None`` is no rights. A block that is not a valid fragment raises ``ValueError``.
+    """
+    if raw is None:
+        return None
+    from tckdb_schemas.rights import DepositRights
+
+    try:
+        rights = DepositRights.model_validate(raw)
+    except ValueError as exc:
+        raise ValueError(f"tckdb.rights is not a valid rights fragment: {exc}") from exc
+    return rights.model_dump(mode="json", exclude_none=True)
+
+
+def parse_artifacts_config(raw: Mapping[str, Any] | None) -> TCKDBArtifactConfig:
+    """The ``artifacts:`` sub-block of a producer's ``tckdb`` block as a :class:`TCKDBArtifactConfig`.
+
+    ``None`` or an empty block is the defaults. A value of the wrong type (a quoted ``"false"`` for ``upload``, a
+    non-integer ``max_size_mb``, a ``kinds`` that is not a name or a list of names), an unknown kind, a size of zero
+    or less and an unknown ``content_encoding`` each raise ``ValueError`` naming the key. The producer reports the kinds
+    it does not post (:data:`IMPLEMENTED_ARTIFACT_KINDS`); this function does not log.
+    """
+    if not raw:
+        return TCKDBArtifactConfig()
+    if not isinstance(raw, Mapping):
+        raise ValueError("tckdb.artifacts must be a mapping.")
+    upload = raw.get("upload", True)
+    if not isinstance(upload, bool):
+        raise ValueError(f"tckdb.artifacts.upload must be true or false; got {upload!r}.")
+    kinds_raw = raw.get("kinds", DEFAULT_ARTIFACT_KINDS)
+    if isinstance(kinds_raw, str):
+        kinds_raw = (kinds_raw,)
+    if not isinstance(kinds_raw, (list, tuple)) or not all(isinstance(kind, str) for kind in kinds_raw):
+        raise ValueError(f"tckdb.artifacts.kinds must be a kind name or a list of kind names; got {kinds_raw!r}.")
+    kinds = tuple(kinds_raw)
+    unknown = [kind for kind in kinds if kind not in VALID_ARTIFACT_KINDS]
+    if unknown:
+        raise ValueError(
+            f"tckdb.artifacts.kinds contains unknown kind(s): {unknown}. Valid kinds: {sorted(VALID_ARTIFACT_KINDS)}.")
+    size = raw.get("max_size_mb", DEFAULT_ARTIFACT_MAX_SIZE_MB)
+    if isinstance(size, float) and size.is_integer():
+        size = int(size)
+    elif isinstance(size, str) and size.strip().isdigit():
+        size = int(size)
+    if isinstance(size, bool) or not isinstance(size, int):
+        raise ValueError(f"tckdb.artifacts.max_size_mb must be an integer; got {raw.get('max_size_mb')!r}.")
+    if size <= 0:
+        raise ValueError(f"tckdb.artifacts.max_size_mb must be > 0; got {size}.")
+    encoding = raw.get("content_encoding", DEFAULT_ARTIFACT_CONTENT_ENCODING)
+    if not isinstance(encoding, str) or encoding not in client_artifact.CONTENT_ENCODINGS:
+        raise ValueError(
+            f"tckdb.artifacts.content_encoding must be one of {sorted(client_artifact.CONTENT_ENCODINGS)}; "
+            f"got {encoding!r}.")
+    return TCKDBArtifactConfig(upload=upload, kinds=kinds, max_size_mb=size, content_encoding=encoding)  # type: ignore[arg-type]
+
+
 def resolve_tckdb_api_key(
     *,
     api_key_env: str = DEFAULT_API_KEY_ENV,

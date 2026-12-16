@@ -16,9 +16,13 @@ Three files are written beside each other under ``<payload_dir>/computed_reactio
     deposit.meta.json             the core's sidecar: status, response, the bundle's warnings
     deposit.artifact_plan.json    the logs posted after the bundle, and what the checks decided (barrier, method, codes)
 
-A deposit that is refused (by the checks, by the builder or by a pre-check) writes ``deposit.refused.meta.json``
-instead of a payload, with every refusal and every finding the checks reported, and raises the first refusal as a
-:class:`~tckdb_mess.errors.MessReadError`. Nothing is posted for it.
+The ``artifacts`` settings apply to every Gaussian log, inline or planned: the builder is given a gate that applies
+``artifacts.upload``, ``kinds`` and the core's disk and ``max_size_mb`` checks (``_artifact_gate``).
+
+A deposit that is refused (by the checks, by the builder, by a pre-check or because the idempotency key cannot be built)
+writes ``deposit.refused.meta.json`` instead of a payload and a plan; it carries every refusal and every finding the checks reported, and the first refusal is raised as a
+:class:`~tckdb_mess.errors.MessReadError`. Nothing is posted for it. A payload written later for the map removes the
+refusal file.
 
 Strict mode is the core's (:class:`~tckdb_core.config.TCKDBConfig` ``strict``): a request TCKDB refuses, a payload that
 fails the shipped contract before the POST, or a file that could not be attached raises; otherwise the failure is
@@ -39,10 +43,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from tckdb_core.config import TCKDBConfig, artifact_kind_enabled
 from tckdb_core.constants import COMPUTED_REACTION_ENDPOINT, COMPUTED_REACTION_KIND
 from tckdb_core.artifact_signature import inline_output_log_findings
 from tckdb_core.outcomes import UploadOutcome
-from tckdb_core.payload_writer import PayloadWriter, utcnow_iso
+from tckdb_core.payload_writer import PayloadWriter, WrittenPayload, utcnow_iso
 from tckdb_core.rules import geometry_anchor_refusals, undeclarable_input_geometries
 from tckdb_core.uploader import TCKDBUploaderBase
 
@@ -68,6 +73,17 @@ def deposit_label(source: str | Path) -> str:
     return (_SAFE.sub("-", Path(source).stem).strip("-.") or "unlabeled")[:120]
 
 
+class _MessPayloadWriter(PayloadWriter):
+    """The core's writer, which also removes the refusal sidecar of the same map once a payload is written for it: a
+    refusal that was true of an earlier run must not sit beside the payload of a later one."""
+
+    def write(self, **kwargs: Any) -> WrittenPayload:
+        written = super().write(**kwargs)
+        stem = written.payload_path.name.removesuffix(self.PAYLOAD_SUFFIX)
+        written.payload_path.with_name(f"{stem}{REFUSED_SUFFIX}").unlink(missing_ok=True)
+        return written
+
+
 class TCKDBMessUploader(TCKDBUploaderBase):
     """Posts the barrierless rate of one deposit map to ``/uploads/computed-reaction``.
 
@@ -80,6 +96,34 @@ class TCKDBMessUploader(TCKDBUploaderBase):
     PRODUCER_NAME = "tckdb-mess"
     IDEMPOTENCY_NAMESPACE = "mess"
     LOGGER_NAME = "tckdb_mess"
+
+    def __init__(self, config: TCKDBConfig, *, project_directory: str | Path | None = None, client_factory=None):
+        super().__init__(config, project_directory=project_directory, client_factory=client_factory)
+        self._writer = _MessPayloadWriter(self._writer.root)
+
+    def sidecar_path(self, deposit: Deposit | str | Path) -> Path:
+        """Where the sidecar of a deposit map is written (it exists once the payload is written)."""
+        source = deposit.source if isinstance(deposit, Deposit) else deposit
+        return (self._writer.root / PayloadWriter.COMPUTED_REACTION_SUBDIR
+                / f"{deposit_label(source)}{PayloadWriter.SIDECAR_SUFFIX}")
+
+    def _artifact_gate(self):
+        """The builder's rule for attaching a log: ``artifacts.upload`` is on, ``artifacts.kinds`` asks for the kind, and
+        the core finds the file on disk and under ``artifacts.max_size_mb`` (it reports ``artifact_file_missing`` and
+        ``artifact_over_size_cap`` into the bundle's findings, once per file). A log that fails is attached nowhere,
+        inline or after the bundle."""
+        settings = self._config.artifacts
+        decided: dict[tuple[Path, str], bool] = {}
+
+        def gate(path: Path, *, kind: str, calc_role: str, label: str, warnings: list[dict[str, Any]]) -> bool:
+            if not settings.upload or not artifact_kind_enabled(settings.kinds, kind):
+                return False
+            if (path, kind) not in decided:
+                decided[(path, kind)] = self._resolve_artifact_file(
+                    path, calc_role=calc_role, kind=kind, label=label, warnings=warnings) is not None
+            return decided[(path, kind)]
+
+        return gate
 
     def submit_barrierless(self, deposit: Deposit | str | Path) -> UploadOutcome | None:
         """Build, write and (when ``config.upload``) post the computed-reaction bundle of one deposit.
@@ -96,27 +140,38 @@ class TCKDBMessUploader(TCKDBUploaderBase):
         try:
             loaded = deposit if isinstance(deposit, Deposit) else load_deposit(source)
             built = _bundle.build_barrierless_request(
-                loaded, content_encoding=self._config.artifacts.content_encoding)
+                loaded, content_encoding=self._config.artifacts.content_encoding, artifact_gate=self._artifact_gate())
             self._precheck(built.payload, source)
+            payload = built.payload
+            reactants, products = payload["reactant_keys"], payload["product_keys"]
+            # The key's labels are the MESS names of the two sides and the barrier, so two barriers of one project
+            # never share one; the payload hash at its end tells two builds of one barrier apart. It is built before
+            # anything is written: a key the core refuses (too long) is a refusal, and leaves no plan file behind.
+            self._attach_rights(payload)
+            species_label = f"{'-'.join(reactants)}_to_{'-'.join(products)}"
+            try:
+                self._idempotency_key(
+                    payload, kind=COMPUTED_REACTION_KIND, project_label=self._config.project_label,
+                    species_label=species_label, conformer_label=str(built.report.barrier or "no-barrier"))
+            except ValueError as exc:
+                raise MessReadError(E.DEPOSIT_VALUE_INVALID, f"the idempotency key cannot be built: {exc}",
+                                    path=str(source)) from exc
         except MessReadError as exc:
             self._write_refusal(label, source, exc, deposit if isinstance(deposit, Deposit) else None)
             raise
-        payload = built.payload
         self._write_plan(label, loaded, built)
-        reactants, products = payload["reactant_keys"], payload["product_keys"]
         return self._write_and_upload(
             payload=payload,
             kind=COMPUTED_REACTION_KIND,
             endpoint=COMPUTED_REACTION_ENDPOINT,
             label=label,
             project_label=self._config.project_label,
-            # The key's labels are the MESS names of the two sides and the barrier, so two barriers of one project
-            # never share one; the payload hash at its end tells two builds of one barrier apart.
-            species_label=f"{'-'.join(reactants)}_to_{'-'.join(products)}",
+            species_label=species_label,
             conformer_label=str(built.report.barrier or "no-barrier"),
             log_name="computed-reaction",
             subdir=PayloadWriter.COMPUTED_REACTION_SUBDIR,
             warnings=built.warnings,
+            attach_rights=False,
             artifacts=built.artifact_plan,
             output_doc=None,
         )

@@ -44,6 +44,16 @@ of tracked releases.
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
 
+## 0.15.27
+
+The `rights` and `artifacts` blocks of the `tckdb` configuration are read by the core's `parse_rights` and
+`parse_artifacts_config`, the pieces `tckdb-mess` reads its own blocks with; ARC's `TCKDBConfig.from_dict` stays here, and
+the payloads are unchanged. One difference: `tckdb.artifacts` now refuses a value of the wrong type instead of coercing it.
+A quoted `upload: "false"` was read as true (any non-empty string is); it is an error that names the key. A `max_size_mb`
+that is not a whole number (`25.5`) was cut to its integer part; it is an error. A whole number written as `25`, `25.0` or
+`"25"` is read as before. The top-level keys (`strict: "false"` and the other booleans) are still read with `bool(...)`;
+the same fix there is left to a separate change.
+
 ## 0.15.26
 
 `tckdb-arc-upload` takes `--output-file PATH`: it reads that ARC output document (any schema version the adapter reads,

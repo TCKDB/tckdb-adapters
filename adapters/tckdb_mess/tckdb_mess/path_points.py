@@ -45,7 +45,7 @@ from tckdb_schemas.enums import (
 from ._text import warn
 from .checks import _ascii
 from .errors import MessReadError
-from .species import _OPT_IN_ROUTE, classify_log, log_level
+from .species import _OPT_IN_ROUTE, ArtifactGate, classify_log, log_level
 from .warning_codes import MessReadErrorCode as E
 from .warning_codes import MessWarning as W
 
@@ -107,6 +107,7 @@ def build_path_points(
     sink: WarningSink,
     *,
     content_encoding: str = artifact_wire.ZSTD,
+    artifact_gate: ArtifactGate | None = None,
 ) -> PathPointsBuild:
     """The conformers, calculations, links and logs of the path points of the adduct ``adduct_key``.
 
@@ -125,7 +126,7 @@ def build_path_points(
     links: list[tuple[str, int, float]] = []
     plan: list[ArtifactPlanItem] = []
     for point in sorted(points, key=lambda p: p.ordinal):
-        built = _one_point(adduct_key, label, point, coordinate, sink, content_encoding)
+        built = _one_point(adduct_key, label, point, coordinate, sink, content_encoding, artifact_gate)
         conformers.append(built[0])
         every.extend((built[0]["calculation"], built[1]))
         freqs.append(built[1])
@@ -135,7 +136,8 @@ def build_path_points(
 
 
 def _one_point(adduct_key: str, label: str, point: PathPointLogs, coordinate: tuple[int, int], sink: WarningSink,
-               content_encoding: str) -> tuple[dict[str, Any], dict[str, Any], float, list[ArtifactPlanItem]]:
+               content_encoding: str, artifact_gate: ArtifactGate | None = None
+               ) -> tuple[dict[str, Any], dict[str, Any], float, list[ArtifactPlanItem]]:
     k = point.ordinal
     what = f"{label} path point {k}"
     conf_key, geom_key = f"{adduct_key}_point_{k}", f"{adduct_key}_point_{k}_geom"
@@ -194,14 +196,21 @@ def _one_point(adduct_key: str, label: str, point: PathPointLogs, coordinate: tu
     # The freq log goes inline when TCKDB takes it as an output_log (it reads the recorded frequencies against it),
     # the constrained optimisation log is posted after the bundle (as the equilibrium optimisation's is).
     recognised, kind = classify_log(point.projected_path, what, f"species.{adduct_key}.artifacts", sink)
-    if recognised:
-        freq["artifacts"] = [artifact_wire.file_entry(
-            point.projected_path, kind, coerce_artifact_filename(point.projected_path.name, kind),
-            content_encoding=content_encoding)]
     _, opt_kind = classify_log(point.constrained_path, what, f"species.{adduct_key}.artifacts", sink)
-    plan = [ArtifactPlanItem(opt_key, what, opt_kind, point.constrained_path)]
-    if not recognised:  # a projected log TCKDB would refuse as an output_log travels as an ancillary after the bundle
-        plan.append(ArtifactPlanItem(freq_key, what, kind, point.projected_path))
+
+    def gated(path: Path, log_kind: str, role: str) -> bool:
+        return artifact_gate is None or artifact_gate(path, kind=log_kind, calc_role=role, label=what, warnings=sink)
+
+    plan: list[ArtifactPlanItem] = []
+    if gated(point.projected_path, kind, "freq"):
+        if recognised:
+            freq["artifacts"] = [artifact_wire.file_entry(
+                point.projected_path, kind, coerce_artifact_filename(point.projected_path.name, kind),
+                content_encoding=content_encoding)]
+        else:  # a projected log TCKDB would refuse as an output_log travels as an ancillary after the bundle
+            plan.append(ArtifactPlanItem(freq_key, what, kind, point.projected_path))
+    if gated(point.constrained_path, opt_kind, "opt"):
+        plan.insert(0, ArtifactPlanItem(opt_key, what, opt_kind, point.constrained_path))
     conformer = {"key": conf_key, "label": f"{label} point {k}"[:64], "geometry": {"key": geom_key, "xyz_text": xyz_text},
                  "calculation": opt}
     return conformer, freq, distance, plan

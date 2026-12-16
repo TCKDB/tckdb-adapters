@@ -156,8 +156,8 @@ tckdb-mess-upload deposit.yml --offline                   # write the payload, s
 tckdb-mess-upload deposit.yml --config tckdb.yml --strict # raise where the core's strict mode does
 ```
 
-The options are `--config PATH` (a YAML file with a `tckdb:` block), `--offline`, `--strict`, `--output-file PATH` (read
-that MESS output in place of the map's `mess_output`), `--base-url`, `--api-key-env`, `--api-key-file`,
+The options are `--config PATH` (a YAML file with a `tckdb:` block), `--offline`, `--strict`, `--base-url`,
+`--api-key-env`, `--api-key-file`,
 `--api-key-env-file`, `--payload-dir` and `--project-label`. An API key is read only from the environment or a key
 file the configuration names, never from the configuration's own text. Exit codes: 0 uploaded or (offline) written; 1
 the deposit was refused, the upload failed, or strict mode raised; 2 an input or configuration error. The page

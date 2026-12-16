@@ -5,7 +5,6 @@ Usage::
     tckdb-mess-upload deposit.yml --config tckdb.yml
     tckdb-mess-upload deposit.yml --offline
     tckdb-mess-upload deposit.yml --config tckdb.yml --strict
-    tckdb-mess-upload deposit.yml --offline --output-file reruns/mess_rotd.out
     tckdb-mess-upload deposit.yml --base-url http://localhost:8000/api/v1 --api-key-file ~/.tckdb/key
 
 The command reads the deposit map and every file it names, runs the checks, builds the computed-reaction request and
@@ -17,13 +16,18 @@ configuration or ``--payload-dir`` says otherwise).
 
 Exit codes: 0 when the request was uploaded or, offline, written; 1 when the deposit was refused (the refusal
 sidecar is written, nothing is posted), the upload failed, or strict mode raised; 2 for a command-line or input
-error (a file that does not exist, an invalid configuration, no way to reach a server).
+error (a file that does not exist, an invalid configuration, an API key that cannot be read).
+
+A calculation log that could not be attached after the bundle was uploaded does not change the exit code in a lax run
+(0, as the ARC command does: the bundle is deposited and the sidecar records each file not attached); each one is
+named on stderr with the sidecar's path. With ``--strict`` the upload step raises after the bundle, and the command
+exits 1 with a message that says the bundle was uploaded.
 """
 
 from __future__ import annotations
 
 import argparse
-import dataclasses
+import json
 import os
 import sys
 from collections.abc import Callable
@@ -34,7 +38,6 @@ from tckdb_core.config import TCKDBConfig
 from tckdb_core.outcomes import UploadOutcome
 
 from .config import load_tckdb_block, parse_tckdb_config
-from .deposit import load_deposit
 from .errors import MessReadError
 from .uploader import TCKDBMessUploader
 
@@ -59,10 +62,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--strict", action="store_true",
                         help="Raise (exit 1) where the core's strict mode does: a request TCKDB refuses, a payload "
                              "that fails the shipped contract before the POST, a file that could not be attached.")
-    parser.add_argument("--output-file", default=None, metavar="PATH",
-                        help="Read this MESS output file instead of the mess_output the map names (a relative PATH is "
-                             "resolved against the current working directory). A missing file is an error (exit 2). "
-                             "Its other files still resolve against the map.")
     parser.add_argument("--base-url", default=None, help="The TCKDB API base URL (overrides tckdb.base_url).")
     parser.add_argument("--api-key-env", default=None, metavar="NAME",
                         help="Name of the environment variable that holds the API key (default TCKDB_API_KEY).")
@@ -96,8 +95,10 @@ def _build_config(args: argparse.Namespace) -> TCKDBConfig:
         block["upload"] = False
     if args.strict:
         block["strict"] = True
-    config = parse_tckdb_config(block, require_base_url=bool(block.get("upload", True)))
+    config = parse_tckdb_config(block, require_base_url=block.get("upload", True) is not False)
     assert config is not None  # enabled is set above
+    if config.upload:  # an unreadable key file is an input error, found before anything is written
+        config.resolve_api_key()
     return config
 
 
@@ -113,12 +114,6 @@ def main(argv: list[str] | None = None, *,
     if not os.path.isfile(deposit_path):
         print(f"error: deposit map not found: {args.deposit}", file=sys.stderr)
         return 2
-    output_path = None
-    if args.output_file is not None:
-        output_path = os.path.abspath(args.output_file)
-        if not os.path.isfile(output_path):
-            print(f"error: output file not found: {output_path}", file=sys.stderr)
-            return 2
     try:
         config = _build_config(args)
     except (ValueError, OSError) as exc:
@@ -127,16 +122,9 @@ def main(argv: list[str] | None = None, *,
 
     project_directory = os.path.dirname(deposit_path)
     print(f"TCKDB CLI: deposit={deposit_path}")
-    if output_path is not None:
-        print(f"TCKDB CLI: MESS output file={output_path}")
     print(f"TCKDB CLI: base_url={config.base_url}  upload={config.upload}  strict={config.strict}")
 
-    deposit: Any = Path(deposit_path)
-    if output_path is not None:
-        try:  # a map that does not load is a refusal the uploader records; give it the path
-            deposit = dataclasses.replace(load_deposit(deposit_path), mess_output=Path(output_path))
-        except MessReadError:
-            deposit = Path(deposit_path)
+    deposit = Path(deposit_path)
     uploader = (uploader_factory(config, project_directory) if uploader_factory is not None
                 else TCKDBMessUploader(config, project_directory=project_directory))
     try:
@@ -145,7 +133,15 @@ def main(argv: list[str] | None = None, *,
         print(f"error: deposit refused, nothing was posted: {exc}", file=sys.stderr)
         return 1
     except Exception as exc:  # strict mode raises the core's error; an unreadable key file is a ValueError
-        print(f"error: {type(exc).__name__}: {' '.join(str(exc).split())}", file=sys.stderr)
+        message = f"error: {type(exc).__name__}: {' '.join(str(exc).split())}"
+        sidecar = _sidecar_document(getattr(uploader, "sidecar_path", None), deposit)
+        if sidecar is not None and sidecar[1].get("status") == "uploaded":
+            # Strict mode raises after the bundle is in TCKDB, once the logs were tried: say what stands.
+            print(f"{message}\nerror: the bundle WAS uploaded (the sidecar's status is uploaded); the error came "
+                  f"after it, from the files posted to its calculations. Sidecar: {sidecar[0]}", file=sys.stderr)
+            _print_not_attached(sidecar)
+        else:
+            print(message, file=sys.stderr)
         return 1
     if outcome is None:  # the config is disabled; _build_config never returns one
         print("error: the tckdb configuration is disabled.", file=sys.stderr)
@@ -157,7 +153,38 @@ def main(argv: list[str] | None = None, *,
     if outcome.status == "failed":
         print(f"error: the upload failed: {outcome.error}", file=sys.stderr)
         return 1
+    if outcome.sidecar_path is not None and any(item.status == "failed" for item in outcome.artifact_outcomes):
+        count = _print_not_attached(_sidecar_document(lambda _d: outcome.sidecar_path, deposit))
+        print(f"warning: the bundle was uploaded; {count or 'some'} calculation log(s) were not attached. The sidecar "
+              f"records each: {outcome.sidecar_path}", file=sys.stderr)
     return 0
+
+
+def _sidecar_document(locate: Any, deposit: Path) -> tuple[Path, dict[str, Any]] | None:
+    """The sidecar's path and content, or ``None`` when it cannot be found or read."""
+    if locate is None:
+        return None
+    try:
+        path = Path(locate(deposit))
+        return path, json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def _print_not_attached(sidecar: tuple[Path, dict[str, Any]] | None) -> int:
+    """One stderr line for each file the sidecar records as not attached; returns how many."""
+    if sidecar is None:
+        return 0
+    path, document = sidecar
+    count = 0
+    for finding in document.get("warnings") or []:
+        context = finding.get("context") or {}
+        if context.get("action") != "artifact_not_attached":
+            continue
+        count += 1
+        print(f"warning: not attached: {context.get('kind')} {context.get('filename')} of calculation "
+              f"{context.get('calculation_key')} ({context.get('status')}): {context.get('error')}", file=sys.stderr)
+    return count
 
 
 if __name__ == "__main__":
