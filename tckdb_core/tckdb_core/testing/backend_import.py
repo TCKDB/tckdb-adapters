@@ -208,57 +208,6 @@ def backend_evidence_basis_roles() -> tuple[set[str], set[str]]:
     return roles, kinds
 
 
-def backend_method_keys():
-    """The backend's ``_method_keys`` (``app/services/parameter_reconciliation.py``), run from its source, or fails/skips.
-
-    The module imports sqlalchemy and the backend's models, so it is never imported: the constants and the three small
-    functions ``_method_keys`` needs (``_strip_options``, ``_is_known_method``, ``_method_keys``) are taken from the
-    parsed source and run in a namespace that holds only ``re``, ``method_identity_key`` and the shipped
-    ``CLASSIFICATION``. Skips (fails under ``TCKDB_REQUIRE_BACKEND=1``) when ``TCKDB_BACKEND_PATH`` or the file is
-    missing; fails when a needed name is no longer defined there, because then the replica has to follow it.
-    Returns ``(method_keys, constants)``: the function, and the dict of ``_SPIN_PREFIXES`` and ``_NOT_SPIN_PREFIXED``.
-    """
-    import ast
-    import re
-
-    from tckdb_schemas.method_families import CLASSIFICATION
-    from tckdb_schemas.method_names import method_identity_key
-
-    backend = os.environ.get("TCKDB_BACKEND_PATH")
-    if not backend:
-        _unavailable("set TCKDB_BACKEND_PATH to TCKDB's backend/ to compare against its method keys")
-    path = os.path.join(backend, "app", "services", "parameter_reconciliation.py")
-    if not os.path.isfile(path):
-        _unavailable(f"the backend parameter reconciliation is not at {path}")
-    with open(path, encoding="utf-8") as handle:
-        tree = ast.parse(handle.read())
-    wanted = {"_SPIN_PREFIXES", "_NOT_SPIN_PREFIXED", "_DISPERSION_SUFFIX", "_SUFFIX_DISPERSION", "_METHOD_ALIASES",
-              "_strip_options", "_is_known_method", "_method_keys"}
-    kept, found = [], set()
-    for node in tree.body:
-        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
-            name = node.name
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
-            name = target.id if isinstance(target, ast.Name) else None
-        else:
-            continue
-        if name in wanted:
-            kept.append(node)
-            found.add(name)
-    missing = sorted(wanted - found)
-    assert not missing, f"{path} no longer defines {missing}: the replica of its method-key rule must follow it"
-    module = ast.Module(body=kept, type_ignores=[])
-    namespace = {"re": re, "method_identity_key": method_identity_key, "CLASSIFICATION": CLASSIFICATION,
-                 "__builtins__": __builtins__}
-    import __future__
-
-    code = compile(ast.fix_missing_locations(module), path, "exec", flags=__future__.annotations.compiler_flag)
-    exec(code, namespace)  # noqa: S102 - the source of the pinned backend, never user input
-    constants = {name: namespace[name] for name in ("_SPIN_PREFIXES", "_NOT_SPIN_PREFIXED")}
-    return namespace["_method_keys"], constants
-
-
 def backend_level_hash(level: dict) -> str:
     """The backend's hash of ``level``: the real function when importable, else the
     same payload built from the backend's own identity keys (a replica of the payload

@@ -5,9 +5,34 @@ own changelog.
 
 ## 0.5.24
 
-Tracks TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0). Requires
-`tckdb-client>=0.283,<0.284` and `tckdb-schemas>=0.219,<0.220` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.219. The 0.219 contract (the `barrierless` block of a computed-reaction kinetics fit, the
+Tracks TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0). Requires
+`tckdb-client>=0.285,<0.286` and `tckdb-schemas>=0.221,<0.222` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.221.
+
+The 0.221 contract ships `tckdb_schemas.method_keys` (`method_comparison_keys`, the rule for when two spellings of a method
+name are one method, which TCKDB's method warning and job binding also use), and the backend's private `_method_keys`
+is gone, so the core's replica of it is removed. `method_families.strip_spin_prefix`, `BACKEND_SPIN_PREFIXES` and
+`BACKEND_NOT_SPIN_PREFIXED` are replaced by `method_families.level_method_name`, which reads the spin prefix off
+`method_comparison_keys` (the name minus a `ro`, `r` or `u` prefix exactly when that function adds it) and keeps no rule or table
+of its own; `spin_prefix_in_doubt` imports `NOT_SPIN_PREFIXED` and `SPIN_PREFIXES`. The Gaussian log reader
+(`ess_logs.gaussian`) names a level through it: over every name of TCKDB's method table with each prefix, dispersion suffix, core
+option and RI form (about 17,000 spellings) the result is the one `strip_spin_prefix` gave, except `ROCBS-QB3`, which 0.221
+no longer compares as `CBS-QB3` (a recipe of its own): `level_of_theory` names it `rocbs-qb3` (was `cbs-qb3`; its
+`spin_treatment` is unchanged), and a log whose steps run at `ROCBS-QB3` and `CBS-QB3` is refused with
+`log_steps_at_different_levels` (it was read as one level). `route_level.route_contradicts_level` read a `ro`, `u` or `r` prefix
+off any route method, so `rpbe/6-31g` agreed with a level `pbe` and `r2scan` with `2scan`, and a prefix on a name TCKDB's table does not know
+was read through; it now treats the two methods as one when their spellings fold to one (`norm_method`) or their
+`method_comparison_keys` intersect, so those routes are reported as contradicting the level (a route `pbe1pbe` against a level `pbe0`, and a
+route with a core option or an RI form against the plain method, which it used to report, are one method now, as TCKDB compares them).
+`testing.backend_import.backend_method_keys` and its parity tests are removed, and `tools/fetch_tckdb_backend.sh` no longer
+fetches `app/services/parameter_reconciliation.py`, which nothing else read. No payload of a released adapter changes through these
+(the ARC fixtures build to the same payloads, sidecars and keys); the one adapter that reads a Gaussian log for a level, `tckdb-mess`'s
+bundle builder, is not released.
+
+The 0.220 contract adds the optional calculation field `output_log_absence` (`OutputLogAbsence.not_produced`: the program wrote
+no native output log) and the 422 `calculation_output_log_contradiction` for it beside an `output_log` artifact, or on an assembled
+composite. It is provenance only and additive. The core never builds a calculation and states no `output_log_absence`, so a request it
+sends omits the field and cannot raise the refusal; the new `tests/test_output_log_absence_not_sent.py` fails when any package source names it, until the repository owner decides whether an adapter states it for a program that writes no log. The 0.219 contract (the `barrierless` block of a computed-reaction kinetics fit, the
 `reaction_path_point` and `reaction_path_scan` kinetics source roles, the `RateTreatment` names on a network channel
 treatment and `tckdb_schemas.barrierless_symmetry`) is additive and changes nothing the core sends or checks: the
 core builds no barrierless payload.

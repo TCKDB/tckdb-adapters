@@ -12,7 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
-- Adapter 0.15.26: tracked TCKDB 0827264 (schemas 0.219.0, client 0.283.0); requires tckdb-adapters-core>=0.5.24.
+- Adapter 0.15.26: tracked TCKDB 3f726b7 (schemas 0.221.0, client 0.285.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
 - Adapter 0.15.21: the package moved to `adapters/tckdb_arc/`; no payload change; same pin as 0.15.20 (TCKDB 292e647).
@@ -53,6 +53,17 @@ missing file, or one that is not a supported ARC output document, is an error wi
 path. Paths inside the document (logs, `restart.yml`, the Arkane files, `parser_evidence.json`) still resolve against the
 project directory. No payload or sidecar records the document's name or path, so no payload changes. The command logged when
 the server is not ready names the file (`--output-file <abs path>`), so re-running it reads the same document.
+The pin is TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0; the bounds are `tckdb-client>=0.285,<0.286` and
+`tckdb-schemas[chem]>=0.221,<0.222`), and the adapter's code needs nothing of the 0.220 and 0.221 contracts. The 0.220 contract adds the
+optional calculation field `output_log_absence` and the refusal `calculation_output_log_contradiction` for it beside an `output_log`
+artifact; the adapter states no `output_log_absence` (whether to state it for a program that writes no log is not decided), so no
+payload carries it and none can raise the refusal. The 0.221 contract ships `tckdb_schemas.method_keys`; the adapter's one method
+comparison between a route and a level (`level_contradicted_by_route`, in the core's `route_level`) now reads it, so a route
+`rpbe/...` is no longer one method with a level `pbe`, nor `r2scan` with `2scan` (it was read as a prefix), and a route `pbe1pbe` against a
+level `pbe0`, or a route with a core option against the plain method, is no longer reported. Every ARC fixture, built to payloads, sidecars and idempotency keys in each upload mode, is
+byte-identical before and after, and the test suite's payloads are too, so no payload changes. The two corrections of 0.221 (`ROCBS-QB3`
+against `CBS-QB3`, refitted dispersion functionals against their base) change nothing the adapter sends: it compares levels by TCKDB's
+level identity (`method_identity_key` and the level hash, both unchanged and compared with TCKDB's own code by the suite), not by these keys.
 A document ARC's upgrader wrote (schema 1.4, `upgraded_from: "1.3"`) keeps the `parser_evidence` descriptor of the 1.3 run,
 whose sidecar states `output_schema_version` 1.3: the evidence is now accepted when the sidecar states the document's version
 or its `upgraded_from`, with the `document_id` still binding sidecar to document (before, the Hessians and the IRC result of

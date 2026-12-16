@@ -28,7 +28,7 @@ TCKDB contract, and **nothing that reads a producer's output format**.
 | `config` | Config fields and defaults, API-key resolution (env, key file, dotenv file), the artifact kinds read from tckdb-schemas. No parser. |
 | `level_rules` | Replica of TCKDB's level-of-theory identity (folded dispersion, hash), which tckdb-schemas does not ship. The method identity key is imported from `tckdb_schemas.method_names`. |
 | `deck_qualifiers` | `qualifiers_from_deck(program, text)`: the typed level qualifiers (`pno_truncation`, `ri_approximation`, `relativistic_hamiltonian`, `core_treatment`) an ORCA or Gaussian input deck states, with conflict detection and a shape check; `agree_with_echo` lets a log echo veto a field. `level_rules.levels_agree` compares a level that carries qualifiers with one that states none. |
-| `method_families` | `method_family` and `ONE_ELECTRON_EXEMPT_FAMILIES`, a thin surface over `tckdb_schemas.method_families`. |
+| `method_families` | `method_family` and `ONE_ELECTRON_EXEMPT_FAMILIES`, a thin surface over `tckdb_schemas.method_families`, and `level_method_name`, the spin prefix read off `tckdb_schemas.method_keys`. |
 | `constraints` | Held-fixed coordinate constraints and their serializer. |
 | `keys` | Bundle-local key helpers (`safe_key_part`, `local_key_for_actor`, `calc_prefix_for_actor`). |
 | `adapter_warnings` | `AdapterWarning` and `WarningSink`: the sidecar's warning dict shape, with the producer tag as a parameter. |

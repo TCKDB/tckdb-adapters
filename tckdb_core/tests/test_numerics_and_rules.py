@@ -222,6 +222,17 @@ def test_route_vs_level():
     assert route_level.route_contradicts_level("#p b3lyp/def2tzvp", {"method": "x"}) is None
 
 
+@pytest.mark.parametrize("route,method,contradicts", [
+    ("#p ub3lyp/6-31g(d)", "b3lyp", False), ("#p rohf/6-31g(d)", "hf", False), ("#p b3lyp/6-31g(d)", "ub3lyp", False),
+    ("#p wb97xd/6-31g(d)", "wb97x-d", False), ("#p pbe1pbe/6-31g(d)", "pbe0", False),
+    # tckdb-schemas 0.221 (method_comparison_keys): a name that merely starts with r or u, or a recipe, is its own method
+    ("#p rpbe/6-31g(d)", "pbe", True), ("#p r2scan/6-31g(d)", "2scan", True), ("#p rocbs-qb3/6-31g(d)", "cbs-qb3", True),
+    ("#p uqwerty/6-31g(d)", "qwerty", True), ("#p b3lyp/6-31g(d)", "pbe", True)])
+def test_route_vs_level_reads_a_spin_prefix_as_tckdb_does(route, method, contradicts):
+    found = route_level.route_contradicts_level(route, {"method": method, "basis": "6-31G(d)"})
+    assert (found is not None) is contradicts
+
+
 # --- software_release ----------------------------------------------------------------
 
 @pytest.mark.parametrize("name,banner,expected", [

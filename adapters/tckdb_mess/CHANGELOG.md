@@ -3,12 +3,14 @@
 ## 0.1.0
 
 First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks. There is no upload
-step yet. Pinned to TCKDB 0827264 (tckdb-schemas 0.219.0, tckdb-client 0.283.0; bounds
-`tckdb-client>=0.283,<0.284`, `tckdb-schemas>=0.219,<0.220`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
+step yet. Pinned to TCKDB 3f726b7 (tckdb-schemas 0.221.0, tckdb-client 0.285.0; bounds
+`tckdb-client>=0.285,<0.286`, `tckdb-schemas>=0.221,<0.222`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
 change nothing here: the package reads files and uploads nothing, so it attaches no output log. Nor does the 0.219
 contract (the `barrierless` block, `RateTreatment`, `tckdb_schemas.barrierless_symmetry`): `symmetry_inputs` still waits for
-the upload step, and its TODO to feed the symmetry check is not a one-line import, so it is left as it is.
+the upload step, and its TODO to feed the symmetry check is not a one-line import, so it is left as it is. Nor do the 0.220 contract
+(the optional calculation field `output_log_absence`) and the 0.221 one (`tckdb_schemas.method_keys`, the rule for when two method
+names are one method): the readers state no output-log absence and compare no method names.
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,
