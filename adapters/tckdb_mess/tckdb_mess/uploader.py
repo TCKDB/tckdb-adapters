@@ -29,8 +29,8 @@ fails the shipped contract before the POST, or a file that could not be attached
 recorded in the sidecar and the outcome's status is ``failed``. The adapter's own findings never become refusals in
 strict mode: a deposit the checks accept is built with them as warnings.
 
-The upload of a ``variational_tst_scan`` deposit is on hold until TCKDB's constrained-conformer fix ships (see the
-README); no code gate stops it.
+A ``variational_tst_scan`` deposit needs a TCKDB server at 0.231.0 or later, and its upload waits for the depositor's
+own judgement on the extra path-point conformers TCKDB lists (see the README); no code gate stops it.
 """
 
 from __future__ import annotations

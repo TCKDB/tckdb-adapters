@@ -5,8 +5,8 @@ Readers for [MESS](https://github.com/Auto-Mech/MESS) and
 VaReCoF `tst.inp`, `divsur.inp`, `mc_flux.inp` and `structure.inp`, and the flux file a MESS `Core Rotd`
 names; the deposit map, with its checks against the Gaussian logs the map names; the bundle builder that turns
 a `vrc_tst`, `phase_space_theory` or `variational_tst_scan` barrierless rate into a TCKDB computed-reaction payload; and
-the uploader and the `tckdb-mess-upload` command that write and post it. **Do not upload a `variational_tst_scan`
-deposit yet** (see "Variational deposits are on hold" below).
+the uploader and the `tckdb-mess-upload` command that write and post it. **A `variational_tst_scan` deposit needs a TCKDB server at 0.231.0 or
+later and waits for the depositor's own judgement** (see "Variational deposits" below).
 
 Version 0.1.0 is unreleased.
 
@@ -120,11 +120,13 @@ the deposit names. Fields, sources and what is left out are in
   not state that it ran from the optimisation's checkpoint (compared by basename, a missing `.chk` normalised; the
   geometry match, 1e-3 Angstrom, is the evidence, the name only decides whether the edge is stated) gets no `freq_on`
   edge. TCKDB warns `freq_list_incomplete_for_geometry` on each point (8 projected frequencies against 3N-6): expected.
-  Until TCKDB's fix lands (version to be stated when it ships), TCKDB also counts every point's constrained `opt` as a
-  defining calculation: the 7 points of `variational_ch4` chain to the CH4 minimum as one conformer group, a stretched
-  point (`W1_point_3`) becomes the adduct's representative geometry and `conformer_basin_wide` is emitted per member
-  (the adapter cannot prevent it within the contract and does not send `opt_converged: false`, which the logs do not
-  state; TCKDB will treat a conformer whose primary `opt` states `constraints` as not a stationary point);
+  From TCKDB 0.231.0 a conformer whose primary `opt` states `constraints` (the frozen bond, sent for every point)
+  defines no basin and joins none: each point sits alone in a conformer group of its own, none becomes the adduct's
+  representative geometry and no `conformer_basin_wide` is emitted, and the `freq` on it skips the species-minimum
+  imaginary-mode rule. A server below 0.231.0 chains the 7 points of `variational_ch4` to the CH4 minimum as one group
+  and makes a stretched point (`W1_point_3`) the representative. On 0.231.0 the point groups still appear as extra
+  conformers in the adduct's conformer list (a TCKDB follow-up; the adapter cannot leave the point conformers out and
+  does not send `opt_converged: false`, which the logs do not state);
 - a field that no file or map entry states is left out and reported (`barrierless_field_not_stated`); nothing is defaulted,
   and no `reversible`, `reaction_family` or tunneling field is sent;
 - a symmetry part TCKDB would refuse is left out with the fewest others and reported (`barrierless_field_left_out`, its
@@ -184,11 +186,12 @@ and the `opt` and `sp` logs are posted to their calculations after the bundle. N
 posts nothing, writes `<label>.refused.meta.json` (every refusal and finding the checks reported) and raises the
 first refusal as a `MessReadError`. The label is the map's file name without its extension.
 
-**Variational deposits are on hold.** Do not upload a `variational_tst_scan` deposit until the TCKDB release that
-carries its constrained-conformer fix ships (the version is to be stated here when it does). Until then TCKDB counts the
-constrained optimisation of every path point as a defining calculation of the adduct's conformer group, with the
-effect on the conformer basin that `docs/contract/MESS_MAPPING.md` ("The path points") describes. No code stops the
-upload; `--offline` shows what would be sent. `vrc_tst` and `phase_space_theory` deposits are not affected.
+**Variational deposits.** A `variational_tst_scan` deposit needs a TCKDB server at 0.231.0 or later: from that release
+the constrained optimisation of every path point is isolated in a conformer group of its own (no basin, no
+representative geometry, no `conformer_basin_wide`; see `docs/contract/MESS_MAPPING.md`, "The path points"). The point
+groups still appear as extra conformers in the adduct's conformer list; TCKDB knows, and it is a TCKDB follow-up. Uploading
+such a deposit waits for the depositor's own judgement on that listing. No code stops the upload; `--offline` shows what
+would be sent. `vrc_tst` and `phase_space_theory` deposits are not affected.
 
 There is no live integration gate for this package: its tests run against the core's client stubs and contact no server.
 

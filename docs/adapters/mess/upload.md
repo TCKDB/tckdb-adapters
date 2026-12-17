@@ -4,13 +4,15 @@
 computed-reaction request, writes it to disk and posts it to `/uploads/computed-reaction`. The calculation logs that do
 not travel inside the request are posted to their calculations afterwards.
 
-!!! warning "Variational deposits are on hold"
-    Do not upload a `variational_tst_scan` deposit until the TCKDB release that carries its constrained-conformer fix
-    ships (the version is to be stated here when it does). Until then TCKDB counts every path point's constrained
-    optimisation as a defining calculation of the adduct's conformer group, so the points chain to the minimum and a
-    stretched point can become the adduct's representative geometry. The effect is described under "Side effect on the
-    conformer basin" in [what goes where](../../contract/MESS_MAPPING.md#the-path-points). No code stops such an upload:
-    use `--offline` to look at one. `vrc_tst` and `phase_space_theory` deposits are not affected.
+!!! warning "Variational deposits need TCKDB 0.231.0 or later"
+    A `variational_tst_scan` deposit needs a TCKDB server at 0.231.0 or later. From that release a path point's
+    constrained optimisation sits alone in a conformer group of its own, so the points no longer chain to the adduct's
+    minimum, none becomes the adduct's representative geometry and no `conformer_basin_wide` is emitted; an earlier server
+    does all three, as described under "The conformer groups" in
+    [what goes where](../../contract/MESS_MAPPING.md#the-path-points). Every path point's group still appears as an extra
+    conformer in the adduct's conformer list; TCKDB knows, and it is a TCKDB follow-up. Uploading such a deposit waits
+    for the depositor's own judgement on that listing. No code stops an upload: use `--offline` to look at one. `vrc_tst`
+    and `phase_space_theory` deposits are not affected.
 
 ## Command line
 

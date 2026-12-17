@@ -16,8 +16,7 @@ from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUpl
 from tckdb_core.artifact_signature import inline_output_log_findings
 from tckdb_core.ess_logs import read_gaussian_log
 from tckdb_core.rules import geometry_anchor_refusals, undeclarable_input_geometries
-from tckdb_core.testing.contract import contract_validate, installed_schemas_version
-from tckdb_core.testing.contract_pin import release_line
+from tckdb_core.testing.contract import contract_validate
 from tckdb_core.warning_codes import CoreWarning
 from tckdb_mess import (
     MessReadError,
@@ -30,8 +29,6 @@ from tckdb_mess import (
 RUN = "variational_ch4"
 ORDINALS = range(1, 8)
 DISTANCES = [1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0]
-#: First tckdb-schemas line whose model exempts a freq on a constrained conformer from the minimum rule.
-EXEMPTS_CONSTRAINED_FREQ = (0, 231)
 SUFFIX = {1: "R160", 2: "R200", 3: "R240", 4: "R280", 5: "R320", 6: "R360", 7: "R400"}
 
 
@@ -159,11 +156,7 @@ def test_a_negative_projected_frequency_is_sent_as_the_log_prints_it_with_the_co
     edit(work / "g16_ch4" / "ch4_proj_R240.log", "Frequencies --    517.6100", "Frequencies --   -517.6100")
     edit(work / RUN / "mess_var.inp", "517.6100      517.8137      757.7992", "-517.6100      517.8137      757.7992")
     built = build_barrierless_request(load_deposit(work / RUN / "deposit.yml"))
-    if release_line(installed_schemas_version()) >= EXEMPTS_CONSTRAINED_FREQ:
-        contract_validate(ComputedReactionUploadRequest, built.payload)
-    else:  # the shipped model of a tckdb-schemas below 0.231 is the older server's: its minimum rule refuses it
-        with pytest.raises(ValueError, match="n_imag_contradicts_minimum"):
-            ComputedReactionUploadRequest.model_validate(built.payload)
+    contract_validate(ComputedReactionUploadRequest, built.payload)  # 0.231.0 or later: no minimum rule on the freq
     freq = next(c for c in adduct(built)["calculations"] if c["key"] == "W1_point_3_freq")
     log = read_gaussian_log(work / "g16_ch4" / "ch4_proj_R240.log")
     assert freq["freq_frequencies_cm1"] == list(log.frequencies_cm1) and freq["freq_frequencies_cm1"][0] == -517.61
