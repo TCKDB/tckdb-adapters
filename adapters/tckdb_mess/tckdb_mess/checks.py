@@ -58,9 +58,13 @@ Conventions, each a reading of what the files state:
   log in the map (``constrained_opt_not_in_map`` names the ordinal); the frequency log's geometry must be the
   optimisation log's final geometry (the frequency job reads its structure from that job's checkpoint) and the
   optimisation log must be of the adduct's composition. The minimum rule (no imaginary frequency) covers the well and the
-  fragments; a constrained optimisation log's own unprojected frequency step has an imaginary mode along the frozen bond
-  and is not read for it, and only an imaginary value among a point's projected frequencies is refused (whatever
-  its size: TCKDB's soft-mode tolerance is not copied).
+  fragments. A path point is not a minimum, so neither its constrained optimisation log's own unprojected frequency step
+  (an imaginary mode along the frozen bond) nor an imaginary value among its projected frequencies is refused: the
+  values are compared with MESS's like any other and sent as the log prints them, with ``freq_n_imag`` the count the log
+  states. A TCKDB server below 0.231.0 refuses such a value under its minimum rule; 0.231.0 and later exempt a freq on a
+  constrained conformer. MESS's own RRHO reader accepts only positive values under ``Frequencies[1/cm]`` (``Model::RRHO``,
+  model.cc L25961 of the tag cited in ``mess_input``), so this comparison is of signed values and a positive MESS value
+  is never read as the magnitude of a negative one.
 * Not checked here: TCKDB's symmetry-factor rule (the core wraps it; the builder wires it), the sampling level against
   ``run.tml``, the rate fit against the k-infinity table.
 """
@@ -743,13 +747,6 @@ def _check_points(deposit: Deposit, barrier: Barrier, well_name: str, well: Spec
                         ordinal=ordinal)
         _check_geometry(species, log, what, where, sink)
         _check_point_against_constrained(log, logs.constrained.get(ordinal), well_atoms, what, where, ordinal, sink)
-        imaginary = [f for f in log.frequencies_cm1 if f < 0]
-        if imaginary and _log_projects(log) is not False:
-            sink.reject(E.IMAGINARY_FREQUENCY, f"{what}: the projected frequencies of the log include {len(imaginary)} "
-                        f"imaginary one(s) (lowest {min(imaginary):.1f} cm-1); the freq calculation of a point is filed "
-                        "on the adduct, a minimum, and the reaction coordinate is projected out of it", f"{where}.Frequencies",
-                        species=what, reason="path_point_imaginary_frequency",
-                        frequencies_cm1=[round(f, 4) for f in imaginary])
         if _log_projects(log) is False:
             route = _ascii(_frequency_step_route(log)[1]).strip()
             mess_count = len(species.frequencies.values) if species.frequencies else None

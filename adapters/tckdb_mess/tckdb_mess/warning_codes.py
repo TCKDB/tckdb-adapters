@@ -196,14 +196,12 @@ class MessReadErrorCode(CodedEnum):
     IMAGINARY_FREQUENCY = (
         "mess_imaginary_frequency",
         "A species (a well or a fragment) has an imaginary frequency in its log: it is not a minimum. TCKDB's "
-        "soft-mode tolerance is not copied here. A path point is not a minimum and its constrained optimisation log "
-        "(whose own, unprojected frequency step has an imaginary mode along the frozen coordinate) is not read for "
-        "this; only an imaginary value among the projected frequencies of a point's frequency log is refused "
-        "(`context.reason` is `path_point_imaginary_frequency`), because that calculation is filed on the adduct, a "
-        "minimum, and the reaction coordinate is projected out of it. Every such value is refused whatever its size: "
-        "a TCKDB server below 0.231.0 refused one at or above its soft-mode tolerance (`n_imag_contradicts_minimum`) "
-        "and accepted a smaller one with `minimum_imaginary_modes_below_tau`, and from 0.231.0 it judges none on a "
-        "calculation of a constrained conformer; that tolerance is not copied here.",
+        "soft-mode tolerance is not copied here. A path point is not a minimum and is not read for this: neither its "
+        "constrained optimisation log (whose own, unprojected frequency step has an imaginary mode along the frozen "
+        "coordinate) nor an imaginary value among the projected frequencies of its frequency log is refused. Such a "
+        "value is sent as the log prints it, negative, with `freq_n_imag` the count the log states; TCKDB 0.231.0 and "
+        "later take a freq on a constrained conformer as exempt from the minimum rule, and an older server refuses "
+        "the value (`n_imag_contradicts_minimum`).",
     )
     MODEL_INCONSISTENT = (
         "mess_model_inconsistent",

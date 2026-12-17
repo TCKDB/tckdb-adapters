@@ -135,6 +135,17 @@ written. The command writes `deposit.refused.meta.json` beside where the payload
 error that was raised, every refusal the checks found (code, message, where, context), the checks' findings, and the
 barrier and method when they could be decided, and exits `1`. An earlier payload of the same map is left alone, and the refusal file is removed when a payload is later written for the map.
 
+## An imaginary frequency at a path point
+
+A path point is not a minimum, so an imaginary value among the projected frequencies of a `variational_tst_scan` point
+is not refused. The point's `freq` carries the frequencies exactly as the log prints them, negative values included,
+and `freq_n_imag` is the count the log states. This needs a TCKDB server at 0.231.0 or later: from that release a `freq`
+on a constrained conformer is exempt from the species-minimum imaginary-mode rule and TCKDB stores the modes as
+deposited, while an older server refuses it (`n_imag_contradicts_minimum`). An imaginary frequency on a well or a
+fragment is still refused (`mess_imaginary_frequency`). The frequencies are still compared with the MESS input's as
+signed values; MESS's own `RRHO` reader accepts only positive values, so a positive MESS value is not taken as the
+magnitude of a negative one in the log.
+
 ## Python
 
 ```python
