@@ -84,8 +84,9 @@ Refused:
 - frequencies that differ from the log's by more than 0.01 cm-1 and are not the log's times one common factor, and an
   imaginary frequency on a well or fragment;
 - a stoichiometry, method or phase-space-theory exponent that is inconsistent;
-- a path point that is not a projected frequency job, has an imaginary projected frequency, has no constrained
-  optimisation log in the map, or whose geometry is not its constrained optimisation's;
+- a path point that is not a projected frequency job, has no constrained optimisation log in the map, or whose
+  geometry is not its constrained optimisation's (an imaginary projected frequency is not refused: it is sent as the log
+  prints it, which needs a TCKDB server at 0.231.0 or later, see [uploading](upload.md));
 - a MESS output with no usable rate, and the unsupported methods `capture` and `inverse_laplace_transform`.
 
 Found (reported, not refused): scaled frequencies (with the factor), a zero energy that differs from the logs'

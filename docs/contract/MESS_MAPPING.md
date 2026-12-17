@@ -53,7 +53,7 @@ Never sent: `reaction_family` (and its flags), `reversible`, `direction`, `deter
 | `level_of_theory` of every calculation | The route's one `method/basis` token, through the core's `level_of_theory`; `spin_treatment` from the route's reference. A route that states a dispersion correction (`empiricaldispersion`, `emp=`), a solvent model (any `scrf`, with or without `=` or `(`; only the `SCRF=Check` Gaussian writes into the routes of the steps after the first is read as none), an ONIOM layering or no single token refuses the log (`ess_log_not_usable`): this version reads none of them into a level. |
 | `software_release` of every calculation | The log's banner. |
 | `opt` (the conformer's primary calculation) | The log, which must hold an optimisation step. |
-| `freq` | The log's frequencies (`freq_frequencies_cm1`), the zero-point correction (`freq_zpe_hartree`), `freq_n_imag` 0 (a log with an imaginary frequency on a well or fragment is refused by the checks). Depends on the `opt` (`freq_on`). The log is attached inline as an `output_log` (zstd frame). |
+| `freq` | The log's frequencies (`freq_frequencies_cm1`), the zero-point correction (`freq_zpe_hartree`), `freq_n_imag` 0 (a log with an imaginary frequency on a well or fragment is refused by the checks; a path point's `freq` states the count its log prints, see "The path points"). Depends on the `opt` (`freq_on`). The log is attached inline as an `output_log` (zstd frame). |
 | `sp` | The log's last SCF energy (`sp_electronic_energy_hartree`), depending on the `opt` (`single_point_on`). **An interpretation: see "The reused single point".** |
 | a single atom | No `opt` and no `freq`. Its one calculation is its own `sp`, which is the conformer's primary calculation (the contract requires that for a monatomic conformer), carrying the log's energy. It carries no reuse marker, because no other calculation of the log exists to reuse. |
 | artifact plan | Every calculation that does not carry its log inline (the `opt`, the `sp`, an atom's `sp`) is listed in `BarrierlessBundle.artifact_plan` (calculation key, label, `output_log`, path). The uploader posts these after the bundle is accepted (and lists them in `<label>.artifact_plan.json`). A log whose first bytes carry no program banner TCKDB recognises is planned as `ancillary` instead, with `output_log_signature_unrecognized`. |
@@ -174,12 +174,17 @@ differ in element sequence or in any pairwise distance by more than 1e-3 Angstro
 frequencies, `Freq=Projected` on the step that printed them); an opt+freq log used as a point is refused
 (`log_not_projected`). The minimum rule does not apply to a point: the constrained optimisation log's own, unprojected
 frequency step has an imaginary mode along the frozen bond and is never read for frequencies, and the well and fragment
-rule (`mess_imaginary_frequency`) covers the well and fragment logs only. Only an imaginary value among a point's
-projected frequencies is refused (`path_point_imaginary_frequency`), because that `freq` is filed on the adduct, a
-minimum, and the reaction coordinate is projected out of it. This is the adapter's own rule, not a copy of TCKDB's: TCKDB
-refuses an imaginary mode at or above its soft-mode tolerance (30 cm-1 in magnitude, `n_imag_contradicts_minimum`) and
-accepts one below it with `minimum_imaginary_modes_below_tau`, while the adapter refuses every one of them, because
-TCKDB's tolerance is not copied into an adapter (a minimum with an imaginary frequency stays refused).
+rule (`mess_imaginary_frequency`) covers the well and fragment logs only. An imaginary value among a point's projected
+frequencies is sent as the log prints it, negative, and `freq_n_imag` is the count of negative values the log states:
+a path point is not a minimum, and TCKDB 0.231.0 and later take a `freq` on a constrained conformer as exempt from the
+species-minimum imaginary-mode rule (it stores the modes as deposited). **This needs a TCKDB server at 0.231.0 or
+later**: an older server refuses such a `freq` under the minimum rule (`n_imag_contradicts_minimum` at or above its
+30 cm-1 soft-mode tolerance, `minimum_imaginary_modes_below_tau` below it). The frequencies are compared with MESS's
+as signed values, like any other: MESS's own `RRHO` reader accepts only positive values under `Frequencies[1/cm]`
+(`Model::RRHO`, model.cc L25961 at the tag named in `mess_input`), so a MESS input that states a negative value is not one
+MESS itself reads, and a positive MESS value is never taken as the magnitude of a negative one in the log (a sign the
+two do not share is refused as `mess_frequencies_differ_from_log`). A minimum with an imaginary frequency stays refused:
+only the well and the fragments are held to it.
 
 **The `freq_on` edge.** The projected-frequency job's first step copies (`%oldchk=`) the checkpoint that the
 constrained optimisation wrote (`%chk=`). The two names are compared by basename, a missing `.chk` extension
@@ -201,8 +206,8 @@ the point conformers cannot be left out (a freq calculation's geometry must be a
 an `opt` primary). TCKDB has committed to the fix: a conformer whose primary `opt` states `constraints` is not a
 stationary point, so it never defines or joins a conformer basin and never becomes the representative geometry, and a
 `freq` on it is not held to the species-minimum imaginary-mode rule (its imaginary count is stored as provenance). There
-is no contract change; the adapter keeps sending `constraints` exactly as now, and its own `path_point_imaginary_frequency`
-refusal stays.
+is no contract change; the adapter keeps sending `constraints` exactly as now, and no longer refuses an imaginary
+projected frequency of a point (see "The geometry of a point").
 
 **Not sent in v1.** `reaction_path_scan` and the relaxed-scan log (`ch4_scan.log`: MESS does not use it, and the map has
 no key for it) and the MESS log. The constrained optimisation logs are attached, as `output_log` of each point's `opt`

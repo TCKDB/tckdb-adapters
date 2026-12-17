@@ -96,9 +96,15 @@ steps for one level; every other level it reads is named as before, and the six 
   frequencies). Until TCKDB's fix lands (version to be stated when it ships), TCKDB counts every point's constrained
   `opt` as defining, so the points form one conformer group with the CH4 minimum, a stretched point becomes the adduct's
   representative geometry and `conformer_basin_wide` is emitted per member; the adapter cannot prevent it within the
-  contract (`MESS_MAPPING.md`, "What TCKDB will say"). An imaginary projected frequency stays refused whatever its
-  size (TCKDB refuses one at or above its soft-mode tolerance and accepts a smaller one with a warning; the tolerance is
-  not copied).
+  contract (`MESS_MAPPING.md`, "What TCKDB will say"). An imaginary projected frequency of a path point is not refused
+  (a path point is not a minimum; the `path_point_imaginary_frequency` refusal is gone): it is sent as the log prints
+  it, negative, with `freq_n_imag` the count the log states, and the frequency comparison with MESS stays a comparison of
+  signed values. This needs a TCKDB server at 0.231.0 or later, which exempts a `freq` on a constrained conformer from
+  the species-minimum rule; an older server refuses it (`n_imag_contradicts_minimum`). MESS's own `RRHO` reader accepts
+  only positive values under `Frequencies[1/cm]`, so a positive MESS value is not taken as the magnitude of a negative
+  log value (refused as `mess_frequencies_differ_from_log`). The imaginary-frequency refusal for the well and the
+  fragments (`mess_imaginary_frequency`) is unchanged, and the seven fixture runs have no imaginary point, so their bundles,
+  sidecars and keys are byte-identical.
 - Two interpretations, both marked: the rate's Arrhenius fit made by the adapter when the map states none
   (`kinetics_fit_by_adapter`, a closing sentence in the kinetics `note`, refused above 10% deviation from the table), and
   the molecule `sp` calculation that reuses the opt+freq log's last SCF energy (`parameters_json.tckdb_origin`). A fit the

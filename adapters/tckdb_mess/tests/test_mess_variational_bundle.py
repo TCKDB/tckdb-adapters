@@ -16,7 +16,8 @@ from tckdb_schemas.workflows.computed_reaction_upload import ComputedReactionUpl
 from tckdb_core.artifact_signature import inline_output_log_findings
 from tckdb_core.ess_logs import read_gaussian_log
 from tckdb_core.rules import geometry_anchor_refusals, undeclarable_input_geometries
-from tckdb_core.testing.contract import contract_validate
+from tckdb_core.testing.contract import contract_validate, installed_schemas_version
+from tckdb_core.testing.contract_pin import release_line
 from tckdb_core.warning_codes import CoreWarning
 from tckdb_mess import (
     MessReadError,
@@ -29,6 +30,8 @@ from tckdb_mess import (
 RUN = "variational_ch4"
 ORDINALS = range(1, 8)
 DISTANCES = [1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0]
+#: First tckdb-schemas line whose model exempts a freq on a constrained conformer from the minimum rule.
+EXEMPTS_CONSTRAINED_FREQ = (0, 231)
 SUFFIX = {1: "R160", 2: "R200", 3: "R240", 4: "R280", 5: "R320", 6: "R360", 7: "R400"}
 
 
@@ -148,6 +151,27 @@ def test_a_points_freq_carries_the_projected_frequencies_as_the_log_prints_them(
         assert "input_geometries" not in freq  # its geometry is its conformer's: TCKDB refuses a freq that names two
         assert [a["kind"] for a in freq["artifacts"]] == ["output_log"]
         assert "sp_electronic_energy_hartree" not in freq
+
+
+def test_a_negative_projected_frequency_is_sent_as_the_log_prints_it_with_the_count_the_log_states(work):
+    """A path point is not a minimum: an imaginary projected value no longer stops the deposit (TCKDB 0.231.0 and
+    later take a freq on a constrained conformer as exempt from the minimum rule). MESS and the log state it alike."""
+    edit(work / "g16_ch4" / "ch4_proj_R240.log", "Frequencies --    517.6100", "Frequencies --   -517.6100")
+    edit(work / RUN / "mess_var.inp", "517.6100      517.8137      757.7992", "-517.6100      517.8137      757.7992")
+    built = build_barrierless_request(load_deposit(work / RUN / "deposit.yml"))
+    if release_line(installed_schemas_version()) >= EXEMPTS_CONSTRAINED_FREQ:
+        contract_validate(ComputedReactionUploadRequest, built.payload)
+    else:  # the shipped model of a tckdb-schemas below 0.231 is the older server's: its minimum rule refuses it
+        with pytest.raises(ValueError, match="n_imag_contradicts_minimum"):
+            ComputedReactionUploadRequest.model_validate(built.payload)
+    freq = next(c for c in adduct(built)["calculations"] if c["key"] == "W1_point_3_freq")
+    log = read_gaussian_log(work / "g16_ch4" / "ch4_proj_R240.log")
+    assert freq["freq_frequencies_cm1"] == list(log.frequencies_cm1) and freq["freq_frequencies_cm1"][0] == -517.61
+    assert freq["freq_n_imag"] == 1
+    for k in ORDINALS:  # every other point is as before
+        other = next(c for c in adduct(built)["calculations"] if c["key"] == f"W1_point_{k}_freq")
+        assert (other["freq_n_imag"] == 1) == (k == 3)
+    assert E.IMAGINARY_FREQUENCY not in [w["code"] for w in built.warnings]
 
 
 def test_freq_on_is_declared_where_the_freq_log_copies_the_constrained_optimisations_checkpoint(fx):

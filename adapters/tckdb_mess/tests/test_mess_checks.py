@@ -1110,17 +1110,38 @@ def test_a_constrained_log_of_another_molecule_is_refused(work):
     assert [r.context["ordinal"] for r in refusal] == [2]
 
 
-def test_the_constrained_logs_imaginary_mode_is_not_a_refusal_but_a_projected_one_is(work):
-    """A constrained optimisation is a stationary point of the other degrees of freedom only: its own (unprojected)
-    frequency step has an imaginary mode along the frozen bond, and the minimum rule is not applied to it."""
+def _negate_point_3_value(work):
+    """Make the first projected value of path point 3 (517.6100 cm-1) negative in its log and, optionally, in MESS."""
+    edit(_log(work, "ch4_proj_R240.log"), "Frequencies --    517.6100", "Frequencies --   -517.6100")
+
+
+def test_a_path_points_imaginary_projected_frequency_is_not_a_refusal_when_mess_states_the_same_value(work):
+    """A path point is not a minimum (TCKDB 0.231.0 exempts a freq on a constrained conformer): the constrained log's
+    own imaginary mode and a negative projected value are both compared with MESS's like any other."""
     constrained = read_gaussian_log(_log(work, "ch4_path_R160.log"))
     assert min(constrained.frequencies_cm1) < -100
     assert E.IMAGINARY_FREQUENCY not in codes(run_check(work, "variational_ch4"))
-    log = _log(work, "ch4_proj_R240.log")
-    first = next(line for line in log.read_text().splitlines() if line.startswith(" Frequencies --"))
-    edit(log, first, re.sub(r"(Frequencies --\s+)(\d)", r"\1-\2", first, count=1))
-    refusal = [r for r in run_check(work, "variational_ch4").refusals if r.code == E.IMAGINARY_FREQUENCY]
-    assert [r.context["reason"] for r in refusal] == ["path_point_imaginary_frequency"]
+    _negate_point_3_value(work)
+    edit(work / "variational_ch4" / "mess_var.inp", "517.6100      517.8137      757.7992",
+         "-517.6100      517.8137      757.7992")
+    report = run_check(work, "variational_ch4")
+    assert report.refusals == (), [(str(r.code), r.message) for r in report.refusals]
+    assert read_gaussian_log(_log(work, "ch4_proj_R240.log")).frequencies_cm1[0] == -517.61
+
+
+def test_a_sign_that_mess_and_the_log_do_not_share_is_still_refused(work):
+    """MESS's value is compared signed: a positive MESS value is not the magnitude of a negative log value, and a
+    negative MESS value is not a positive log value."""
+    _negate_point_3_value(work)
+    report = run_check(work, "variational_ch4")
+    refusal = one(report, E.FREQUENCIES_DIFFER)
+    assert refusal.context["reason"] == "differ" and refusal.context["species"] == "path point 3"
+    assert E.IMAGINARY_FREQUENCY not in [r.code for r in report.refusals]
+    edit(_log(work, "ch4_proj_R240.log"), "Frequencies --   -517.6100", "Frequencies --    517.6100")
+    edit(work / "variational_ch4" / "mess_var.inp", "517.6100      517.8137      757.7992",
+         "-517.6100      517.8137      757.7992")
+    refusal = one(run_check(work, "variational_ch4"), E.FREQUENCIES_DIFFER)
+    assert refusal.context["reason"] == "differ" and refusal.context["species"] == "path point 3"
 
 
 # --------------------------------------------------------------------------------------------- the report
