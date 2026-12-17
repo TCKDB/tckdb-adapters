@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.7.23
 
-Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
-`tckdb-client>=0.287,<0.288` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.223,<0.224` (now a direct
+Tracks TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0). Requires
+`tckdb-client>=0.297,<0.298` (was `>=0.211,<0.212`) and `tckdb-schemas[chem]>=0.231,<0.232` (now a direct
 dependency: the gas-phase rule for a CHEMKIN thermo target is TCKDB's `thermo_declaration_error`, and, from
 0.215, the species identity key and the SMILES reading are TCKDB's `tckdb_schemas.chemistry`, which needs the `chem`
 extra, that is RDKit; the package already depended on RDKit). The 0.216 and 0.218 contracts (the program banner an `output_log`
@@ -274,7 +274,7 @@ what this adapter does with them (grouping, the key basis, which species have no
 the idempotency keys).
 
 The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. This adapter uses neither, and `TCKDBClient.export_chemkin`, the call its README shows, has the same signature at client
-0.287 as at 0.285, so no output changes.
+0.297 as at 0.285 (and as at 0.287), so no output changes. The 0.226 contract changes the contract text only (repeated table text is printed once; nothing it lists is dropped). The 0.229 contract exports from `tckdb_schemas.chemistry` the rotor-bond and delocalised-scan helpers (`structural_rotor_bonds`, `resonance_multiple_bonds`, `geometry_atom_map`, `delocalised_pivots`), the 0.230 one adds `tckdb_schemas.symmetry_number` (the advisory warning `statmech_external_symmetry_disagrees_with_output_log`, never a refusal; `OUTPUT_LOG_NOT_READ` gains `point_group`), and the 0.231 one isolates a conformer whose primary `opt` states `constraints` in a conformer group of its own and skips the species-minimum imaginary-mode rule for a `freq` on it (new in `tckdb_schemas.bundle_source_rules`: `is_constrained_primary`, `anchored_calculations_by_conformer_key`, `minimum_rule_exempt_conformer_keys`, `minimum_rule_exempt_calculation_keys`); no schema shape, refusal code or warning code changed in any of them. This adapter uses none of them: no calculation, statmech or conformer is built here, and every CHEMKIN fixture output (payloads and idempotency keys, with and without `--json`) is byte-identical on 0.223 and on 0.231.
 
 ## 0.7.22
 

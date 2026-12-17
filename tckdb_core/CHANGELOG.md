@@ -78,12 +78,14 @@ value of the wrong type with a `ValueError` naming the key: a quoted `"false"` f
 false), a `kinds` that is not a kind name or a list of names, a `max_size_mb` that is not a whole number, a
 `content_encoding` that is not a string. Not an addition to the payload: nothing a producer sends changes.
 
-Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
-`tckdb-client>=0.287,<0.288` and `tckdb-schemas>=0.223,<0.224` (were `>=0.211,<0.212` and
-`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.223.
+Tracks TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0). Requires
+`tckdb-client>=0.297,<0.298` and `tckdb-schemas>=0.231,<0.232` (were `>=0.211,<0.212` and
+`>=0.177,<0.178`). The contract kit's `TARGET_SCHEMAS_LINE` is 0.231.
 
 The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. The core imports neither `ess_software_detection` nor the deposit-warning vocabularies (its output-log
 screen reads `tckdb_schemas.output_log_signature`, which is unchanged), so no payload, sidecar or key changes.
+
+The 0.226 contract changes the contract text only (repeated table text is printed once; nothing it lists is dropped). The 0.229 contract exports from `tckdb_schemas.chemistry` the rotor-bond and delocalised-scan helpers (`structural_rotor_bonds`, `resonance_multiple_bonds`, `geometry_atom_map`, `delocalised_pivots`), the 0.230 one adds `tckdb_schemas.symmetry_number` (the advisory warning `statmech_external_symmetry_disagrees_with_output_log`, never a refusal; `OUTPUT_LOG_NOT_READ` gains `point_group`), and the 0.231 one isolates a conformer whose primary `opt` states `constraints` in a conformer group of its own and skips the species-minimum imaginary-mode rule for a `freq` on it (new in `tckdb_schemas.bundle_source_rules`: `is_constrained_primary`, `anchored_calculations_by_conformer_key`, `minimum_rule_exempt_conformer_keys`, `minimum_rule_exempt_calculation_keys`); no schema shape, refusal code or warning code changed in any of them. The core's one use of `bundle_source_rules` (`rules.geometry_anchor_refusals`) calls three assertions the new release leaves as they were, and the core imports none of the rest, so no payload, sidecar or key changes.
 
 The 0.221 contract ships `tckdb_schemas.method_keys` (`method_comparison_keys`, the rule for when two spellings of a method
 name are one method, which TCKDB's method warning and job binding also use), and the backend's private `_method_keys`

@@ -5,8 +5,8 @@ their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/mai
 
 ## 0.9.13
 
-Tracks TCKDB 84a41f3 (tckdb-schemas 0.223.0, tckdb-client 0.287.0). Requires
-`tckdb-client>=0.287,<0.288` and `tckdb-schemas>=0.223,<0.224` (were `>=0.211,<0.212` and
+Tracks TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0). Requires
+`tckdb-client>=0.297,<0.298` and `tckdb-schemas>=0.231,<0.232` (were `>=0.211,<0.212` and
 `>=0.177,<0.178`). The 0.220 contract adds the optional calculation field `output_log_absence`, which this adapter does not state
 (its raw-document artifact is `ancillary`, never an `output_log`, so nothing it sends can raise `calculation_output_log_contradiction`),
 and the 0.221 contract ships `tckdb_schemas.method_keys`, the rule for when two method names are one method, which this adapter does not use (it
@@ -49,7 +49,7 @@ arise; it is not replayed. A timeout that outlasts the three attempts ends the e
 dative acceptor such as `N->B`: `species_smiles_dative_acceptor_hydrogens`) reaches the user as TCKDB's 422. The payload records
 the adapter version, so its request body differs from 0.9.12's; the idempotency keys do not.
 
-The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. This adapter uses neither (its raw-document artifact is `ancillary`), so no payload changes.
+The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` (the program detector now returns it for a log whose own line is `PySCF version X.Y.Z`) and to the `software` and `observed_software` values of the deposit warnings; no schema, refusal code or warning code changed, and 0.222 was never released. This adapter uses neither (its raw-document artifact is `ancillary`), so no payload changes. The 0.226 contract changes the contract text only (repeated table text is printed once; nothing it lists is dropped). The 0.229 contract exports from `tckdb_schemas.chemistry` the rotor-bond and delocalised-scan helpers (`structural_rotor_bonds`, `resonance_multiple_bonds`, `geometry_atom_map`, `delocalised_pivots`), the 0.230 one adds `tckdb_schemas.symmetry_number` (the advisory warning `statmech_external_symmetry_disagrees_with_output_log`, never a refusal; `OUTPUT_LOG_NOT_READ` gains `point_group`), and the 0.231 one isolates a conformer whose primary `opt` states `constraints` in a conformer group of its own and skips the species-minimum imaginary-mode rule for a `freq` on it (new in `tckdb_schemas.bundle_source_rules`: `is_constrained_primary`, `anchored_calculations_by_conformer_key`, `minimum_rule_exempt_conformer_keys`, `minimum_rule_exempt_calculation_keys`); no schema shape, refusal code or warning code changed in any of them. This adapter builds no statmech and no conformer group, and its raw-document artifact is never an `output_log`, so the 0.230 check has no log to read; the `import --dry-run` and `report` output of every fixture document is byte-identical on 0.223 and on 0.231.
 
 ## 0.9.12
 
