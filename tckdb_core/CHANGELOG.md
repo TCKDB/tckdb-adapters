@@ -3,6 +3,12 @@
 Releases are listed newest first. Each `tckdb-arc` release names the core version it needs in its
 own changelog.
 
+## 0.5.25
+
+Tracks TCKDB 7982325 (tckdb-schemas 0.231.0, tckdb-client 0.299.0). Requires
+`tckdb-client>=0.299,<0.300` (was `>=0.297,<0.298`). The contract kit's `TARGET_SCHEMAS_LINE` is
+0.231. Package code is unchanged.
+
 ## 0.5.24
 
 Three defects of the shared core are fixed (they reach the ARC adapter and the Gaussian log reader; nothing else changes).
