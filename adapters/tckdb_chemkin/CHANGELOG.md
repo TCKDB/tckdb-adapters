@@ -3,6 +3,11 @@
 Releases are listed newest first. Releases up to 0.7.5 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.7.24
+
+Tracks TCKDB f7b6ace (tckdb-schemas 0.231.0, tckdb-client 0.300.0). Requires
+`tckdb-client>=0.300,<0.301` (was `>=0.297,<0.298`). Package code is unchanged.
+
 ## 0.7.23
 
 Tracks TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0). Requires

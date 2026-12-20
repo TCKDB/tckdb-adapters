@@ -102,7 +102,7 @@ from .varecof import (
 )
 from .warning_codes import MessReadErrorCode, MessWarning
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 __all__ = [
     "Atom", "Barrier", "BarrierPartner", "BarrierRow", "BarrierlessBundle", "Bimolecular", "BimolecularRow", "CheckReport", "Core", "Deposit",
