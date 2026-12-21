@@ -3,6 +3,12 @@
 Releases are listed newest first. Releases up to 0.9.7 were made from the TCKDB repository, and
 their entries are in [TCKDB's changelog](https://github.com/TCKDB/TCKDB/blob/main/CHANGELOG.md).
 
+## 0.9.14
+
+Tracks TCKDB 7f6dff2 (tckdb-schemas 0.231.0, tckdb-client 0.301.0). Requires
+`tckdb-client>=0.301,<0.302` (was `>=0.297,<0.298`). Package code is unchanged. The payload records
+the adapter version, so its request body differs from 0.9.13's; the idempotency keys do not.
+
 ## 0.9.13
 
 Tracks TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0). Requires

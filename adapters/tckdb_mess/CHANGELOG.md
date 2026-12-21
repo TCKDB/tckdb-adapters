@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.1
+
+Tracks TCKDB 7f6dff2 (tckdb-schemas 0.231.0, tckdb-client 0.301.0). Requires
+`tckdb-client>=0.301,<0.302` and `tckdb-adapters-core>=0.5.25,<0.6` (were `>=0.297,<0.298` and
+`>=0.5.24,<0.6`). Package code is unchanged.
+
 ## 0.1.0
 
 First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, the bundle builder for
