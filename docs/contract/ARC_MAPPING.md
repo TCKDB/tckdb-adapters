@@ -45,7 +45,7 @@ nothing in the code accounts for it.
 | File | Use |
 |---|---|
 | `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. `tckdb-arc-upload --output-file PATH` reads another such document instead (`output_completed.yml`, say); the files below and every path inside the document are still resolved against the project directory, and no payload or sidecar records the name or path of the file read. |
-| `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. Its `output_schema_version` must be the document's `schema_version`, or `1.3` for a `1.4` document with `upgraded_from: "1.3"` (ARC's upgrader keeps the descriptor of the 1.3 run's sidecar); its `document_id` must be the one the document's descriptor names. |
+| `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. Its `output_schema_version` must be the document's `schema_version`, or `1.3` for a `1.4` document with `upgraded_from: "1.3"` (the [upgrader](../adapters/arc/upgrade-output.md) keeps the descriptor of the 1.3 run's sidecar); its `document_id` must be the one the document's descriptor names. |
 | `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. |
 | `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |
 | `calcs/statmech/kinetics/output.py` (the project's Arkane kinetics output) | Only for a kinetics record's `reversible`: whether Arkane reports a reverse rate for the reaction (see "Kinetics"). `output.yml` does not name the file, so it is looked for under the project directory. |
@@ -100,7 +100,7 @@ Other per-calculation values:
   becomes `software_release` `{name: pyscf, version: 2.13.1}`. Only the PySCF version is stated (gpu4pyscf is recorded
   nowhere), so no GPU information is sent. Output before 1.4 records `yaml` and no version for a PySCF job (as for ASE
   and TorchANI), and is sent as it states it: `yaml`, no version, and no program is inferred from a level (the level
-  of an adaptive-level job need not name the program that ran it). ARC's own 1.3 to 1.4 upgrader rewrites the `yaml` to the
+  of an adaptive-level job need not name the program that ran it). The [1.3 to 1.4 upgrader](../adapters/arc/upgrade-output.md) rewrites the `yaml` to the
   program each job's `output.yml` names; to deposit PySCF provenance from older output, upgrade the document with it
   first. Any other program is
   sent as before: ARC records no `ess_native_logs` entry for a program's own log (`arc/output.py`
@@ -860,7 +860,7 @@ bundle whole; now it deposits).
 Where the hand-over file has no native log beside it (a null or missing entry, a document before 1.4, the coarse stage,
 a rotor scan, for which ARC records no native log in any version), the calculation is deposited with no `output_log`
 and the sidecar says so (`native_program_log_not_recorded`, one finding per such calculation, naming the program it is
-sent as and the coarse stage where it is one, and advising the 1.3 to 1.4 upgrader only where a PySCF job's native log can be
+sent as and the coarse stage where it is one, and advising `tckdb-arc-upgrade-output` only where a PySCF job's native log can be
 added (an ASE or TorchANI job writes none); it also covers the "log not recorded" report of a record that cites it for a
 required role); nothing in the payload says that no log was produced, because TCKDB has no such statement yet. A native
 log that is named but not on disk is `artifact_file_missing`, as for any log. The conformer sweep (`conformer` mode) sorts

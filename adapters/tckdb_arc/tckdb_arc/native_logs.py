@@ -6,8 +6,8 @@ sits beside PySCF's own ``pyscf.log``. The ``<job>_log`` fields of the project `
 (``arc/output.py`` ``_get_ess_native_logs``, ``_get_conformer_ess``; ``arc/parser/adapters/yaml.py`` ``parse_native_log``):
 
 * ``ess_software.<job>`` is the program the per-job file names (``pyscf``; a file that names none, ASE's and
-  TorchANI's, stays ``yaml``). Before 1.4 it was ``yaml`` for all of them; ARC's 1.3 to 1.4 upgrader rewrites it from
-  the per-job files, so the adapter does not infer a program from a level;
+  TorchANI's, stays ``yaml``). Before 1.4 it was ``yaml`` for all of them; the 1.3 to 1.4 upgrader (``output_upgrade``)
+  rewrites it from the per-job files, so the adapter does not infer a program from a level;
 * ``ess_native_logs.<job>`` is the run-relative path of that job's ``pyscf.log``, and only of a log that is a
   hand-over file naming a native log beside it (ARC's ``parse_native_log`` accepts nothing else). A Gaussian, ORCA,
   Q-Chem or Molpro job, whose log is the program's own, has no entry; the whole mapping is null when no job has one;

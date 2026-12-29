@@ -2223,10 +2223,11 @@ class TCKDBAdapter(TCKDBUploaderBase):
                     "stage's output.yml, so it is another stage's and is not attached to this one")
         if "ess_native_logs" not in species_record:
             if _native_logs.is_pyscf(program):
-                return ("the record states no ess_native_logs (this output.yml is older than 1.4; ARC's 1.3 to "
-                        "1.4 upgrader adds it)")
+                return ("the record states no ess_native_logs (this output.yml is older than 1.4; upgrading a "
+                        "1.3 document with tckdb-arc-upgrade-output adds it)")
             return ("the record states no ess_native_logs (this output.yml is older than 1.4); a PySCF job's native "
-                    "log is added by ARC's 1.3 to 1.4 upgrader, and an ASE or TorchANI job writes none")
+                    "log is added by upgrading a 1.3 document with tckdb-arc-upgrade-output, and an ASE or TorchANI job "
+                    "writes none")
         # a document of 1.4 or later that states a program: only PySCF has a native log to find
         none_written = "" if _native_logs.is_pyscf(program) else "; an ASE or TorchANI job writes no native log"
         if species_record.get("ess_native_logs") is None:

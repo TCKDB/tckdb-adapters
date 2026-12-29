@@ -238,10 +238,11 @@ jobs:
   # ── ARC-coupled leg (documented, NOT run in CI) ──────────────────────────
   # ARC is a conda/PYTHONPATH install, not a PyPI package, so CI cannot
   # `pip install arc`. To exercise the arc-gated tests (freq-Hessian / IRC /
-  # GSM reparse), run the suite in an environment that already has ARC on the
+  # GSM reparse, the output.yml upgrader), run the suite in an environment that already has ARC on the
   # PYTHONPATH (for example ARC's `arc_env`):
   #
   #     conda run -n arc_env pip install -e "adapters/tckdb_arc[test]"
   #     conda run -n arc_env pytest adapters/tckdb_arc/tests -q
   #
-  # There the 12 `importorskip("arc")` tests execute instead of skipping.
+  # There the `importorskip("arc")` tests execute instead of skipping; test_output_upgrade.py
+  # also needs an ARC that writes output schema 1.4.

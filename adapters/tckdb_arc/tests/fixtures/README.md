@@ -43,3 +43,8 @@ recognises) and `tests/test_pyscf_provenance.py` (a TeraChem freq log goes inlin
 path (the `ldd` listing of the program's libraries, the license file) is `<path>`, the license host ids are `<id>`, the machine name
 is `<host>`, the compiling user is `<user>` and the vendor's contact address is `<email>`. The line endings are normalised from CRLF to LF; the banner, the
 numbers and the layout are otherwise the original's.
+
+`arc_output_upgrade/` holds the documents `tests/test_output_upgrade.py` upgrades and completes, moved unedited from ARC's `arc/testing/output_yml/`
+(ARC commit c55055144). The five `schema_1.3_*_restart_rate.yml` are what the five successive 1.3 writers wrote for ARC's test project
+`arc/testing/restart/2_restart_rate`, each named after its writer; `schema_1.4_before_native_logs_ch3.yml` is a 1.4 document of a writer from before
+`ess_native_logs`, and states `upgraded_from: null`.

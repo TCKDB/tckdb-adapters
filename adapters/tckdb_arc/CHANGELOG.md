@@ -12,6 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
+- Adapter 0.15.27: the `output.yml` upgrader, `tckdb-arc-upgrade-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.26: tracked TCKDB 243a713 (schemas 0.231.0, client 0.297.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
 - Adapter 0.15.22: tracked TCKDB 67a812c (schemas 0.177.3, client 0.211.0); requires tckdb-adapters-core>=0.5.21.
@@ -43,6 +44,22 @@ of tracked releases.
 - Adapter 0.10.0: tracked TCKDB 96b71b0 (schemas 0.73.0, client 0.111.0).
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
+
+## 0.15.27
+
+New command `tckdb-arc-upgrade-output <project_directory> <output_path> [--overwrite]`: it upgrades the schema 1.3
+`output.yml` of a finished ARC run to 1.4, and adds to an earlier 1.4 one the keys its writer did not emit. It is the
+upgrader ARC PR #1059 held as `arc/scripts/upgrade_output_yml.py`, moved here with its tests; the sections below that name
+"ARC's upgrader" mean it. It needs an importable ARC that writes output schema 1.4 and says so when there is none; the
+rest of the package still needs no ARC. `docs/adapters/arc/upgrade-output.md` describes it.
+
+Two things differ from the ARC script. ARC's schema now describes only what a run writes, so the command itself allows
+what only an upgraded document states: `upgraded_from: "1.3"`, and in a document with that marker a null source beside a
+stated `optical_isomers` or `external_symmetry`, a null `ts_adapter_failures` and a null `identity_reaction`. And
+completing a 1.4 document drops an `upgraded_from: null`, which pre-release 1.4 writers stated and current ARC does not.
+
+The `native_program_log_not_recorded` message names the command where it advised "ARC's 1.3 to 1.4 upgrader". That text is
+in the sidecar only: no payload changes.
 
 ## 0.15.26
 

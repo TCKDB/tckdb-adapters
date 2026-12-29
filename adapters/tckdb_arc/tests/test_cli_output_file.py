@@ -190,7 +190,7 @@ def test_sidecars_of_the_copy_match_the_original_in_the_same_root(tmp_path):
 
 
 def _upgraded(doc, **changes):
-    """The document as ARC's upgrader leaves a 1.3 one: schema 1.4, ``upgraded_from`` 1.3, descriptor kept."""
+    """The document as the upgrader leaves a 1.3 one: schema 1.4, ``upgraded_from`` 1.3, descriptor kept."""
     upgraded = json.loads(json.dumps(doc))
     upgraded.update(schema_version="1.4", upgraded_from="1.3", **changes)
     return upgraded

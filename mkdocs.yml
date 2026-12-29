@@ -70,6 +70,7 @@ nav:
       - Overview: adapters/index.md
       - ARC:
           - Using the ARC adapter: adapters/arc/index.md
+          - Upgrading an output.yml: adapters/arc/upgrade-output.md
           - Mapping: contract/ARC_MAPPING.md
           - Warning codes: contract/WARNING_CODES.md
           - tckdb-arc changelog: adapters/arc/changelog.md

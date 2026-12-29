@@ -51,12 +51,12 @@ the mode in the input file. The project directory is `--project-directory`, else
 `project_directory` in the input file, else the directory that holds the input file. The document read is `<project>/output/output.yml`
 (a project without one is skipped with a message, exit code 0), or the file named by
 `--output-file`: an ARC output document of any schema version the adapter reads, such as the
-`output_completed.yml` ARC's upgrader writes beside an original it never edits. A relative path is
+`output_completed.yml` the upgrader (below) writes beside an original it never edits. A relative path is
 resolved against the current working directory, not the project directory, and a file that does not
 exist is an error (message on stderr, exit code 2), not a skip. The paths inside the document (the
 `calcs/...` logs, `restart.yml`, the Arkane files, `parser_evidence.json`) are always resolved against
 the project directory, never against the directory of the file given, so the same document uploads the
-same payloads whatever it is called and wherever it is kept. A document ARC's upgrader wrote (schema 1.4
+same payloads whatever it is called and wherever it is kept. A document the upgrader wrote (schema 1.4
 with `upgraded_from: "1.3"`) still names the `parser_evidence.json` the 1.3 run wrote: the adapter reads
 it from `<project>/output/` when its `output_schema_version` is the document's own or `upgraded_from`
 (1.3) and its `document_id` is the one the document's descriptor names; any other version or id, and the
@@ -66,7 +66,21 @@ A file that is not a supported ARC output document is an error (exit code 2). Wh
 ready, the command the adapter logs to re-run the upload names `--output-file` with the absolute path.
 No payload or sidecar records the name or path of the file read.
 
-From Python:
+### Upgrading an older `output.yml`
+
+`tckdb-arc-upgrade-output` upgrades the schema 1.3 `output.yml` of a finished run to 1.4, or adds to an earlier 1.4 one
+the keys its writer did not emit, so that the upload can state what 1.4 states:
+
+```bash
+PYTHONPATH=/path/to/ARC tckdb-arc-upgrade-output /path/to/project /path/to/project/output/output_completed.yml
+tckdb-arc-upload /path/to/project/input.yml --output-file /path/to/project/output/output_completed.yml
+```
+
+It never replaces the project's own `output.yml`. Unlike the upload it needs ARC importable, one that writes output schema
+1.4, and it stops with a message when there is none. [Upgrading an ARC `output.yml`](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/adapters/arc/upgrade-output.md) says what it adds, what it
+leaves `null` and what it refuses.
+
+### From Python
 
 ```python
 from tckdb_arc import TCKDBAdapter, TCKDBConfig, run_upload_sweep
@@ -221,13 +235,16 @@ The modules that were already separate:
 - `orca_neb.py` reads the converged band of an ORCA NEB run from its log.
 - `config.py` parses the `tckdb` block of `input.yml`.
 - `sweep.py` and `cli.py` run the upload sweep over a project's `output.yml` (or the file `--output-file` names), from ARC and from the command line. `run_upload_sweep` takes an optional `output_path` for it.
+- `output_upgrade.py` upgrades a 1.3 `output.yml` to 1.4 and completes an earlier 1.4 one; it is the one module that imports ARC when loaded, and only `_arc_optional.require_arc_output_upgrade` loads it.
+- `output_upgrade_schema.py` validates its result against ARC's schema, with the allowance for an upgraded document.
+- `upgrade_cli.py` is its command, `tckdb-arc-upgrade-output`.
 - `warning_codes.py` is the registry of the warning codes the adapter emits.
 - `idempotency.py` binds the core's idempotency-key inputs to the `arc` namespace.
 - `constraints.py`, `level_rules.py` and `payload_writer.py` are compatibility modules that forward their old public names to `tckdb_core`.
 - `_compat.py` builds the deprecation forwarding those three modules use.
 - `_logging.py` owns the package logger.
 - `_vendor.py` holds `read_yaml_file`, ported from ARC, and re-exports the core's xyz helpers and constants.
-- `_arc_optional.py` is the guarded, lazy import boundary for ARC's ESS parsers.
+- `_arc_optional.py` is the guarded, lazy import boundary for ARC: its ESS parsers, and what the `output.yml` upgrader uses.
 
 The adapter module and the modules split out of it log through the one `tckdb_arc` logger object in
 `_logging.py`; `adaptive.py` and `orca_neb.py` use their own child loggers (`tckdb_arc.adaptive`,
@@ -244,7 +261,8 @@ pip install -e "../../tckdb_core[test]" -e ".[test]"
 python -m pytest
 ```
 
-Tests that import ARC skip when ARC is not on the path. See the repository README for the
+Tests that import ARC skip when ARC is not on the path (`test_output_upgrade.py` also when that ARC writes another output
+schema than 1.4). See the repository README for the
 backend comparison tests and the live integration gate.
 
 ## Changes
