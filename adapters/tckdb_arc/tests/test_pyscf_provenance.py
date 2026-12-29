@@ -6,8 +6,8 @@ as ``pyscf``, the version in ``ess_versions``, and the ``pyscf.log`` in ``ess_na
 for the screened conformers). What the adapter sends:
 
 * ``software_release`` ``{name: pyscf, version: 2.13.1}`` (the banner ``PySCF 2.13.1``; no GPU information). A document
-  before 1.4 states ``yaml`` for such a job and nothing else, and is sent as it states it (upgrade it with ARC's 1.3 to
-  1.4 upgrader to deposit the program); no program is inferred from a level;
+  before 1.4 states ``yaml`` for such a job and nothing else, and is sent as it states it (upgrade it with
+  ``tckdb-arc-upgrade-output`` to deposit the program); no program is inferred from a level;
 * a ``<job>_log`` that is a hand-over ``output.yml`` (PySCF, ASE, TorchANI, whatever the program) as an ``ancillary``
   artifact, never as the ``output_log`` (TCKDB takes ``.log``, ``.out`` and ``.orca`` names for it, parses nothing
   ancillary, and the energies are kJ/mol), inline or posted;
@@ -288,11 +288,11 @@ def test_the_coarse_stage_does_not_take_the_fine_stages_native_log(tmp_path):
 
 
 def test_the_finding_advises_the_upgrader_only_where_a_native_log_can_be_there(tmp_path):
-    """ARC's upgrader adds a PySCF job's native log; an ASE or TorchANI job writes none."""
+    """The upgrader adds a PySCF job's native log; an ASE or TorchANI job writes none."""
     doc = _project(tmp_path, "arc_1_3_pyscf")             # program ``yaml``, no ess_native_logs key
     _, _, outcome = _submit(tmp_path, doc, "H2O")
     messages = " ".join(w["message"] for w in _findings(outcome))
-    assert "a PySCF job's native log is added by ARC's 1.3 to 1.4 upgrader" in messages
+    assert "a PySCF job's native log is added by upgrading a 1.3 document with tckdb-arc-upgrade-output" in messages
     assert "an ASE or TorchANI job writes none" in messages
     # a 1.4 document that states a ``yaml`` job (ASE, TorchANI): there is no native log to find
     doc = _project(tmp_path / "ase", "arc_1_4_pyscf")
@@ -301,11 +301,11 @@ def test_the_finding_advises_the_upgrader_only_where_a_native_log_can_be_there(t
     record["ess_versions"] = None
     _, _, outcome = _submit(tmp_path / "ase", doc, "OH")
     messages = [w["message"] for w in _findings(outcome)]
-    assert messages and all("an ASE or TorchANI job writes no native log" in m and "upgrader" not in m for m in messages)
+    assert messages and all("an ASE or TorchANI job writes no native log" in m and "upgrad" not in m for m in messages)
     # a PySCF job states none of that
     doc = _project(tmp_path / "py", "arc_1_4_pyscf")
     _, _, outcome = _submit(tmp_path / "py", doc, "OH")
-    assert all("ASE" not in w["message"] and "upgrader" not in w["message"] for w in _findings(outcome))
+    assert all("ASE" not in w["message"] and "upgrad" not in w["message"] for w in _findings(outcome))
 
 
 def test_a_native_log_is_taken_only_from_beside_its_hand_over_file():

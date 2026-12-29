@@ -26,6 +26,11 @@ following files hold code or data ported from ARC:
       The level-of-theory normaliser used to compare an atom-correction
       level with an energy level, ported from ARC's
       _normalized_method_and_basis.
+  adapters/tckdb_arc/tckdb_arc/output_upgrade.py, output_upgrade_schema.py and
+  upgrade_cli.py
+      The output.yml upgrader, from arc/scripts/upgrade_output_yml.py (its tests
+      and their documents, tests/test_output_upgrade.py and
+      tests/fixtures/arc_output_upgrade/, too).
   adapters/tckdb_arc/tests/fixtures/arc_output_yml_schema_ebc88ec8.json
   adapters/tckdb_arc/tests/fixtures/arc_output_yml_schema_60d5df5b7.json
       ARC's output.yml JSON Schema (arc/schemas/output_yml_schema.json) at two ARC

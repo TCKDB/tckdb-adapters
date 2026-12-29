@@ -26,6 +26,9 @@ following files hold code or data ported from ARC:
       The level-of-theory normaliser used to compare an atom-correction
       level with an energy level, ported from ARC's
       _normalized_method_and_basis.
+  adapters/tckdb_arc/tckdb_arc/output_upgrade.py, output_upgrade_schema.py and
+  upgrade_cli.py
+      The output.yml upgrader, from arc/scripts/upgrade_output_yml.py.
 
 ARC's MIT License text is the same as the text in LICENSE, with the copyright
 line above.

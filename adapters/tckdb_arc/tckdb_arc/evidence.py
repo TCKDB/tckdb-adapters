@@ -363,7 +363,7 @@ class EvidenceStore:
                 raise ValueError("invalid document_id")
             if descriptor["document_id"] != document_id:
                 raise ValueError("document_id mismatch")
-            # An upgraded document (ARC's upgrader, 1.3 -> 1.4) keeps the descriptor of the sidecar the 1.3
+            # An upgraded document (output_upgrade, 1.3 -> 1.4) keeps the descriptor of the sidecar the 1.3
             # writer wrote beside it, and states the version it started from in ``upgraded_from``; the sidecar
             # then states that version. The document id above still binds the sidecar to the document.
             accepted_versions = {version}

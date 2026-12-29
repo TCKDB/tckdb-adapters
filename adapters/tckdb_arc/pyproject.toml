@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tckdb-arc"
-version = "0.15.26"
+version = "0.15.27"
 description = "ARC adapter for TCKDB: builds species, reaction and transition-state upload payloads from an ARC run and uploads them."
 requires-python = ">=3.11"
 readme = "README.md"
@@ -24,6 +24,7 @@ dependencies = [
     "tckdb-client>=0.297,<0.298",   # tested transport + replay contract
     "tckdb-schemas[chem]>=0.231,<0.232", # the producer contract module ships from 0.52; [chem] (RDKit) for the thermo target rule, which ships from 0.198
     "PyYAML>=6",                  # vendored read_yaml_file
+    "jsonschema>=4.18",           # the output.yml upgrader validates its result against ARC's schema
 ]
 
 [project.urls]
@@ -36,13 +37,15 @@ Changelog = "https://github.com/TCKDB/tckdb-adapters/blob/main/adapters/tckdb_ar
 # NOTE: ARC is NOT pip-installable as `arc` from PyPI — it is a conda/PYTHONPATH
 # install. This extra is a *documented marker* only; it does NOT resolve ARC via
 # pip. The three parser-coupled paths (Hessian / IRC / GSM) degrade gracefully
-# through tckdb_arc._arc_optional when ARC is not importable. Run the arc-gated
+# through tckdb_arc._arc_optional when ARC is not importable; the command
+# tckdb-arc-upgrade-output needs ARC and says so without it. Run the arc-gated
 # tests only where ARC is already on the path.
 arc = []
 test = ["pytest", "jsonschema>=4.18"]  # jsonschema: contract JSON Schema checks
 
 [project.scripts]
 tckdb-arc-upload = "tckdb_arc.cli:main"
+tckdb-arc-upgrade-output = "tckdb_arc.upgrade_cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

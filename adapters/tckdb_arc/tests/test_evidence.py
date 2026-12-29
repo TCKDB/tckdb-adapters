@@ -268,12 +268,12 @@ def test_schema_1_2_parser_evidence_pair(tmp_path, output_version, sidecar_versi
 
 
 @pytest.mark.parametrize("output_version,upgraded_from,sidecar_version,state", [
-    # ARC's upgrader (1.3 -> 1.4) keeps the descriptor of the sidecar the 1.3 writer wrote and sets upgraded_from
+    # the upgrader (1.3 -> 1.4) keeps the descriptor of the sidecar the 1.3 writer wrote and sets upgraded_from
     ("1.4", "1.3", "1.3", "available"),
     ("1.4", "1.3", "1.4", "available"),   # a sidecar of the document's own version still binds
     ("1.4", "1.3", "1.2", "fallback"),
     ("1.4", None, "1.3", "fallback"),     # nothing says the document was upgraded
-    ("1.4", "1.2", "1.2", "fallback"),    # ARC's upgrader starts from 1.3 only
+    ("1.4", "1.2", "1.2", "fallback"),    # the upgrader starts from 1.3 only
     ("1.3", "1.3", "1.3", "available"),
 ])
 def test_upgraded_document_takes_the_sidecar_of_the_version_it_started_from(

@@ -19,6 +19,11 @@ rather than crashing.
 The imports are *lazy* (resolved only when a wrapper is actually called), so
 importing this module never pulls ARC, and payload paths that don't touch
 these three parsers keep working with ARC absent.
+
+The ``output.yml`` upgrader (:mod:`tckdb_arc.output_upgrade`) needs more of ARC
+than its parsers: the restart loading and the writer's helpers of an ARC that
+writes output schema 1.4. :func:`require_arc_output_upgrade` is its boundary. It
+is a command of its own, so there a missing ARC is an error, not an omission.
 """
 
 from __future__ import annotations
@@ -53,6 +58,28 @@ def require_arc_parser():
     except ImportError as exc:
         raise OptionalArcUnavailable(_UNAVAILABLE_MSG) from exc
     return parser, factory, converter
+
+
+def require_arc_output_upgrade():
+    """Return the :mod:`tckdb_arc.output_upgrade` module or raise.
+
+    Raises:
+        OptionalArcUnavailable: If ARC cannot be imported, writes another output
+            schema than 1.4, or lacks a function the upgrader uses.
+    """
+    needs = ("The output.yml upgrader needs an importable ARC that writes output schema 1.4 "
+             "(put the ARC checkout on PYTHONPATH, in ARC's own environment)")
+    try:
+        from arc.parser_evidence import OUTPUT_SCHEMA_VERSION
+    except ImportError as exc:
+        raise OptionalArcUnavailable(f"{needs}: {exc}") from exc
+    if OUTPUT_SCHEMA_VERSION != "1.4":
+        raise OptionalArcUnavailable(f"{needs}; the importable ARC writes schema {OUTPUT_SCHEMA_VERSION}")
+    try:
+        from tckdb_arc import output_upgrade
+    except ImportError as exc:
+        raise OptionalArcUnavailable(f"{needs}; the importable ARC lacks what it uses: {exc}") from exc
+    return output_upgrade
 
 
 # --- thin lazy wrappers ----------------------------------------------------
