@@ -48,3 +48,7 @@ numbers and the layout are otherwise the original's.
 (ARC commit c55055144). The five `schema_1.3_*_restart_rate.yml` are what the five successive 1.3 writers wrote for ARC's test project
 `arc/testing/restart/2_restart_rate`, each named after its writer; `schema_1.4_before_native_logs_ch3.yml` is a 1.4 document of a writer from before
 `ess_native_logs`, and states `upgraded_from: null`.
+
+`input_geometries/` holds excerpts of three of ARC's optimization logs (`arc/testing/opt/iC3H7.out`, `arc/testing/orca_example_opt.log` and
+`arc/testing/N2H4_opt_QChem.out` at ARC revision a78a8d998), for `tests/test_correct_output_cli.py`: the program's banner, the echoed input where the log has
+one, and the first two geometries the log prints. Scratch paths are left out and the program path is `<path>`; the numbers and the layout are the original's.

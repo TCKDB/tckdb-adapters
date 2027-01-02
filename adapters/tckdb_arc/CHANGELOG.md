@@ -12,6 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
+- Adapter 0.15.29: the correction command `tckdb-arc-correct-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.28: each calculation names the ARC that ran its job, or none; payloads change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.27: the `output.yml` upgrader, `tckdb-arc-upgrade-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.26: tracked TCKDB 243a713 (schemas 0.231.0, client 0.297.0); requires tckdb-adapters-core>=0.5.24.
@@ -45,6 +46,20 @@ of tracked releases.
 - Adapter 0.10.0: tracked TCKDB 96b71b0 (schemas 0.73.0, client 0.111.0).
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
+
+## 0.15.29
+
+New command `tckdb-arc-correct-output <run_folder> [--source DIR] [--document PATH] [--write]`. ARC stated the output of
+the coarse optimization as `coarse_opt_input_xyz`, and the adapter sends that as the input geometry of the coarse
+optimization. The command reads the input geometries of a finished run from the jobs' input files, labels the jobs with
+their ARC commits as `tckdb-arc-label-commits` does, and can write both into one new document.
+`docs/adapters/arc/correct-output.md` describes it.
+
+`tckdb-arc-label-commits` now also finds a job whose log path in the document is absolute or names another folder, when the
+job's folder is in the run's `calcs/`.
+
+The payload built from a document does not change. A corrected document gives another payload, so its upload is a new
+deposit.
 
 ## 0.15.28
 

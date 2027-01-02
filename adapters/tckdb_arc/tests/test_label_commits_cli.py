@@ -378,6 +378,14 @@ def test_a_piped_conformer_is_not_taken_for_the_queue_job_of_the_same_name(tmp_p
     assert record["conformer_arc_releases"] == [None]
 
 
+@pytest.mark.parametrize("prefix", ["/home/other/calcs/earlier_run/", "../earlier_run/"])
+def test_a_log_path_of_another_folder_is_found_in_the_run(tmp_path, prefix):
+    log = "calcs/Species/CH4/opt_a1/output.out"
+    run = _run(tmp_path, opt_log=f"{prefix}{log}")
+    _job(run, log, 1)
+    assert _labelled(run) == {f"{prefix}{log}": A}
+
+
 def test_an_unusable_folder_or_document_is_an_error(tmp_path):
     for folder in (tmp_path / "missing", tmp_path):
         with pytest.raises(SystemExit, match="Not labelled"):
