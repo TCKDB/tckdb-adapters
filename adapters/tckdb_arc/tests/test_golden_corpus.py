@@ -32,7 +32,7 @@ import pytest
 import yaml
 
 from _contract import contract_validate
-from tckdb_arc.adapter import TCKDBAdapter, _build_nasa_block
+from tckdb_arc.adapter import TCKDBAdapter, _build_nasa_block, _calculations_of
 from tckdb_arc.config import TCKDBConfig
 from tckdb_arc.thermo_target import STRUCTURE_NOTE
 
@@ -305,6 +305,33 @@ class TestGoldenCorpus(unittest.TestCase):
         # from), and the transition state's reaction carries no ``reversible``. The open-shell species of the
         # reaction and its transition state (multiplicity above 1, no recorded deck) declare
         # ``spin_treatment: unrestricted`` on every calculation by ARC's rule, which moved those two hashes.
+        # No calculation carries a ``workflow_tool_release``: the fixture does not state which ARC ran each
+        # job, which moved all three.
+        self.assertEqual(
+            {
+                "computed_species": "69c5b7ecceb1bf8c66c58204da0da236980eb51d1b69625a805f283891279a18",
+                "computed_reaction": "289e3bb65f3cc6289efa9682f5261d27735f225a3939784108ca995928c108b0",
+                "transition_state": "507d86599bacad7271a30c3f2a7cb4f141beece200b1de231223cb2973b3155c",
+            },
+            {
+                "computed_species": self._canonical_sha256(species),
+                "computed_reaction": self._canonical_sha256(reaction),
+                "transition_state": self._canonical_sha256(transition_state),
+            },
+        )
+
+        def with_header_release_on_calculations(payload):
+            restored = copy.deepcopy(payload)
+            calculations = list(_calculations_of(restored))
+            self.assertGreater(len(calculations), 0)
+            for calculation in calculations:
+                self.assertNotIn("workflow_tool_release", calculation)
+                calculation["workflow_tool_release"] = dict(species["workflow_tool_release"])
+            return restored
+
+        # The previous snapshots, when every calculation carried the ARC that wrote output.yml.
+        species, reaction, transition_state = (
+            with_header_release_on_calculations(payload) for payload in (species, reaction, transition_state))
         self.assertEqual(
             {
                 "computed_species": "cff2528b19a2d1c35ed135d48c2db8c28c0ede543ec1b1df6dba6ccbaa52a758",

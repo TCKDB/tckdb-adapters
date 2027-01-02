@@ -62,8 +62,10 @@ def _submit(tmp_path, doc, record):
     assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
     # An atom's primary is its sp (tckdb-schemas 0.59): it draws no placeholder-opt warning.
     assert not any("placeholder" in w["code"] for w in outcome.warnings)
-    # The target the block states is reported beside the enthalpy findings; these tests read the latter.
-    return payload.get("thermo"), [w for w in outcome.warnings if w["code"] != "thermo_target_declared"]
+    # The target the block states, and the calculations whose ARC this document does not state, are
+    # reported beside the enthalpy findings; these tests read the latter.
+    return payload.get("thermo"), [w for w in outcome.warnings if w["code"] not in (
+        "thermo_target_declared", "calculation_arc_release_not_stated")]
 
 
 def _expected_stripped(thermo):

@@ -5,7 +5,7 @@ route-versus-level contradiction check, and the geometry anchoring of Hessians a
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import field
 from typing import Any
 
@@ -612,6 +612,36 @@ def _enforce_geometry_anchoring(payload: dict[str, Any], route: str, warnings: l
         warnings.append(_self_check(
             _W_CALCULATION_INPUT_GEOMETRY_NOT_DECLARED, message, f"{field}.input_geometries",
             {"action": "input_geometries_omitted", "calculation_key": calc.get("key")}))
+
+
+def _report_unstated_arc_releases(payload: Mapping[str, Any], warnings: list[dict[str, Any]]) -> None:
+    """One warning that lists the payload's calculations sent without the ARC that ran them."""
+    unstated = [
+        str(calc.get("key") or calc["type"]) for calc in _calculations_of(payload)
+        if "workflow_tool_release" not in calc]
+    if not unstated:
+        return
+    message = (
+        f"The ARC that ran {len(unstated)} calculation(s) is not stated by output.yml, so they are sent without a "
+        f"workflow_tool_release: {', '.join(unstated)}. The ARC that wrote output.yml may be another one (a run "
+        "restarted under newer code) and is stated on the bundle only. tckdb-arc-label-commits can recover the "
+        "ARC of the jobs of a finished run from its logs.")
+    logger.warning("TCKDB %s: %s", ArcWarning.CALCULATION_ARC_RELEASE_NOT_STATED.value, message)
+    warnings.append(_self_check(
+        ArcWarning.CALCULATION_ARC_RELEASE_NOT_STATED.value, message, "workflow_tool_release",
+        {"action": "workflow_tool_release_omitted", "calculations": unstated}))
+
+
+def _calculations_of(node: Any) -> Iterator[Mapping[str, Any]]:
+    """Every calculation block at any depth of a payload: a mapping with a type, a program and a level."""
+    if isinstance(node, Mapping):
+        if {"type", "software_release", "level_of_theory"} <= node.keys():
+            yield node
+        for value in node.values():
+            yield from _calculations_of(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _calculations_of(value)
 
 
 def _hessian_geometry(

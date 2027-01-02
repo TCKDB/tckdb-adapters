@@ -88,7 +88,7 @@
      "message": "Direction (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them."
     }
    ],
-   "idempotency_key": "arc:snapshot:nC3H7-iC3H7:TS0:computed_reaction:1a117c54aa5fe6c2"
+   "idempotency_key": "arc:snapshot:nC3H7-iC3H7:TS0:computed_reaction:d99ba7175a08decd"
   }
  },
  "arc_1_3_samples_ebc88ec8/reaction_kinetics.output.yml": {
@@ -180,7 +180,7 @@
      "message": "Direction (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them."
     }
    ],
-   "idempotency_key": "arc:snapshot:nC3H7-iC3H7:TS0:computed_reaction:3bd3098d264a251e"
+   "idempotency_key": "arc:snapshot:nC3H7-iC3H7:TS0:computed_reaction:051118453b2b4aa6"
   }
  },
  "arc_1_4_qchem_spin/output.yml": {
@@ -286,7 +286,7 @@
      "message": "Direction (forward), pressure dependence (high-pressure limit), phase (gas) and the determination (one complete determination of the whole reaction) are the adapter's interpretation of ARC's Arkane high-pressure-limit kinetics run; output.yml states none of them."
     }
    ],
-   "idempotency_key": "arc:snapshot:CH3OH-H-CH2OH-H2:TS0:computed_reaction:5a5331302ddd942b"
+   "idempotency_key": "arc:snapshot:CH3OH-H-CH2OH-H2:TS0:computed_reaction:e81c822088f2bca6"
   }
  }
 }
