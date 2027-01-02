@@ -12,6 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
+- Adapter 0.15.31: tracked TCKDB 6272b80 (schemas 0.233.1, client 0.306.0); no payload change.
 - Adapter 0.15.30: the warning `kinetics_not_stated` for a reaction sent without a rate; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.29: the correction command `tckdb-arc-correct-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.28: each calculation names the ARC that ran its job, or none; payloads change; same pin as 0.15.26 (TCKDB 243a713).
@@ -47,6 +48,19 @@ of tracked releases.
 - Adapter 0.10.0: tracked TCKDB 96b71b0 (schemas 0.73.0, client 0.111.0).
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
+
+## 0.15.31
+
+The pin is TCKDB 6272b80 (tckdb-schemas 0.233.1, tckdb-client 0.306.0; the bounds are `tckdb-client>=0.306,<0.307` and
+`tckdb-schemas[chem]>=0.233,<0.234`). The adapter's code needs nothing of the 0.232 and 0.233 contracts. 0.232 lists
+three reaction families TCKDB defines itself (`TCKDB_1,1_H2_elimination`, `TCKDB_1,2_H2_elimination`,
+`TCKDB_1,2_H_shift`). With its default family set, ARC states only the names of RMG's family directories and of its own
+three hydrolysis families, and none of those changes class: the RMG names stay listed and ARC's three stay not listed. A
+`1,2_H_shift` or `1,2_H2_elimination` without the prefix was a near match before and still is, so it is still left out
+with `reaction_family_near_match_omitted`; only the suggested names change. 0.233 adds the advisory warnings
+`output_log_cut_off` and `output_log_ends_in_failure` for an output log that does not end as its program ends a finished
+run; TCKDB stores the file, and the warning is recorded in the sidecar. The adapter does not judge a log's ending
+itself. No payload changes.
 
 ## 0.15.30
 

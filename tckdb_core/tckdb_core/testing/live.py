@@ -231,8 +231,10 @@ class LiveTCKDB:
             for atom_map in self._get(f"/scientific/reaction-entries/{ref}/full",
                                       {"include": "atom_map"})["atom_map"]
         )
+        # The search needs one filter; every artifact has a byte count, so this one keeps every row
+        # (TCKDB removed has_sha256 in #1217).
         snapshot["artifacts"] = self._get(
-            "/scientific/artifacts/search", {"has_sha256": "true", "limit": 1},
+            "/scientific/artifacts/search", {"bytes_min": 0, "limit": 1},
         )["pagination"]["total"]
         snapshot["hessians"] = self._hessian_count()
         return snapshot

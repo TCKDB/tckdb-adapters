@@ -111,6 +111,25 @@ def test_a_snapshot_counts_the_species_and_reaction_entries_the_wall_left_out(mo
 
 
 
+def test_the_artifact_count_asks_with_a_filter_the_search_still_takes():
+    """TCKDB refuses ``has_sha256`` and ``has_bytes`` with 422; ``bytes_min=0`` keeps every artifact."""
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if path.endswith(("/scientific/species/browse", "/scientific/reactions/browse")):
+            return httpx.Response(200, json=_browse(0))
+        if path.endswith("/scientific/artifacts/search"):
+            return httpx.Response(200, json={"pagination": {"total": 0}})
+        return httpx.Response(200, json={"items": [], "total": 0})
+
+    gate, seen = _gate(handler)
+    gate.counts()
+
+    (request,) = [r for r in seen if r.url.path.endswith("/scientific/artifacts/search")]
+    assert "has_sha256" not in request.url.params
+    assert "has_bytes" not in request.url.params
+    assert request.url.params["bytes_min"] == "0"
+
+
 def test_the_species_browse_is_asked_for_the_entries_that_hold_no_data_and_they_are_counted():
     """A species entry no record of any tier is filed on is left out of a browse unless the switch is passed."""
     bare = {"entries": [{"species_entry_ref": "se_bare"}]}

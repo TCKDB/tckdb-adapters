@@ -18,7 +18,7 @@ this file is not itself a backend test module (sovereignty: nothing under
         backend/tests/api/test_zzz_tmp_capture_qcschema_reads.py
 
     # First set the test database variables (DB_USER, DB_PASSWORD, DB_HOST,
-    # DB_PORT) from TCKDB's backend/.env.example, and DB_TEST_NAME to a
+    # DB_PORT) from TCKDB's .env.example, and DB_TEST_NAME to a
     # scratch database such as tckdb_test_q3.
     TCKDB_ADAPTERS_ROOT=<tckdb-adapters> \\
     PYTHONPATH="$(pwd)/schemas/python/tckdb-schemas:${PYTHONPATH:-}" \\

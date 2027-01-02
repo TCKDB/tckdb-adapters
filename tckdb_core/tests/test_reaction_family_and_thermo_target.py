@@ -4,13 +4,18 @@ import jsonschema
 import pytest
 from pydantic import ValidationError
 from tckdb_schemas import contract
-from tckdb_schemas.reaction_family import CANONICAL_REACTION_FAMILIES, check_reaction_family_statement
+from tckdb_schemas.reaction_family import (
+    CANONICAL_REACTION_FAMILIES,
+    TCKDB_REACTION_FAMILIES,
+    check_reaction_family_statement,
+)
 from tckdb_schemas.thermo_declarations import ThermoTargetDeclaration
 
 from tckdb_core import reaction_family, thermo_target
 
 NEAR_UNLISTED = "radical recombination"  # close to R_Recombination, which is listed
 FAR_UNLISTED = "an adapter invented family"
+TCKDB_OWN = {"TCKDB_1,1_H2_elimination", "TCKDB_1,2_H2_elimination", "TCKDB_1,2_H_shift"}
 
 
 def _accepted(fields):
@@ -24,8 +29,22 @@ def _accepted(fields):
 
 # --- reaction family ------------------------------------------------------------------------
 
-def test_the_shipped_list_is_the_134_families_the_server_lists():
-    assert len(CANONICAL_REACTION_FAMILIES) == 134
+def test_the_shipped_list_is_134_rmg_families_and_the_three_tckdb_defines():
+    """Either part of TCKDB's list changing fails here, so the change is read before the pin moves."""
+    assert TCKDB_REACTION_FAMILIES == TCKDB_OWN
+    assert TCKDB_REACTION_FAMILIES <= CANONICAL_REACTION_FAMILIES
+    assert len(CANONICAL_REACTION_FAMILIES - TCKDB_REACTION_FAMILIES) == 134
+
+
+@pytest.mark.parametrize("name", sorted(TCKDB_OWN))
+def test_a_family_tckdb_defines_is_sent_as_listed_and_its_bare_name_is_a_near_match(name):
+    assert reaction_family.reaction_family_fields(name) == {"reaction_family": name}
+    assert reaction_family.reaction_family_fields(name.lower().replace("_", " ")) == {"reaction_family": name}
+    bare = name.removeprefix("TCKDB_")
+    status = reaction_family.classify_reaction_family(bare)
+    assert status.kind is reaction_family.ReactionFamilyKind.NEAR_MATCH
+    assert name in status.suggestions
+    assert reaction_family.reaction_family_fields(bare, "reported by the producer") == {}
 
 
 def test_a_listed_name_is_sent_as_given_and_never_flagged():
@@ -99,6 +118,7 @@ def test_no_name_classifies_as_absent(name):
 @pytest.mark.parametrize("name", [
     "H_Abstraction", "h abstraction", "H_Abstract", "H_Abstracton", "Disproportionaton", NEAR_UNLISTED,
     FAR_UNLISTED, "Made_Up_Family", "Radical_Addition", "intra_H_migratoin", "1,2_Insertion", "zzz",
+    "1,2_H_shift", "1,1_H2_elimination", "1,2_H2_elimination",
 ])
 def test_a_near_match_is_exactly_what_the_server_refuses_without_the_flag(name):
     """The criterion is TCKDB's: refused with reaction_family_near_match when not listed and suggestions exist."""

@@ -83,11 +83,12 @@ until curl -sf -b "$WORK/cookies" -H 'Content-Type: application/json' \
   -d '{"label":"integ"}' "$B/auth/api-keys" > "$WORK/key.json"; do sleep 1; done
 ```
 
-Set every `DB_*` and `S3_*` variable explicitly: Alembic loads
-`backend/.env` for any variable left unset, which points at the development
-database. The API must see `SESSION_COOKIE_SECURE=false` for the plain-HTTP
-login above, and `RATE_LIMIT_ENABLED=false` because the gate makes more than
-30 authenticated writes a minute.
+Set every `DB_*` and `S3_*` variable explicitly: Alembic and the API load the
+`.env` at the root of the TCKDB checkout for any variable left unset, which
+points at the development database. Neither reads a `backend/.env`. The API
+must see `SESSION_COOKIE_SECURE=false` for the plain-HTTP login above, and
+`RATE_LIMIT_ENABLED=false` because the gate makes more than 30 authenticated
+writes a minute.
 
 ## Run the gate
 

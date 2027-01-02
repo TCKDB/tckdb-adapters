@@ -4,8 +4,8 @@
 
 First, unreleased version: readers for MESS and VaReCoF files, the deposit map and its checks, the bundle builder for
 barrierless rates (`vrc_tst`, `phase_space_theory`, `variational_tst_scan`), and the uploader and `tckdb-mess-upload`
-command that post it. Pinned to TCKDB 243a713 (tckdb-schemas 0.231.0, tckdb-client 0.297.0; bounds
-`tckdb-client>=0.297,<0.298`, `tckdb-schemas>=0.231,<0.232`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
+command that post it. Pinned to TCKDB 6272b80 (tckdb-schemas 0.233.1, tckdb-client 0.306.0; bounds
+`tckdb-client>=0.306,<0.307`, `tckdb-schemas>=0.233,<0.234`, `tckdb-adapters-core>=0.5.24,<0.6`). The 0.216 and 0.218 contracts
 (the program banner an `output_log` must carry; PySCF, then TeraChem recognised) and the 0.217 one (stored selection orderings)
 change nothing here: the readers attach no output log (the bundle builder below does). The 0.219 contract (the `barrierless` block,
 `RateTreatment`, `tckdb_schemas.barrierless_symmetry`) is used by the bundle builder through the core's wrappers. The 0.220 contract
@@ -13,7 +13,7 @@ change nothing here: the readers attach no output log (the bundle builder below 
 (`tckdb_schemas.method_keys`, the rule for when two method names are one method) reaches the package through the core's Gaussian log
 reader (`species.py` names the level with `level_of_theory`; `checks.py` reads each log with `read_gaussian_log`, which refuses steps at
 different levels): the reader now names a `ROCBS-QB3` route `rocbs-qb3` (it was `cbs-qb3`) and does not take `ROCBS-QB3` and `CBS-QB3`
-steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical. The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` and to the deposit-warning software vocabularies; the package uses neither, and the six bundles are byte-identical on 0.221 and on 0.223. The 0.226, 0.229 and 0.230 contracts change nothing here (contract text; chemistry helpers the package does not import; the advisory `statmech_external_symmetry_disagrees_with_output_log`, for a statmech the package does not send). The 0.231 contract changes what TCKDB does with a variational deposit (`MESS_MAPPING.md`, "The path points") and nothing the package sends: the seven fixture runs (bundle, sidecar, artifact plan and idempotency key) are byte-identical on 0.223 and on 0.231.
+steps for one level; every other level it reads is named as before, and the six barrierless bundles of the fixtures are byte-identical. The 0.223 contract adds `pyscf` to `tckdb_schemas.ess_software_detection.SoftwareName` and to the deposit-warning software vocabularies; the package uses neither, and the six bundles are byte-identical on 0.221 and on 0.223. The 0.226, 0.229 and 0.230 contracts change nothing here (contract text; chemistry helpers the package does not import; the advisory `statmech_external_symmetry_disagrees_with_output_log`, for a statmech the package does not send). The 0.231 contract changes what TCKDB does with a variational deposit (`MESS_MAPPING.md`, "The path points") and nothing the package sends: the seven fixture runs (bundle, sidecar, artifact plan and idempotency key) are byte-identical on 0.223 and on 0.231. The 0.232 and 0.233 contracts change nothing the package sends (it sends no `reaction_family`; TCKDB's new judgement reads the Gaussian logs of the fixtures as complete).
 
 - `read_mess_input`: a MESS input into frozen dataclasses (global `TemperatureList` and `PressureList`; `Well`,
   `Bimolecular` with its `Fragment` blocks and `GroundEnergy`; `Barrier` with `RRHO`, `Core RigidRotor`,
