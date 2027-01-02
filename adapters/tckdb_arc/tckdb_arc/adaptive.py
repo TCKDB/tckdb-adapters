@@ -22,6 +22,9 @@ the number of non-``H`` atoms), picks the range with ``lo <= n <= hi`` (or
 types contain the job type, exactly (no case folding), else the run's regular
 level. ``input.yml`` alone can only say which job types the adaptive levels
 name.
+
+The same two files are read for ``compute_rates``, which ``output.yml`` does
+not record: whether the run asked for rate coefficients (``read_compute_rates``).
 """
 
 from __future__ import annotations
@@ -40,10 +43,20 @@ logger = logging.getLogger(__name__)
 
 RESTART_FILENAME = "restart.yml"
 INPUT_FILENAME = "input.yml"
+COMPUTE_RATES_KEY = "compute_rates"
 
 #: ``attribute_level`` outcomes besides a level dict.
 RUN_LEVEL = "run_level"  # the job type is not named in the species' range
 UNDETERMINABLE = "undeterminable"  # the species' level cannot be worked out
+
+
+def arc_flag(value: Any) -> bool | None:
+    """ARC's ``Flag``: a bool, or the integer 0 or 1; anything else states nothing."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    return None
 
 
 @dataclass(frozen=True)
@@ -59,12 +72,14 @@ class AdaptiveLevels:
 
 @dataclass(frozen=True)
 class RestartInfo:
-    """What ``restart.yml`` records about levels.
+    """What ``restart.yml`` records about levels, and ``compute_rates``.
 
     ``ranges`` holds ARC's adaptive levels as ``(lo, hi, {job types: level})``
     in file order, ``hi`` being an int or ``'inf'``. ``species`` maps each
     species label to its ``adaptive_lot_n_heavy`` (or ``None``) and its rotors'
-    ``directed_scan_type`` by rotor index.
+    ``directed_scan_type`` by rotor index. ``compute_rates`` is ``True`` when
+    the key is missing (ARC writes it only when false) and ``None`` when its
+    value is unusable.
     """
 
     ranges: tuple[tuple[int, Any, Mapping[tuple[str, ...], Mapping[str, Any]]], ...]
@@ -72,6 +87,7 @@ class RestartInfo:
     irc_level: Mapping[str, Any] | None
     conformer_opt_level: Mapping[str, Any] | None
     job_types: Mapping[str, Any] = field(default_factory=dict)
+    compute_rates: bool | None = None
 
     @property
     def adaptive_job_types(self) -> frozenset[str]:
@@ -258,7 +274,27 @@ def read_restart_info(project_directory: str | Path | None) -> RestartInfo | Non
         irc_level=normalize_level(document.get("irc_level")),
         conformer_opt_level=normalize_level(document.get("conformer_opt_level")),
         job_types=job_types if isinstance(job_types, Mapping) else {},
+        compute_rates=True if COMPUTE_RATES_KEY not in document else arc_flag(document[COMPUTE_RATES_KEY]),
     )
+
+
+def read_compute_rates(
+    restart: RestartInfo | None,
+    project_directory: str | Path | None,
+    input_dict: Mapping[str, Any] | None = None,
+) -> bool | None:
+    """Whether the run asked for rate coefficients; ``None`` when nothing states it.
+
+    ``restart.yml`` decides when it was read. Otherwise ``input_dict``, then the
+    project's ``input.yml``; a missing key in either states nothing.
+    """
+    if restart is not None and restart.compute_rates is not None:
+        return restart.compute_rates
+    stated = arc_flag(input_dict.get(COMPUTE_RATES_KEY)) if isinstance(input_dict, Mapping) else None
+    if stated is None and project_directory is not None:
+        document = _read_mapping(Path(project_directory) / INPUT_FILENAME)
+        stated = arc_flag(document.get(COMPUTE_RATES_KEY)) if document is not None else None
+    return stated
 
 
 def detect_adaptive_levels(

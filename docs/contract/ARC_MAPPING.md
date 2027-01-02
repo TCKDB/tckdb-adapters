@@ -46,8 +46,8 @@ nothing in the code accounts for it.
 |---|---|
 | `output/output.yml` | The source of every record. Schema versions 1.0 to 1.4 are read; keys added in a later version are read only from documents of that version. `tckdb-arc-upload --output-file PATH` reads another such document instead (`output_completed.yml`, say); the files below and every path inside the document are still resolved against the project directory, and no payload or sidecar records the name or path of the file read. |
 | `output/parser_evidence.json` | Hessians, IRC trajectories and GSM paths. The older `tckdb_evidence.json` is also read. Its `output_schema_version` must be the document's `schema_version`, or `1.3` for a `1.4` document with `upgraded_from: "1.3"` (the [upgrader](../adapters/arc/upgrade-output.md) keeps the descriptor of the 1.3 run's sidecar); its `document_id` must be the one the document's descriptor names. |
-| `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. |
-| `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. |
+| `restart.yml` | Only for output before 1.3: adaptive levels, the IRC level, the conformer level and IRC endpoint labels, none of which that output records. For every version: `compute_rates`, which only decides whether `kinetics_not_stated` is reported; no payload field depends on it. |
+| `input.yml` | The `tckdb` block, and detection of `adaptive_levels` for output before 1.3. For every version, when there is no `restart.yml`: `compute_rates`, as above. |
 | `calcs/statmech/kinetics/output.py` (the project's Arkane kinetics output) | Only for a kinetics record's `reversible`: whether Arkane reports a reverse rate for the reaction (see "Kinetics"). `output.yml` does not name the file, so it is looked for under the project directory. |
 | Calculation logs and input decks | Uploaded as artifacts when artifact upload is on. Parsed only as a fallback when no evidence file exists and ARC is importable. The energy lines of the `sp_log` of a Molpro `mrci` / `mrci-f12` single point whose record states no `sp_energy_method_taken` are read to decide its method (see "Levels of theory"). |
 | The deck text in `output.yml` 1.3 | `ess_input_options` (per job), `irc_log_input_options`, `conformer_input_options` and `conformer_energy_input_options` are read for the typed level qualifiers and the `spin_treatment` (see "Levels of theory"). The log echo of a job (`*_route`, `*_blocks`, `irc_log_routes`, `irc_log_blocks`) is read only to check that a qualifier the deck states is not contradicted. |
@@ -696,6 +696,14 @@ keys a species' has). What follows from that, and where a saddle point differs:
   `not_finite`) in the context. The reaction's species, transition state, atom map and other records are sent as
   before. A positive stated A whose `a` is omitted for a unit or `T0_k` keeps the rest of the record, as above. ARC records one fit
   per reaction, so no term of a sum arises here.
+- A computed-reaction bundle sent without a rate that `output.yml` does not state is reported as
+  `kinetics_not_stated`, field `kinetics`. The context's `kinetics_record` is `absent` (`kinetics` null or
+  missing), `empty` (no `A`, `n`, `Ea`, `Tmin_k` or `Tmax_k`) or `unreadable` (not a record). The payload is
+  the same with or without the warning, and the upload is not blocked. It is not reported when the adapter
+  withheld the rate and reported that (`kinetics_not_sent_a_not_positive`, the G4 A.03 guard), for a partial
+  bundle, or when `compute_rates` is stated false: `restart.yml` decides (a missing key means true, as ARC
+  writes it only when false); without it, the caller's input dict and then `input.yml`, where a missing key
+  states nothing. A value other than a boolean or the integer 0 or 1 states nothing.
 - A value is never sent without a mapped unit. An unresolvable unit drops that one field
   and keeps the reaction.
 - `dA` becomes a multiplicative uncertainty. `Tmin_k` and `Tmax_k` become the bounds.

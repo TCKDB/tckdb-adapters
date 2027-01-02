@@ -12,6 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
+- Adapter 0.15.30: the warning `kinetics_not_stated` for a reaction sent without a rate; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.29: the correction command `tckdb-arc-correct-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.28: each calculation names the ARC that ran its job, or none; payloads change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.27: the `output.yml` upgrader, `tckdb-arc-upgrade-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
@@ -46,6 +47,15 @@ of tracked releases.
 - Adapter 0.10.0: tracked TCKDB 96b71b0 (schemas 0.73.0, client 0.111.0).
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
+
+## 0.15.30
+
+New warning `kinetics_not_stated`. A computed-reaction bundle for which `output.yml` states no rate (`kinetics` null or
+missing, empty, or not a record) was sent, or written, without a word about it: an ARC run whose rate step failed still
+ends normally. The warning names the reaction and is recorded in the sidecar with the other build warnings; the upload is
+not blocked. It is not reported when the adapter withheld the rate and said so, for a partial bundle, or when the run did
+not ask for rates. `compute_rates` is read from `restart.yml` and, without one, from `input.yml`. The payload does not
+change.
 
 ## 0.15.29
 
