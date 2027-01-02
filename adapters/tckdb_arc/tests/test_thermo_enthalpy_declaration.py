@@ -222,8 +222,13 @@ def test_species_bundle_without_recorded_pressure_surfaces_the_omission(tmp_path
 
 
 def _enthalpy_findings(warnings):
-    """The findings about the enthalpy and its standard state, without the declared-target report."""
-    return [w for w in warnings if w["code"] != "thermo_target_declared"]
+    """The findings about the enthalpy and its standard state.
+
+    Without the declared-target report, and without the calculations whose ARC these documents, which
+    predate ``job_arc_releases``, do not state.
+    """
+    return [w for w in warnings if w["code"] not in (
+        "thermo_target_declared", "calculation_arc_release_not_stated")]
 
 
 def _adapter(tmp_path, *, upload=False, client=None, mode="all"):
@@ -346,8 +351,8 @@ def test_refused_species_thermo_is_omitted_and_surfaced(tmp_path, refused_declar
         "context": {"source": "tckdb_arc_self_check", "action": "thermo_omitted"},
     }]
     assert outcome.status == "skipped"
-    assert outcome.warnings == expected
-    assert sidecar["warnings"] == expected
+    assert _enthalpy_findings(outcome.warnings) == expected
+    assert sidecar["warnings"] == outcome.warnings
 
 
 def test_refused_reaction_thermo_is_omitted_and_never_sent(tmp_path, refused_declaration):
@@ -373,7 +378,7 @@ def test_refused_reaction_thermo_is_omitted_and_never_sent(tmp_path, refused_dec
     assert [w["field"] for w in no_ts_statmech] == ["transition_state.statmech"]
     producer_thermo = [w for w in producer if w["code"] not in (
         "kinetics_declarations_interpreted", "kinetics_reversible_not_stated", "ts_statmech_not_sent",
-        "spin_treatment_from_arc_rule")]
+        "spin_treatment_from_arc_rule", "calculation_arc_release_not_stated")]
     assert [w["field"] for w in producer_thermo] == [f"species[{key}].thermo" for key in species_keys]
     assert {w["code"] for w in producer_thermo} == {"enthalpy_reference_kind_unrecognized"}
     # Producer findings precede the server's, and both reach the sidecar.
@@ -399,8 +404,8 @@ def test_failed_upload_keeps_producer_warnings(tmp_path, refused_declaration):
         "field": "thermo",
         "context": {"source": "tckdb_arc_self_check", "action": "thermo_omitted"},
     }]
-    assert outcome.warnings == expected
-    assert json.loads(outcome.sidecar_path.read_text())["warnings"] == expected
+    assert _enthalpy_findings(outcome.warnings) == expected
+    assert json.loads(outcome.sidecar_path.read_text())["warnings"] == outcome.warnings
 
 
 # CH4 without atom corrections: Arkane's H298 is the raw absolute energy

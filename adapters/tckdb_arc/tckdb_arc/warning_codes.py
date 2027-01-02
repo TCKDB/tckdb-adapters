@@ -357,6 +357,10 @@ class ArcWarning(CodedEnum):
         "ts_artifacts_not_uploaded",
         "A standalone transition-state upload (`computed_ts` mode) deposits the TS calculations without output logs and cannot be given any afterwards: `/uploads/transition-states` has no artifact slot and returns no calculation refs, so a kinetics record that cites those calculations cannot reach the basis `calculations_with_outputs` (it stays reference tier). The TS entry itself is not a product record. `computed_reaction` mode uploads the TS with its logs and the kinetics. Emitted while `artifacts.upload` is on, which is the default.",
     )
+    CALCULATION_ARC_RELEASE_NOT_STATED = (
+        "calculation_arc_release_not_stated",
+        "ARC does not state which ARC ran some calculations' jobs (an `output.yml` without `job_arc_releases`, a null entry in it, or the directions of an IRC run by different ARCs), so those calculations carry no `workflow_tool_release`. The bundle's own `workflow_tool_release` is the ARC that wrote `output.yml` and is not used for them.",
+    )
     REQUIRED_ROLE_LOG_NOT_RECORDED = (
         "required_role_log_not_recorded",
         "A calculation that the thermo, statmech or kinetics block of a bundle cites for an energy or frequency role (`sp`, `composite`, `freq`, `ts_energy`, `reactant_energy`, `product_energy`) has no output log recorded by ARC (for example a reused single point, `sp_log: null`), so none is sent and the record is reference tier at TCKDB (left out of default reads, not approvable). Nothing is attached that ARC did not record for that calculation.",

@@ -106,6 +106,18 @@ Other per-calculation values:
   sent as before: ARC records no `ess_native_logs` entry for a program's own log (`arc/output.py`
   `_get_ess_native_logs`: "A program's own log names none and contributes no key"; ARC's 1.4 schema describes the key as
   absent where "the log is the program's own log"), so a Gaussian, ORCA, Q-Chem or Molpro calculation changes in no way.
+- **The ARC that ran the job.** `workflow_tool_release` is `{name: ARC, version, git_commit}` from the entry of
+  `job_arc_releases` under the log of the calculation's own job (output 1.4; read from a document of any version, since
+  [`tckdb-arc-label-commits`](../adapters/arc/label-commits.md) adds the key to older ones). An opt with no log of its
+  own takes the composite job's entry, and a reused sp the entry of the log its energy was read from. An sp with
+  no `sp_log` counts as reused only when the document says so (`levels`, or before 1.3 the header levels) and names no sp
+  level of its own; otherwise its ARC is not stated. An IRC calculation
+  takes the release every one of its `irc_logs` states. A screened conformer's opt and sp take their entries of
+  `conformer_arc_releases` and `conformer_energy_arc_releases`. When the release is missing, null or differs between the
+  directions of an IRC, the calculation carries no `workflow_tool_release` and is listed in
+  `calculation_arc_release_not_stated`; TCKDB's schema has the field optional there, and fills no calculation from the
+  bundle. The header's `arc_version` and `arc_git_commit` are those of the ARC that wrote the document, which may be
+  another one after a restart: they are sent on the bundle (and on a standalone conformer's statmech) only.
 - **SCF stability.** `wavefunction_stability` becomes `scf_stability` on the primary opt,
   the job ARC's analysis tests. It is never set on freq or sp.
 - **Deck and log echo.** Where the record also states what the job's log echoed
@@ -130,7 +142,9 @@ Other per-calculation values:
   (`E(UB3LYP)`, read with and without its `R`, `U` or `RO`); with no label, or a label that names neither reading or both (an MP2 job prints the
   Hartree-Fock label), it gives no level.
 - **Frequency scale factor.** The factor is sent; `scale_kind` is not, because ARC's table
-  mixes fundamental and harmonic factors without saying which.
+  mixes fundamental and harmonic factors without saying which. When the factor came from ARC's table its
+  `workflow_tool_release` is the header's ARC, not the freq job's: the ARC that wrote the document looked it up, in its
+  own copy of the table.
 - **Input geometries.** A freq or sp whose declared `input_geometries` are not its
   conformer's own is sent without them (`calculation_input_geometry_not_declared`).
 - **Isotopes on Hessians and path points.** A substituted species' Hessian and its scan or

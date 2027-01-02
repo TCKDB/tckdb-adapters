@@ -5,7 +5,7 @@ and the software releases and data revisions the adapter reads from ARC's output
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 
@@ -120,8 +120,15 @@ def _arc_workflow_tool_release(
     bundle. Returns ``None`` when neither version nor git commit is
     available (rare — usually at least one is set).
     """
-    arc_version = output_doc.get("arc_version")
-    arc_git_commit = output_doc.get("arc_git_commit")
+    return _arc_release_ref(output_doc)
+
+
+def _arc_release_ref(stated: Any) -> dict[str, Any] | None:
+    """The ARC ``WorkflowToolReleaseRef`` of a mapping's ``arc_version`` / ``arc_git_commit``, or ``None``."""
+    if not isinstance(stated, Mapping):
+        return None
+    arc_version = stated.get("arc_version")
+    arc_git_commit = stated.get("arc_git_commit")
     if not (arc_version or arc_git_commit):
         return None
     wt: dict[str, Any] = {"name": "ARC"}
@@ -130,6 +137,29 @@ def _arc_workflow_tool_release(
     if arc_git_commit:
         wt["git_commit"] = str(arc_git_commit)
     return wt
+
+
+def _arc_release_of_logs(output_doc: Mapping[str, Any], logs: Iterable[Any]) -> dict[str, Any] | None:
+    """The ARC that ran the job(s) whose logs are named, from the document's ``job_arc_releases`` (output 1.4).
+
+    ``None`` when no log is named, when the document states no ARC for one of them, or when they name
+    different ones (the two directions of an IRC, run before and after a restart). The header's
+    ``arc_version`` and ``arc_git_commit`` are those of the ARC that wrote the document and are never
+    used in their place.
+    """
+    stated = output_doc.get("job_arc_releases")
+    if not isinstance(stated, Mapping):
+        return None
+    releases = [_arc_release_ref(stated.get(log)) for log in logs if isinstance(log, str) and log]
+    return releases[0] if releases and all(release == releases[0] for release in releases) else None
+
+
+def _arc_release_of_conformer(
+    record: Mapping[str, Any], index: int, *, energy: bool = False,
+) -> dict[str, Any] | None:
+    """The ARC that ran a screened conformer's optimization, or the job of its energy, or ``None`` when not stated."""
+    stated = record.get("conformer_energy_arc_releases" if energy else "conformer_arc_releases")
+    return _arc_release_ref(stated[index]) if isinstance(stated, list) and index < len(stated) else None
 
 
 def _arkane_workflow_tool_release(

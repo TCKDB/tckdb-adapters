@@ -8787,12 +8787,13 @@ class TestComputedReactionDependencyEdges(unittest.TestCase):
     def test_workflow_tool_release_still_identifies_arc(self):
         # Generalized provenance is fine: TCKDB should still see
         # ``ARC`` as the workflow tool (with version + git commit).
-        # That's identification, not narrative.
+        # That's identification, not narrative. It is the bundle's: this
+        # document does not state which ARC ran the TS opt job.
         _, _, payload = self._submit()
-        ts_opt = payload["transition_state"]["calculation"]
-        wt = ts_opt["workflow_tool_release"]
+        wt = payload["workflow_tool_release"]
         self.assertEqual(wt["name"], "ARC")
         self.assertIn("version", wt)
+        self.assertNotIn("workflow_tool_release", payload["transition_state"]["calculation"])
 
     def test_payload_validates_against_live_schema_after_workflow_cleanup(self):
         # End-to-end: removing the selected_ts_guess marker leaves the

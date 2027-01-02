@@ -14,10 +14,13 @@ from tckdb_arc import arc13
 from tckdb_arc.adaptive import UNDETERMINABLE
 from tckdb_arc.calculations import (
     _CALC_KEY_FREQ,
+    _CALC_KEY_IRC,
     _CALC_KEY_OPT,
     _CALC_KEY_OPT_COARSE,
+    _CALC_KEY_SCAN,
     _CALC_KEY_SP,
     _CALC_KEY_TS_GUESS,
+    _sp_reuse_origin,
 )
 from tckdb_arc.levels import (
     _adaptive_kind_named,
@@ -153,6 +156,52 @@ def _resolve_log_field(role: str, record: Mapping[str, Any]) -> str | None:
             return None
         return _TS_GUESS_LOG_FIELD_BY_METHOD.get(method_enum)
     return _LOG_FIELD_BY_CALC_KEY.get(role)
+
+
+def _job_logs(
+    output_doc: Mapping[str, Any], role: str, record: Mapping[str, Any], scan_log: str | None = None,
+) -> list[Any]:
+    """The recorded log paths of the job(s) a calculation of ``role`` stands for.
+
+    An IRC has one per direction, a rotor scan the ``scan_log`` of its ``rotor_scans`` entry, a TS-guess
+    search the log of its method (a GSM stringfile included, which is no artifact). An ``opt`` with no log
+    of its own names the composite job's. An ``sp`` with none names the log its energy was read from, when
+    the document states the energy is reused (``_reused_sp_log``).
+    """
+    if role == _CALC_KEY_IRC:
+        return list(record.get("irc_logs") or [])
+    if role == _CALC_KEY_SCAN:
+        return [scan_log]
+    if role == _CALC_KEY_TS_GUESS:
+        method = _resolve_ts_guess_path_search_for_record(record)
+        return [record.get(_TS_GUESS_LOG_FIELD_BY_METHOD.get(method or "", ""))]
+    log = record.get(_LOG_FIELD_BY_CALC_KEY.get(role, ""))
+    if not log and role == _CALC_KEY_OPT:
+        log = record.get("composite_log")
+    elif not log and role == _CALC_KEY_SP:
+        log = _reused_sp_log(output_doc, record)
+    return [log]
+
+
+def _reused_sp_log(output_doc: Mapping[str, Any], record: Mapping[str, Any]) -> Any:
+    """The log a reused single-point energy was read from, or ``None`` when the energy is not stated as reused.
+
+    A record that names an sp level other than that of the optimization or composite job had an sp job of its
+    own: its missing ``sp_log`` is then a log ARC did not record. So may one of a run with an adaptive sp
+    level, whose header levels do not say what the record's were.
+    """
+    origin = _sp_reuse_origin(output_doc, record)
+    if origin is None:
+        return None
+    reused_from = origin["reused_from"]
+    source = reused_from.get("source_job", reused_from["calculation_type"])
+    levels = arc13.levels_of(record)
+    if levels is None:
+        if _adaptive_kind_named(output_doc, "sp"):
+            return None
+    elif levels.get("sp") and levels["sp"] != levels.get(source):
+        return None
+    return record.get(f"{source}_log")
 
 
 # IRC direction labels mirror TCKDB's ``IRCDirection`` enum. They are

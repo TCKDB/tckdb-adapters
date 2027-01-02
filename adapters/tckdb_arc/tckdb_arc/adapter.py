@@ -247,6 +247,8 @@ from tckdb_arc.path_search import (  # noqa: F401
     _parse_xtb_xtbout_energy,
     _read_gsm_node_outputs,
     _resolve_irc_zero_energy_reference,
+    _job_logs,
+    _reused_sp_log,
     _resolve_log_field,
     _resolve_ts_guess_path_search,
     _resolve_ts_guess_path_search_for_record,
@@ -302,6 +304,9 @@ from tckdb_arc.thermo import (  # noqa: F401
 from tckdb_arc.provenance import (  # noqa: F401
     _arc_aec_yml_digest,
     _arc_analysis_software_release,
+    _arc_release_of_conformer,
+    _arc_release_of_logs,
+    _arc_release_ref,
     _arc_workflow_tool_release,
     _arkane_workflow_tool_release,
     _DATA_REVISION_MAX_CHARS,
@@ -387,7 +392,9 @@ from tckdb_arc.level_payloads import (  # noqa: F401
     _W_LEVEL_METHOD_IS_COMPOUND,
 )
 from tckdb_arc.calculation_payloads import (  # noqa: F401
+    _calculations_of,
     _enforce_geometry_anchoring,
+    _report_unstated_arc_releases,
     _FREQ_FIELD_SPECS,
     _freq_result_payload,
     _hessian_geometry,
@@ -630,6 +637,10 @@ _INLINE_ARTIFACT_SOURCES: tuple[tuple[str, dict[str, str]], ...] = (
 )
 
 
+# Default of ``_calculation_payload``'s ``arc_release``: look the ARC up by the log of the calculation's own job.
+_OWN_JOB: Any = object()
+
+
 class TCKDBAdapter(TCKDBUploaderBase):
     """Build, write, and optionally upload one conformer/calculation payload.
 
@@ -866,6 +877,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             warnings=build_warnings,
         )
         self._report_adaptive_omissions(output_doc, build_warnings)
+        _report_unstated_arc_releases(payload, build_warnings)
 
         species_label = species_record.get("label") or "unlabeled"
         conformer_label = extra_label or f"conf{conformer_index}"
@@ -1013,6 +1025,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         _enforce_geometry_anchoring(payload, "computed_species", build_warnings)
         _withhold_unlabelled_point_geometries(payload, "computed_species", build_warnings)
         self._report_adaptive_omissions(output_doc, build_warnings)
+        _report_unstated_arc_releases(payload, build_warnings)
         self._report_required_role_logs(payload, collector, build_warnings)
 
         return self._write_and_upload(
@@ -1602,6 +1615,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                         job_input_options=opt_decks,
                         # The findings are recorded below, once the conformer is kept.
                         qualifier_note_ref=None,
+                        arc_release=_arc_release_of_conformer(species_record, conformer_index),
                     )
                 except ValueError as exc:
                     logger.warning(
@@ -1643,6 +1657,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
                             # and a deck of another program's shape is not read.
                             job_input_options=sp_decks,
                             qualifier_note_ref=None,
+                            arc_release=_arc_release_of_conformer(species_record, conformer_index, energy=True),
                         )
                     except ValueError as exc:
                         logger.warning(
@@ -1812,7 +1827,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         ``output_log_path`` names the calculation's own output log when it is
         not a field of the species record (a rotor scan's
         ``rotor_scans[].source_log``); it is used for the ``output_log``
-        artifact of a ``scan`` calculation and ignored for other roles.
+        artifact of a ``scan`` calculation and for the ARC that ran it, and ignored for other roles.
 
         ``calc_key`` is the bundle-local identity (e.g. ``"opt"`` for a
         single-species bundle, ``"r0_opt"`` for a reaction bundle).
@@ -1865,6 +1880,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
             job_input_options=job_input_options,
             multiplicity=multiplicity,
             qualifier_note_ref=qualifier_note_ref,
+            arc_release=_arc_release_of_logs(output_doc, _job_logs(output_doc, role, species_record, output_log_path)),
         )
         calc["key"] = calc_key
         if depends_on:
@@ -2678,6 +2694,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         _enforce_geometry_anchoring(payload, "computed_reaction", build_warnings)
         _withhold_unlabelled_point_geometries(payload, "computed_reaction", build_warnings)
         self._report_adaptive_omissions(output_doc, build_warnings)
+        _report_unstated_arc_releases(payload, build_warnings)
         self._report_required_role_logs(payload, collector, build_warnings)
 
         return self._write_and_upload(
@@ -3896,6 +3913,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         _enforce_geometry_anchoring(payload, "transition_state", build_warnings)
         _withhold_unlabelled_point_geometries(payload, "transition_state", build_warnings)
         self._report_adaptive_omissions(output_doc, build_warnings)
+        _report_unstated_arc_releases(payload, build_warnings)
 
         return self._write_and_upload(
             payload=payload,
@@ -4452,6 +4470,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         job_input_options: Any = _level_qualifiers.AUTO_JOB_OPTIONS,
         qualifier_note_ref: str | None = "",
         multiplicity: int | None = None,
+        arc_release: Mapping[str, Any] | None = _OWN_JOB,
     ) -> dict[str, Any]:
         """One ``CalculationInBundle`` dict for the job behind ``calc_type`` and ``ess_job_key``.
 
@@ -4465,6 +4484,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
         ``multiplicity`` is the species' or the transition state's (a transition-state record may
         carry none of its own); it defaults to the record's. It decides the level's ``spin_treatment``
         (:mod:`tckdb_arc.spin_treatment`).
+
+        ``arc_release`` is the ARC that ran the job, by default the one the document states for the log of
+        the record's ``ess_job_key`` job. When it is not stated the calculation carries no
+        ``workflow_tool_release`` (``_report_unstated_arc_releases``).
         """
         if not isinstance(level, Mapping):
             adaptive = (
@@ -4638,15 +4661,10 @@ class TCKDBAdapter(TCKDBUploaderBase):
             "level_of_theory": level_of_theory,
         }
 
-        arc_version = output_doc.get("arc_version")
-        arc_git_commit = output_doc.get("arc_git_commit")
-        if arc_version or arc_git_commit:
-            wt: dict[str, Any] = {"name": "ARC"}
-            if arc_version:
-                wt["version"] = str(arc_version)
-            if arc_git_commit:
-                wt["git_commit"] = str(arc_git_commit)
-            calc["workflow_tool_release"] = wt
+        if arc_release is _OWN_JOB:
+            arc_release = _arc_release_of_logs(output_doc, _job_logs(output_doc, ess_job_key, record))
+        if arc_release is not None:
+            calc["workflow_tool_release"] = dict(arc_release)
 
         if result_field and result_payload:
             calc[result_field] = dict(result_payload)

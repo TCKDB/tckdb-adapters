@@ -80,6 +80,19 @@ It never replaces the project's own `output.yml`. Unlike the upload it needs ARC
 1.4, and it stops with a message when there is none. [Upgrading an ARC `output.yml`](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/adapters/arc/upgrade-output.md) says what it adds, what it
 leaves `null` and what it refuses.
 
+### Labelling the jobs of a finished run with their ARC commit
+
+An `output.yml` without `job_arc_releases` does not state which ARC ran each job, so its calculations are sent without
+one. `tckdb-arc-label-commits` works it out from ARC's logs and the time each job's submit script was written:
+
+```bash
+tckdb-arc-label-commits /path/to/project                  # prints a table, writes nothing
+tckdb-arc-label-commits /path/to/project --write          # also writes output/output_arc_commits.yml
+tckdb-arc-upload /path/to/project/input.yml --output-file /path/to/project/output/output_arc_commits.yml
+```
+
+[Labelling jobs with their ARC commit](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/adapters/arc/label-commits.md) says what it reads and what it leaves unknown.
+
 ### From Python
 
 ```python
@@ -238,6 +251,7 @@ The modules that were already separate:
 - `output_upgrade.py` upgrades a 1.3 `output.yml` to 1.4 and completes an earlier 1.4 one; it is the one module that imports ARC when loaded, and only `_arc_optional.require_arc_output_upgrade` loads it.
 - `output_upgrade_schema.py` validates its result against ARC's schema, with the allowance for an upgraded document.
 - `upgrade_cli.py` is its command, `tckdb-arc-upgrade-output`.
+- `label_commits_cli.py` is the command `tckdb-arc-label-commits`, which finds the ARC commit of each job of a finished run.
 - `warning_codes.py` is the registry of the warning codes the adapter emits.
 - `idempotency.py` binds the core's idempotency-key inputs to the `arc` namespace.
 - `constraints.py`, `level_rules.py` and `payload_writer.py` are compatibility modules that forward their old public names to `tckdb_core`.

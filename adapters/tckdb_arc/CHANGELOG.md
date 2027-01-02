@@ -12,6 +12,7 @@ of tracked releases.
 `tools/tckdb_drift.py --bump` adds a line below the marker each time it moves the pin.
 
 <!-- tckdb-drift:changelog -->
+- Adapter 0.15.28: each calculation names the ARC that ran its job, or none; payloads change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.27: the `output.yml` upgrader, `tckdb-arc-upgrade-output`; no payload change; same pin as 0.15.26 (TCKDB 243a713).
 - Adapter 0.15.26: tracked TCKDB 243a713 (schemas 0.231.0, client 0.297.0); requires tckdb-adapters-core>=0.5.24.
 - Adapter 0.15.25: calculations no longer carry `quality`; same pin as 0.15.22 (TCKDB 67a812c).
@@ -44,6 +45,23 @@ of tracked releases.
 - Adapter 0.10.0: tracked TCKDB 96b71b0 (schemas 0.73.0, client 0.111.0).
 - Adapter 0.6.9: tracked TCKDB f22d3a8 (schemas 0.64.0, client 0.102.0).
 - Adapter 0.6.8: tracked TCKDB a515fb9 (schemas 0.58.0, client 0.98.0).
+
+## 0.15.28
+
+A calculation's `workflow_tool_release` is the ARC that ran its job. Until now every calculation carried the header's
+`arc_version` and `arc_git_commit`, which are those of the ARC that wrote `output.yml`: after a restart under newer
+code, calculations run by the older code were filed under the newer commit. It is now read from `job_arc_releases`
+(and, for screened conformers, `conformer_arc_releases` and `conformer_energy_arc_releases`), which ARC's output
+schema 1.4 gained with this change. Where a job's ARC is not stated, which is so for every document written before
+that, the calculation carries no `workflow_tool_release` and the new warning `calculation_arc_release_not_stated`
+lists it. The bundle's release, and the ARC named on a frequency scale factor, are still the header's.
+
+**The payload of every upload changes**, so a re-upload is a new deposit.
+
+New command `tckdb-arc-label-commits <run_folder> [--source DIR] [--document PATH] [--write]`: it works out the ARC
+commit of the jobs of a finished run from the jobs ARC's logs list and the time each job's submit script was written,
+and can write a copy of the document that states them. It labels nothing when the folder lost its file times or `TZ` is
+wrong. `docs/adapters/arc/label-commits.md` describes it.
 
 ## 0.15.27
 
