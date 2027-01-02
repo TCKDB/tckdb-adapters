@@ -255,7 +255,7 @@ listed before it, and `tckdb_arc.adapter` still exports every name that moved.
 
 The modules that were already separate:
 
-- `adaptive.py` reads `restart.yml` and `input.yml` for the adaptive-level and IRC-level markers `output.yml` lacks.
+- `adaptive.py` reads `restart.yml` and `input.yml` for the adaptive-level and IRC-level markers and the `compute_rates` flag `output.yml` lacks.
 - `arc13.py` reads what `output.yml` schema 1.3 states about levels, programs, routes and isotopes.
 - `evidence.py` reads ARC's parser evidence and the older TCKDB evidence sidecars.
 - `orca_neb.py` reads the converged band of an ORCA NEB run from its log.

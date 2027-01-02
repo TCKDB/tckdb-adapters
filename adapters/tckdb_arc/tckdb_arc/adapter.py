@@ -57,6 +57,7 @@ from tckdb_arc.adaptive import (
     AdaptiveLevels,
     RestartInfo,
     detect_adaptive_levels,
+    read_compute_rates,
     read_restart_info,
 )
 from tckdb_arc.arkane_kinetics import ReverseRate, read_reverse_rates
@@ -504,8 +505,11 @@ from tckdb_arc.kinetics_payloads import (  # noqa: F401
     _ARC_KEY_BY_QUANTITY,
     _build_kinetics_block,
     _kinetics_energy_level,
+    _KINETICS_SUBSTANTIVE_KEYS,
     _log_arrhenius_finding,
     _MAX_ARRHENIUS_T0_K,
+    _unexplained_missing_kinetics,
+    _warn_kinetics_not_stated,
 )
 from tckdb_arc.path_payloads import (  # noqa: F401
     _build_irc_result_payload,
@@ -702,6 +706,8 @@ class TCKDBAdapter(TCKDBUploaderBase):
         self._arkane_reverse_rates_cache: Mapping[str, ReverseRate] | None = None
         self._adaptive_levels: AdaptiveLevels | None = None
         self._restart_info: RestartInfo | None = None
+        self._compute_rates_read = False
+        self._compute_rates_cache: bool | None = None
         # Payloads land under the active ARC project when ``payload_dir`` is relative.
         super().__init__(
             config, project_directory=project_directory, client_factory=client_factory,
@@ -771,6 +777,17 @@ class TCKDBAdapter(TCKDBUploaderBase):
                 "omitted": {},
             }
         return marked
+
+    def _compute_rates_stated(self) -> bool | None:
+        """``compute_rates`` as the project states it (``read_compute_rates``), read once.
+
+        Call only after ``_with_adaptive_levels``, which reads ``restart.yml``.
+        """
+        if not self._compute_rates_read:
+            self._compute_rates_cache = read_compute_rates(
+                self._restart_info, self._project_directory, self._input_dict)
+            self._compute_rates_read = True
+        return self._compute_rates_cache
 
     @staticmethod
     def _report_adaptive_omissions(
@@ -2684,6 +2701,7 @@ class TCKDBAdapter(TCKDBUploaderBase):
         build_warnings: list[dict[str, Any]] = WarningSink(_PRODUCER_TAG)
         output_doc = self._with_adaptive_levels(output_doc, build_warnings)
         output_doc = _withhold_unreliable_energies_in_doc(output_doc, build_warnings)
+        stated_record = reaction_record
         reaction_record = _withhold_reaction_kinetics(output_doc, reaction_record, build_warnings)
         with self._collecting_artifacts() as collector:
             payload = self._build_computed_reaction_payload(
@@ -2696,6 +2714,12 @@ class TCKDBAdapter(TCKDBUploaderBase):
         self._report_adaptive_omissions(output_doc, build_warnings)
         _report_unstated_arc_releases(payload, build_warnings)
         self._report_required_role_logs(payload, collector, build_warnings)
+        if not is_partial:
+            state = _unexplained_missing_kinetics(
+                payload, stated_record, build_warnings,
+                withheld=reaction_record is not stated_record)
+            if state is not None and self._compute_rates_stated() is not False:
+                _warn_kinetics_not_stated(build_warnings, stated_record, state=state)
 
         return self._write_and_upload(
             payload=payload,

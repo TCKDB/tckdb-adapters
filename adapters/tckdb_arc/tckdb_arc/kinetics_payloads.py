@@ -30,6 +30,9 @@ logger = get_logger()
 # ``BundleKineticsIn.t0_k``: 0 < t0_k <= 10000 K (tckdb-schemas 0.63); the bound is the core's.
 _MAX_ARRHENIUS_T0_K = MAX_ARRHENIUS_T0_K
 
+#: A kinetics record with none of these states no rate.
+_KINETICS_SUBSTANTIVE_KEYS = ("A", "n", "Ea", "Tmin_k", "Tmax_k")
+
 #: The key ARC's kinetics record uses for each quantity ``arrhenius_fields`` names in the contract's terms.
 _ARC_KEY_BY_QUANTITY = {
     "a": "A", "n": "n", "t0_k": "T0_k", "ea": "Ea", "tmin_k": "Tmin_k", "tmax_k": "Tmax_k",
@@ -85,6 +88,56 @@ def _log_arrhenius_finding(finding: ArrheniusFinding, kinetics_record: Mapping[s
             "must be >= 1, so a_uncertainty will be omitted.",
             finding.value,
         )
+
+
+def _unexplained_missing_kinetics(
+    payload: Mapping[str, Any],
+    stated_record: Mapping[str, Any],
+    warnings: Sequence[Mapping[str, Any]],
+    *,
+    withheld: bool,
+) -> str | None:
+    """``'absent'``, ``'empty'`` or ``'unreadable'`` when the payload has no rate and nothing explains it.
+
+    ``stated_record`` is the reaction record as the caller gave it, before any withholding;
+    ``warnings`` is the current submit's sink. It may hold another reaction's G4 ``kinetics``
+    warning (``_withhold_unreliable_energies_in_doc`` runs over every reaction of the document),
+    so that withholding is passed as ``withheld``. ``None`` when the payload has a rate, or the
+    adapter withheld it and said so (``withheld``, or ``kinetics_not_sent_a_not_positive``).
+    """
+    if payload.get("kinetics") or withheld:
+        return None
+    if any(w.get("code") == ArcWarning.KINETICS_NOT_SENT_A_NOT_POSITIVE.value for w in warnings):
+        return None
+    record = stated_record.get("kinetics")
+    if record is None:
+        return "absent"
+    if not isinstance(record, Mapping):
+        return "unreadable"
+    if all(record.get(k) is None for k in _KINETICS_SUBSTANTIVE_KEYS):
+        return "empty"
+    return None
+
+
+def _warn_kinetics_not_stated(
+    warnings: list[dict[str, Any]], stated_record: Mapping[str, Any], *, state: str,
+) -> None:
+    """``kinetics_not_stated``: the reaction is sent without a rate that output.yml does not state."""
+    label = stated_record.get("label") or "<unlabeled>"
+    phrase = {
+        "absent": "output.yml states no kinetics for it (kinetics is null or missing)",
+        "empty": "its kinetics record in output.yml holds no A, n, Ea or temperature range",
+        "unreadable": "its kinetics entry in output.yml is not a record",
+    }[state]
+    message = (
+        f"Reaction {label!r} is sent without a rate coefficient: {phrase}. ARC writes no rate when a species or "
+        "the transition state did not converge, when its rate step failed or when it discarded the rate it "
+        "computed; arc.log says which. The rest of the reaction is sent as it is.")
+    logger.warning("TCKDB %s: %s", ArcWarning.KINETICS_NOT_STATED.value, message)
+    warnings.append(_self_check(
+        ArcWarning.KINETICS_NOT_STATED.value, message, "kinetics",
+        {"action": "reaction_sent_without_kinetics", "reaction": stated_record.get("label"),
+         "ts_label": stated_record.get("ts_label"), "kinetics_record": state}))
 
 
 def _build_kinetics_block(
@@ -162,7 +215,7 @@ def _build_kinetics_block(
     """
     has_substantive_field = any(
         kinetics_record.get(k) is not None
-        for k in ("A", "n", "Ea", "Tmin_k", "Tmax_k")
+        for k in _KINETICS_SUBSTANTIVE_KEYS
     )
     if not has_substantive_field:
         return None
