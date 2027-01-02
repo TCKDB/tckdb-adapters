@@ -7,7 +7,7 @@ things are the adapter's interpretation.
 
 `tckdb_mess.uploader.TCKDBMessUploader.submit_barrierless` (the `tckdb-mess-upload` command) builds that request, runs
 the pre-checks, writes the payload and its sidecar and posts it; [Uploading a deposit](../adapters/mess/upload.md) says
-how. The contract is TCKDB's (tckdb-schemas 0.231.0): the barrierless block exists only on a computed-reaction bundle's
+how. The contract is TCKDB's (tckdb-schemas 0.233.1): the barrierless block exists only on a computed-reaction bundle's
 kinetics entry (`BundleKineticsIn.barrierless`).
 
 **Variational deposits need a TCKDB server at 0.231.0 or later, and wait for the depositor's judgement.** From

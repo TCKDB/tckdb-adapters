@@ -57,6 +57,16 @@ def test_an_unlisted_name_is_flagged_and_says_where_it_came_from():
     assert warning["message"].isascii()
 
 
+@pytest.mark.parametrize("name", ["carbonyl_based_hydrolysis", "ether_hydrolysis", "nitrile_hydrolysis"])
+def test_a_hydrolysis_family_of_arcs_own_is_sent_flagged_as_not_listed(name):
+    """ARC's own families stay unlisted beside the ones TCKDB defines."""
+    assert _reaction_family_fields({"family": name, "family_source": "rule"}) == {
+        "reaction_family": name,
+        "reaction_family_source_note": NOTE_WITH_SOURCE.format("rule"),
+        "reaction_family_not_listed": True,
+    }
+
+
 def test_the_source_note_carries_the_family_source_when_output_yml_states_one():
     fields = _reaction_family_fields({"family": "Made_Up_Family", "family_source": "rmg_database"})
     assert fields["reaction_family_source_note"] == NOTE_WITH_SOURCE.format("rmg_database")
