@@ -93,6 +93,19 @@ tckdb-arc-upload /path/to/project/input.yml --output-file /path/to/project/outpu
 
 [Labelling jobs with their ARC commit](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/adapters/arc/label-commits.md) says what it reads and what it leaves unknown.
 
+### Correcting the input geometries of a finished run
+
+ARC used to state the output of the coarse optimization as its input. `tckdb-arc-correct-output` takes the input geometry of
+each optimization from the job's own input file, and labels the jobs with their ARC commits as well:
+
+```bash
+tckdb-arc-correct-output /path/to/project                 # prints what changes, writes nothing
+tckdb-arc-correct-output /path/to/project --write         # also writes output/output_corrected.yml
+tckdb-arc-upload /path/to/project/input.yml --output-file /path/to/project/output/output_corrected.yml
+```
+
+[Correcting the output of a finished run](https://github.com/TCKDB/tckdb-adapters/blob/main/docs/adapters/arc/correct-output.md) says what it checks and what it leaves out.
+
 ### From Python
 
 ```python
@@ -252,6 +265,7 @@ The modules that were already separate:
 - `output_upgrade_schema.py` validates its result against ARC's schema, with the allowance for an upgraded document.
 - `upgrade_cli.py` is its command, `tckdb-arc-upgrade-output`.
 - `label_commits_cli.py` is the command `tckdb-arc-label-commits`, which finds the ARC commit of each job of a finished run.
+- `correct_output_cli.py` is the command `tckdb-arc-correct-output`, which also corrects the input geometries of the optimizations.
 - `warning_codes.py` is the registry of the warning codes the adapter emits.
 - `idempotency.py` binds the core's idempotency-key inputs to the `arc` namespace.
 - `constraints.py`, `level_rules.py` and `payload_writer.py` are compatibility modules that forward their old public names to `tckdb_core`.

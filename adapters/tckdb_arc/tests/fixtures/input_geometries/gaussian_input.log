@@ -1,0 +1,202 @@
+ Entering Gaussian System, Link 0=g09
+ Cite this work as:
+ Gaussian 09, Revision D.01,
+ M. J. Frisch, G. W. Trucks, H. B. Schlegel, G. E. Scuseria,
+ M. A. Robb, J. R. Cheeseman, G. Scalmani, V. Barone, B. Mennucci,
+ G. A. Petersson, H. Nakatsuji, M. Caricato, X. Li, H. P. Hratchian,
+ A. F. Izmaylov, J. Bloino, G. Zheng, J. L. Sonnenberg, M. Hada,
+ M. Ehara, K. Toyota, R. Fukuda, J. Hasegawa, M. Ishida, T. Nakajima,
+ Y. Honda, O. Kitao, H. Nakai, T. Vreven, J. A. Montgomery, Jr.,
+ J. E. Peralta, F. Ogliaro, M. Bearpark, J. J. Heyd, E. Brothers,
+ K. N. Kudin, V. N. Staroverov, T. Keith, R. Kobayashi, J. Normand,
+ K. Raghavachari, A. Rendell, J. C. Burant, S. S. Iyengar, J. Tomasi,
+ M. Cossi, N. Rega, J. M. Millam, M. Klene, J. E. Knox, J. B. Cross,
+ V. Bakken, C. Adamo, J. Jaramillo, R. Gomperts, R. E. Stratmann,
+ O. Yazyev, A. J. Austin, R. Cammi, C. Pomelli, J. W. Ochterski,
+ R. L. Martin, K. Morokuma, V. G. Zakrzewski, G. A. Voth,
+ P. Salvador, J. J. Dannenberg, S. Dapprich, A. D. Daniels,
+ O. Farkas, J. B. Foresman, J. V. Ortiz, J. Cioslowski,
+ and D. J. Fox, Gaussian, Inc., Wallingford CT, 2013.
+
+ ******************************************
+ Gaussian 09:  ES64L-G09RevD.01 24-Apr-2013
+                22-May-2022
+ ******************************************
+ 2/9=2000/2;
+ 6/7=2,8=2,9=2,10=2,19=2,28=1/1;
+ 99/9=1/99;
+ Leave Link    1 at Sun May 22 09:08:30 2022, MaxMem=   939524096 cpu:         0.0
+ (Enter <path>/l101.exe)
+ -----
+ iC3H7
+ -----
+ Symbolic Z-matrix:
+ Charge =  0 Multiplicity = 2
+ C                     1.29196   0.15815   0.32048
+ C                    -0.03888  -0.17543   0.89495
+ C                    -1.26223   0.4704    0.34837
+ H                     1.40933   1.23955   0.20511
+ H                     2.08594  -0.19904   0.98301
+ H                     1.41699  -0.31973  -0.65526
+ H                    -0.13934  -1.0534    1.52399
+ H                    -1.51965   0.03926  -0.62319
+ H                    -2.10442   0.31322   1.02877
+ H                    -1.11812   1.54853   0.23272
+
+ NAtoms=     10 NQM=       10 NQMF=       0 NMMI=      0 NMMIF=      0
+                NMic=       0 NMicF=      0.
+                    Isotopes and Nuclear Properties:
+ (Nuclear quadrupole moments (NQMom) in fm**2, nuclear magnetic moments (NMagM)
+  in nuclear magnetons)
+
+  Atom         1           2           3           4           5           6           7           8           9          10
+ IAtWgt=          12          12          12           1           1           1           1           1           1           1
+ AtmWgt=  12.0000000  12.0000000  12.0000000   1.0078250   1.0078250   1.0078250   1.0078250   1.0078250   1.0078250   1.0078250
+ NucSpn=           0           0           0           1           1           1           1           1           1           1
+ AtZEff=   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000
+ NQMom=    0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000   0.0000000
+ NMagM=    0.0000000   0.0000000   0.0000000   2.7928460   2.7928460   2.7928460   2.7928460   2.7928460   2.7928460   2.7928460
+ AtZNuc=   6.0000000   6.0000000   6.0000000   1.0000000   1.0000000   1.0000000   1.0000000   1.0000000   1.0000000   1.0000000
+ Leave Link  101 at Sun May 22 09:08:30 2022, MaxMem=   939524096 cpu:         0.3
+ (Enter <path>/l103.exe)
+
+ GradGradGradGradGradGradGradGradGradGradGradGradGradGradGradGradGradGrad
+ Berny optimization.
+ Initialization pass.
+                           ----------------------------
+                           !    Initial Parameters    !
+                           ! (Angstroms and Degrees)  !
+ --------------------------                            --------------------------
+ ! Name  Definition              Value          Derivative Info.                !
+ --------------------------------------------------------------------------------
+ ! R1    R(1,2)                  1.4874         calculate D2E/DX2 analytically  !
+ ! R2    R(1,4)                  1.0939         calculate D2E/DX2 analytically  !
+ ! R3    R(1,5)                  1.094          calculate D2E/DX2 analytically  !
+ ! R4    R(1,6)                  1.0936         calculate D2E/DX2 analytically  !
+ ! R5    R(2,3)                  1.4874         calculate D2E/DX2 analytically  !
+ ! R6    R(2,7)                  1.0847         calculate D2E/DX2 analytically  !
+ ! R7    R(3,8)                  1.0936         calculate D2E/DX2 analytically  !
+ ! R8    R(3,9)                  1.094          calculate D2E/DX2 analytically  !
+ ! R9    R(3,10)                 1.0939         calculate D2E/DX2 analytically  !
+ ! A1    A(2,1,4)              111.0052         calculate D2E/DX2 analytically  !
+ ! A2    A(2,1,5)              110.0119         calculate D2E/DX2 analytically  !
+ ! A3    A(2,1,6)              110.418          calculate D2E/DX2 analytically  !
+ ! A4    A(4,1,5)              107.9848         calculate D2E/DX2 analytically  !
+ ! A5    A(4,1,6)              109.004          calculate D2E/DX2 analytically  !
+ ! A6    A(5,1,6)              108.3405         calculate D2E/DX2 analytically  !
+ ! A7    A(1,2,3)              119.774          calculate D2E/DX2 analytically  !
+ ! A8    A(1,2,7)              119.233          calculate D2E/DX2 analytically  !
+ ! A9    A(3,2,7)              119.233          calculate D2E/DX2 analytically  !
+ ! A10   A(2,3,8)              110.418          calculate D2E/DX2 analytically  !
+ ! A11   A(2,3,9)              110.0119         calculate D2E/DX2 analytically  !
+ ! A12   A(2,3,10)             111.0052         calculate D2E/DX2 analytically  !
+ ! A13   A(8,3,9)              108.3405         calculate D2E/DX2 analytically  !
+ ! A14   A(8,3,10)             109.004          calculate D2E/DX2 analytically  !
+ ! A15   A(9,3,10)             107.9848         calculate D2E/DX2 analytically  !
+ ! D1    D(4,1,2,3)             46.5023         calculate D2E/DX2 analytically  !
+ ! D2    D(4,1,2,7)           -148.7186         calculate D2E/DX2 analytically  !
+ ! D3    D(5,1,2,3)            165.964          calculate D2E/DX2 analytically  !
+ ! D4    D(5,1,2,7)            -29.257          calculate D2E/DX2 analytically  !
+ ! D5    D(6,1,2,3)            -74.5039         calculate D2E/DX2 analytically  !
+ ! D6    D(6,1,2,7)             90.2751         calculate D2E/DX2 analytically  !
+ ! D7    D(1,2,3,8)             74.5038         calculate D2E/DX2 analytically  !
+ ! D8    D(1,2,3,9)           -165.9641         calculate D2E/DX2 analytically  !
+ ! D9    D(1,2,3,10)           -46.5025         calculate D2E/DX2 analytically  !
+ ! D10   D(7,2,3,8)            -90.2752         calculate D2E/DX2 analytically  !
+ ! D11   D(7,2,3,9)             29.2569         calculate D2E/DX2 analytically  !
+ ! D12   D(7,2,3,10)           148.7185         calculate D2E/DX2 analytically  !
+ --------------------------------------------------------------------------------
+ Trust Radius=3.00D-01 FncErr=1.00D-07 GrdErr=1.00D-07
+ Number of steps in this run=     46 maximum allowed number of steps=    100.
+ GradGradGradGradGradGradGradGradGradGradGradGradGradGradGradGradGradGrad
+
+ Leave Link  103 at Sun May 22 09:08:30 2022, MaxMem=   939524096 cpu:         0.0
+ (Enter <path>/l202.exe)
+                          Input orientation:
+ ---------------------------------------------------------------------
+ Center     Atomic      Atomic             Coordinates (Angstroms)
+ Number     Number       Type             X           Y           Z
+ ---------------------------------------------------------------------
+      1          6           0        1.291964    0.158152    0.320475
+      2          6           0       -0.038878   -0.175435    0.894945
+      3          6           0       -1.262229    0.470396    0.348365
+      4          1           0        1.409332    1.239554    0.205115
+      5          1           0        2.085937   -0.199036    0.983013
+      6          1           0        1.416994   -0.319735   -0.655258
+      7          1           0       -0.139338   -1.053399    1.523989
+      8          1           0       -1.519647    0.039265   -0.623192
+      9          1           0       -2.104418    0.313223    1.028767
+     10          1           0       -1.118123    1.548530    0.232715
+ ---------------------------------------------------------------------
+                    Distance matrix (angstroms):
+                    1          2          3          4          5
+     1  C    0.000000
+     2  C    1.487426   0.000000
+     3  C    2.573359   1.487426   0.000000
+     4  H    1.093853   2.139012   2.783768   0.000000
+     5  H    1.094045   2.126770   3.472915   1.769876   0.000000
+     6  H    1.093646   2.131552   2.968131   1.780921   1.773692
+     7  H    2.228212   1.084716   2.228212   3.065199   2.444267
+     8  H    2.968130   2.131552   1.093646   3.271958   3.954355
+     9  H    3.472915   2.126770   1.094044   3.725981   4.221798
+    10  H    2.783769   2.139012   1.093853   2.546421   3.725981
+                    6          7          8          9         10
+     6  H    0.000000
+     7  H    2.776608   0.000000
+     8  H    2.958677   2.776608   0.000000
+     9  H    3.954355   2.444267   1.773691   0.000000
+    10  H    3.271961   3.065199   1.780921   1.769876   0.000000
+ Stoichiometry    C3H7(2)
+ Framework group  C1[X(C3H7)]
+ Deg. of freedom    24
+ Full point group                 C1      NOp   1
+ Largest Abelian subgroup         C1      NOp   1
+ Largest concise Abelian subgroup C1      NOp   1
+                         Standard orientation:
+ ---------------------------------------------------------------------
+ Center     Atomic      Atomic             Coordinates (Angstroms)
+ Number     Number       Type             X           Y           Z
+ ---------------------------------------------------------------------
+      1          6           0        1.286679   -0.206628    0.007399
+      2          6           0        0.000000    0.537057   -0.054438
+      3          6           0       -1.286680   -0.206628    0.007398
+      4          1           0        1.273210   -1.069987   -0.664125
+      5          1           0        2.110899    0.445251   -0.296985
+      6          1           0        1.479339   -0.551610    1.027169
+      7          1           0        0.000000    1.609884    0.105729
+      8          1           0       -1.479338   -0.551611    1.027169
+      9          1           0       -2.110899    0.445251   -0.296982
+     10          1           0       -1.273211   -1.069985   -0.664127
+ ---------------------------------------------------------------------
+ Rotational constants (GHZ):     37.0345971      8.4754465      7.5651044
+ Leave Link  202 at Sun May 22 09:08:30 2022, MaxMem=   939524096 cpu:         0.0
+ (Enter <path>/l301.exe)
+ Standard basis: 3-21G (6D, 7F)
+ Ernie: Thresh=  0.10000D-02 Tol=  0.10000D-05 Strict=F.
+ There are    41 symmetry adapted cartesian basis functions of A   symmetry.
+ There are    41 symmetry adapted basis functions of A   symmetry.
+    41 basis functions,    66 primitive gaussians,    41 cartesian basis functions
+    13 alpha electrons       12 beta electrons
+       nuclear repulsion energy        75.7292811157 Hartrees.
+                          Input orientation:
+ ---------------------------------------------------------------------
+ Center     Atomic      Atomic             Coordinates (Angstroms)
+ Number     Number       Type             X           Y           Z
+ ---------------------------------------------------------------------
+      1          6           0        1.306789    0.152365    0.328376
+      2          6           0       -0.037671   -0.168425    0.927013
+      3          6           0       -1.277838    0.468329    0.356598
+      4          1           0        1.426545    1.224388    0.203151
+      5          1           0        2.114852   -0.208774    0.953427
+      6          1           0        1.419572   -0.303976   -0.655432
+      7          1           0       -0.138321   -1.046347    1.538159
+      8          1           0       -1.518356    0.055180   -0.623353
+      9          1           0       -2.135456    0.310815    0.999837
+     10          1           0       -1.138520    1.537961    0.231161
+ ---------------------------------------------------------------------
+                    Distance matrix (angstroms):
+                    1          2          3          4          5
+     1  C    0.000000
+     2  C    1.506268   0.000000
+     3  C    2.604021   1.506268   0.000000
+     4  H    1.085936   2.146586   2.812270   0.000000

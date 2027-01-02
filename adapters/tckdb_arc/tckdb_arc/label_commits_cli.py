@@ -264,6 +264,7 @@ def label_log(
     run: Path, log: str, sessions: list[Session], restored: Mapping[str, list[tuple[str, float | None]]],
 ) -> Label:
     """The release of the one ARC that logged the job behind ``log`` and was running when the job was made."""
+    log = _run_relative(log, run)
     when, origin = job_time(run, log, restored)
     if when is None:
         return Label(None, None, origin)
@@ -308,17 +309,19 @@ def conformer_logs(run: Path) -> dict[str, list[str | None]]:
         logs = species.get("conformer_logs") if isinstance(species, Mapping) else None
         if isinstance(logs, list):
             out[str(species.get("label"))] = [
-                _run_relative(log) if isinstance(log, str) and log else None for log in logs]
+                _run_relative(log, run) if isinstance(log, str) and log else None for log in logs]
     return out
 
 
-def _run_relative(log: str) -> str:
+def _run_relative(log: str, run: Path) -> str:
     """A recorded log path from its run's ``calcs`` folder on, so that it holds after the run folder was moved.
 
-    The first ``calcs`` counts: a piped job has another one inside its attempt folder.
+    The first ``calcs`` with the job's folder in this run counts, or else the first: a piped job has another one inside
+    its attempt folder, and the path to the run may have one.
     """
-    _, separator, tail = log.partition("/calcs/")
-    return f"calcs/{tail}" if separator else log
+    parts = Path(os.path.normpath(log)).parts
+    tails = [os.path.join(*parts[i:]) for i, part in enumerate(parts[:-1]) if part == "calcs"]
+    return next((tail for tail in tails if (run / tail).parent.is_dir()), tails[0] if tails else log)
 
 
 def label_document(document: dict[str, Any], run: Path, sources: list[Path]) -> dict[str, Label]:
@@ -373,6 +376,21 @@ def write_document(document: dict[str, Any], path: Path) -> None:
         raise LabelError(f"{path} exists and is not replaced") from e
 
 
+def read_document(run: Path, sources: list[Path], path: Path | None) -> tuple[Path, dict[str, Any]]:
+    """The document of a run, ``output/output.yml`` unless ``path`` names another one, and where it is."""
+    path = path or run / "output" / "output.yml"
+    for folder in (run, *sources):
+        if not folder.is_dir():
+            raise LabelError(f"{folder} is not a folder")
+    try:
+        document = read_yaml_file(str(path))
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        raise LabelError(f"cannot read {path}: {e}") from e
+    if not isinstance(document, dict):
+        raise LabelError(f"{path} is not an ARC output document")
+    return path, document
+
+
 def _local(when: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(when))
 
@@ -386,6 +404,13 @@ def _table(labels: Mapping[str, Label]) -> str:
                      (release.get("arc_git_commit") or "unknown")[:12], label.reason))
     widths = [max(len(row[i]) for row in rows) for i in range(4)]
     return "\n".join("  ".join([*(cell.ljust(width) for cell, width in zip(row, widths)), row[4]]) for row in rows)
+
+
+def print_labels(labels: Mapping[str, Label]) -> None:
+    """Print what was found for each job, and the counts."""
+    print(_table(labels))
+    known = sum(label.release is not None for label in labels.values())
+    print(f"\n{known} of {len(labels)} jobs labelled, {len(labels) - known} unknown.")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -403,21 +428,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("--write", action="store_true",
                         help="Write <name>_arc_commits.yml beside the document. An existing file is not replaced.")
     args = parser.parse_args(argv)
-    path = args.document or args.run_folder / "output" / "output.yml"
     try:
-        for folder in (args.run_folder, *args.source):
-            if not folder.is_dir():
-                raise LabelError(f"{folder} is not a folder")
-        try:
-            document = read_yaml_file(str(path))
-        except (OSError, ValueError, yaml.YAMLError) as e:
-            raise LabelError(f"cannot read {path}: {e}") from e
-        if not isinstance(document, dict):
-            raise LabelError(f"{path} is not an ARC output document")
-        labels = label_document(document, args.run_folder, args.source)
-        print(_table(labels))
-        known = sum(label.release is not None for label in labels.values())
-        print(f"\n{known} of {len(labels)} jobs labelled, {len(labels) - known} unknown.")
+        path, document = read_document(args.run_folder, args.source, args.document)
+        print_labels(label_document(document, args.run_folder, args.source))
         if args.write:
             target = path.with_name(f"{path.stem}_arc_commits.yml")
             write_document(document, target)

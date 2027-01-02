@@ -15,7 +15,7 @@ PACKAGE_DIR = Path(_adapter.__file__).resolve().parent
 #: ``adapter.py`` imports for their own sake, and the rest of the package.
 NOT_ADAPTER_HELPERS = (
     "__init__", "_arc_optional", "_compat", "_logging", "_vendor", "adaptive", "adapter", "arc13", "artifact_plan",
-    "arkane_kinetics", "cli", "config", "constraints", "evidence", "idempotency", "label_commits_cli", "level_qualifiers",
+    "arkane_kinetics", "cli", "config", "constraints", "correct_output_cli", "evidence", "idempotency", "label_commits_cli", "level_qualifiers",
     "level_rules", "orca_neb", "native_logs", "output_upgrade", "output_upgrade_schema", "payload_writer", "spin_treatment", "sweep", "upgrade_cli",
     "warning_codes",
 )
